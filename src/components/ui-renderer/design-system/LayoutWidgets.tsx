@@ -1,0 +1,494 @@
+"use client";
+
+import { memo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { Menu, X } from "lucide-react";
+import { cn } from "@/lib/cn";
+import type { UINode } from "@/runtime/contracts/ui";
+import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
+import { modifierStyle } from "../modifier-style";
+import { RenderIcon } from "./icons";
+import type { RenderChildFn } from "./types";
+
+const ALIGN_MAP = {
+  start: "flex-start",
+  center: "center",
+  end: "flex-end",
+  stretch: "stretch",
+} as const;
+
+export const StackNodeView = memo(function StackNodeView({
+  node,
+  renderChild,
+}: {
+  node: Extract<UINode, { type: "stack" }>;
+  renderChild: RenderChildFn;
+}) {
+  return (
+    <div
+      className="relative grid min-w-0"
+      style={{
+        alignItems: ALIGN_MAP[node.align ?? "stretch"],
+        justifyItems: node.justify ? ALIGN_MAP[node.justify] : "stretch",
+        ...(node.modifier ? modifierStyle(node.modifier) : undefined),
+      }}
+    >
+      {node.children.map((child, i) => (
+        <div key={child.id ?? `stack-${i}`} style={{ gridArea: "1 / 1" }} className="min-w-0">
+          {renderChild(child, child.id ?? `stack-child-${i}`)}
+        </div>
+      ))}
+    </div>
+  );
+});
+
+export const WrapNodeView = memo(function WrapNodeView({
+  node,
+  renderChild,
+}: {
+  node: Extract<UINode, { type: "wrap" }>;
+  renderChild: RenderChildFn;
+}) {
+  return (
+    <div
+      className="flex min-w-0 flex-wrap"
+      style={{
+        gap: node.gap ?? 8,
+        alignItems: ALIGN_MAP[node.align ?? "center"],
+        ...(node.modifier ? modifierStyle(node.modifier) : undefined),
+      }}
+    >
+      {node.children.map((child, i) => renderChild(child, child.id ?? `wrap-${i}`))}
+    </div>
+  );
+});
+
+export const CenterNodeView = memo(function CenterNodeView({
+  node,
+  renderChild,
+}: {
+  node: Extract<UINode, { type: "center" }>;
+  renderChild: RenderChildFn;
+}) {
+  return (
+    <div
+      className="flex min-w-0 flex-col items-center justify-center text-center"
+      style={node.modifier ? modifierStyle(node.modifier) : undefined}
+    >
+      {node.children.map((child, i) => renderChild(child, child.id ?? `center-${i}`))}
+    </div>
+  );
+});
+
+export const AlignNodeView = memo(function AlignNodeView({
+  node,
+  renderChild,
+}: {
+  node: Extract<UINode, { type: "align" }>;
+  renderChild: RenderChildFn;
+}) {
+  return (
+    <div
+      className="flex min-w-0 flex-col"
+      style={{
+        alignItems: ALIGN_MAP[node.align ?? "start"],
+        justifyContent: node.verticalAlign ? ALIGN_MAP[node.verticalAlign] : undefined,
+        ...(node.modifier ? modifierStyle(node.modifier) : undefined),
+      }}
+    >
+      {node.children.map((child, i) => renderChild(child, child.id ?? `align-${i}`))}
+    </div>
+  );
+});
+
+export const BoxNodeView = memo(function BoxNodeView({
+  node,
+  renderChild,
+}: {
+  node: Extract<UINode, { type: "box" }>;
+  renderChild: RenderChildFn;
+}) {
+  return (
+    <div
+      className="flex min-w-0 flex-col"
+      style={node.modifier ? modifierStyle(node.modifier) : undefined}
+    >
+      {node.children.map((child, i) => renderChild(child, child.id ?? `box-${i}`))}
+    </div>
+  );
+});
+
+export const AspectRatioNodeView = memo(function AspectRatioNodeView({
+  node,
+  renderChild,
+}: {
+  node: Extract<UINode, { type: "aspectratio" }>;
+  renderChild: RenderChildFn;
+}) {
+  return (
+    <div
+      className="relative w-full overflow-hidden"
+      style={{
+        aspectRatio: node.ratio,
+        ...(node.modifier ? modifierStyle(node.modifier) : undefined),
+      }}
+    >
+      {renderChild(node.child, "aspect-child")}
+    </div>
+  );
+});
+
+export const ResponsiveLayoutNodeView = memo(function ResponsiveLayoutNodeView({
+  node,
+  renderChild,
+}: {
+  node: Extract<UINode, { type: "responsivelayout" }>;
+  renderChild: RenderChildFn;
+}) {
+  return (
+    <div className="min-w-0" style={node.modifier ? modifierStyle(node.modifier) : undefined}>
+      <div className="os-resp-desktop">{renderChild(node.desktop, "resp-desktop")}</div>
+      <div className="os-resp-tablet">{renderChild(node.tablet ?? node.desktop, "resp-tablet")}</div>
+      <div className="os-resp-mobile">
+        {renderChild(node.mobile ?? node.tablet ?? node.desktop, "resp-mobile")}
+      </div>
+    </div>
+  );
+});
+
+export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
+  node,
+  instanceId,
+  renderChild,
+}: {
+  node: Extract<UINode, { type: "adaptivescaffold" }>;
+  instanceId: string;
+  renderChild: RenderChildFn;
+}) {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const selectNav = (navId: string) => {
+    setDrawerOpen(false);
+    dispatchToolEvent(instanceId, "click", node.id, navId);
+  };
+
+  const mainArea = (
+    <div className="flex min-w-0 flex-1 flex-col gap-2.5">
+      {node.topBar ? renderChild(node.topBar, "adaptive-topbar") : null}
+      <div className="min-w-0 flex-1">{renderChild(node.body, "adaptive-body")}</div>
+      {node.bottomBar ? renderChild(node.bottomBar, "adaptive-bottombar") : null}
+    </div>
+  );
+
+  const mobileNavItems = node.navigation.slice(0, 5);
+
+  return (
+    <div
+      className="min-w-0"
+      style={node.modifier ? modifierStyle(node.modifier) : undefined}
+    >
+      {/* Desktop: full Sidebar + body */}
+      <div className="os-adaptive-desktop min-w-0 items-stretch gap-3">
+        <nav aria-label={node.title} className="os-nav-sidebar">
+          <div className="px-2 pb-1.5 pt-0.5">
+            <div className="truncate text-[14px] font-bold tracking-tight text-[var(--os-theme-text)]">
+              {node.title}
+            </div>
+            {node.subtitle ? (
+              <div className="truncate text-[11px] text-[var(--os-theme-text-muted)]">
+                {node.subtitle}
+              </div>
+            ) : null}
+          </div>
+          <hr className="my-1 border-[var(--os-theme-border-soft)]" />
+          <div className="flex flex-1 flex-col gap-0.5">
+            {node.navigation.map((item) => {
+              const active = item.id === node.selected;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={item.disabled}
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => selectNav(item.id)}
+                  className={cn("os-nav-item", active && "os-nav-item-active")}
+                >
+                  <RenderIcon name={item.icon} size={15} className="shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                  {item.badge ? <span className="os-nav-badge">{item.badge}</span> : null}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+        {mainArea}
+      </div>
+
+      {/* Tablet: NavigationRail + body */}
+      <div className="os-adaptive-tablet min-w-0 items-stretch gap-2.5">
+        <nav aria-label={node.title} className="os-nav-rail">
+          {node.navigation.map((item) => {
+            const active = item.id === node.selected;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                disabled={item.disabled}
+                aria-label={item.label}
+                aria-current={active ? "page" : undefined}
+                title={item.label}
+                onClick={() => selectNav(item.id)}
+                className={cn(
+                  "relative flex w-full flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-2 text-[10px] font-medium",
+                  active
+                    ? "bg-[var(--os-theme-accent-soft)] text-[var(--os-theme-accent)] font-semibold"
+                    : "text-[var(--os-theme-text-muted)] hover:bg-[var(--os-theme-secondary)]",
+                )}
+              >
+                <RenderIcon name={item.icon ?? "layers"} size={16} />
+                <span className="max-w-full truncate">{item.label}</span>
+                {item.badge ? (
+                  <span className="absolute right-1 top-1 rounded-full bg-[var(--os-theme-accent)] px-1 text-[9px] font-bold text-white">
+                    {item.badge}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </nav>
+        {mainArea}
+      </div>
+
+      {/* Mobile: AppBar (with drawer button) + body + BottomNavigation */}
+      <div className="os-adaptive-mobile min-w-0 flex-col gap-2.5">
+        <header className="flex items-center gap-2 rounded-xl border border-[var(--os-theme-border-soft)] bg-[var(--os-theme-surface)] px-2.5 py-2">
+          <button
+            type="button"
+            aria-label="Mở điều hướng"
+            onClick={() => setDrawerOpen(true)}
+            className="grid size-8 shrink-0 place-items-center rounded-lg text-[var(--os-theme-text)] hover:bg-[var(--os-theme-secondary)]"
+          >
+            <Menu className="size-4" aria-hidden />
+          </button>
+          <div className="min-w-0 flex-1 truncate text-[14px] font-bold text-[var(--os-theme-text)]">
+            {node.title}
+          </div>
+          {node.actions && node.actions.length > 0 ? (
+            <div className="flex shrink-0 items-center gap-1">
+              {node.actions.map((act, i) => renderChild(act, act.id ?? `ad-act-${i}`))}
+            </div>
+          ) : null}
+        </header>
+        {mainArea}
+        <nav aria-label="Điều hướng di động" className="os-bottom-nav">
+          {mobileNavItems.map((item) => {
+            const active = item.id === node.selected;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                disabled={item.disabled}
+                aria-current={active ? "page" : undefined}
+                onClick={() => selectNav(item.id)}
+                className={cn("os-bottom-nav-item", active && "os-bottom-nav-item-active")}
+              >
+                <RenderIcon name={item.icon ?? "layers"} size={16} />
+                <span className="max-w-full truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {drawerOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex bg-slate-950/35"
+          role="dialog"
+          aria-modal="true"
+          aria-label={node.title}
+        >
+          <div className="flex h-full w-72 max-w-[85vw] flex-col gap-2 bg-[var(--os-theme-surface)] p-3 shadow-xl">
+            <div className="flex items-center justify-between border-b border-[var(--os-theme-border-soft)] pb-2">
+              <strong className="truncate text-[14px] font-bold text-[var(--os-theme-text)]">
+                {node.title}
+              </strong>
+              <button
+                type="button"
+                aria-label="Đóng điều hướng"
+                onClick={() => setDrawerOpen(false)}
+                className="grid size-7 place-items-center rounded text-[var(--os-theme-text-muted)] hover:bg-[var(--os-theme-secondary)]"
+              >
+                <X className="size-4" aria-hidden />
+              </button>
+            </div>
+            <div className="flex flex-col gap-1">
+              {node.navigation.map((item) => {
+                const active = item.id === node.selected;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={item.disabled}
+                    onClick={() => selectNav(item.id)}
+                    className={cn("os-nav-item", active && "os-nav-item-active")}
+                  >
+                    <RenderIcon name={item.icon} size={15} className="shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                    {item.badge ? <span className="os-nav-badge">{item.badge}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Đóng nền"
+            className="flex-1 bg-transparent"
+            onClick={() => setDrawerOpen(false)}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+});
+
+export const ResizableSplitNodeView = memo(function ResizableSplitNodeView({
+  node,
+  renderChild,
+}: {
+  node: Extract<UINode, { type: "resizablesplit" }>;
+  renderChild: RenderChildFn;
+}) {
+  const vertical = node.direction === "vertical";
+  const minRatio = node.minRatio ?? 15;
+  const maxRatio = node.maxRatio ?? 85;
+  const [ratio, setRatio] = useState(() =>
+    Math.min(maxRatio, Math.max(minRatio, node.ratio ?? 30)),
+  );
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const dragging = useRef(false);
+
+  const updateFromPointer = (clientX: number, clientY: number) => {
+    const el = containerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const raw = vertical
+      ? ((clientY - rect.top) / Math.max(1, rect.height)) * 100
+      : ((clientX - rect.left) / Math.max(1, rect.width)) * 100;
+    setRatio(Math.min(maxRatio, Math.max(minRatio, raw)));
+  };
+
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    dragging.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (!dragging.current) return;
+    updateFromPointer(e.clientX, e.clientY);
+  };
+  const onPointerUp = () => {
+    dragging.current = false;
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = 3;
+    if ((!vertical && e.key === "ArrowLeft") || (vertical && e.key === "ArrowUp")) {
+      e.preventDefault();
+      setRatio((r) => Math.max(minRatio, r - step));
+    }
+    if ((!vertical && e.key === "ArrowRight") || (vertical && e.key === "ArrowDown")) {
+      e.preventDefault();
+      setRatio((r) => Math.min(maxRatio, r + step));
+    }
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      className={cn("flex min-w-0", vertical ? "flex-col" : "flex-row")}
+      style={{
+        gap: Math.max(0, (node.gap ?? 8) - 4),
+        ...(node.height ? { minHeight: node.height } : {}),
+        ...(node.modifier ? modifierStyle(node.modifier) : undefined),
+      }}
+    >
+      <div
+        className="min-w-0"
+        style={vertical ? { flexBasis: `${ratio}%` } : { flex: `0 0 ${ratio}%` }}
+      >
+        {renderChild(node.first, "rsplit-first")}
+      </div>
+      <div
+        role="separator"
+        tabIndex={0}
+        aria-orientation={vertical ? "horizontal" : "vertical"}
+        aria-label="Kéo để thay đổi kích thước"
+        aria-valuemin={minRatio}
+        aria-valuemax={maxRatio}
+        aria-valuenow={Math.round(ratio)}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onKeyDown={onKeyDown}
+        className={cn("os-resize-handle", vertical && "os-resize-handle-vertical")}
+      >
+        <span className="os-resize-grip" aria-hidden />
+      </div>
+      <div className="min-w-0 flex-1">{renderChild(node.second, "rsplit-second")}</div>
+    </div>
+  );
+});
+
+export const SectionNodeView = memo(function SectionNodeView({
+  node,
+  renderChild,
+}: {
+  node: Extract<UINode, { type: "section" }>;
+  renderChild: RenderChildFn;
+}) {
+  return (
+    <section
+      className="flex min-w-0 flex-col gap-2.5"
+      style={node.modifier ? modifierStyle(node.modifier) : undefined}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--os-theme-border-soft)] pb-1.5">
+        <div className="min-w-0">
+          <h3 className="truncate text-[14px] font-semibold text-[var(--os-theme-text)]">
+            {node.title}
+          </h3>
+          {node.subtitle ? (
+            <p className="truncate text-[11.5px] text-[var(--os-theme-text-muted)]">
+              {node.subtitle}
+            </p>
+          ) : null}
+        </div>
+        {node.actions && node.actions.length > 0 ? (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {node.actions.map((act, i) => renderChild(act, act.id ?? `sec-act-${i}`))}
+          </div>
+        ) : null}
+      </div>
+      <div className="flex min-w-0 flex-col gap-2">
+        {node.children.map((child, i) => renderChild(child, child.id ?? `sec-${i}`))}
+      </div>
+    </section>
+  );
+});
+
+export const StickyHeaderNodeView = memo(function StickyHeaderNodeView({
+  node,
+  renderChild,
+}: {
+  node: Extract<UINode, { type: "stickyheader" }>;
+  renderChild: RenderChildFn;
+}) {
+  return (
+    <div
+      className="sticky z-20 bg-[var(--os-theme-background)]/95 py-1.5 backdrop-blur-sm"
+      style={{
+        top: node.offset ?? 0,
+        ...(node.modifier ? modifierStyle(node.modifier) : undefined),
+      }}
+    >
+      {node.children.map((child, i) => renderChild(child, child.id ?? `sticky-${i}`))}
+    </div>
+  );
+});

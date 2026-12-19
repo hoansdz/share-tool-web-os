@@ -1,0 +1,454 @@
+import type { VirtualDirEntry } from "../../contracts/fs";
+import { normalizeScopeSegment, normalizeVirtualPath } from "./PathSandbox";
+
+const STATE_KEY = /^[A-Za-z0-9_.:-]{1,64}$/;
+const MAX_STATE_KEYS = 256;
+const MAX_STATE_VALUE = 64_000;
+const MAX_DATA_FILE_BYTES = 2 * 1024 * 1024;
+const STATE_FLUSH_MS = 150;
+const STATE_FILENAME = "state.json";
+const DATA_DIRNAME = "files";
+
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+
+interface DataEntry {
+  path: string;
+  buffer: Uint8Array;
+  decodedText?: string;
+  updatedAt: number;
+}
+
+export interface AppDataStorageOptions {
+  userId: string;
+  appId: string;
+  /** Optional custom OPFS storage directory provider (used in tests). */
+  getRootDir?: () => Promise<FileSystemDirectoryHandle | null>;
+  onLog?: (line: string) => void;
+}
+
+async function resolveFileHandle(
+  root: FileSystemDirectoryHandle,
+  path: string,
+  create: boolean,
+): Promise<FileSystemFileHandle> {
+  const parts = path.split("/");
+  const name = parts.pop();
+  if (!name) throw new Error("empty file name");
+  let dir = root;
+  for (const part of parts) {
+    dir = await dir.getDirectoryHandle(part, { create });
+  }
+  return dir.getFileHandle(name, { create });
+}
+
+async function removeEntryByPath(root: FileSystemDirectoryHandle, path: string): Promise<void> {
+  const parts = path.split("/");
+  const name = parts.pop();
+  if (!name) return;
+  let dir = root;
+  for (const part of parts) {
+    dir = await dir.getDirectoryHandle(part, { create: false });
+  }
+  await dir.removeEntry(name, { recursive: true });
+}
+
+/**
+ * Isolated per-app persistent storage under `storage/<userId>/appdata/<appId>/`.
+ *
+ * - `state.json` persists `os.state` across app restarts and reloads.
+ * - `files/` holds private app files (`os.data.*`) and tables (`os.table.*`),
+ *   completely separate from shared `/home` so user folders remain clean.
+ */
+export class AppDataStorage {
+  private readonly userId: string;
+  private readonly appId: string;
+  private readonly customGetRootDir?: AppDataStorageOptions["getRootDir"];
+  private readonly onLog?: (line: string) => void;
+
+  private appRoot: FileSystemDirectoryHandle | null = null;
+  private filesRoot: FileSystemDirectoryHandle | null = null;
+
+  private readonly stateMap = new Map<string, string>();
+  private readonly files = new Map<string, DataEntry>();
+  private readonly dirs = new Set<string>();
+
+  private stateTimer: ReturnType<typeof setTimeout> | null = null;
+  private stateDirty = false;
+  private writeQueue: Promise<void> = Promise.resolve();
+
+  constructor(options: AppDataStorageOptions) {
+    this.userId = normalizeScopeSegment(options.userId);
+    this.appId = normalizeScopeSegment(options.appId);
+    this.customGetRootDir = options.getRootDir;
+    this.onLog = options.onLog;
+  }
+
+  async init(): Promise<void> {
+    try {
+      let base: FileSystemDirectoryHandle | null = null;
+      if (this.customGetRootDir) {
+        base = await this.customGetRootDir();
+      } else if (typeof navigator !== "undefined" && navigator.storage?.getDirectory) {
+        base = await navigator.storage.getDirectory();
+      }
+      if (!base) return;
+
+      let dir = base;
+      for (const part of ["storage", this.userId, "appdata", this.appId]) {
+        dir = await dir.getDirectoryHandle(part, { create: true });
+      }
+      this.appRoot = dir;
+      this.filesRoot = await dir.getDirectoryHandle(DATA_DIRNAME, { create: true });
+
+      await this.loadPersistedState();
+      await this.preloadFiles(this.filesRoot, "");
+    } catch (error) {
+      this.appRoot = null;
+      this.filesRoot = null;
+      this.onLog?.(`AppData OPFS không khả dụng, dùng bộ nhớ tạm: ${String(error)}`);
+    }
+  }
+
+  /* ------------------------------ state ------------------------------ */
+
+  getState(key: string): string {
+    return this.stateMap.get(assertStateKey(key)) ?? "";
+  }
+
+  hasState(key: string): boolean {
+    return this.stateMap.has(assertStateKey(key));
+  }
+
+  listStateKeys(): string[] {
+    return [...this.stateMap.keys()].sort((a, b) => a.localeCompare(b));
+  }
+
+  setState(key: string, value: string): void {
+    const validKey = assertStateKey(key);
+    if (typeof value !== "string" || value.length > MAX_STATE_VALUE) {
+      throw new Error("state value too large");
+    }
+    if (!this.stateMap.has(validKey) && this.stateMap.size >= MAX_STATE_KEYS) {
+      throw new Error("state is full");
+    }
+    if (this.stateMap.get(validKey) === value) return;
+    this.stateMap.set(validKey, value);
+    this.scheduleStateFlush();
+  }
+
+  removeState(key: string): void {
+    const validKey = assertStateKey(key);
+    if (!this.stateMap.delete(validKey)) return;
+    this.scheduleStateFlush();
+  }
+
+  clearState(): void {
+    if (this.stateMap.size === 0) return;
+    this.stateMap.clear();
+    this.scheduleStateFlush();
+  }
+
+  /* ------------------------------ files ------------------------------ */
+
+  exists(rawPath: string): boolean {
+    const path = normalizeVirtualPath(rawPath);
+    return this.files.has(path) || this.dirs.has(path);
+  }
+
+  readText(rawPath: string): string {
+    const path = normalizeVirtualPath(rawPath);
+    const entry = this.files.get(path);
+    if (!entry) throw new Error(`no such app data file: ${path}`);
+    if (entry.decodedText === undefined) {
+      entry.decodedText = TEXT_DECODER.decode(entry.buffer);
+    }
+    return entry.decodedText;
+  }
+
+  writeText(rawPath: string, data: string): void {
+    if (typeof data !== "string") throw new Error("data must be a string");
+    const path = normalizeVirtualPath(rawPath);
+    const bytes = TEXT_ENCODER.encode(data);
+    if (bytes.byteLength > MAX_DATA_FILE_BYTES) {
+      throw new Error(`app data file exceeds ${MAX_DATA_FILE_BYTES} bytes`);
+    }
+    this.ensureParentDirs(path);
+    const snapshot = new Uint8Array(bytes);
+    this.files.set(path, {
+      path,
+      buffer: snapshot,
+      decodedText: data,
+      updatedAt: Date.now(),
+    });
+    this.enqueueFileWrite(path, snapshot);
+  }
+
+  readBytes(rawPath: string): Uint8Array {
+    const path = normalizeVirtualPath(rawPath);
+    const entry = this.files.get(path);
+    if (!entry) throw new Error(`no such app data file: ${path}`);
+    return entry.buffer.slice();
+  }
+
+  writeBytes(rawPath: string, bytes: Uint8Array): void {
+    if (!(bytes instanceof Uint8Array)) throw new Error("bytes must be a Uint8Array");
+    const path = normalizeVirtualPath(rawPath);
+    if (bytes.byteLength > MAX_DATA_FILE_BYTES) {
+      throw new Error(`app data file exceeds ${MAX_DATA_FILE_BYTES} bytes`);
+    }
+    this.ensureParentDirs(path);
+    const snapshot = bytes.slice();
+    this.files.set(path, {
+      path,
+      buffer: snapshot,
+      decodedText: undefined,
+      updatedAt: Date.now(),
+    });
+    this.enqueueFileWrite(path, snapshot);
+  }
+
+  clear(): void {
+    const allPaths = [...this.files.keys()];
+    this.files.clear();
+    this.dirs.clear();
+    if (allPaths.length === 0) return;
+    this.enqueueOp(async (root) => {
+      const iterator = root as unknown as AsyncIterableIterator<[string, FileSystemHandle]>;
+      const names: string[] = [];
+      for await (const [name] of iterator) names.push(name);
+      for (const name of names) {
+        try {
+          await root.removeEntry(name, { recursive: true });
+        } catch {
+          /* already missing */
+        }
+      }
+    });
+  }
+
+  usage(): number {
+    let total = 0;
+    for (const entry of this.files.values()) {
+      total += entry.buffer.byteLength;
+    }
+    return total;
+  }
+
+  mkdir(rawPath: string): number {
+    const path = normalizeVirtualPath(rawPath);
+    if (this.files.has(path)) throw new Error(`file exists at path: ${path}`);
+    if (this.dirs.has(path)) return 0;
+    this.ensureParentDirs(path);
+    this.dirs.add(path);
+    this.enqueueOp(async (root) => {
+      let dir = root;
+      for (const seg of path.split("/")) {
+        dir = await dir.getDirectoryHandle(seg, { create: true });
+      }
+    });
+    return 1;
+  }
+
+  remove(rawPath: string): boolean {
+    const path = normalizeVirtualPath(rawPath);
+    let removed = false;
+    if (this.files.delete(path)) removed = true;
+    const prefix = `${path}/`;
+    for (const filePath of [...this.files.keys()]) {
+      if (filePath.startsWith(prefix)) {
+        this.files.delete(filePath);
+        removed = true;
+      }
+    }
+    if (this.dirs.delete(path)) removed = true;
+    for (const dirPath of [...this.dirs]) {
+      if (dirPath.startsWith(prefix)) {
+        this.dirs.delete(dirPath);
+        removed = true;
+      }
+    }
+    if (removed) {
+      this.enqueueOp(async (root) => {
+        try {
+          await removeEntryByPath(root, path);
+        } catch {
+          /* already missing */
+        }
+      });
+    }
+    return removed;
+  }
+
+  list(rawDir: string): VirtualDirEntry[] {
+    const dir = normalizeVirtualPath(rawDir, { allowEmpty: true });
+    const prefix = dir ? `${dir}/` : "";
+    const out = new Map<string, VirtualDirEntry>();
+
+    for (const d of this.dirs) {
+      if (!d.startsWith(prefix)) continue;
+      const rest = d.slice(prefix.length);
+      if (!rest || rest.includes("/")) continue;
+      out.set(d, { path: d, kind: "dir", size: 0, updatedAt: 0 });
+    }
+
+    for (const entry of this.files.values()) {
+      if (!entry.path.startsWith(prefix)) continue;
+      const rest = entry.path.slice(prefix.length);
+      const slash = rest.indexOf("/");
+      if (slash !== -1) {
+        const childDir = `${prefix}${rest.slice(0, slash)}`;
+        if (!out.has(childDir)) out.set(childDir, { path: childDir, kind: "dir", size: 0, updatedAt: 0 });
+        continue;
+      }
+      out.set(entry.path, {
+        path: entry.path,
+        kind: "file",
+        size: entry.buffer.byteLength,
+        updatedAt: entry.updatedAt,
+      });
+    }
+
+    return [...out.values()].sort((a, b) =>
+      a.kind !== b.kind ? (a.kind === "dir" ? -1 : 1) : a.path.localeCompare(b.path),
+    );
+  }
+
+  stat(rawPath: string): string {
+    const path = normalizeVirtualPath(rawPath, { allowEmpty: true });
+    if (!path) return JSON.stringify({ path: "", kind: "dir", size: 0, updatedAt: 0 });
+    const file = this.files.get(path);
+    if (file) {
+      return JSON.stringify({
+        path: file.path,
+        kind: "file",
+        size: file.buffer.byteLength,
+        updatedAt: file.updatedAt,
+      });
+    }
+    if (this.dirs.has(path)) {
+      return JSON.stringify({ path, kind: "dir", size: 0, updatedAt: 0 });
+    }
+    return "";
+  }
+
+  async drain(): Promise<void> {
+    if (this.stateTimer !== null) {
+      clearTimeout(this.stateTimer);
+      this.stateTimer = null;
+    }
+    if (this.stateDirty) {
+      this.flushStateNow();
+    }
+    await this.writeQueue;
+  }
+
+  /* ----------------------------- internals ----------------------------- */
+
+  private async loadPersistedState(): Promise<void> {
+    if (!this.appRoot) return;
+    try {
+      const handle = await this.appRoot.getFileHandle(STATE_FILENAME, { create: false });
+      const file = await handle.getFile();
+      const raw = await file.text();
+      if (!raw.trim()) return;
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (STATE_KEY.test(k) && typeof v === "string" && v.length <= MAX_STATE_VALUE) {
+          this.stateMap.set(k, v);
+        }
+      }
+    } catch {
+      /* state.json does not exist yet on first launch */
+    }
+  }
+
+  private async preloadFiles(dir: FileSystemDirectoryHandle, prefix: string): Promise<void> {
+    const iterator = dir as unknown as AsyncIterableIterator<[string, FileSystemHandle]>;
+    for await (const [name, handle] of iterator) {
+      const path = prefix ? `${prefix}/${name}` : name;
+      if (handle.kind === "directory") {
+        this.dirs.add(path);
+        await this.preloadFiles(handle as FileSystemDirectoryHandle, path);
+        continue;
+      }
+      const file = await (handle as FileSystemFileHandle).getFile();
+      if (file.size > MAX_DATA_FILE_BYTES) continue;
+      const buffer = new Uint8Array(await file.arrayBuffer());
+      this.files.set(path, {
+        path,
+        buffer,
+        updatedAt: file.lastModified,
+      });
+    }
+  }
+
+  private scheduleStateFlush(): void {
+    this.stateDirty = true;
+    if (this.stateTimer !== null) clearTimeout(this.stateTimer);
+    this.stateTimer = setTimeout(() => {
+      this.stateTimer = null;
+      this.flushStateNow();
+    }, STATE_FLUSH_MS);
+  }
+
+  private flushStateNow(): void {
+    this.stateDirty = false;
+    const obj: Record<string, string> = {};
+    for (const [k, v] of this.stateMap.entries()) {
+      obj[k] = v;
+    }
+    const serialized = JSON.stringify(obj, null, 2);
+    this.writeQueue = this.writeQueue.then(async () => {
+      if (!this.appRoot) return;
+      try {
+        const handle = await this.appRoot.getFileHandle(STATE_FILENAME, { create: true });
+        const writable = await handle.createWritable();
+        await writable.write(serialized);
+        await writable.close();
+      } catch (error) {
+        this.onLog?.(`Không ghi được state.json của ứng dụng: ${String(error)}`);
+      }
+    });
+  }
+
+  private ensureParentDirs(path: string): void {
+    const parts = path.split("/");
+    parts.pop();
+    let curr = "";
+    for (const seg of parts) {
+      curr = curr ? `${curr}/${seg}` : seg;
+      this.dirs.add(curr);
+    }
+  }
+
+  private enqueueFileWrite(path: string, bytes: Uint8Array): void {
+    this.enqueueOp(async (root) => {
+      const handle = await resolveFileHandle(root, path, true);
+      const writable = await handle.createWritable();
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      await writable.write(copy);
+      await writable.close();
+    });
+  }
+
+  private enqueueOp(op: (filesRoot: FileSystemDirectoryHandle) => Promise<void>): void {
+    this.writeQueue = this.writeQueue.then(async () => {
+      if (!this.filesRoot) return;
+      try {
+        await op(this.filesRoot);
+      } catch (error) {
+        this.onLog?.(`Lỗi ghi AppData: ${String(error)}`);
+      }
+    });
+  }
+}
+
+function assertStateKey(key: string): string {
+  if (typeof key !== "string" || !STATE_KEY.test(key)) {
+    throw new Error(`invalid state key: ${key}`);
+  }
+  return key;
+}

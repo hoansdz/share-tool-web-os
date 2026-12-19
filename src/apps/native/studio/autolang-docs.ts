@@ -1,0 +1,908 @@
+import { CLI_AUTOLANG } from "../terminal/examples";
+export type AutolangDocBlock =
+  | { kind: "paragraph"; text: string }
+  | { kind: "bullets"; items: readonly string[] }
+  | { kind: "code"; language?: string; code: string }
+  | { kind: "table"; columns: readonly string[]; rows: readonly (readonly string[])[] };
+
+export interface AutolangDocSection {
+  id: string;
+  title: string;
+  summary: string;
+  blocks: readonly AutolangDocBlock[];
+}
+
+/**
+ * Tài liệu Autolang hiển thị ngay trong App Studio. Nội dung là dữ liệu thuần
+ * để test được trong môi trường Node và không phụ thuộc DOM.
+ */
+export const AUTOLANG_DOC_SECTIONS: readonly AutolangDocSection[] = [
+  {
+    id: "tong-quan",
+    title: "Tổng quan",
+    summary: "Autolang chạy trong Web Worker riêng, giao tiếp với OS qua các dịch vụ tĩnh Os* và UI khai báo.",
+    blocks: [
+      {
+        kind: "paragraph",
+        text: "Autolang là ngôn ngữ chạy trong Web Worker của WebOS (engine “autolang”). Ứng dụng chỉ mô tả giao diện bằng các builder khai báo dùng enum/Bool và gọi năng lực hệ thống qua các dịch vụ tĩnh Os* (OsFs, OsState, OsData, OsDb, ...). Mỗi lần render hoặc có sự kiện, chương trình chạy lại toàn bộ để sinh schema UI mới; renderer của OS tự so sánh và cập nhật DOM.",
+      },
+      {
+        kind: "bullets",
+        items: [
+          "Engine khai báo trong manifest.json: “autolang” (entry thường là main.atl) hoặc “quickjs” (entry main.js).",
+          "Autolang có sẵn lớp Application, các widget Compose-style như Column, Row, Title, Button, Input, TextArea, Tabs, Table…",
+          "Mọi năng lực đi qua các lớp dịch vụ tĩnh Os* (trong Autolang) hoặc os.* (trong QuickJS); app không thấy DOM, không có fetch thật, không có localStorage.",
+          "App Studio tạo dự án trong ~/Apps/<id>, lưu manifest.json cùng các tệp nguồn; app mặc định được seed sẵn và vẫn có thể xóa trong App Store.",
+          "Giới hạn C5: chưa có TypeScript engine và trình quản lý phụ thuộc. Chỉ chạy engine autolang/quickjs có sẵn; gói typescript là devDependency và không được đưa vào runtime.",
+        ],
+      },
+    ],
+  },
+  {
+    id: "manifest",
+    title: "Manifest & hỗ trợ điện thoại",
+    summary: "Manifest là hợp đồng duy nhất OS tin tưởng: id, engine, quyền, giới hạn, kích thước và supportsMobile.",
+    blocks: [
+      {
+        kind: "paragraph",
+        text: "Manifest được kiểm tra bằng zod ở chế độ strict. Mọi trường không khai báo sẽ bị từ chối; hãy chỉ thêm quyền thật sự dùng và giữ giới hạn vừa đủ.",
+      },
+      {
+        kind: "code",
+        language: "json",
+        code: `{
+  "id": "my-app",
+  "name": "Ứng dụng của tôi",
+  "version": "1.0.0",
+  "author": { "name": "Studio User" },
+  "engine": "autolang",
+  "entry": "main.atl",
+  "description": "Mô tả ngắn hiển thị trong App Store",
+  "icon": "notebook",
+  "multiInstance": true,
+  "supportsMobile": true,
+  "permissions": {
+    "ui": true,
+    "notifications": true,
+    "fs": {
+      "read": true,
+      "write": true,
+      "paths": ["Documents/**"]
+    },
+    "net": { "allowedOrigins": ["https://api.demo.local"] }
+  },
+  "limits": {
+    "maxMemoryBytes": 33554432,
+    "maxOpcodeCount": 2000000,
+    "timeoutMs": 4000
+  },
+  "ui": {
+    "width": 680,
+    "height": 560,
+    "minWidth": 360,
+    "minHeight": 300
+  }
+}`,
+      },
+      {
+        kind: "paragraph",
+        text: "Hỗ trợ điện thoại phải được khai báo rõ ràng trong manifest. Thiếu trường supportsMobile hoặc đặt false đều được coi là không hỗ trợ điện thoại.",
+      },
+      {
+        kind: "table",
+        columns: ["Trường", "Ý nghĩa"],
+        rows: [
+          ["supportsMobile: true", "App hiển thị trong Launcher/App Store trên điện thoại và được phép mở."],
+          ["supportsMobile: false hoặc thiếu", "Trên màn hình ≤ 767px app bị ẩn khỏi danh sách và nếu cố mở sẽ báo: “Ứng dụng <tên> không hỗ trợ điện thoại.”"],
+          ["multiInstance", "Cho phép mở nhiều cửa sổ cho cùng app; mặc định true."],
+          ["fileAssociations", "Khai báo phần mở rộng và vai trò editor/viewer để mở tệp từ Files hoặc Open With."],
+          ["permissions", "ui, notifications, fs { read, write, paths }, net { allowedOrigins } — quyền được kiểm tra trong Worker."],
+          ["limits", "RAM tối đa, số opcode và timeout (ms) cho mỗi lần chạy; watchdog ở main thread sẽ dừng Worker khi vượt."],
+        ],
+      },
+      {
+        kind: "paragraph",
+        text: "Khi tạo app từ template trong App Studio, supportsMobile mặc định là true và được ghi rõ vào manifest.json. Có thể bỏ chọn “Hỗ trợ giao diện điện thoại” hoặc sửa manifest.json sau khi tạo.",
+      },
+    ],
+  },
+  {
+    id: "du-an",
+    title: "Cấu trúc dự án & mô-đun",
+    summary: "Mỗi app là một thư mục trong ~/Apps/<id> với manifest.json và tệp entry; có thể tách mô-đun.",
+    blocks: [
+      {
+        kind: "code",
+        language: "text",
+        code: `~/Apps/<id>/
+  manifest.json          # id, engine, entry, quyền, giới hạn, supportsMobile
+  main.atl               # entry Autolang (hoặc main.js cho QuickJS)
+  lib/
+    codec.atl            # mô-đun Autolang dùng @import("lib/codec")
+  data/
+    seed.json            # có thể đọc bằng os.fs nếu có quyền`},
+      {
+        kind: "paragraph",
+        text: "Mô-đun Autolang là các tệp .atl đặt trong dự án. Khai báo @import(\"lib/codec\") ở đầu tệp để nạp thư viện trước khi entry chạy. Đường dẫn import tương đối so với thư mục dự án và bỏ đuôi .atl; App Studio kiểm tra vòng lặp/khai báo khi xuất gói.",
+      },
+      {
+        kind: "code",
+        language: "autolang",
+        code: `@import("lib/codec")
+
+// Gọi hàm trong lib/codec.atl
+val escaped = escField("dòng 1")`,
+      },
+      {
+        kind: "bullets",
+        items: [
+          "Với engine quickjs, tệp phụ được nạp bằng require(\"./lib/view\") hoặc require(\"./data/meta.json\") và không dùng Node API.",
+          "App Studio giới hạn tệp nguồn tối đa 2 MB mỗi tệp, 64 tệp và 8 MB tổng khi xuất/nhập gói *.webos-project.json.",
+          "Mọi đường dẫn thao tác trong Studio phải nằm trong thư mục ~; xuất gói không chấp nhận đường dẫn tuyệt đối hay “..”.",
+          "Dữ liệu người dùng của app nên đặt trong AppData (os.data) hoặc FS ~/ theo quyền fs đã khai báo, tránh ghi vào thư mục mã nguồn trừ khi đang phát triển.",
+        ],
+      },
+    ],
+  },
+  {
+    id: "vong-doi",
+    title: "Vòng đời Application",
+    summary: "Khởi tạo onEvent/onResize/onCreate/onBuild; mỗi lần chạy đều trả về một cây Widget mới.",
+    blocks: [
+      {
+        kind: "paragraph",
+        text: "Khi tệp entry định nghĩa class extends Application, engine tự tạo runner. Ứng dụng chỉ cần cài các hàm vòng đời; không cần gọi Render thủ công. Nếu tệp đã tự gọi Render hoặc tự khởi tạo app, runner sẽ không chèn thêm.",
+      },
+      {
+        kind: "paragraph",
+        text: "Class kế thừa Application bắt buộc khai báo constructor() và gọi super() ở đầu, kể cả khi không có state cần khôi phục. Constructor là nơi nạp state/dữ liệu ban đầu trước lần onBuild đầu tiên.",
+      },
+      {
+        kind: "table",
+        columns: ["Hàm", "Khi nào chạy", "Dùng để"],
+        rows: [
+          ["onCreate()", "Lần chạy đầu tiên, chưa có sự kiện", "Khôi phục state ban đầu, chuẩn bị dữ liệu."],
+          ["onBuild(): Widget", "Mỗi lần chạy và sau mỗi sự kiện", "Đọc state/dữ liệu rồi trả cây giao diện mới."],
+          ["onEvent(type, nodeId, value)", "Trước onBuild khi có sự kiện", "Xử lý thủ công nếu không dùng callback trực tiếp."],
+          ["onOpenFile(path: String)", "Khi mở tệp", "Khai báo fileAssociations và permissions.fs.read trong manifest để nhận tệp từ mục Mở bằng."],
+          ["onFileChanged(path: String)", "Khi tệp thay đổi", "So sánh với bản đang sửa trước khi tải lại."],
+          ["onFocus() / onBlur()", "Khi cửa sổ nhận hoặc mất tiêu điểm", "Cập nhật trạng thái hiển thị."],
+          ["onClose()", "Khi đóng cửa sổ", "Dọn dẹp tài nguyên. Dùng OsWindow.setDirty(true) khi có thay đổi và setDirty(false) sau khi lưu để shell biết khi nào cần hỏi trước khi đóng."],
+          ["onResize(width, height)", "Khi sự kiện resize từ khung cửa sổ", "Điều chỉnh bố cục theo kích thước."],
+        ],
+      },
+      {
+        kind: "code",
+        language: "autolang",
+        code: `@import("os/fs")
+
+class MyApp extends Application {
+    var count: Int = 0
+
+    constructor() {
+        super()
+        val saved = OsState.get("count")
+        if (saved != "") { this.count = saved.toInt() }
+    }
+
+    @override
+    fun onBuild(): Widget {
+        return Column([
+            Title("Đếm"),
+            Stat(label = "Hiện tại", value = this.count.toString(), tone = Tone.INFO),
+            Button(
+                label = "+1",
+                modifier = Modifier(fill = 1),
+                onClick = {
+                    this.count = this.count + 1
+                    OsState.set("count", this.count.toString())
+                }
+            )
+        ])
+    }
+}`,
+      },
+      {
+        kind: "paragraph",
+        text: "State của instance được giữ bằng OsState giữa các lần chạy. Dữ liệu bền vững theo app/người dùng nên đặt trong OsData, OsDb hoặc OsFs tùy nhu cầu.",
+      },
+    ],
+  },
+  {
+    id: "cu-phap",
+    title: "Cú pháp Autolang",
+    summary: "Biến val/var, hàm fun, class, kiểu cơ bản, điều kiện, vòng lặp, chuỗi và named arguments.",
+    blocks: [
+      {
+        kind: "bullets",
+        items: [
+          "Khai báo hằng bằng val, biến bằng var và nên ghi rõ kiểu: var count: Int = 0, var title: String = \"\", var items: String[] = [].",
+          "Hàm viết bằng fun tenHam(thamSo: Kieu): KieuTraVe { ... }. Có thể dùng typealias Widget = String cho giao diện.",
+          "Class dùng class Ten extends Application hoặc class dữ liệu thường với var/constructor; kế thừa hàm vòng đời bằng @override.",
+          "If/else, while, for dùng cú pháp quen thuộc; biểu thức điều kiện có thể gán: val x = if (ok) 1 else 0.",
+          "Named arguments rất hữu ích cho widget nhiều tham số: Button(label = \"Lưu\", tone = ButtonTone.PRIMARY, onClick = { ... }).",
+          "Nối chuỗi bằng +; với JSON hãy dùng @import(\"std/json\") với Json.encodeToString và Json.decodeArrayFromString<T>.",
+          "Lambda truyền vào builder không cần khai báo kiểu nếu suy luận được; ví dụ onClick = { ... } hoặc onChange = { next -> ... }.",
+        ],
+      },
+      {
+        kind: "code",
+        language: "autolang",
+        code: `fun nhietDo(celsius: Double): String {
+    val f = celsius * 9.0 / 5.0 + 32.0
+    return f.toString() + "°F"
+}
+
+fun nhanVien(ten: String = "Ẩn danh"): String {
+    return "Xin chào " + ten
+}
+
+class Profile {
+    var name: String = ""
+    var age: Int = 0
+    var tags: String[] = []
+}`,
+      },
+      {
+        kind: "bullets",
+        items: [
+          "Ưu tiên builder UI thay vì tự ghép chuỗi JSON. Với chuỗi người dùng nhập, builder đã JSON-escape nên không cần xử lý thủ công.",
+          "Chữ trong chuỗi Autolang hỗ trợ escape \\n, \\\", \\\\; nếu cần so khớp nhiều dòng hãy tách bằng split(\"\\n\").",
+          "Ngôn ngữ không có truy cập DOM, fetch, localStorage, std/file hoặc std/http; ứng dụng gọi dịch vụ Os* theo quyền trong manifest.",
+        ],
+      },
+    ],
+  },
+  {
+    id: "giao-dien",
+    title: "Giao diện Compose-style",
+    summary: "Widget dùng callback trực tiếp. Để đọc sự kiện thủ công, dùng OsUi.clicked(id) hoặc OsUi.changed(id).",
+    blocks: [
+      {
+        kind: "paragraph",
+        text: "Mỗi widget là một hàm builder trả về handle/chuỗi JSON đã escape, đóng gói thành Widget (String). Truyền mảng widget con vào Row/Column/Card hoặc AdaptiveScaffold. Dùng enum Tone (INFO, WARN, ERROR) cho Badge/Stat/Alert/Os.notify; ButtonTone (PRIMARY, SECONDARY, GHOST, OUTLINE, DANGER, SUCCESS, LINK) và ButtonSize (SM, MD, LG) cho Button; SplitDirection, TreeNodeKind, ImageFit, FilePickerMode, Overflow, Cursor, ChartType cho các widget tương ứng; và Theme.* cho màu ngữ nghĩa tự thích ứng sáng/tối.",
+      },
+      {
+        kind: "code",
+        language: "autolang",
+        code: `@import("ui/navigation")
+
+class DemoApp extends Application {
+    var text: String = ""
+    var tab: String = "tab.edit"
+
+    constructor() {
+        super()
+        this.text = OsState.get("text")
+    }
+
+    @override
+    fun onBuild(): Widget {
+        val body = Input(
+            label = "Ghi chú",
+            value = this.text,
+            placeholder = "Nhập nội dung...",
+            onChange = { next ->
+                this.text = next
+                OsState.set("text", next)
+            }
+        )
+
+        return Column([
+            Title("Demo"),
+            Muted("Giao diện khai báo, không viết JSON tay"),
+            Tabs(
+                tabs = [
+                    Tab(id = "tab.edit", label = "Sửa"),
+                    Tab(id = "tab.preview", label = "Xem")
+                ],
+                active = this.tab,
+                content = if (this.tab == "tab.edit") body else Code(this.text),
+                onSelect = { next -> this.tab = next }
+            ),
+            Row([
+                Button(label = "Thông báo", modifier = Modifier(fill = 1), onClick = {
+                    Os.notify("Xin chào từ Autolang")
+                }),
+                Button(label = "Xóa", tone = ButtonTone.GHOST, modifier = Modifier(fill = 1), onClick = {
+                    this.text = ""
+                })
+            ], gap = 8)
+        ])
+    }
+}`,
+      },
+      {
+        kind: "table",
+        columns: ["Loại", "Module", "Thành phần chính"],
+        rows: [
+          ["Mặc định (tự nạp)", "app/core, ui/basic, ui/layout, ui/input, os/core, os/storage, os/time, os/theme", "Application, Widget, Text/Title/Button/Badge/Icon, Row/Column/Grid/Card/Scaffold/Modifier, Input/TextArea/Checkbox/Switch/Select, Os/OsUi/OsState/OsWindow/OsApp, OsData/OsPreferences, OsTime/OsTimer, OsTheme"],
+          ["UI chuyên dụng (@import)", "ui/navigation, ui/forms, ui/data, ui/overlay, ui/editor, ui/calendar, ui/chart, ui/canvas, ui/media", "Tabs/Sidebar/Breadcrumb/SegmentedControl, DatePicker/Slider/Form/SearchBar, Table/Tree/DataGrid/Kanban, Modal/Drawer/Popover, CodeEditor/Markdown, Calendar/Agenda/Timeline, Chart/Gauge, Canvas, Image/WebView"],
+          ["Hệ thống & CLI (@import)", "os/fs, os/db, os/net, os/schedule, os/dialog, os/editor, os/clipboard, os/keyboard, os/env, app/terminal", "OsFs/OsPath/OsSearch/FilePicker, OsDb, OsNet, OsSchedule, OsDialog, OsEditor/OsFormat/OsText, OsClipboard, OsKeyboard, OsEnv/OsAuth, TerminalApplication"],
+        ],
+      },
+      {
+        kind: "paragraph",
+        text: "Không hỗ trợ @import(\"app/all\") và không duy trì chế độ legacy. Import module không tự cấp quyền hệ thống: ứng dụng vẫn cần khai báo quyền trong manifest.json.",
+      },
+      {
+        kind: "table",
+        columns: ["Nhóm", "Widget chuẩn hóa trong Autolang"],
+        rows: [
+          ["Chữ", "Title, Heading, Text, Muted"],
+          ["Bố cục", "Row, Column, RowGap, ColumnGap, Card, CardSub, Panel, Divider, Grid, Scroll, Collapsible(defaultOpen: Bool), Split(SplitDirection), Stack, Wrap, Center, Align, Box, Expanded, AspectRatio, ResponsiveLayout, AdaptiveScaffold, ResizableSplit, Section, StickyHeader, Page"],
+          ["Điều hướng", "NavigationItem, Sidebar, NavigationRail, BottomNavigation, Drawer, AppBar, MenuDefinition, MenuBar, SegmentedControl, BreadcrumbItem, Breadcrumb, Pagination, StepItem, Stepper, Tabs, Tab, Tree, TreeNode"],
+          ["Hành động", "Button(ButtonTone, ButtonSize, disabled, loading, icon), Icon, IconButton, ButtonGroup, DropdownButton, SplitButton, FloatingActionButton, ToggleButton, Link, Chip, FilterChip, ActionMenu, Tooltip"],
+          ["Biểu mẫu & nhập liệu", "Input(required, disabled, error, helperText, maxLength, prefixIcon, suffixIcon), TextArea, Select, Checkbox, Switch, Slider, RadioGroup, DatePicker, TimePicker, NumberInput, PasswordInput, CodeEditor, FilePicker, Form, FormField, SearchBar, Autocomplete, ComboBox, MultiSelect, TagInput, ColorPicker, DateRangePicker, Rating, FileDropZone, RichTextEditor"],
+          ["Hiển thị dữ liệu", "Badge(Tone), Stat(Tone), Alert(Tone), Code, Items, ListItem(Tone), Progress, ProgressPercent, Table, Cells, LazyList, LazyTable, Markdown, Image(ImageFit), WebView, DataGrid, CalendarEvent, Calendar, WeekCalendar, Agenda, TimelineItem, Timeline, Kanban, Avatar, Tag, KeyValue, DescriptionList, Accordion, EmptyState, Skeleton, VirtualList"],
+          ["Phản hồi & lớp phủ", "Modal, Spinner, LoadingOverlay, Snackbar, Popover, BottomSheet, SideSheet, Banner, ConfirmDialog, ProgressRing"],
+          ["Biểu đồ & đồ họa", "Chart(ChartType), LineChart, BarChart, PieChart, DonutChart, AreaChart, Sparkline, Gauge, Canvas"],
+          ["Sự kiện", "OsUi.event(), OsUi.clicked(id), OsUi.changed(id), OsUi.rightClicked(id), OsUi.resized(), OsUi.viewport(), OsUi.value()"],
+          ["Khác", "Modifier, ModifierEx, Theme, Render, Scaffold, Toolbar, StatusBar, Spacer, ContextMenu, OnRightClick, MenuItem"],
+        ],
+      },
+      {
+        kind: "paragraph",
+        text: "Image(src, alt, fit, modifier) nhận URL HTTPS hoặc data:image/png;base64,... Định dạng PNG, JPEG, WebP, GIF và AVIF. Với URL, thêm origin đầy đủ như https://cdn.example.com vào permissions.net.allowedOrigins. Máy chủ ảnh cần cho phép CORS, không chuyển hướng. Giới hạn 8 MiB mỗi ảnh từ mạng và 400.000 ký tự cho chuỗi data. Tham số fit nhận enum ImageFit (CONTAIN, COVER, FILL, NONE, SCALE_DOWN).",
+      },
+      {
+        kind: "code",
+        language: "autolang",
+        code: `Image(src = "https://cdn.example.com/photo.webp", alt = "Ảnh bìa", fit = ImageFit.COVER, modifier = Modifier(fillMaxWidth = true, height = 180, rounded = 12))`,
+      },
+      {
+        kind: "paragraph",
+        text: "Các widget điều khiển chính (Button, Input, TextArea, Select, Checkbox, CodeEditor, Tabs, Tree, LazyList, LazyTable, Modal, MenuItem) được app_framework định nghĩa kèm callback trực tiếp như onClick/onChange/onSelect/onClose. Nhờ vậy không cần tự đặt id hay tự so chuỗi sự kiện. Nếu cần xử lý thủ công, dùng OsUi.clicked(id)/OsUi.changed(id)/OsUi.event()/OsUi.value().",
+      },
+      {
+        kind: "code",
+        language: "autolang",
+        code: `// Callback trực tiếp — an toàn và ít lỗi nhất
+var name: String = ""
+Button(label = "Lưu", onClick = { Os.notify("Đã lưu") })
+Input(
+    label = "Tên",
+    value = name,
+    onChange = { next -> name = next; OsState.set("name", next) }
+)
+
+// Hoặc đọc sự kiện thủ công với widget có id cố định
+Button(id = "save", label = "Lưu")
+if (OsUi.clicked("save")) {
+    Os.notify("Đã lưu")
+}`,
+      },
+      {
+        kind: "paragraph",
+        text: "Modifier hỗ trợ padding, fill (trọng số 1–4), width, height, fillMaxWidth, fillMaxHeight, aspectRatio, margin, rounded, align, background, color, border (px), borderColor, shadow (px), opacity (0.0–1.0), textAlign, fontSize và fontWeight. ModifierEx bổ sung minWidth, maxWidth, minHeight, maxHeight, paddingHorizontal, paddingVertical, radius, overflow (Overflow), cursor (Cursor), visible (Bool) và disabled (Bool). Có thể dùng màu hex hoặc màu ngữ nghĩa Theme.SURFACE, Theme.BACKGROUND, Theme.PRIMARY, Theme.SECONDARY, Theme.TEXT, Theme.TEXT_MUTED, Theme.BORDER, Theme.DANGER, Theme.SUCCESS, Theme.WARNING, Theme.ACCENT để tự thích ứng sáng/tối.",
+      },
+      {
+        kind: "code",
+        language: "autolang",
+        code: `Text("Xin chào", Modifier(background = "#2563EB", color = "#FFFFFF", textAlign = "center", fontSize = 18, fontWeight = "bold", padding = 16, rounded = 12, fillMaxWidth = true))`,
+      },
+      {
+        kind: "paragraph",
+        text: "Để tự lưu sau mỗi lượt dựng giao diện, khai báo rememberSaveable trên một dòng ở cấp trường của lớp Application tự khởi chạy trong main.atl. Hỗ trợ Int, String, Boolean, Double. Mỗi khóa dùng 1–59 ký tự chữ ASCII, số hoặc . _ : -. Dữ liệu thuộc AppData của tài khoản trên trình duyệt hiện tại. Trong QuickJS, dùng const count = rememberSaveable('count', 0) và gán count.value để lưu.",
+      },
+      {
+        kind: "code",
+        language: "autolang",
+        code: `class App extends Application {
+    var count = rememberSaveable("count", 0)
+    constructor() { super() }
+    fun onBuild(): Widget {
+        return Button(label = this.count.toString(), onClick = {
+            this.count = this.count + 1
+        })
+    }
+}`,
+      },
+      {
+        kind: "code",
+        language: "autolang",
+        code: `Row([
+    Text("Cột trái", Modifier(fill = 2)),
+    Button(label = "Cột phải", modifier = Modifier(fill = 1, width = 120, rounded = 999))
+], gap = 12, modifier = Modifier(padding = 16))`,
+      },
+    ],
+  },
+  {
+    id: "terminal",
+    title: "Lệnh Terminal",
+    summary: "Tạo ứng dụng CLI hoặc thêm lệnh vào ứng dụng đang có giao diện.",
+    blocks: [
+      { kind: "paragraph", text: "Trong Terminal, chạy create-app hello autolang cli rồi gõ hello hoặc hello Hoan. Gõ commands để xem các lệnh đã đăng ký. Dùng Tab để hoàn thành tên lệnh. Khi trùng tên, gọi appId:tên-lệnh. Lệnh hệ thống luôn được ưu tiên." },
+      { kind: "paragraph", text: "Thêm hai trường sau vào manifest.json. Dùng cli để mở thẳng Terminal, hybrid cho ứng dụng có cả lớp Application và TerminalApplication trong cùng tệp chính. Tên đầu tiên là lệnh mặc định khi mở app CLI." },
+      { kind: "code", language: "json", code: '{"mode":"cli","terminal":{"commands":["hello","greet"]}}' },
+      { kind: "code", language: "autolang", code: CLI_AUTOLANG },
+      { kind: "bullets", items: [
+        "command() trả tên lệnh, args() trả mảng tham số. Dùng dấu nháy để nhóm các từ.",
+        "print(text), println(text), clear(), color(\"#ffffff #2563eb\"), progress(0–100) điều khiển đầu ra. Dùng color(\"\") để đặt lại màu.",
+        "prompt(text) hoặc readPassword(text) yêu cầu một dòng. Lượt sau gọi onInput(value). Ứng dụng nhận nội dung nhập ẩn, nên chỉ nhập vào app đáng tin cậy.",
+        "Không yêu cầu thêm dữ liệu thì lượt chạy tự kết thúc. exit(code) đặt mã thoát. Ctrl+C khi đang nhập gọi onInterrupt().",
+        "AutoLang khởi tạo lại đối tượng mỗi lượt. Dùng rememberSaveable cho trạng thái cần giữ. QuickJS giữ đối tượng đến khi lệnh kết thúc.",
+      ] },
+    ],
+  },
+  {
+    id: "widget-api",
+    title: "Enum và tham số widget",
+    summary: "Dùng hằng enum cho kiểu hiển thị và Bool cho trạng thái bật hoặc tắt.",
+    blocks: [
+      {
+        kind: "table",
+        columns: ["Enum", "Giá trị"],
+        rows: [
+          ["Tone","Tone.INFO, Tone.WARN, Tone.ERROR"],
+          ["ButtonTone","ButtonTone.PRIMARY, ButtonTone.SECONDARY, ButtonTone.GHOST, ButtonTone.OUTLINE, ButtonTone.DANGER, ButtonTone.SUCCESS, ButtonTone.LINK"],
+          ["ButtonSize","ButtonSize.SM, ButtonSize.MD, ButtonSize.LG"],
+          ["SplitDirection","SplitDirection.HORIZONTAL, SplitDirection.VERTICAL"],
+          ["TreeNodeKind","TreeNodeKind.FILE, TreeNodeKind.DIR"],
+          ["ImageFit","ImageFit.CONTAIN, ImageFit.COVER, ImageFit.FILL, ImageFit.NONE, ImageFit.SCALE_DOWN"],
+          ["FilePickerMode","FilePickerMode.FILE, FilePickerMode.DIR, FilePickerMode.SAVE"],
+          ["TaskAction","TaskAction.NOTIFY, TaskAction.WEBHOOK, TaskAction.TELEGRAM"],
+          ["Overflow","Overflow.VISIBLE, Overflow.HIDDEN, Overflow.AUTO, Overflow.SCROLL"],
+          ["Cursor","Cursor.DEFAULT, Cursor.POINTER, Cursor.TEXT, Cursor.MOVE, Cursor.NOT_ALLOWED"],
+          ["ChartType","ChartType.LINE, ChartType.BAR, ChartType.PIE, ChartType.DONUT, ChartType.AREA, ChartType.SPARKLINE, ChartType.GAUGE"],
+        ],
+      },
+      {
+        kind: "bullets",
+        items: [
+          "Button(label, onClick = ..., tone: ButtonTone = ButtonTone.PRIMARY, modifier = \"\", id = \"\", disabled: Bool = false, loading: Bool = false, icon = \"\", size: ButtonSize = ButtonSize.MD)",
+          "Input(label, value, onChange = ..., placeholder = \"\", modifier = \"\", id = \"\", required: Bool = false, disabled: Bool = false, error = \"\", helperText = \"\", maxLength = 0, prefixIcon = \"\", suffixIcon = \"\")",
+          "TextArea(label, value, onChange = ..., rows = 8, placeholder = \"\", modifier = \"\", id = \"\")",
+          "Select(label, value, options: String[], onChange = ..., modifier = \"\", id = \"\")",
+          "Checkbox(label, checked: Bool, onChange: (Bool) -> Void = ..., modifier = \"\", id = \"\")",
+          "Collapsible(title, children, defaultOpen: Bool = true, subtitle = \"\", modifier = \"\")",
+          "CodeEditor(value, language = \"txt\", onChange = ..., height = 380, wrap: Bool = false, fontSize = 12, readOnly: Bool = false, label = \"\", modifier = \"\", id = \"\")",
+          "Tabs(tabs, active, content, closable: Bool = false, modifier = \"\", onSelect = ..., onClose = ..., id = \"\")",
+          "Tree(nodes, selected = \"\", height = 380, emptyText = \"\", modifier = \"\", onSelect = ..., onRightClick = ..., id = \"\")",
+          "TreeNode(id, label, children, kind: TreeNodeKind = TreeNodeKind.FILE, expanded: Bool = true, badge = \"\")",
+          "LazyList(items, pageSize = 40, height = 340, searchable: Bool = true, modifier = \"\", onSelect = ..., onRightClick = ..., id = \"\")",
+          "LazyTable(caption, columns, rows, pageSize = 40, height = 340, searchable: Bool = true, modifier = \"\", onSelect = ..., onRightClick = ..., id = \"\")",
+          "Modal(title, open: Bool, children, modifier = \"\", onClose = ..., closeId = \"\")",
+          "MenuItem(label, danger: Bool = false, onSelect = ..., id = \"\")",
+          "Badge(label, tone: Tone = Tone.INFO, modifier = \"\")",
+          "Stat(label, value, hint = \"\", tone: Tone = Tone.INFO, modifier = \"\")",
+          "Alert(tone: Tone, title, message, modifier = \"\")",
+          "ListItem(title, subtitle = \"\", meta = \"\", badge = \"\", tone: Tone = Tone.INFO, id = \"\")",
+          "Split(first, second, ratio = 28, direction: SplitDirection = SplitDirection.HORIZONTAL, height = 460, gap = 8, modifier = \"\")",
+          "Image(src, alt = \"\", fit: ImageFit = ImageFit.CONTAIN, modifier = \"\")",
+          "FilePicker(id, label, value, mode: FilePickerMode = FilePickerMode.FILE, startDir = \"\", placeholder = \"\", height = 320, emptyText = \"\", modifier = \"\")",
+        ],
+      },
+    ],
+  },
+  {
+    id: "su-kien",
+    title: "Sự kiện & render lại",
+    summary: "Mọi sự kiện gửi type/nodeId/value; callback chạy trong lượt dispatch, sau đó app render lại schema.",
+    blocks: [
+      {
+        kind: "bullets",
+        items: [
+          "Sự kiện phổ biến: click (nút/tab/tree), change (input/textarea/select/checkbox), rightclick, resize.",
+          "Callback trực tiếp trong widget chỉ chạy khi đúng widget phát sự kiện. Nếu callback đổi state, runtime chạy lại onBuild để schema phản ánh state mới.",
+          "Với widget thủ công, OsUi.clicked(id) / OsUi.changed(id) trả Bool cho sự kiện hiện tại; OsUi.value() trả giá trị sự kiện; OsUi.event() trả EventInfo.",
+          "onCreate chỉ chạy một lần đầu; các lần sau dùng OsState hoặc OsData để khôi phục. Không giữ dữ liệu bền vững trong biến toàn cục hoặc biến instance.",
+          "Renderer giới hạn schema tối đa 512 KB, 1200 node và độ sâu 28; hãy phân trang hoặc dùng VirtualList cho danh sách dài.",
+        ],
+      },
+      {
+        kind: "code",
+        language: "autolang",
+        code: `// Lọc nhanh theo sự kiện thủ công khi không dùng callback
+var keyword: String = ""
+var items: String[] = []
+if (OsUi.changed("search")) {
+    keyword = OsUi.value()
+    OsState.set("keyword", keyword)
+}
+val hits = items.filter { item -> item.contains(keyword) }
+Items(hits)`,
+      },
+    ],
+  },
+  {
+    id: "state-va-luu-tru",
+    title: "State, AppData, FS & DB",
+    summary: "Chọn đúng kho lưu trữ: OsState cho phiên chạy, OsData cho dữ liệu app, OsFs cho thư mục ~/, OsDb cho bộ sưu tập JSON.",
+    blocks: [
+      {
+        kind: "table",
+        columns: ["Kho", "API chính (Autolang Os*)", "Phạm vi", "Khi nào dùng"],
+        rows: [
+          ["State instance", "OsState.get/set/remove/clear", "Theo cửa sổ/instance", "Trạng thái UI, bộ đếm, lựa chọn tab, form đang nhập."],
+          ["AppData", "OsData.readText/writeText/exists/list/listEntries/remove", "Theo user + app, riêng tư", "Cấu hình, nhật ký, dữ liệu bền vững không cần cây ~/."],
+          ["Hệ thống tệp ~/", "OsFs.readText/writeText/open/read/write/flush/exists/listEntries/statEntry/remove/mkdir/grep", "Cây ~/ dùng chung, cần quyền fs", "Tệp người dùng thực sự trong Documents/… hoặc file cần mở bằng app khác."],
+          ["App DB", "OsDb.put/get/remove/list/count/clear (JS: os.db.*)", "Bộ sưu tập JSON riêng trong AppData", "Bản ghi có id, lọc theo dot-path; tối đa 32 KB/bản ghi, 2000 bản ghi/bộ sưu tập."],
+        ],
+      },
+      {
+        kind: "code",
+        language: "autolang",
+        code: `// State UI được giữ giữa các lần chạy
+OsState.set("draft", "hello")
+val draft = OsState.get("draft")
+
+// AppData bền vững: không cần quyền fs (cùng std/json để mã hóa DTO)
+if (OsData.exists("sessions.json")) {
+    val log = OsData.readText("sessions.json")
+}
+OsData.writeText("sessions.json", "[]")
+
+// DB bộ sưu tập JSON có id
+OsDb.put("notes", "n1", "{\\"title\\":\\"Ghi chú\\"}")
+val raw = OsDb.get("notes", "n1")
+
+// FS ~/ theo quyền manifest (ví dụ paths: ["Documents/**"])
+val content = OsFs.readText("Documents/note.txt")
+OsFs.writeText("Documents/note.txt", content + "\\nDòng mới")`,
+      },
+      {
+        kind: "bullets",
+        items: [
+          "Quyền fs mặc định bị chặn ngoài các paths khai báo; WorkerHostAPI kiểm tra path traversal (../), ký tự lạ và độ sâu trước khi chạm FS.",
+          "Ghi FS qua open/write giữ buffer trong RAM và chỉ flush xuống OPFS khi gọi OsFs.flush; readText/writeText tiện cho tệp nhỏ.",
+          "OsData (hoặc os.data trong QuickJS) luôn nằm trong thư mục dữ liệu riêng của app/người dùng nên không cần khai báo quyền fs.",
+          "OsDb / os.db có thể lọc theo dot-path: OsDb.list(\"notes\", \"{\\\"meta.tag\\\":\\\"work\\\"}\"); bộ lọc tối đa 8 KB, tên collection chỉ gồm chữ, số, _, -.",
+          "Không dùng localStorage, sessionStorage hay IndexedDB trong app sandbox — chúng không tồn tại trong Worker.",
+        ],
+      },
+    ],
+  },
+  {
+    id: "api",
+    title: "Tra cứu dịch vụ Os*",
+    summary: "Autolang cung cấp các lớp dịch vụ tĩnh @no_constructor (OsFs, OsState, OsData, ...); QuickJS dùng object os.* cùng implementation TS.",
+    blocks: [
+      {
+        kind: "table",
+        columns: ["Dịch vụ", "Chữ ký hàm", "Công dụng và quyền"],
+        rows: [
+          ["Os","Os.notify(message: String, level: Tone = Tone.INFO): Void\nOs.log(line: String): Void\nOs.warn(line: String): Void\nOs.error(line: String): Void\nOs.debug(line: String): Void","Thông báo cần quyền notifications"],
+          ["OsUi","OsUi.render(schemaJson: String): Void\nOsUi.toast(message: String, level: Tone = Tone.INFO, durationMs: Int = 0): Void\nOsUi.event(): EventInfo\nOsUi.clicked(id: String): Bool\nOsUi.changed(id: String): Bool\nOsUi.rightClicked(id: String): Bool\nOsUi.resized(): Bool\nOsUi.viewport(): Viewport\nOsUi.value(): String","toast cần quyền notifications"],
+          ["OsWindow","OsWindow.setTitle(title: String): Void\nOsWindow.setDirty(dirty: Bool): Void","Cập nhật tiêu đề cửa sổ và chỉ báo chưa lưu"],
+          ["OsDialog","OsDialog.openFile(requestId: String = \"dialog.open\", startDir: String = \"\", title: String = \"\"): Void\nOsDialog.saveFile(requestId: String = \"dialog.save\", initialPath: String = \"\", startDir: String = \"\", title: String = \"\"): Void\nOsDialog.selectFolder(requestId: String = \"dialog.folder\", startDir: String = \"\", title: String = \"\"): Void\nOsDialog.confirm(requestId: String = \"dialog.confirm\", title: String = \"Xác nhận\", message: String = \"\", confirmLabel: String = \"Xác nhận\", cancelLabel: String = \"Hủy\", danger: Bool = false): Void\nOsDialog.responded(requestId: String): Bool\nOsDialog.result(requestId: String): String\nOsDialog.confirmed(requestId: String): Bool","Hộp thoại hệ thống dùng chung (kiểm tra quyền fs / ui)"],
+          ["OsState","OsState.get(key: String, fallback: String = \"\"): String\nOsState.getOrNull(key: String): String?\nOsState.has(key: String): Bool\nOsState.keys(): String[]\nOsState.set(key: String, value: String): Void\nOsState.remove(key: String): Void\nOsState.clear(): Void","Lưu trạng thái theo phiên ứng dụng"],
+          ["OsData","OsData.exists(path: String): Bool\nOsData.readText(path: String): String\nOsData.writeText(path: String, data: String): Void\nOsData.remove(path: String): Bool\nOsData.mkdir(path: String): Bool\nOsData.list(dir: String = \"\"): String\nOsData.listEntries(dir: String = \"\"): Array<FsEntry>\nOsData.stat(path: String): String\nOsData.statEntry(path: String): FsEntry?\nOsData.clear(): Void\nOsData.usage(): Int","Kho riêng của ứng dụng, không cần quyền fs"],
+          ["OsFs","OsFs.exists(path: String): Bool\nOsFs.isFile(path: String): Bool\nOsFs.isDir(path: String): Bool\nOsFs.readText(path: String): String\nOsFs.writeText(path: String, data: String): Void\nOsFs.remove(path: String): Bool\nOsFs.mkdir(path: String): Bool\nOsFs.list(dir: String = \"\"): String\nOsFs.treeNodes(dir: String = \"\"): String[]\nOsFs.listEntries(dir: String = \"\"): Array<FsEntry>\nOsFs.stat(path: String): String\nOsFs.statEntry(path: String): FsEntry?\nOsFs.copy(src: String, dest: String): Void\nOsFs.move(src: String, dest: String): Void\nOsFs.rename(src: String, dest: String): Void\nOsFs.appendText(path: String, data: String): Void\nOsFs.writeAtomic(path: String, data: String): FileWriteResult\nOsFs.walk(dir: String = \"\", maxDepth: Int = 4): Array<FsEntry>\nOsFs.find(dir: String = \"\", query: String = \"\"): Array<FsEntry>\nOsFs.grep(dir: String = \"\", query: String = \"\", caseSensitive: Bool = false): Array<GrepHit>\nOsFs.open(path: String, mode: String): Int\nOsFs.read(fd: Int): String\nOsFs.write(fd: Int, data: String): Void\nOsFs.flush(fd: Int): Void\nOsFs.close(fd: Int): Void","Cây ~/, kiểm tra theo permissions.fs.paths"],
+          ["OsSearch","OsSearch.findInFiles(query: String, dir: String = \"\", caseSensitive: Bool = false): Array<GrepHit>\nOsSearch.findFiles(query: String, dir: String = \"\"): Array<FsEntry>\nOsSearch.findPaged(query: String, dir: String = \"\", offset: Int = 0, limit: Int = 50): SearchPage\nOsSearch.grepPaged(query: String, dir: String = \"\", caseSensitive: Bool = false, offset: Int = 0, limit: Int = 50): SearchPage","Tìm kiếm tệp và nội dung trong ~/ theo quyền fs.read"],
+          ["OsEditor","OsEditor.format(text: String, language: String = \"auto\"): String\nOsEditor.highlight(text: String, language: String = \"auto\"): String\nOsEditor.highlightRange(text: String, language: String = \"auto\", startLine: Int = 1, maxLines: Int = 500): String\nOsEditor.detect(pathOrLang: String): String","Định dạng mã nguồn và tô sáng cú pháp (JSON { language, lines })"],
+          ["OsPath","OsPath.join(a: String, b: String): String\nOsPath.dirname(path: String): String\nOsPath.basename(path: String): String\nOsPath.ext(path: String): String\nOsPath.normalize(path: String): String\nOsPath.relative(from: String, to: String): String\nOsPath.withoutExtension(path: String): String\nOsPath.changeExtension(path: String, newExt: String): String\nOsPath.equals(a: String, b: String): Bool","Chuẩn hóa đường dẫn"],
+          ["OsText","OsText.stats(text: String): TextStats\nOsText.countCharacters(text: String): Int\nOsText.truncate(text: String, maxChars: Int, suffix: String = \"...\"): String\nOsText.findCount(text: String, query: String, matchCase: Bool = false): Int\nOsText.replaceAll(text: String, search: String, replacement: String, matchCase: Bool = false): ReplaceResult\nOsText.lines(text: String): String[]","Xử lý văn bản"],
+          ["OsFormat","OsFormat.code(text: String, language: String = \"auto\"): String\nOsFormat.json(text: String, pretty: Bool = true): String\nOsFormat.minifyJson(text: String): String\nOsFormat.detect(pathOrLang: String): String\nOsFormat.currency(amount: Double, code: String = \"VND\"): String\nOsFormat.number(value: Double, decimals: Int = 0): String\nOsFormat.fileSize(bytes: Int): String\nOsFormat.percent(value: Double, decimals: Int = 1): String","Ném ngoại lệ nếu JSON lỗi (dùng try/catch)"],
+          ["OsTime","OsTime.now(): Int\nOsTime.iso(): String\nOsTime.local(): String\nOsTime.addMinutes(base: String = \"\", minutes: Int = 0): String\nOsTime.addMinutesOrNull(base: String = \"\", minutes: Int = 0): String?\nOsTime.diffMinutes(target: String): Int\nOsTime.diffMinutesOrNull(target: String): Int?\nOsTime.addDays(base: String = \"\", days: Int = 0): String\nOsTime.diffDays(target: String): Int\nOsTime.timezone(): String\nOsTime.format(ms: Int, pattern: String = \"local\"): String\nOsTime.isValid(dateStr: String): Bool","Giờ địa phương dạng YYYY-MM-DD HH:mm"],
+          ["OsSchedule","OsSchedule.set(id: String, title: String, atTime: String, repeatMinutes: Int = 0, message: String = \"\"): Bool\nOsSchedule.enqueue(id: String, title: String, atTime: String, repeatMinutes: Int = 0, message: String = \"\", action: TaskAction = TaskAction.NOTIFY, targetUrl: String = \"\", payloadJson: String = \"\"): Bool\nOsSchedule.cancel(id: String): Void\nOsSchedule.runNow(id: String): Bool\nOsSchedule.get(id: String): String\nOsSchedule.listJson(): String","Hàng đợi tác vụ Edge Function (TaskAction.NOTIFY \\| WEBHOOK \\| TELEGRAM) và nhắc việc định kỳ"],
+          ["OsDb","OsDb.put(collection: String, id: String, valueJson: String): String\nOsDb.get(collection: String, id: String): String\nOsDb.exists(collection: String, id: String): Bool\nOsDb.update(collection: String, id: String, patchJson: String): String\nOsDb.remove(collection: String, id: String): Bool\nOsDb.list(collection: String, filterJson: String = \"\"): String\nOsDb.query(collection: String, filterJson: String = \"\", sortBy: String = \"id\", sortDir: String = \"asc\", offset: Int = 0, limit: Int = 50): String\nOsDb.count(collection: String): Int\nOsDb.clear(collection: String): Int","Kho JSON riêng theo collection"],
+          ["OsNet","OsNet.fetch(requestJson: String): String\nOsNet.get(url: String): String\nOsNet.post(url: String, body: String = \"\"): String\nOsNet.put(url: String, body: String = \"\"): String\nOsNet.patch(url: String, body: String = \"\"): String\nOsNet.del(url: String): String","Chỉ gọi tới miền trong permissions.net.allowedOrigins"],
+          ["OsEnv","OsEnv.profile(): String\nOsEnv.sdkVersion(): Int\nOsEnv.locale(): String\nOsEnv.timezone(): String\nOsEnv.hasCapability(name: String): Bool","Hồ sơ môi trường ảo và năng lực host"],
+          ["OsApp","OsApp.launchFile(): String\nOsApp.open(appId: String, filePath: String = \"\"): Void\nOsApp.openWith(filePath: String, appId: String = \"\"): Void","Đọc tệp mở kèm, khởi chạy app hoặc mở tệp bằng app phù hợp"],
+          ["OsAuth","OsAuth.userId(): String\nOsAuth.can(key: String): Bool","Định danh và quyền từ shell"],
+          ["OsClipboard","OsClipboard.get(): String\nOsClipboard.set(text: String): Void\nOsClipboard.clear(): Void\nOsClipboard.hasText(): Bool","Bộ nhớ tạm"],
+          ["OsTimer","OsTimer.setTimeout(id: String, delayMs: Int): Bool\nOsTimer.setInterval(id: String, intervalMs: Int): Bool\nOsTimer.cancel(id: String): Void\nOsTimer.cancelAll(): Void","Hẹn giờ theo instance, kích hoạt onTimer(id)"],
+          ["OsPreferences","OsPreferences.setString(key: String, value: String): Void\nOsPreferences.getString(key: String, fallback: String = \"\"): String\nOsPreferences.setInt(key: String, value: Int): Void\nOsPreferences.getInt(key: String, fallback: Int = 0): Int\nOsPreferences.setBool(key: String, value: Bool): Void\nOsPreferences.getBool(key: String, fallback: Bool = false): Bool\nOsPreferences.has(key: String): Bool\nOsPreferences.remove(key: String): Void\nOsPreferences.clear(): Void","Kho cấu hình bền vững của ứng dụng"],
+          ["OsKeyboard","OsKeyboard.register(id: String, shortcut: String): Void\nOsKeyboard.unregister(id: String): Void\nOsKeyboard.clear(): Void\nOsKeyboard.listJson(): String","Đăng ký phím tắt theo cửa sổ, kích hoạt onShortcut(id)"],
+          ["OsTheme","OsTheme.isDark(): Bool\nOsTheme.mode(): String\nOsTheme.primary(): String\nOsTheme.background(): String\nOsTheme.foreground(): String\nOsTheme.accent(): String","Thông tin giao diện hiện tại của WebOS"],
+        ],
+      },
+      {
+        kind: "table",
+        columns: ["Kiểu trả về (DTO)", "Trường dữ liệu"],
+        rows: [
+          ["FsEntry","path: String, kind: String, size: Int, updatedAt: Int"],
+          ["GrepHit","path: String, line: Int, text: String"],
+          ["TextStats","lines: Int, words: Int, chars: Int, bytes: Int"],
+          ["ReplaceResult","text: String, count: Int"],
+          ["EventInfo","hasEvent: Bool, type: String, nodeId: String, value: String"],
+          ["Viewport","width: Int, height: Int"],
+          ["FileWriteResult","ok: Bool, path: String, bytes: Int, error: String"],
+          ["DbPage","itemsJson: String, total: Int, offset: Int, limit: Int, hasMore: Bool"],
+          ["SearchPage","itemsJson: String, total: Int, offset: Int, limit: Int, hasMore: Bool, truncated: Bool, skipped: Int"],
+        ],
+      },
+      {
+        kind: "bullets",
+        items: [
+          "Khi mở hộp thoại, truyền requestId riêng. Trong lượt xử lý sự kiện tiếp theo, kiểm tra OsDialog.responded(requestId) trước khi đọc OsDialog.result(requestId) hoặc OsDialog.confirmed(requestId).",
+          "Các hàm phẳng kiểu cũ (os_* / ui_*) và overload chuỗi đã được loại bỏ khỏi Autolang; QuickJS vẫn giữ đầy đủ os.*.",
+          "Với JSON, dùng @import(\"std/json\") với Json.encodeToString và Json.decodeArrayFromString<T>; bắt lỗi từ Os* hoặc JSON bằng try { ... } catch (e) { ... }.",
+          "Mọi lời gọi đều đi qua WorkerHostAPI: kiểm tra quyền, giới hạn kích thước, làm sạch chuỗi, chặn path ngoài phạm vi.",
+          "Nếu manifest thiếu quyền cần thiết, lời gọi sẽ lỗi hoặc bị từ chối; luôn khai báo permissions khớp tính năng.",
+        ],
+      },
+    ],
+  },
+  {
+    id: "lich-hen",
+    title: "Lịch hẹn & thời gian",
+    summary: "Hẹn giờ trong app để OS phát thông báo theo lịch, kể cả khi cửa sổ app đã đóng (trong phiên trình duyệt).",
+    blocks: [
+      {
+        kind: "code",
+        language: "autolang",
+        code: `// Tính thời điểm hẹn từ chuỗi giờ địa phương "YYYY-MM-DD HH:mm"
+val nowLocal = OsTime.local()
+val at = OsTime.addMinutes(nowLocal, 15)
+OsSchedule.set("nhac-uong-nuoc", "Uống nước", at, 0, "Nghỉ 5 phút nhé")
+OsSchedule.enqueue(
+    "bao-cao-webhook",
+    "Gửi báo cáo",
+    at,
+    1440,
+    "Tổng hợp cuối ngày",
+    TaskAction.WEBHOOK,
+    "https://hooks.example.com/daily",
+    "{\\"source\\":\\"note\\"}"
+)
+OsSchedule.runNow("bao-cao-webhook")
+val snapshot = OsSchedule.listJson()
+OsSchedule.cancel("nhac-uong-nuoc")`,
+      },
+      {
+        kind: "bullets",
+        items: [
+          "OsSchedule.set(id, title, atTime, repeatMinutes, message) lưu lịch hẹn thông báo theo người dùng với atTime dạng \"YYYY-MM-DD HH:mm\"; repeatMinutes > 0 để lặp lại.",
+          "OsSchedule.enqueue(id, title, atTime, repeatMinutes, message, action, targetUrl, payloadJson) đẩy tác vụ vào hàng đợi Edge Function với action thuộc TaskAction.NOTIFY, TaskAction.WEBHOOK hoặc TaskAction.TELEGRAM.",
+          "OsSchedule.runNow(id) kích hoạt thực thi tác vụ ngay lập tức; OsSchedule.listJson() trả về danh sách JSON trạng thái và kết quả chạy gần nhất từ hàng đợi.",
+          "Khi đến giờ, shell hoặc Supabase Edge Function phát thông báo / gọi Webhook / gửi Telegram; cần quyền notifications để hiển thị kết quả.",
+          "OsTime.addMinutes / diffMinutes / isValid dùng cho chuỗi thời gian địa phương; OsTime.local() trả thời gian hiện tại.",
+          "Lịch hẹn gắn với app id nên khi xóa app, lịch hẹn liên quan cũng bị dọn.",
+        ],
+      },
+    ],
+  },
+  {
+    id: "chia-se",
+    title: "Chia sẻ & chế độ độc lập",
+    summary: "Liên kết /share/<appId> hoặc /?shared=<appId> chỉ chạy app, không có menu bar, dock hay taskbar của OS.",
+    blocks: [
+      {
+        kind: "bullets",
+        items: [
+          "Chọn Chia sẻ trong App Store để xem, sao chép hoặc mở thử liên kết /share/<appId>. Liên kết chỉ chứa mã app. Dự án riêng cần được phân phối và cài trên máy nhận trước.",
+          "Mở /share/<appId> hoặc /?shared=<appId> sẽ khởi động engine, nạp manifest và render đúng ứng dụng đó toàn màn hình — không chrome OS, không nút đóng cửa sổ.",
+          "Chế độ chia sẻ vẫn dùng dữ liệu AppData/FS của app theo tài khoản hiện tại nên app vẫn có dữ liệu; nếu chưa cài app mẫu, shell thử seed từ template trước khi báo lỗi.",
+          "Nếu manifest không khai báo supportsMobile: true và người mở đang trên điện thoại, chế độ chia sẻ cũng bị chặn với thông báo tiếng Việt thay vì mở app.",
+          "Mã app trong liên kết phải là slug hợp lệ (chữ thường, số, dấu gạch ngang); liên kết sai hiển thị màn hình lỗi tiếng Việt.",
+        ],
+      },
+      {
+        kind: "code",
+        language: "text",
+        code: `https://<host>/share/calculator
+https://<host>/?shared=calculator`,
+      },
+    ],
+  },
+  {
+    id: "gioi-han",
+    title: "Giới hạn C5 & bảo mật",
+    summary: "Không có TypeScript engine hay dependency manager; app chạy sandbox, giới hạn tài nguyên và kích thước gói.",
+    blocks: [
+      {
+        kind: "bullets",
+        items: [
+          "Giới hạn C5: App Studio chưa có TypeScript engine và chưa có trình quản lý phụ thuộc. Chỉ viết app bằng Autolang hoặc JavaScript thuần cho QuickJS; không cài npm package vào app.",
+          "typescript chỉ là devDependency của dự án WebOS, không được import vào runtime bundle; đừng tìm cách dùng nó trong app sandbox.",
+          "Mỗi app chạy trong một Web Worker riêng; không có DOM, window, document, fetch thật, localStorage, std/file, std/http, process hay require của Node.",
+          "Watchdog nằm ở main thread, giới hạn RAM/opcode/timeout theo manifest; Worker bị terminate nếu vượt giới hạn.",
+          "Schema UI bị validate theo src/runtime/contracts/ui.ts và giới hạn 512 KB / 600 node / độ sâu 24.",
+          "Gói dự án xuất/nhập tối đa 2 MB mỗi tệp, 64 tệp và 8 MB tổng, chỉ nhận đường dẫn POSIX tương đối, không có .. hay đường dẫn tuyệt đối; từ chối engine native.",
+          "App Studio từ chối mở/lưu/định dạng tệp > 2 MB và mọi thao tác ngoài thư mục ~.",
+          "Với QuickJS, mỗi lần chạy/ sự kiện tạo context mới; giữ dữ liệu qua state/AppData/FS, không dựa vào biến toàn cục.",
+        ],
+      },
+    ],
+  },
+  {
+    id: "compiler",
+    title: "Quy tắc biên dịch và JSON",
+    summary: "Các lưu ý khi dùng autolang-compiler 0.0.34 với mảng đối tượng, chuỗi và biểu thức điều kiện.",
+    blocks: [
+      {
+        kind: "bullets",
+        items: [
+          'Sau Json.decodeArrayFromString<T>, tạo lại từng đối tượng bằng constructor và nối + "" vào từng trường String trước khi giữ qua nhiều lượt render.',
+          "Gán trường String của đối tượng hoặc DTO vào biến cục bộ, ví dụ val title = item.title rồi gọi Text(title).",
+          "Duyệt Array<Class> bằng while theo chỉ số. Có thể dùng for với String[].",
+          "Gán val payload: String = Json.encodeToString(items) trước khi gọi OsData.writeText.",
+          "s[i] trả về Char. So sánh ký tự với '0' và '9', tránh dùng > hoặc < giữa hai String.",
+          "Khi dùng when để trả về giá trị, thêm nhánh else. Bọc điều kiện có && trong ngoặc hoặc dùng when { cond -> ... }. Sau khi kiểm tra khác null, truy cập trực tiếp để tránh cảnh báo về ?.",
+          'Dùng OsFs.treeNodes("") để lấy các nút cho Tree và giảm cấp phát trong WASM.',
+        ],
+      },
+      {
+        kind: "paragraph",
+        text: "Ví dụ đọc và ghi danh sách công việc. Hàm đọc trả về mảng rỗng khi thiếu tệp hoặc dữ liệu không hợp lệ.",
+      },
+      {
+        kind: "code",
+        language: "autolang",
+        code: `@import("std/json")
+
+class TodoItem(var id: String, var title: String, var done: Bool)
+
+fun loadTodos(): Array<TodoItem> {
+    if (!OsData.exists("todos.json")) { return [] }
+    try {
+        val raw = Json.decodeArrayFromString<TodoItem>(OsData.readText("todos.json"))
+        var out: Array<TodoItem> = []
+        var i: Int = 0
+        while (i < raw.size()) {
+            val r = raw[i]
+            out.add(TodoItem(r.id + "", r.title + "", r.done))
+            i = i + 1
+        }
+        return out
+    } catch (e) {
+        return []
+    }
+}
+
+fun saveTodos(items: Array<TodoItem>) {
+    val payload: String = Json.encodeToString(items)
+    OsData.writeText("todos.json", payload)
+}`,
+      },
+    ],
+  },
+  {
+    id: "kiem-tra",
+    title: "Kiểm tra biên dịch",
+    summary: "Dùng HTTP hoặc dòng lệnh từ môi trường phát triển WebOS, bên ngoài ứng dụng .atl.",
+    blocks: [
+      {
+        kind: "bullets",
+        items: [
+          "GET /api/autolang/compile-all kiểm tra toàn bộ mẫu. Thêm ?app=notepad-pro để kiểm tra một app theo id. HTTP 404 báo không tìm thấy app.",
+          "POST /api/autolang/compile-all nhận JSON như bên dưới, tối đa 40 tệp và tổng 512 KB.",
+          "HTTP 200 khi errorCount và warningCount đều bằng 0. Với HTTP 422, xem results[].diagnostics để tìm tệp, dòng, cột và thông báo. HTTP 400 báo yêu cầu sai định dạng hoặc vượt giới hạn.",
+          "Từ thư mục dự án, chạy npm run test:autolang để kiểm tra biên dịch và thực thi, npm run typecheck để kiểm tra TypeScript hoặc npm test để chạy toàn bộ kiểm thử.",
+        ],
+      },
+      {
+        kind: "code",
+        language: "json",
+        code: `{
+  "id": "hello",
+  "entryFile": "main.atl",
+  "files": { "main.atl": "Render(Text(\\\"Xin chào\\\"))" }
+}`,
+      },
+    ],
+  },
+  {
+    id: "mcp",
+    title: "Kết nối MCP",
+    summary: "Tra cứu SDK, biên dịch và chạy thử dự án bằng công cụ bên ngoài App Studio.",
+    blocks: [
+      {
+        kind: "bullets",
+        items: [
+          "Chạy WebOS từ thư mục gốc với Node 24. GET /api/mcp trả metadata. Gửi JSON-RPC 2.0 qua POST /api/mcp với header Authorization: Bearer <token>. Dùng HTTPS khi truy cập từ xa.",
+          "Trong .env.local, đặt token riêng theo quyền cần dùng rồi khởi động lại WebOS. WEBOS_MCP_READ_TOKEN cho phép đọc, WEBOS_MCP_PREVIEW_TOKEN thêm biên dịch và chạy thử, WEBOS_MCP_WRITE_TOKEN thêm tạo app, WEBOS_MCP_OVERWRITE_TOKEN thêm ghi đè app do MCP tạo.",
+          "Với stdio, chạy node scripts/webos-mcp.mjs và cấp WEBOS_MCP_TOKEN qua môi trường của client. Giữ token ngoài mã nguồn và manifest.",
+          "Đọc webos://docs/autolang-guide để xem hướng dẫn đầy đủ hoặc webos://sdk/autolang-api để tra khai báo SDK.",
+          "Dùng get_autolang_guide để tìm hướng dẫn, list_autolang_apps để liệt kê app, compile_autolang để kiểm tra và run_autolang_preview để mô phỏng sự kiện.",
+          "Để cập nhật, dùng read_autolang_app với public/<id>, rồi gọi create_autolang_app với id gốc, overwrite: true, expectedRevision bằng revision vừa đọc và toàn bộ cấu hình cùng tệp cần giữ. Nếu có xung đột, đọc lại và đối chiếu trước khi ghi.",
+        ],
+      },
+    ],
+  },
+  {
+    id: "vi-du",
+    title: "Ví dụ hoàn chỉnh",
+    summary: "Manifest + main.atl tối giản có state, callback trực tiếp, danh sách và hỗ trợ điện thoại.",
+    blocks: [
+      {
+        kind: "code",
+        language: "json",
+        code: `{
+  "id": "checklist",
+  "name": "Danh sách việc",
+  "version": "1.0.0",
+  "author": { "name": "Studio User" },
+  "engine": "autolang",
+  "entry": "main.atl",
+  "description": "Ghi việc nhanh và lưu trong AppData",
+  "icon": "notebook",
+  "multiInstance": true,
+  "supportsMobile": true,
+  "permissions": {
+    "ui": true,
+    "notifications": true,
+    "fs": { "read": false, "write": false, "paths": [] },
+    "net": { "allowedOrigins": [] }
+  },
+  "limits": { "maxMemoryBytes": 16777216, "maxOpcodeCount": 1000000, "timeoutMs": 3000 },
+  "ui": { "width": 560, "height": 560, "minWidth": 340, "minHeight": 360 }
+}`,
+      },
+      {
+        kind: "code",
+        language: "autolang",
+        code: `@import("std/json")
+
+class ChecklistApp extends Application {
+    var input: String = ""
+    var items: String[] = []
+
+    constructor() {
+        super()
+        if (OsData.exists("items.json")) {
+            try {
+                this.items = Json.decodeArrayFromString<String>(OsData.readText("items.json"))
+            } catch (e) {
+                this.items = []
+            }
+        }
+    }
+
+    fun save() {
+        val payload: String = Json.encodeToString(this.items)
+        OsData.writeText("items.json", payload)
+    }
+
+    @override
+    fun onBuild(): Widget {
+        val rows: Widget = if (this.items.size() == 0) {
+            Muted("Chưa có việc nào.")
+        } else {
+            Items(this.items)
+        }
+        return Column([
+            Title("Danh sách việc"),
+            Input(
+                label = "Việc mới",
+                value = this.input,
+                placeholder = "Nhập việc cần làm",
+                onChange = { next -> this.input = next }
+            ),
+            Row([
+                Button(label = "Thêm", modifier = Modifier(fill = 1), onClick = {
+                    val clean = this.input.trim()
+                    if (clean != "") {
+                        this.items.add(clean)
+                        this.input = ""
+                        this.save()
+                        Os.notify("Đã thêm việc")
+                    }
+                }),
+                Button(label = "Xóa hết", tone = ButtonTone.GHOST, onClick = {
+                    this.items = []
+                    this.save()
+                })
+            ], gap = 8),
+            Card("Hôm nay", [rows])
+        ])
+    }
+}`,
+      },
+      {
+        kind: "paragraph",
+        text: "Dán hai tệp trên vào một dự án mới trong App Studio (hoặc thay nội dung dự án mẫu), bấm Chạy app để thử. Khi sẵn sàng, dùng Xuất gói dự án để chia sẻ hoặc nút chia sẻ trong App Store để lấy liên kết /share/checklist.",
+      },
+    ],
+  },
+];
+
+/** Gộp toàn bộ văn bản docs để tìm kiếm/test không cần render. */
+export function autolangDocsPlainText(): string {
+  return AUTOLANG_DOC_SECTIONS.map((section) => {
+    const parts: string[] = [section.title, section.summary];
+    for (const block of section.blocks) {
+      if (block.kind === "paragraph") parts.push(block.text);
+      else if (block.kind === "bullets") parts.push(...block.items);
+      else if (block.kind === "code") parts.push(block.code);
+      else {
+        parts.push(block.columns.join(" | "));
+        for (const row of block.rows) parts.push(row.join(" | "));
+      }
+    }
+    return parts.join("\n");
+  }).join("\n");
+}

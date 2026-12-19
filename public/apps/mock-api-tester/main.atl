@@ -1,0 +1,124 @@
+// Mock API Tester — widget callbacks trực tiếp trong Autolang
+@import("std/json")
+@import("os/net")
+@import("ui/navigation")
+@import("ui/data")
+
+class MockRequest(val method: String, val url: String, val cache: String)
+
+class MockApiTesterApp extends Application {
+    var url: String = "https://api.demo.local/v1/users/42"
+    var method: String = "GET"
+    var skipCache: Bool = false
+    var tab: String = "tab.request"
+    var response: String = "Chưa gọi request nào."
+    var meta: String = "Fixture provider"
+
+    constructor() {
+        super()
+        val u = OsState.get("req.url")
+        if (u != "") { this.url = u }
+        val m = OsState.get("req.method")
+        if (m != "") { this.method = m }
+        val c = OsState.get("req.cache")
+        if (c == "1") { this.skipCache = true }
+        val t = OsState.get("ui.tab")
+        if (t != "") { this.tab = t }
+        val r = OsState.get("res.body")
+        if (r != "") { this.response = r }
+        val rm = OsState.get("res.meta")
+        if (rm != "") { this.meta = rm }
+    }
+
+    @override
+    fun onBuild(): Widget {
+        var content: Widget = Muted("")
+        if (this.tab == "tab.response") {
+            content = Column([
+                Stat(label = "Nguồn", value = "mock", hint = "không có egress thật", tone = Tone.INFO),
+                Code(this.response)
+            ])
+        } else {
+            content = Column([
+                Input(
+                    label = "URL",
+                    value = this.url,
+                    placeholder = "https://api.demo.local/v1/users/42",
+                    onChange = { next ->
+                        this.url = next
+                        OsState.set("req.url", next)
+                    }
+                ),
+                Row([
+                    Select(
+                        label = "Phương thức",
+                        value = this.method,
+                        options = ["GET", "POST"],
+                        onChange = { next ->
+                            this.method = next
+                            OsState.set("req.method", next)
+                        }
+                    ),
+                    Checkbox(
+                        label = "Bỏ qua cache",
+                        checked = this.skipCache,
+                        onChange = { checkedVal ->
+                            this.skipCache = checkedVal
+                            OsState.set("req.cache", if (checkedVal) "1" else "0")
+                        }
+                    )
+                ]),
+                Row([
+                    Button(label = "Gửi request", modifier = Modifier(fill = 1), onClick = {
+                        val cacheStr = if (this.skipCache) "1" else "0"
+                        val request: String = Json.encodeToString(MockRequest(this.method, this.url, cacheStr))
+                        this.response = OsNet.fetch(request)
+                        OsState.set("res.body", this.response)
+                        this.meta = "Đã trả lời bởi fixture"
+                        OsState.set("res.meta", this.meta)
+                        this.tab = "tab.response"
+                        OsState.set("ui.tab", this.tab)
+                        Os.notify("Đã gọi API ảo")
+                    }),
+                    Button(label = "Xóa", tone = ButtonTone.GHOST, onClick = {
+                        OsState.set("res.body", "")
+                        OsState.set("res.meta", "")
+                        this.response = "Chưa gọi request nào."
+                        this.meta = "Fixture provider"
+                    })
+                ]),
+                Badge(label = this.meta, tone = Tone.INFO)
+            ])
+        }
+
+        return Column([
+            Row([
+                Title("Mock API Tester"),
+                Badge(label = "zero egress", tone = Tone.INFO)
+            ]),
+            Muted("Mọi request đi qua fixture provider trong Worker."),
+            Tabs(
+                tabs = [
+                    Tab(id = "tab.request", label = "Request"),
+                    Tab(id = "tab.response", label = "Response")
+                ],
+                active = this.tab,
+                content = content,
+                onSelect = { nextTab ->
+                    this.tab = nextTab
+                    OsState.set("ui.tab", nextTab)
+                }
+            ),
+            Divider(),
+            Table(
+                caption = "Fixture có sẵn",
+                columns = ["Route", "Status", "Kết quả"],
+                rows = [
+                    Cells(["GET /v1/users/42", "200", "user object"]),
+                    Cells(["GET /v1/users", "200", "3 items"]),
+                    Cells(["POST /v1/echo", "200", "echo"])
+                ]
+            )
+        ])
+    }
+}

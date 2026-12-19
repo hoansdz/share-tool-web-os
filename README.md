@@ -1,0 +1,123 @@
+# WebOS Tool Hub
+
+Một "hệ điều hành web": desktop kéo/thả được trên máy tính, workspace dạng card toàn màn hình trên điện thoại (chỉ mở app khai báo `supportsMobile: true`). Giao diện nền sáng với các app hệ thống Native (Files, Editor kiểu Notepad++, Terminal Linux, App Store, Cài đặt, Chẩn đoán) và các app sandbox chạy trong **Web Worker riêng** bằng engine Autolang WASM hoặc QuickJS WASM. App không thấy DOM, `fetch` thật, `localStorage` — mọi năng lực đều đi qua SDK `os_*` / `ui_*` do OS kiểm soát. App Studio là trung tâm phát triển: soạn dự án, chạy thử, xuất/nhập gói và đọc tài liệu Autolang ngay trong app.
+
+## Chạy nhanh
+
+## Hướng dẫn cho AI và người đóng góp
+
+Đọc tài liệu theo thứ tự phù hợp với việc cần làm, rồi kiểm tra mã nguồn hiện tại trước khi sửa. README là bản đồ kiến trúc, mã nguồn và schema là chuẩn cuối cùng.
+
+- Tổng quan sản phẩm, lệnh phát triển và kiến trúc: tài liệu này.
+- Đặc tả chuẩn cho AI Agent / MCP khi phát triển và kiểm thử ứng dụng Autolang: [`AUTOLANG_AGENT_GUIDE.md`](AUTOLANG_AGENT_GUIDE.md) (điểm kiểm tra biên dịch `/api/autolang/compile-all` và lệnh `npm run test:autolang`).
+- Tạo app sandbox, manifest, quyền, lưu trữ và API app: [`public/apps/README.md`](public/apps/README.md), [`src/apps/README.md`](src/apps/README.md).
+- Runtime, giao tiếp shell/worker và ranh giới bảo mật: [`src/runtime/README.md`](src/runtime/README.md), sau đó đọc README trong `contracts/`, `shell/` hoặc `worker/` liên quan.
+- UI schema và Modifier: [`src/components/ui-renderer/README.md`](src/components/ui-renderer/README.md).
+- Cửa sổ, ứng dụng native, trạng thái và cấu hình: README tương ứng dưới `src/components/`, `src/apps/` và `src/store/`.
+- Supabase, migration và thiết lập backend: [`supabase/README.md`](supabase/README.md).
+
+Quy ước khi làm việc:
+
+- Giữ thay đổi tương thích với cả Autolang và QuickJS khi đụng SDK dùng chung. Kiểm tra khai báo trong `src/runtime/api/` và contract trước khi thêm API.
+- App sandbox không được truy cập DOM, network thật hoặc `localStorage`. Dùng API OS được cấp quyền và storage theo app.
+- Giữ `supportsMobile` trong manifest đồng bộ với trải nghiệm thực tế trên màn hình nhỏ. Link chia sẻ mở một app độc lập.
+- Không sửa hoặc ghi đè dữ liệu app người dùng khi cập nhật template. Template mới không tự áp dụng lên project đã cài.
+- Theo dõi các giới hạn và hợp đồng trong README từng module. Nếu tài liệu mâu thuẫn với code, xác minh hành vi trong code và cập nhật README cùng thay đổi.
+- Dự án dùng Next.js 16 với thay đổi riêng của phiên bản này. Trước khi sửa Next API, đọc hướng dẫn liên quan ở `node_modules/next/dist/docs/` và làm theo `AGENTS.md`.
+
+Lệnh hiện có trong `package.json` gồm `npm run dev`, `npm run typecheck`, `npm test`, `npm run build` và `npm start`.
+
+## Chạy nhanh
+
+```bash
+npm install
+npm run dev        # http://localhost:3000  (Turbopack)
+npm test           # unit tests: engine, sandbox, FS, manifest, UI schema
+npm run typecheck
+npm run build      # next build --webpack  → tạo service worker PWA
+npm start
+```
+
+> `next-pwa` chèn webpack config, còn Next 16 mặc định Turbopack. Vì vậy plugin PWA chỉ được áp dụng khi `NODE_ENV=production` (xem `next.config.ts`); dev dùng Turbopack, build production dùng `--webpack`.
+
+## Kiến trúc tổng quan
+
+```
+Shell (Next.js / React, main thread)
+ ├─ src/components/…        UI OS: menu bar, dock, cửa sổ, Spotlight, renderer, toast
+ ├─ src/store/              trạng thái cửa sổ + instance (zustand), settings, lỗi
+ ├─ src/apps/registry.ts    native apps (tin cậy) + gói sandbox: /apps/<id>/manifest.json + main.atl|main.js
+ ├─ src/apps/native/        Files, Editor, Terminal, Store, Settings, Diagnostics
+ ├─ src/lib/os-fs.ts        cây thư mục chung (OPFS + fallback RAM)
+ ├─ src/lib/mobile-support.ts  kiểm tra supportsMobile theo manifest + breakpoint 767px
+ └─ src/runtime/shell/      AppHost (1 Worker/instance), watchdog, event bridge, SharedAppShell (chia sẻ app)
+        │  postMessage (contract ở src/runtime/contracts/messages.ts)
+Worker (mỗi app sandbox một cái)
+ ├─ src/runtime/worker/tool.worker.ts
+ ├─ src/runtime/worker/engine/      Autolang WASM + QuickJS WASM
+ ├─ src/runtime/worker/host/        WorkerHostAPI, VirtualFileSystem, PathSandbox
+ └─ src/runtime/worker/host/providers/  net/env ảo, fixture dễ xóa
+
+API app (dùng chung mọi engine)
+ └─ src/runtime/api/                os-api + ui-api bằng TS, sinh khai báo @native
+```
+
+Bốn module thiết kế:
+
+| Module | Nội dung | Trạng thái |
+| --- | --- | --- |
+| A — UI an toàn | `contain: layout paint style`, title bar do OS vẽ, badge `Wasm Sandboxed`, toast gắn nguồn, `os.ui.render(schemaJson)` | ✅ |
+| B — Sandbox | 1 Worker/tool, giới hạn opcode + RAM, watchdog terminate, `os.net.fetch`/`os.env` ảo hóa, không egress | ✅ |
+| C — FS đệm | fd + buffer RAM + `isDirty`, đọc ngay sau ghi, tự flush 2s / 2MB / khi đóng, ghi OPFS rồi `fs.sync`; cây chung với Files/Editor/Terminal | ✅ (đồng bộ Supabase là phase 2) |
+| D — Store / sideload | catalog mock + cài/gỡ IndexedDB, seed app Studio mặc định nhưng gỡ được; schema Supabase `0001` + `0002` cho users/apps/sharing | Mock ✅ / Supabase SQL ✅ |
+
+## Giao diện & thư viện UI
+
+- Giao diện **nền sáng** với 4 wallpaper (Aurora, Daylight, Mint, Sand), accent tùy chọn, icon ứng dụng trên desktop, dock kính mờ, cửa sổ bo góc, Spotlight launcher và widget desktop (đồng hồ, bộ nhớ). Token nằm ở đầu `src/app/globals.css`; hệ thống token ngữ nghĩa sáng/tối cho Autolang Design System nằm ở `src/app/design-system.css`. Settings ghi `data-wallpaper`, `data-compact`, `--os-accent` lên `<html>`, đồng thời lưu lựa chọn ghim dock và ẩn/hiện icon desktop.
+- Desktop dùng icon trên màn hình + dock gọn (launcher, app ghim, app đang chạy) + Spotlight + widget; mobile dùng thanh app gọn ở đáy. Chuột phải trên nền desktop, icon, dock và title bar mở menu ngữ cảnh dùng chung (portal, clamp viewport, điều hướng bàn phím); nội dung app giữ menu native của trình duyệt. Native apps tin cậy chạy trực tiếp trong shell, dùng chung window chrome với app sandbox.
+- App không viết JSON tay: API UI có surface Compose-style (`Render`, `Row`, `Column`, `TextArea`, `Button`, `Modifier`, …), viết bằng TypeScript trong `src/runtime/api/`. Autolang dùng **kiến trúc mô-đun thống nhất** (`src/runtime/worker/engine/autolang/framework/` và `sdk/`): 8 module mặc định luôn sẵn sàng (`app/core`, `ui/basic`, `ui/layout`, `ui/input`, `os/core`, `os/storage`, `os/time`, `os/theme`), các module chuyên dụng (`ui/navigation`, `ui/forms`, `ui/data`, `ui/overlay`, `ui/editor`, `ui/calendar`, `ui/chart`, `ui/canvas`, `ui/media`, `os/fs`, `os/db`, `os/net`, `os/schedule`, `os/dialog`, `os/editor`, `os/clipboard`, `os/keyboard`, `os/env`, `app/terminal`) bắt buộc khai báo `@import("...")`. Không có `@import("app/all")`, không duy trì chế độ legacy. Module Registry là nguồn dữ liệu chung cho trình biên dịch, gợi ý mã, tài liệu và MCP. QuickJS nhận thêm object `os`/`ui` và pad tham số mặc định. Xem bảng đầy đủ trong [`public/apps/README.md`](public/apps/README.md) và [`AUTOLANG_AGENT_GUIDE.md`](AUTOLANG_AGENT_GUIDE.md).
+- Renderer chỉ render các node đã khai báo trong `src/runtime/contracts/ui.ts` và `src/runtime/contracts/ui-design-system.ts`: từ widget cơ bản (`text`, `button`, `input`, `textarea`, `select`, `checkbox`, `row`, `column`, `card`, `tabs`, `table`, `stat`, `badge`, `alert`, `progress`, `divider`, `list`, `tree`, `filepicker`, `codeEditor`, `markdown`, …) đến trọn bộ **WebOS Design System** gồm 7 nhóm (Điều hướng, Bố cục thích ứng như `AdaptiveScaffold`/`ResizableSplit`, Hành động, Biểu mẫu, Hiển thị dữ liệu như `Calendar`/`DataGrid`/`Kanban`/`VirtualList`, Phản hồi & Lớp phủ, Biểu đồ & Đồ họa như `Chart`/`Canvas`). Tất cả đều là semantic HTML/SVG an toàn, không `dangerouslySetInnerHTML`. `filepicker` duyệt cây `~/` qua `osFs` (tùy chọn `file`, `dir` hoặc `save`) và phát `change` với đường dẫn tương đối so với `~`. Ứng dụng mẫu **Lịch & Tự động hóa** dùng `AdaptiveScaffold` + `NavigationItem` để tự chuyển đổi giữa thanh bên (máy tính), thanh biểu tượng (máy tính bảng) và thanh dưới kèm ngăn kéo (điện thoại).
+- App native: **Files** (cây thư mục chung, tạo/copy/move/xoá/upload/download), **Editor** (nhiều tab, số dòng, tìm/thay thế, lưu, mở từ Files/Terminal), **Terminal** (`ls/cd/cat/echo/mkdir/touch/rm/mv/cp/tree/head/tail/wc/grep/find/stat/open/apps`, `curl`/`wget` gọi HTTP thật qua `fetch` của trình duyệt nên chịu CORS; `history` dùng lịch sử shell), **App Store**, **Cài đặt**, **Chẩn đoán**.
+
+## Điện thoại, App Studio & chế độ chia sẻ
+
+- `supportsMobile` nằm trong manifest (`zod.strict()`). Thiếu hoặc `false` đều là **không hỗ trợ**: app bị ẩn khỏi Launcher/App Store trên màn hình ≤ 767px và nếu cố mở (kể cả từ liên kết chia sẻ) sẽ báo “Ứng dụng <tên> không hỗ trợ điện thoại.” thay vì tạo cửa sổ.
+- App viết được bằng App Studio (`calculator`, `markdown-preview`, `focus-clock`, `note`, `notepad-pro`) là project template QuickJS/Autolang nằm trong `~/Apps`, được seed sẵn nhưng gỡ được trong App Store; core native chỉ giữ các app hệ thống. `public/apps/note` chỉ là fallback cho bản dựng chưa seed.
+- App Store có nút chia sẻ sao chép `/share/<appId>`; mở `/share/<appId>` hoặc `/?shared=<appId>` chạy thẳng app toàn màn hình (`SharedAppShell`), **không** menu bar, dock/taskbar, cửa sổ hay nút đóng của OS. Dữ liệu AppData/FS vẫn theo tài khoản hiện tại; shell thử seed từ template nếu app chưa cài.
+- App Studio có nút **Tài liệu** và lệnh **Tài liệu Autolang** (Ctrl+Shift+P): hướng dẫn manifest/`supportsMobile`, `@import`, vòng đời `Application`, Compose UI, `os.*`, lịch hẹn, chia sẻ, giới hạn C5 và ví dụ hoàn chỉnh. Nội dung là dữ liệu thuần trong `src/apps/native/studio/autolang-docs.ts`.
+- SQL Supabase: `supabase/migrations/0001_webos_core.sql` → `0002_webos_users_apps_sharing.sql` → `supabase/seed.sql` (xem [`supabase/README.md`](supabase/README.md)).
+
+## Nguyên tắc bảo mật
+
+- Manifest là thứ duy nhất OS tin; source, schema UI và nội dung toast đều là **dữ liệu không tin cậy**.
+- App sandbox chỉ gọi được các hàm có spec trong `src/runtime/api/` (sinh ra `OS_SDK_SOURCE`). Không có built-in `std/file`, `std/http`; `loadBuiltInLibraries()` không được gọi.
+- QuickJS chạy trong Worker riêng với `QuickJSRuntime` riêng: memory limit, stack limit, interrupt deadline mỗi lần chạy, context mới cho từng event; global chỉ có `os_*`/`ui_*`/alias Compose, `os`, `ui`, `console` và JS thuần — không `fetch`, DOM, `localStorage`, `std`, `require`, `process`.
+- Native apps là mã nguồn tin cậy của shell, bỏ qua Worker/sandbox nhưng dùng chung window chrome, settings và cây FS.
+- Nhãn toast do OS tạo từ manifest: `[Hệ thống]` hoặc `[Nguồn: <Tên App> • Wasm]`; chuỗi từ tool được sanitize để không giả mạo nhãn.
+- `os.fs` chặn `../`, ký tự lạ, path quá dài/quá sâu, và kiểm tra permission theo từng path.
+- Shell validate mọi UI schema: tối đa 512 KB / 1200 node / độ sâu 28. Lỗi schema/runtime/exception đều ghi vào `useErrorStore` và hiện trong Chẩn đoán.
+- Năng lực mới: `os.db.*` (bộ sưu tập JSON riêng trong AppData, 32 KB/bản ghi, 2000 bản ghi, lọc dot-path), `os.auth.*` (userId + permission bits do shell cấp), `os.app.open` (mở app khác kèm tệp trong `~/`), `os_ui_toast` (cần quyền `notifications`, kẹp 1–20 giây), node `filepicker` duyệt `~/`. App Studio xuất/nhập gói `*.webos-project.json`, giới hạn tệp 2 MB và kiểm tra path nằm trong `~/`. Giới hạn C5: chưa có TypeScript engine / trình quản lý phụ thuộc; `typescript` vẫn là devDependency, không import vào runtime. Tài liệu đầy đủ nằm ngay trong App Studio (nút **Tài liệu**).
+- Watchdog nằm ở **main thread**: vòng lặp trong WASM chặn worker, chỉ main thread terminate được. Compile tách riêng khỏi run để giới hạn thời gian áp dụng đúng chỗ.
+
+## Hiệu năng
+
+- Worker khởi tạo lazy, WASM nạp bằng `import()` động (không nằm trên critical path của shell).
+- Renderer dùng `memo`, input được kiểm soát local gõ trễ 0 ms, sự kiện gộp 80 ms rồi render lại cả schema.
+- `contain: layout paint style` + `overflow: hidden` trên viewport app; `will-change: transform` khi kéo cửa sổ.
+- Manifest/source/cache module dùng lại trong phiên; store dùng selector zustand để tránh re-render toàn bộ desktop.
+- FS: metadata và file nhỏ nằm hoàn toàn trong RAM; ghi không chờ I/O, OPFS xếp hàng nền.
+
+## Chuyển mock sang thật
+
+| Muốn thay | Sửa ở đâu |
+| --- | --- |
+| API mạng thật | `src/runtime/worker/host/providers/index.ts` (trả provider mới), xóa `providers/mock/` |
+| Thiết bị thật | cùng `providers/index.ts`, implement `EnvProvider` |
+| Store / CDN | `src/apps/registry.ts` (giữ nguyên `loadApp()` contract) |
+| Đồng bộ FS lên Supabase | `src/runtime/worker/host/VirtualFileSystem.ts` (`onSync`) + `src/runtime/shell/app-host-manager.ts` (`onSync`) |
+| Cơ chế cài đặt | `src/lib/install-repository.ts` (đã mock bằng IndexedDB) |
+| Thư viện app/Store | `src/apps/native/store/catalog.ts` → thay bằng Supabase/query (`app_packages`, `app_releases`, `app_installs`) |
+
+Mỗi thư mục kiến trúc có `README.md` riêng mô tả nội dung và hợp đồng của nó. Bắt đầu từ [`src/README.md`](src/README.md).
+#   s h a r e - t o o l - w e b - o s  
+ 

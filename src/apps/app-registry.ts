@@ -1,0 +1,374 @@
+import {
+  CUSTOM_APPS_DIR,
+  listCustomApps,
+  loadCustomApp,
+  saveCustomApp,
+  type CustomAppPackage,
+} from "@/apps/custom-apps";
+import { buildProjectManifest, PROJECT_TEMPLATES, type ProjectTemplate } from "@/apps/native/studio/templates";
+import { listBuiltInApps, nativeManifest } from "@/apps/registry";
+import { editorAliases, editorAppId } from "@/lib/editor-links";
+import { listInstalls, recordInstall, type InstallRecord } from "@/lib/install-repository";
+import { osFs } from "@/lib/os-fs";
+import { joinPath } from "@/lib/path";
+import { parseManifest, type ToolManifest } from "@/runtime/contracts/manifest";
+
+export type AppRegistrySource = "system" | "studio-template" | "custom";
+
+export interface AppVersionSnapshot {
+  id: string;
+  version: string;
+  savedAt: number;
+  reason: "pre-update" | "manual" | "pre-rollback";
+  manifest: ToolManifest;
+  source: string;
+  modules?: Record<string, string>;
+}
+
+export interface AppRegistryEntry {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  installedVersion: string | null;
+  latestVersion: string;
+  engine: "native" | "autolang" | "quickjs";
+  source: AppRegistrySource;
+  installed: boolean;
+  modified: boolean;
+  updateAvailable: boolean;
+  aliases: string[];
+  supportsMobile: boolean;
+  snapshotCount: number;
+}
+
+const HISTORY_DIR = joinPath(CUSTOM_APPS_DIR, ".history");
+const MAX_SNAPSHOTS_PER_APP = 5;
+
+function fnv1aHex(input: string, seed: number): string {
+  let h = seed >>> 0;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+/** Deterministic content hash across normalized source files (safe for browser & SSR). */
+export function computeFilesHash(files: Record<string, string>): string {
+  const canonical = Object.entries(files)
+    .filter(([rel]) => rel !== "manifest.json")
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([rel, body]) => [rel, body.replace(/\r\n/g, "\n")]);
+  const payload = JSON.stringify(canonical);
+  return fnv1aHex(payload, 0x811c9dc5) + fnv1aHex(payload, 0x9e3779b9);
+}
+
+export function packageFilesMap(pkg: CustomAppPackage): Record<string, string> {
+  return {
+    [pkg.manifest.entry]: pkg.source,
+    ...(pkg.modules ?? {}),
+  };
+}
+
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function buildTemplateManifest(tpl: ProjectTemplate): ToolManifest {
+  return buildProjectManifest({
+    id: tpl.id,
+    name: tpl.name,
+    authorName: tpl.author,
+    engine: tpl.engine,
+    entry: tpl.entry,
+    description: tpl.description,
+    fsPaths: tpl.fsPaths,
+    multiInstance: tpl.multiInstance,
+    supportsMobile: tpl.supportsMobile ?? true,
+    mode: tpl.mode,
+    terminal: tpl.terminal,
+    fileAssociations: tpl.fileAssociations,
+    ui: tpl.ui,
+  });
+}
+
+async function ensureHistoryDir(appId: string): Promise<string> {
+  if (!(await osFs.exists(CUSTOM_APPS_DIR))) await osFs.mkdir(CUSTOM_APPS_DIR);
+  if (!(await osFs.exists(HISTORY_DIR))) await osFs.mkdir(HISTORY_DIR);
+  const appHistoryDir = joinPath(HISTORY_DIR, appId);
+  if (!(await osFs.exists(appHistoryDir))) await osFs.mkdir(appHistoryDir);
+  return appHistoryDir;
+}
+
+export async function listLocalAppSnapshots(appId: string): Promise<AppVersionSnapshot[]> {
+  const appHistoryDir = joinPath(HISTORY_DIR, appId);
+  try {
+    if (!(await osFs.exists(appHistoryDir))) return [];
+    const entries = await osFs.list(appHistoryDir);
+    const snapshots: AppVersionSnapshot[] = [];
+    for (const entry of entries) {
+      if (entry.kind !== "file" || !entry.name.endsWith(".json")) continue;
+      try {
+        const parsed = JSON.parse(await osFs.readText(entry.path)) as Partial<AppVersionSnapshot>;
+        if (
+          parsed &&
+          typeof parsed.savedAt === "number" &&
+          typeof parsed.source === "string" &&
+          parsed.manifest
+        ) {
+          snapshots.push({
+            id: appId,
+            version: parsed.version || parsed.manifest.version || "1.0.0",
+            savedAt: parsed.savedAt,
+            reason:
+              parsed.reason === "manual" || parsed.reason === "pre-rollback"
+                ? parsed.reason
+                : "pre-update",
+            manifest: parseManifest(parsed.manifest, `history/${appId}`),
+            source: parsed.source,
+            ...(parsed.modules ? { modules: parsed.modules } : {}),
+          });
+        }
+      } catch {
+        /* skip corrupt snapshot */
+      }
+    }
+    return snapshots.sort((a, b) => b.savedAt - a.savedAt);
+  } catch {
+    return [];
+  }
+}
+
+export async function saveLocalAppSnapshot(
+  appId: string,
+  pkg: CustomAppPackage,
+  reason: AppVersionSnapshot["reason"],
+): Promise<AppVersionSnapshot> {
+  const dir = await ensureHistoryDir(appId);
+  const existing = await listLocalAppSnapshots(appId);
+  const latestSavedAt = existing[0]?.savedAt ?? 0;
+  const savedAt = Math.max(Date.now(), latestSavedAt + 1);
+  const snapshot: AppVersionSnapshot = {
+    id: appId,
+    version: pkg.manifest.version,
+    savedAt,
+    reason,
+    manifest: pkg.manifest,
+    source: pkg.source,
+    ...(pkg.modules ? { modules: pkg.modules } : {}),
+  };
+  await osFs.writeText(joinPath(dir, `${savedAt}.json`), JSON.stringify(snapshot, null, 2));
+
+  const updated = [snapshot, ...existing];
+  for (const stale of updated.slice(MAX_SNAPSHOTS_PER_APP)) {
+    await osFs.remove(joinPath(dir, `${stale.savedAt}.json`)).catch(() => undefined);
+  }
+  return snapshot;
+}
+
+export async function createManualAppSnapshot(appId: string): Promise<AppVersionSnapshot | null> {
+  const pkg = await loadCustomApp(appId);
+  if (!pkg) return null;
+  return saveLocalAppSnapshot(appId, pkg, "manual");
+}
+
+function detectTemplateStatus(
+  pkg: CustomAppPackage,
+  tpl: ProjectTemplate,
+  installRecord: InstallRecord | undefined,
+): { modified: boolean; updateAvailable: boolean; latestVersion: string } {
+  const latestManifest = buildTemplateManifest(tpl);
+  const latestVersion = latestManifest.version;
+  const currentHash = computeFilesHash(packageFilesMap(pkg));
+  const latestHash = computeFilesHash(tpl.files);
+
+  if (installRecord?.templateHash) {
+    const modified = currentHash !== installRecord.templateHash;
+    const updateAvailable =
+      latestHash !== installRecord.templateHash ||
+      compareVersions(latestVersion, pkg.manifest.version) > 0;
+    return { modified, updateAvailable, latestVersion };
+  }
+
+  const modified = currentHash !== latestHash;
+  const updateAvailable = compareVersions(latestVersion, pkg.manifest.version) > 0;
+  return { modified, updateAvailable, latestVersion };
+}
+
+export async function listAppRegistryEntries(): Promise<AppRegistryEntry[]> {
+  const [customManifests, installs] = await Promise.all([
+    listCustomApps().catch(() => []),
+    listInstalls().catch(() => []),
+  ]);
+  const installById = new Map(installs.map((rec) => [rec.appId, rec]));
+  const customById = new Map(customManifests.map((m) => [m.id, m]));
+  const templateById = new Map(PROJECT_TEMPLATES.map((t) => [t.id, t]));
+  const entries: AppRegistryEntry[] = [];
+
+  for (const item of listBuiltInApps()) {
+    const manifest = nativeManifest(item);
+    entries.push({
+      id: manifest.id,
+      name: manifest.name,
+      description: manifest.description ?? "",
+      version: manifest.version,
+      installedVersion: manifest.version,
+      latestVersion: manifest.version,
+      engine: "native",
+      source: "system",
+      installed: true,
+      modified: false,
+      updateAvailable: false,
+      aliases: manifest.id === "editor" ? [...editorAliases] : [],
+      supportsMobile: Boolean(manifest.supportsMobile),
+      snapshotCount: 0,
+    });
+  }
+
+  const seenSandboxIds = new Set<string>();
+
+  for (const tpl of PROJECT_TEMPLATES) {
+    if (editorAppId(tpl.id) !== tpl.id) continue;
+    seenSandboxIds.add(tpl.id);
+    const tplManifest = buildTemplateManifest(tpl);
+    const installedManifest = customById.get(tpl.id);
+    const pkg = installedManifest ? await loadCustomApp(tpl.id) : null;
+    const snapshots = await listLocalAppSnapshots(tpl.id);
+    const status = pkg
+      ? detectTemplateStatus(pkg, tpl, installById.get(tpl.id))
+      : { modified: false, updateAvailable: false, latestVersion: tplManifest.version };
+
+    entries.push({
+      id: tpl.id,
+      name: installedManifest?.name ?? tpl.name,
+      description: installedManifest?.description ?? tpl.description,
+      version: installedManifest?.version ?? tplManifest.version,
+      installedVersion: installedManifest?.version ?? null,
+      latestVersion: status.latestVersion,
+      engine: installedManifest?.engine ?? tpl.engine,
+      source: "studio-template",
+      installed: Boolean(installedManifest),
+      modified: status.modified,
+      updateAvailable: status.updateAvailable,
+      aliases: [],
+      supportsMobile: Boolean(installedManifest?.supportsMobile ?? tpl.supportsMobile ?? true),
+      snapshotCount: snapshots.length,
+    });
+  }
+
+  for (const manifest of customManifests) {
+    if (seenSandboxIds.has(manifest.id) || editorAppId(manifest.id) !== manifest.id) continue;
+    const tpl = templateById.get(manifest.id);
+    const snapshots = await listLocalAppSnapshots(manifest.id);
+    entries.push({
+      id: manifest.id,
+      name: manifest.name,
+      description: manifest.description ?? "",
+      version: manifest.version,
+      installedVersion: manifest.version,
+      latestVersion: tpl ? buildTemplateManifest(tpl).version : manifest.version,
+      engine: manifest.engine,
+      source: "custom",
+      installed: true,
+      modified: false,
+      updateAvailable: false,
+      aliases: [],
+      supportsMobile: Boolean(manifest.supportsMobile),
+      snapshotCount: snapshots.length,
+    });
+  }
+
+  return entries;
+}
+
+export async function updateAppFromTemplate(
+  appId: string,
+  options?: { overwriteModified?: boolean; closeWindows?: (id: string) => void },
+): Promise<{
+  ok: boolean;
+  status: "updated" | "up-to-date" | "modified-confirm-needed" | "no-template";
+  manifest?: ToolManifest;
+  snapshot?: AppVersionSnapshot;
+}> {
+  const tpl = PROJECT_TEMPLATES.find((t) => t.id === appId);
+  if (!tpl) {
+    return { ok: false, status: "no-template" };
+  }
+
+  const [existing, installs] = await Promise.all([
+    loadCustomApp(appId),
+    listInstalls().catch(() => []),
+  ]);
+  const installRecord = installs.find((r) => r.appId === appId);
+
+  let snapshot: AppVersionSnapshot | undefined;
+  if (existing) {
+    const status = detectTemplateStatus(existing, tpl, installRecord);
+    if (!status.updateAvailable && !status.modified) {
+      return { ok: true, status: "up-to-date", manifest: existing.manifest };
+    }
+    if (status.modified && !options?.overwriteModified) {
+      return { ok: false, status: "modified-confirm-needed", manifest: existing.manifest };
+    }
+    snapshot = await saveLocalAppSnapshot(appId, existing, "pre-update");
+  }
+
+  options?.closeWindows?.(appId);
+
+  const manifestObj = buildTemplateManifest(tpl);
+  const entryRel = manifestObj.entry;
+  const entrySource = tpl.files[entryRel] ?? "";
+  const extra: Record<string, string> = {};
+  for (const [k, v] of Object.entries(tpl.files)) {
+    if (k !== "manifest.json" && k !== entryRel) extra[k] = v;
+  }
+
+  const templateHash = computeFilesHash(tpl.files);
+  const manifest = await saveCustomApp(manifestObj, entrySource, extra, {
+    replace: true,
+    templateHash,
+    source: "studio-template",
+  });
+
+  return { ok: true, status: "updated", manifest, snapshot };
+}
+
+export async function rollbackLocalApp(
+  appId: string,
+  savedAt: number,
+  options?: { closeWindows?: (id: string) => void },
+): Promise<{ ok: boolean; manifest?: ToolManifest; error?: string }> {
+  const snapshots = await listLocalAppSnapshots(appId);
+  const target = snapshots.find((s) => s.savedAt === savedAt);
+  if (!target) {
+    return { ok: false, error: "Không tìm thấy bản sao lưu phiên bản đã chọn." };
+  }
+
+  const current = await loadCustomApp(appId);
+  if (current) {
+    await saveLocalAppSnapshot(appId, current, "pre-rollback");
+  }
+
+  options?.closeWindows?.(appId);
+
+  const manifest = await saveCustomApp(target.manifest, target.source, target.modules ?? {}, {
+    replace: true,
+    source: "rollback",
+  });
+  await recordInstall({
+    appId: manifest.id,
+    version: manifest.version,
+    installedAt: Date.now(),
+    source: "rollback",
+  });
+
+  return { ok: true, manifest };
+}

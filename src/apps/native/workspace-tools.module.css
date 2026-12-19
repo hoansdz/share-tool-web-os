@@ -1,0 +1,102 @@
+.workspace {
+  container: workspace / inline-size;
+  color: var(--os-fg);
+}
+
+.browser {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.places {
+  width: 168px;
+  background: color-mix(in srgb, var(--os-accent) 4%, var(--os-surface-strong));
+  padding: 14px 9px;
+}
+
+.places > button {
+  min-height: 36px;
+  font-size: 13px;
+}
+
+.places > button > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--os-accent);
+}
+
+.tools, .editorTools {
+  gap: 5px;
+  padding: 8px 10px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.tools > *, .editorTools > * {
+  flex-shrink: 0;
+}
+
+.tools > button, .editorTools > button {
+  min-width: 32px;
+  min-height: 32px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+.tools > button > svg, .editorTools > button > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.location {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px 2px;
+}
+
+.location > div {
+  min-height: 32px;
+  border-radius: 8px;
+}
+
+.location > div:focus-within {
+  border-color: var(--os-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--os-accent) 12%, transparent);
+}
+
+@container workspace (max-width: 645px) {
+  .browser {
+    flex-direction: column;
+  }
+
+  .places {
+    width: 100%;
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 5px 8px;
+    border-right: none;
+    border-bottom: 1px solid var(--os-line);
+  }
+
+  .places > button {
+    flex-shrink: 0;
+  }
+
+  .places > p, .places > div, .modified {
+    display: none;
+  }
+
+  .location {
+    padding-inline: 8px;
+  }
+}
+
+@media (pointer: coarse) {
+  .tools > button, .editorTools > button {
+    min-height: 40px;
+    min-width: 40px;
+  }
+}

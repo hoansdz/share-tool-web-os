@@ -1,0 +1,940 @@
+"use client";
+
+import { editorAppId } from "@/lib/editor-links";
+import { editorChanges } from "./editor-changes";
+import { startTransition } from "react";
+import { listCustomApps, removeCustomApp } from "@/apps/custom-apps";
+import { markStarterAppRemoved, seedDefaultStudioAppsIfMissing } from "@/apps/native/studio/templates";
+import { getDescriptor, isBuiltInDefaultApp, listBuiltInApps, loadApp, loadManifest, nativeManifest } from "@/apps/registry";
+import { notifyFromApp, notifySystem } from "@/components/notifications/notify";
+import { cancelAppSchedule, clearAppSchedulesForApp, startAppScheduler, upsertAppSchedule } from "@/lib/app-scheduler";
+import { listInstalls, recordInstall } from "@/lib/install-repository";
+import { osFs } from "@/lib/os-fs";
+import { sanitizeUserScopeId } from "@/lib/permissions";
+import { navigateToMobileApp } from "./shared-app";
+import { checkMobileSupport, isMobileViewport, manifestSupportsMobile } from "@/lib/mobile-support";
+import { queueUserFileUpload, removeFileFromSupabaseUsers } from "@/lib/supabase-storage";
+import { HOME, isInside, joinPath, normalizeFsPath } from "@/lib/path";
+import { validateUiJson, validateUiSchema, type ToolEvent } from "@/runtime/contracts/ui";
+import { applyUIPatch } from "@/runtime/contracts/ui-patch";
+import type { ToolManifest } from "@/runtime/contracts/manifest";
+import { canAppReadVirtualPath, relativeHomePath, resolveDefaultAppForFile, supportsMultipleInstances } from "@/runtime/shell/file-associations";
+import { useAuthStore } from "@/store/auth-store";
+import { useSystemDialogStore } from "@/store/dialog-store";
+import { useOpenWithStore } from "@/store/open-with-store";
+import { useSettingsStore } from "@/store/settings-store";
+import { useShellStore } from "@/store/shell-store";
+import { useErrorStore } from "@/store/error-store";
+import { AppHost, type AppHostCallbacks } from "./app-host";
+
+export interface OpenAppOptions {
+  standaloneEntry?: boolean;
+  newWindow?: boolean;
+  filePath?: string;
+}
+
+const hosts = new Map<string, AppHost>();
+const sequences = new Map<string, number>();
+const notifyBudget = new Map<string, number[]>();
+const installed = new Set<string>();
+let openCounter = 0;
+let bootstrapPromise: Promise<void> | null = null;
+let fsWatchStarted = false;
+let focusWatchStarted = false;
+let dispatchInFlight = false;
+
+function ensureFocusWatch(): void {
+  if (focusWatchStarted) return;
+  focusWatchStarted = true;
+  let prevActiveId = useShellStore.getState().activeId;
+  useShellStore.subscribe((state) => {
+    const nextActiveId = state.activeId;
+    if (nextActiveId === prevActiveId) return;
+    const prev = prevActiveId;
+    prevActiveId = nextActiveId;
+    if (prev && hosts.has(prev)) {
+      dispatchToolEvent(prev, "blur", "window", "");
+    }
+    if (nextActiveId && hosts.has(nextActiveId) && !state.windows[nextActiveId]?.minimized) {
+      dispatchToolEvent(nextActiveId, "focus", "window", "");
+    }
+  });
+}
+
+async function syncQueueToHost(instanceId: string, userId: string, appId: string): Promise<void> {
+  if (typeof window === "undefined" || typeof fetch !== "function") return;
+  const host = hosts.get(instanceId);
+  if (!host) return;
+  try {
+    const res = await fetch(
+      `/api/tasks/queue?userId=${encodeURIComponent(userId)}&appId=${encodeURIComponent(appId)}`,
+      { cache: "no-store" },
+    );
+    if (!res.ok) return;
+    const data = (await res.json()) as { tasks?: unknown[] };
+    if (Array.isArray(data.tasks)) {
+      hosts.get(instanceId)?.syncSchedules(JSON.stringify(data.tasks));
+    }
+  } catch {
+    /* ignore offline / test environment without HTTP server */
+  }
+}
+
+async function syncQueueForApp(userId: string, appId?: string): Promise<void> {
+  if (typeof window === "undefined" || typeof fetch !== "function") return;
+  const instances = useShellStore.getState().instances;
+  const targets: Array<{ id: string; appId: string }> = [];
+  for (const [id, inst] of Object.entries(instances)) {
+    if (hosts.has(id) && (!appId || inst.appId === appId)) {
+      targets.push({ id, appId: inst.appId });
+    }
+  }
+  await Promise.all(targets.map((target) => syncQueueToHost(target.id, userId, target.appId)));
+}
+
+async function postTaskQueueAction(body: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+  if (typeof window === "undefined" || typeof fetch !== "function") return null;
+  try {
+    const res = await fetch("/api/tasks/queue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Native writes/removes/clear must invalidate every running sandbox VFS so it
+ * re-reads OPFS instead of keeping a stale RAM snapshot. A sandbox's own sync
+ * skips its source instance (its dirty buffer is newer than what it flushed).
+ */
+function ensureFsWatch(): void {
+  if (fsWatchStarted) return;
+  fsWatchStarted = true;
+  osFs.subscribe((change) => {
+    const rel = change.path === HOME ? "" : relativeHomePath(change.path);
+    const paths = rel ? [rel] : undefined;
+    if (change.source?.startsWith("sandbox:")) {
+      const source = change.source.slice("sandbox:".length);
+      for (const [id, host] of hosts) {
+        if (id !== source) host.reloadFs(paths);
+      }
+      return;
+    }
+    for (const host of hosts.values()) host.reloadFs(paths);
+  });
+}
+
+function centeredRect(width: number, height: number, cascade: number) {
+  const viewportWidth = typeof window === "undefined" ? 1280 : window.innerWidth;
+  const viewportHeight = typeof window === "undefined" ? 800 : window.innerHeight;
+  // Keep new windows inside the desktop area: below the menu bar and above the taskbar.
+  const bottomInset = 44;
+  const availableHeight = Math.max(320, viewportHeight - bottomInset);
+  const w = Math.max(320, Math.min(width, viewportWidth - 48));
+  const h = Math.min(Math.max(280, height), Math.max(280, availableHeight - 24));
+  const offset = (cascade % 6) * 20;
+  const x = Math.max(16, Math.round((viewportWidth - w) / 2) + offset - 50);
+  const y = Math.max(8, Math.round((availableHeight - h) / 2) + offset - 24);
+  return { x, y, width: w, height: h };
+}
+
+function allowNotify(instanceId: string): boolean {
+  const now = Date.now();
+  const times = (notifyBudget.get(instanceId) ?? []).filter((time) => now - time < 4_000);
+  if (times.length >= 6) {
+    notifyBudget.set(instanceId, times);
+    return false;
+  }
+  times.push(now);
+  notifyBudget.set(instanceId, times);
+  return true;
+}
+
+function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCallbacks {
+  return {
+    onAppOpen(appId, filePath) {
+      void handleAppOpen(appId, filePath);
+    },
+
+    onAppOpenWith(filePath, appId) {
+      void handleAppOpenWith(filePath, appId);
+    },
+
+    onWindowMeta(meta) {
+      useShellStore.getState().setWindowMeta(instanceId, meta);
+    },
+
+    onDialogOpen(request) {
+      useSystemDialogStore.getState().enqueue({
+        ...request,
+        instanceId,
+        appId: manifest.id,
+        appName: manifest.name,
+        fsPermission: manifest.permissions.fs,
+      });
+    },
+
+    onReady() {
+      useShellStore.getState().setStatus(instanceId, "ready");
+      const userId = sanitizeUserScopeId(useAuthStore.getState().user.id);
+      void syncQueueToHost(instanceId, userId, manifest.id);
+    },
+
+    onSchema(schemaJson) {
+      let validated: ReturnType<typeof validateUiJson>;
+      try {
+        validated = validateUiJson(schemaJson);
+      } catch (cause) {
+        validated = { ok: false, error: `UI schema validator lỗi: ${cause instanceof Error ? cause.message : String(cause)}` };
+      }
+      if (!validated.ok) {
+        useShellStore.getState().setStatus(instanceId, "error", validated.error);
+        useErrorStore.getState().report({
+          source: "app",
+          message: `${manifest.name}: UI schema bị từ chối`,
+          detail: validated.error,
+        });
+        notifySystem("error", `${manifest.name}: UI bị từ chối (${validated.error})`);
+        return;
+      }
+      const store = useShellStore.getState();
+      if (store.instances[instanceId]?.status === "error") store.setStatus(instanceId, "ready");
+      startTransition(() => useShellStore.getState().setSchema(instanceId, validated.schema));
+    },
+
+    onSchemaPatch(patch) {
+      const store = useShellStore.getState();
+      const prev = store.instances[instanceId]?.schema;
+      if (!prev) return;
+      let validated: ReturnType<typeof validateUiSchema>;
+      try {
+        const next = applyUIPatch(prev, patch);
+        validated = validateUiSchema(next);
+      } catch (cause) {
+        validated = {
+          ok: false,
+          error: `UI patch lỗi: ${cause instanceof Error ? cause.message : String(cause)}`,
+        };
+      }
+      if (!validated.ok) {
+        store.setStatus(instanceId, "error", validated.error);
+        useErrorStore.getState().report({
+          source: "app",
+          message: `${manifest.name}: UI patch bị từ chối`,
+          detail: validated.error,
+        });
+        return;
+      }
+      if (store.instances[instanceId]?.status === "error") store.setStatus(instanceId, "ready");
+      startTransition(() => useShellStore.getState().setSchema(instanceId, validated.schema));
+    },
+
+    onNotify(level, message) {
+      if (!allowNotify(instanceId)) return;
+      notifyFromApp(manifest, level, message);
+    },
+
+    onToast(level, message, durationMs) {
+      if (!allowNotify(instanceId)) return;
+      notifyFromApp(manifest, level, message, durationMs);
+    },
+
+    onLog(line) {
+      useShellStore.getState().appendLog(instanceId, line);
+    },
+
+    onResult(result) {
+      const store = useShellStore.getState();
+      store.setMetrics(instanceId, { memoryBytes: result.memoryBytes, durationMs: result.durationMs });
+
+      if (result.ok) {
+        return;
+      }
+      if (!result.error) return;
+
+      store.setStatus(instanceId, "error", result.error.message);
+      useErrorStore.getState().report({
+        source: "runtime",
+        message: `${manifest.name}: ${result.error.message}`,
+        detail: `${result.error.kind} · engine ${manifest.engine} · instance ${instanceId}`,
+      });
+      if (result.error.kind === "runtime") {
+        notifyFromApp(manifest, "error", result.error.message);
+      } else {
+        notifySystem("error", `${manifest.name}: ${result.error.message}`);
+      }
+    },
+
+    onScheduleSet(schedule) {
+      const userId = sanitizeUserScopeId(useAuthStore.getState().user.id);
+      upsertAppSchedule({
+        userId,
+        appId: manifest.id,
+        appName: manifest.name,
+        id: schedule.id,
+        title: schedule.title,
+        message: schedule.message,
+        triggerAtMs: schedule.triggerAtMs,
+        repeatMinutes: schedule.repeatMinutes,
+        actionType: schedule.actionType,
+        targetUrl: schedule.targetUrl,
+        payloadJson: schedule.payloadJson,
+      });
+      void postTaskQueueAction({
+        action: "enqueue",
+        userId,
+        appId: manifest.id,
+        appName: manifest.name,
+        id: schedule.id,
+        title: schedule.title,
+        message: schedule.message,
+        triggerAtMs: schedule.triggerAtMs,
+        repeatMinutes: schedule.repeatMinutes,
+        actionType: schedule.actionType ?? "notify",
+        targetUrl: schedule.targetUrl ?? "",
+        payloadJson: schedule.payloadJson ?? "{}",
+      }).then(() => syncQueueToHost(instanceId, userId, manifest.id));
+    },
+
+    onScheduleCancel(id) {
+      const userId = sanitizeUserScopeId(useAuthStore.getState().user.id);
+      cancelAppSchedule(userId, manifest.id, id);
+      void postTaskQueueAction({
+        action: "cancel",
+        userId,
+        appId: manifest.id,
+        id,
+      }).then(() => syncQueueToHost(instanceId, userId, manifest.id));
+    },
+
+    onScheduleRunNow(id) {
+      const userId = sanitizeUserScopeId(useAuthStore.getState().user.id);
+      void postTaskQueueAction({
+        action: "run_now",
+        userId,
+        appId: manifest.id,
+        id,
+      }).then((reply) => {
+        const ok = reply?.ok === true;
+        const run = reply?.run as { summary?: string; error?: string } | undefined;
+        const msg = run?.summary || run?.error || (reply?.error as string) || (ok ? "Đã chạy tác vụ." : "Chạy tác vụ thất bại.");
+        notifyFromApp(manifest, ok ? "info" : "error", msg);
+        return syncQueueToHost(instanceId, userId, manifest.id);
+      });
+    },
+
+    onSync(changes) {
+      if (changes.length === 0) return;
+      useShellStore.getState().markSync(instanceId, changes.length);
+      // Sandbox apps share `storage/<user>/home` with the native apps, so a
+      // write from one of them must refresh the shared tree and all other
+      // running sandbox VFS snapshots (not this source instance).
+      ensureFsWatch();
+      const changedTarget = changes.length === 1 ? joinPath(HOME, changes[0].path) : HOME;
+      osFs.notifyExternal(changedTarget, `sandbox:${instanceId}`);
+
+      const auth = useAuthStore.getState();
+      if (auth.cloudSyncEnabled && auth.can("storage.sync")) {
+        const scope = sanitizeUserScopeId(auth.user.id);
+        for (const change of changes) {
+          const virtualPath = joinPath(HOME, change.path);
+          if (change.kind === "remove") {
+            void removeFileFromSupabaseUsers(scope, virtualPath);
+          } else {
+            void osFs
+              .readText(virtualPath)
+              .then((text) => queueUserFileUpload(scope, virtualPath, text))
+              .catch(() => undefined);
+          }
+        }
+      }
+    },
+  };
+}
+
+const APP_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
+
+async function handleAppOpen(appId: string, filePath?: string): Promise<void> {
+  try {
+    if (!APP_ID_RE.test(appId)) {
+      throw new Error("Mã ứng dụng không hợp lệ");
+    }
+    if (filePath) {
+      const virtualPath = normalizeFsPath(filePath, HOME);
+      if (virtualPath === HOME || !isInside(virtualPath, HOME)) {
+        throw new Error("Đường dẫn tệp không hợp lệ hoặc nằm ngoài thư mục ~");
+      }
+      await openFileWithApp(virtualPath, appId);
+      return;
+    }
+    await openApp(appId);
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    notifySystem("error", `Không mở được ứng dụng ${appId}: ${message}`);
+  }
+}
+
+async function handleAppOpenWith(filePath: string, appId?: string): Promise<void> {
+  try {
+    const virtualPath = normalizeFsPath(filePath, HOME);
+    if (virtualPath === HOME || !isInside(virtualPath, HOME)) {
+      throw new Error("Đường dẫn tệp không hợp lệ hoặc nằm ngoài thư mục ~");
+    }
+    if (appId) {
+      if (!APP_ID_RE.test(appId)) {
+        throw new Error("Mã ứng dụng không hợp lệ");
+      }
+      await openFileWithApp(virtualPath, appId);
+      return;
+    }
+    const opened = await openFileWithDefault(virtualPath);
+    if (!opened) {
+      notifySystem("warn", "Không có ứng dụng phù hợp để mở tệp này.");
+    }
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    notifySystem("error", `Không mở được tệp: ${message}`);
+  }
+}
+
+function findExistingWindows(appId: string) {
+  ensureFocusWatch();
+  const state = useShellStore.getState();
+  return state.order
+    .map((id) => state.windows[id])
+    .filter((win): win is NonNullable<typeof win> => Boolean(win && win.appId === appId))
+    .sort((a, b) => b.z - a.z);
+}
+
+function deliverFileToWindow(appId: string, instanceId: string, virtualPath: string): void {
+  const host = hosts.get(instanceId);
+  useShellStore.getState().setWindowMeta(instanceId, { launchPath: virtualPath });
+  if (host) {
+    host.launchFile(relativeHomePath(virtualPath));
+    return;
+  }
+  useOpenWithStore.getState().requestOpenFile(appId, virtualPath, instanceId);
+}
+
+export async function openApp(appId: string, options: OpenAppOptions = {}): Promise<void> {
+  appId = editorAppId(appId);
+  const descriptor = getDescriptor(appId);
+  const shell = useShellStore.getState();
+  let manifest = shell.apps[appId] ?? (descriptor?.kind === "native" ? nativeManifest(descriptor) : undefined);
+
+  // Phải nạp manifest trước khi tạo cửa sổ để kiểm tra quyền chạy sandbox và
+  // khai báo hỗ trợ điện thoại (không tạo cửa sổ lỗi trên thiết bị không hỗ trợ).
+  if (!manifest) {
+    try {
+      manifest = await loadManifest(appId);
+      useShellStore.getState().registerApp(manifest);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      useErrorStore.getState().report({
+        source: "app",
+        message: `Không mở được ${appId}`,
+        detail: message,
+      });
+      notifySystem("error", `Không mở được ${appId}: ${message}`);
+      return;
+    }
+  }
+
+  const auth = useAuthStore.getState();
+  if (manifest.engine !== "native" && !auth.can("apps.runSandbox")) {
+    notifySystem("error", "Tài khoản hiện tại không có quyền chạy công cụ sandbox.");
+    return;
+  }
+
+  const mobileError = checkMobileSupport(manifest);
+  if (mobileError) {
+    notifySystem("error", mobileError);
+    return;
+  }
+
+  ensureFocusWatch();
+  const state = useShellStore.getState();
+  const allowsMulti = supportsMultipleInstances(manifest);
+  const launchPath = options.filePath ? normalizeFsPath(options.filePath) : undefined;
+  const standalone = typeof window !== "undefined" && (
+    window.location.pathname.startsWith("/share/") || new URLSearchParams(window.location.search).has("shared")
+  );
+  if (!options.standaloneEntry && (isMobileViewport() || standalone)) {
+    try {
+      navigateToMobileApp(appId, auth.user.id, launchPath);
+    } catch {
+      notifySystem("error", "Không thể mở ứng dụng trên điện thoại.");
+    }
+    return;
+  }
+  const existing = findExistingWindows(appId);
+
+  if (existing.length > 0 && (!allowsMulti || (!options.newWindow && !launchPath))) {
+    const target = existing[0];
+    state.focusWindow(target.instanceId);
+    state.setLauncherOpen(false);
+    if (launchPath) {
+      deliverFileToWindow(appId, target.instanceId, launchPath);
+    }
+    return;
+  }
+
+  const instanceId = `${appId}-${++openCounter}`;
+  state.openWindow({
+    instanceId,
+    appId,
+    rect: centeredRect(descriptor?.width ?? manifest.ui.width ?? 560, descriptor?.height ?? manifest.ui.height ?? 520, openCounter),
+    ...(launchPath ? { launchPath } : {}),
+  });
+
+  try {
+    const { manifest: loadedManifest, source, modules } = await loadApp(appId);
+    useShellStore.getState().registerApp(loadedManifest);
+
+    if (!useShellStore.getState().windows[instanceId]) return;
+    if (!supportsMultipleInstances(loadedManifest) && existing.length > 0) {
+      // Manifest explicitly forbids multiple instances and wasn't cached yet.
+      useShellStore.getState().closeWindow(instanceId);
+      const target = existing[0];
+      useShellStore.getState().focusWindow(target.instanceId);
+      if (launchPath) deliverFileToWindow(appId, target.instanceId, launchPath);
+      return;
+    }
+
+    if (!descriptor) {
+      useShellStore.getState().setRect(instanceId, centeredRect(loadedManifest.ui.width, loadedManifest.ui.height, openCounter));
+    }
+
+    if (!installed.has(appId)) {
+      installed.add(appId);
+      if (auth.can("apps.install")) {
+        void recordInstall({ appId, version: loadedManifest.version, installedAt: Date.now() }).catch(() => undefined);
+      }
+    }
+
+    // Trusted system apps render on the main thread: no Worker, no sandbox
+    // boot step, so they are ready as soon as the window exists.
+    if (descriptor?.kind === "native" || loadedManifest.mode === "cli") {
+      useShellStore.getState().setStatus(instanceId, "ready");
+      if (launchPath) {
+        useOpenWithStore.getState().requestOpenFile(appId, launchPath, instanceId);
+      }
+      return;
+    }
+
+    ensureFsWatch();
+    const userId = sanitizeUserScopeId(useAuthStore.getState().user.id);
+    const currentPermissions = useAuthStore.getState().permissions;
+    const effectiveManifest: ToolManifest = auth.can("fs.write")
+      ? loadedManifest
+      : {
+          ...loadedManifest,
+          permissions: {
+            ...loadedManifest.permissions,
+            fs: loadedManifest.permissions.fs
+              ? { ...loadedManifest.permissions.fs, write: false }
+              : undefined,
+          },
+        };
+    const host = new AppHost(
+      instanceId,
+      effectiveManifest,
+      source,
+      createCallbacks(instanceId, effectiveManifest),
+      modules,
+    );
+    hosts.set(instanceId, host);
+    const permissionMap: Record<string, boolean> = { ...currentPermissions };
+    host.start(userId, launchPath ? relativeHomePath(launchPath) : undefined, permissionMap);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    useShellStore.getState().setStatus(instanceId, "error", message);
+    useErrorStore.getState().report({
+      source: "app",
+      message: `Không mở được ${appId}`,
+      detail: message,
+    });
+    notifySystem("error", `Không mở được ${appId}: ${message}`);
+  }
+}
+
+export async function openFileWithApp(
+  filePath: string,
+  appId: string,
+  options: { newWindow?: boolean } = {},
+): Promise<boolean> {
+  appId = editorAppId(appId);
+  const normalizedPath = normalizeFsPath(filePath);
+
+  let manifest: ToolManifest | undefined = useShellStore.getState().apps[appId];
+  if (!manifest) {
+    try {
+      manifest = await loadManifest(appId);
+      useShellStore.getState().registerApp(manifest);
+    } catch (cause) {
+      notifySystem("error", cause instanceof Error ? cause.message : `Không tìm thấy ứng dụng ${appId}`);
+      return false;
+    }
+  }
+
+  const auth = useAuthStore.getState();
+  if (manifest.engine !== "native" && !auth.can("apps.runSandbox")) {
+    notifySystem("error", "Tài khoản hiện tại không có quyền chạy công cụ sandbox.");
+    return false;
+  }
+
+  const mobileError = checkMobileSupport(manifest);
+  if (mobileError) {
+    notifySystem("error", mobileError);
+    return false;
+  }
+
+  const access = canAppReadVirtualPath(manifest, normalizedPath);
+  if (!access.allowed) {
+    notifySystem("error", `${manifest.name}: ${access.reason ?? "Không có quyền mở tệp này"}`);
+    return false;
+  }
+
+  const existing = findExistingWindows(appId);
+  const shouldReuseEditor = appId === "editor" && existing.length > 0 && options.newWindow !== true;
+  if (shouldReuseEditor) {
+    const target = existing[0];
+    useShellStore.getState().focusWindow(target.instanceId);
+    useShellStore.getState().setLauncherOpen(false);
+    useOpenWithStore.getState().requestOpenFile(appId, normalizedPath, target.instanceId);
+    return true;
+  }
+
+  await openApp(appId, {
+    newWindow: options.newWindow ?? supportsMultipleInstances(manifest),
+    filePath: normalizedPath,
+  });
+  return true;
+}
+
+export async function openFileWithDefault(filePath: string): Promise<boolean> {
+  const normalizedPath = normalizeFsPath(filePath);
+  let manifests = Object.values(useShellStore.getState().apps);
+  if (isMobileViewport()) {
+    manifests = manifests.filter((manifest) => manifestSupportsMobile(manifest));
+  }
+  const chosen = resolveDefaultAppForFile(manifests, normalizedPath);
+  if (!chosen) return false;
+  return openFileWithApp(normalizedPath, chosen.id);
+}
+
+export function closeApp(instanceId: string): void {
+  const host = hosts.get(instanceId);
+  hosts.delete(instanceId);
+  sequences.delete(instanceId);
+  notifyBudget.delete(instanceId);
+  useSystemDialogStore.getState().clearForInstance(instanceId);
+  host?.shutdown();
+  useShellStore.getState().closeWindow(instanceId);
+}
+
+export function requestCloseApp(instanceId: string): void {
+  const shell = useShellStore.getState();
+  const win = shell.windows[instanceId];
+  if (!win?.dirty) {
+    closeApp(instanceId);
+    return;
+  }
+  const manifest = shell.apps[win.appId];
+  const label = win.title || manifest?.name || win.appId;
+  useSystemDialogStore.getState().enqueue({
+    instanceId,
+    appId: win.appId,
+    appName: manifest?.name ?? win.appId,
+    requestId: `__shell_close_${instanceId}`,
+    mode: "confirm",
+    title: `Đóng ${label}?`,
+    message: "Ứng dụng đang có thay đổi chưa lưu. Bạn vẫn muốn đóng cửa sổ này?",
+    confirmLabel: "Vẫn đóng",
+    cancelLabel: "Ở lại",
+    danger: true,
+    onResolve: (val) => {
+      if (val === "1") closeApp(instanceId);
+    },
+  });
+}
+
+export function closeAllAppWindows(appId: string): void {
+  ensureFocusWatch();
+  const state = useShellStore.getState();
+  const ids = state.order.filter((id) => state.windows[id]?.appId === appId);
+  for (const instanceId of ids) {
+    closeApp(instanceId);
+  }
+}
+
+async function clearAppDataDirectory(userId: string, appId: string): Promise<void> {
+  try {
+    if (typeof navigator === "undefined" || !navigator.storage?.getDirectory) return;
+    let dir = await navigator.storage.getDirectory();
+    for (const part of ["storage", sanitizeUserScopeId(userId), "appdata"]) {
+      dir = await dir.getDirectoryHandle(part, { create: false });
+    }
+    const cleanApp = appId.replace(/[^a-zA-Z0-9._-]/g, "_") || "app";
+    await dir.removeEntry(cleanApp, { recursive: true });
+  } catch {
+    /* ignore missing directory or unsupported OPFS in tests */
+  }
+}
+
+export async function uninstallApp(appId: string): Promise<boolean> {
+  if (isBuiltInDefaultApp(appId)) {
+    notifySystem("error", "Không thể xóa ứng dụng mặc định của hệ thống.");
+    return false;
+  }
+
+  const auth = useAuthStore.getState();
+  if (!auth.can("apps.uninstall")) {
+    notifySystem("error", "Tài khoản hiện tại không có quyền gỡ ứng dụng.");
+    return false;
+  }
+
+  const shell = useShellStore.getState();
+  const appName = shell.apps[appId]?.name ?? appId;
+
+  closeAllAppWindows(appId);
+  await removeCustomApp(appId);
+  installed.delete(appId);
+  markStarterAppRemoved(appId, true);
+
+  const userScope = sanitizeUserScopeId(auth.user.id);
+  clearAppSchedulesForApp(userScope, appId);
+  await clearAppDataDirectory(userScope, appId);
+
+  shell.unregisterApp(appId);
+  useSettingsStore.getState().unpinApp(appId);
+  notifySystem("info", `Đã gỡ ứng dụng ${appName}`);
+  return true;
+}
+
+export function dispatchToolEvent(
+  instanceId: string,
+  type: ToolEvent["type"],
+  nodeId: string,
+  value?: string,
+): void {
+  const host = hosts.get(instanceId);
+  if (!host) return;
+  if (type === "click" || type === "contextmenu") editorChanges.flush(instanceId);
+  const seq = (sequences.get(instanceId) ?? 0) + 1;
+  sequences.set(instanceId, seq);
+  host.sendEvent({ type, nodeId, value, seq });
+}
+
+export function shutdownAll(): void {
+  for (const host of hosts.values()) host.shutdown();
+  hosts.clear();
+}
+
+export function minimizeAllWindows(): void {
+  const shell = useShellStore.getState();
+  for (const id of shell.order) {
+    if (!shell.windows[id]?.minimized) {
+      shell.minimizeWindow(id);
+    }
+  }
+}
+
+export async function switchActiveUser(userId: string): Promise<void> {
+  const auth = useAuthStore.getState();
+  auth.switchMockUser(userId);
+  const nextScope = sanitizeUserScopeId(useAuthStore.getState().user.id);
+
+  // Terminate active sandbox workers bound to the previous user scope.
+  for (const [instanceId, host] of [...hosts.entries()]) {
+    host.shutdown();
+    hosts.delete(instanceId);
+    sequences.delete(instanceId);
+    notifyBudget.delete(instanceId);
+    useSystemDialogStore.getState().clearForInstance(instanceId);
+    useShellStore.getState().closeWindow(instanceId);
+  }
+
+  await osFs.setUserScope(nextScope);
+  if (useAuthStore.getState().cloudSyncEnabled && useAuthStore.getState().can("storage.sync")) {
+    void osFs.syncWithSupabaseUsers().catch(() => undefined);
+  }
+}
+
+export interface BootstrapShellOptions {
+  /** Mặc định tự mở Files ở lần khởi động đầu; chế độ chia sẻ tắt bước này. */
+  autoOpen?: boolean;
+}
+
+export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<void> {
+  if (bootstrapPromise) return bootstrapPromise;
+  const autoOpen = options.autoOpen !== false;
+
+  bootstrapPromise = (async () => {
+    ensureFsWatch();
+    ensureFocusWatch();
+    startAppScheduler(
+      () => sanitizeUserScopeId(useAuthStore.getState().user.id),
+      (entry) => {
+        const manifest = useShellStore.getState().apps[entry.appId];
+        const summary = entry.message ? `${entry.title}: ${entry.message}` : entry.title;
+        if (manifest) {
+          notifyFromApp(manifest, "info", `Đến giờ hẹn — ${summary}`);
+        } else {
+          notifySystem("info", `${entry.appName}: Đến giờ hẹn — ${summary}`);
+        }
+        if (typeof window !== "undefined" && typeof fetch === "function" && !dispatchInFlight) {
+          dispatchInFlight = true;
+          const uid = sanitizeUserScopeId(useAuthStore.getState().user.id);
+          void fetch("/api/tasks/dispatch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ userId: uid }),
+          })
+            .then((res) => (res.ok ? res.json() : null))
+            .then(
+              (data: {
+                dispatched?: number;
+                results?: Array<{
+                  task?: { appId?: string; actionType?: string; title?: string; appName?: string };
+                  run?: { status?: string; summary?: string; error?: string };
+                }>;
+              } | null) => {
+                if (!data?.dispatched) return;
+                for (const item of data.results ?? []) {
+                  if (item.task?.actionType && item.task.actionType !== "notify") {
+                    const targetManifest = item.task.appId ? useShellStore.getState().apps[item.task.appId] : undefined;
+                    const ok = item.run?.status === "succeeded";
+                    const text = item.run?.summary || item.run?.error || item.task.title || "Tác vụ nền";
+                    if (targetManifest) {
+                      notifyFromApp(targetManifest, ok ? "info" : "error", text);
+                    } else {
+                      notifySystem(ok ? "info" : "error", text);
+                    }
+                  }
+                }
+                void syncQueueForApp(uid);
+              },
+            )
+            .catch(() => undefined)
+            .finally(() => {
+              dispatchInFlight = false;
+            });
+        }
+      },
+    );
+    const shell = useShellStore.getState();
+    const descriptors = listBuiltInApps();
+
+    // Register native manifests synchronously so the shell renders immediately.
+    for (const descriptor of descriptors) {
+      if (descriptor.kind === "native") {
+        shell.registerApp(nativeManifest(descriptor));
+      }
+    }
+
+    // Chờ nạp phạm vi người dùng và seed app mặc định để chế độ chia sẻ mở
+    // đúng ứng dụng ngay khi bootstrap hoàn tất.
+    const activeUser = useAuthStore.getState().user;
+    try {
+      await osFs.setUserScope(activeUser.id);
+      if (useAuthStore.getState().can("fs.write")) {
+        const seededList = await seedDefaultStudioAppsIfMissing().catch(() => []);
+        for (const seeded of seededList) {
+          installed.add(seeded.id);
+          useShellStore.getState().registerApp(seeded);
+        }
+      }
+      const customs = await listCustomApps().catch(() => []);
+      for (const manifest of customs) {
+        if (editorAppId(manifest.id) !== manifest.id) continue;
+        installed.add(manifest.id);
+        useShellStore.getState().registerApp(manifest);
+      }
+    } catch {
+      /* private mode / OPFS unavailable: shell still boots with registered apps */
+    }
+
+    // Non-blocking background tasks: install records + sandbox manifest warmup.
+    void listInstalls()
+      .then(async (installs) => {
+        for (const record of installs) {
+          if (editorAppId(record.appId) !== record.appId) continue;
+          installed.add(record.appId);
+          if (!getDescriptor(record.appId)) {
+            await loadManifest(record.appId)
+              .then((manifest) => useShellStore.getState().registerApp(manifest))
+              .catch(() => undefined);
+          }
+        }
+      })
+      .catch(() => undefined);
+
+    void Promise.all(
+      descriptors
+        .filter((descriptor) => descriptor.kind === "sandbox")
+        .map(async (descriptor) => {
+          try {
+            const manifest = await loadManifest(descriptor.id);
+            useShellStore.getState().registerApp(manifest);
+          } catch {
+            /* a broken package must not block the shell */
+          }
+        }),
+    );
+
+    if (autoOpen) {
+      try {
+        if (!sessionStorage.getItem("webos:auto-open")) {
+          sessionStorage.setItem("webos:auto-open", "1");
+          void openApp("files");
+        }
+      } catch {
+        /* private mode without sessionStorage */
+      }
+    }
+  })();
+
+  return bootstrapPromise;
+}
+
+export async function startTerminalApp(
+  appId: string,
+  command: string,
+  args: string[],
+  signal: AbortSignal,
+  callbacks: Pick<AppHostCallbacks, "onTerminal" | "onResult" | "onLog">,
+) {
+  const owner = useAuthStore.getState().user.id;
+  const { manifest, source, modules } = await loadApp(appId);
+  if (signal.aborted) return;
+  const auth = useAuthStore.getState();
+  if (auth.user.id !== owner || !auth.can("apps.runSandbox")) throw new Error("Không có quyền chạy ứng dụng.");
+  if (manifest.engine === "native" || !manifest.terminal?.commands.includes(command)) {
+    throw new Error("Ứng dụng chưa đăng ký lệnh này.");
+  }
+  const mobileError = checkMobileSupport(manifest);
+  if (mobileError) throw new Error(mobileError);
+  const fs = manifest.permissions.fs;
+  const effective = { ...manifest, permissions: {
+    ...manifest.permissions,
+    fs: fs && { ...fs, read: fs.read && auth.can("fs.read"), write: fs.write && auth.can("fs.write") },
+  }};
+  const id = "cli-" + appId + "-" + (++openCounter);
+  const host = new AppHost(id, effective, source, {
+    ...createCallbacks(id, effective), ...callbacks, onReady() {}, onSchema() {},
+    onAppOpen: undefined,
+  }, modules);
+  signal.addEventListener("abort", () => {
+    host.shutdown();
+    hosts.delete(id);
+    notifyBudget.delete(id);
+  }, { once: true });
+  hosts.set(id, host);
+  host.start(sanitizeUserScopeId(owner), undefined, { ...auth.permissions }, { command, args });
+  return host;
+}

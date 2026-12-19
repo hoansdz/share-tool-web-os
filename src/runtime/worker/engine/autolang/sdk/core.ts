@@ -1,0 +1,28 @@
+import { joinParts, sliceDto, sliceEnum, sliceFun, sliceNative, sliceOsClass } from "./source-slice";
+
+export const OS_CORE_SOURCE = joinParts(
+  sliceEnum("Tone"),
+  sliceEnum("OsErrorCode"),
+  sliceFun("__toneStr"),
+  sliceDto("EventInfo"),
+  sliceDto("Viewport"),
+  sliceOsClass("Os"),
+  sliceOsClass("OsUi"),
+  sliceOsClass("OsState"),
+  sliceOsClass("OsWindow"),
+  sliceOsClass("OsApp"),
+  sliceNative("__os_oop_restore_string_array"),
+  sliceNative("__os_oop_save_string_array"),
+  sliceNative("__os_oop_restore_int_array"),
+  sliceNative("__os_oop_save_int_array"),
+  sliceNative("__os_oop_restore_json"),
+  sliceNative("__os_oop_save_json"),
+  sliceNative("__os_restore_int"),
+  sliceNative("__os_restore_string"),
+  sliceNative("__os_restore_boolean"),
+  sliceNative("__os_restore_double"),
+  sliceNative("__os_save_int"),
+  sliceNative("__os_save_string"),
+  sliceNative("__os_save_boolean"),
+  sliceNative("__os_save_double"),
+);

@@ -1,0 +1,22 @@
+# `src/runtime/contracts/` — hợp đồng dùng chung
+
+| File | Nội dung |
+| --- | --- |
+| `manifest.ts` | `ToolManifest` (zod, `.strict()`): id slug, name, version, author, engine, entry, permissions, limits, ui, integrity, tuỳ chọn `supportsMobile` (chỉ `true` mới được coi là hỗ trợ điện thoại; thiếu/`false` = không hỗ trợ). `parseManifest()` là cổng duy nhất |
+| `ui.ts` | `UINode`/`UISchema`, `UIModifier` (padding/paddingHorizontal/paddingVertical/fill/width/minWidth/maxWidth/height/minHeight/maxHeight/rounded/radius/align/overflow/cursor/visible/disabled/màu ngữ nghĩa `theme:*`), `validateUiJson()` + giới hạn 512 KB / 1200 node / sâu 28; `ToolEvent` |
+| `ui-design-system.ts` | Định nghĩa kiểu, token màu ngữ nghĩa `THEME_TOKENS` / `resolvePaint()` và schema Zod cho 7 nhóm thành phần WebOS Design System (Navigation, Layout, Actions, Forms, Data Display, Feedback/Overlay, Chart/Graphics) |
+| `fs.ts` | `FileHandle`, `HostFileSystem` (ABI sync, string), `FsChange` |
+| `host-api.ts` | Bề mặt năng lực tool thấy được: `notify`, `log`, `ui`, `state`, `fs`, `env`, `net`, `json` |
+| `engine.ts` | `RuntimeEngine` (`init/run/dispatchEvent/destroy`), `RunResult`, `RuntimeContext` (có `setEvent`) |
+| `messages.ts` | `ShellToWorker` = `boot | run | event | shutdown`; `WorkerToShell` = `ready | ui.render | notify | log | run.result | fs.sync | shutdown.ack`; `isWorkerToShell()` |
+| `index.ts` | Barrel export |
+
+## Bất biến quan trọng
+
+- `init()` chỉ **biên dịch**; lần chạy đầu do shell gửi `run` để watchdog bao được nó.
+- Mọi message từ Worker đều qua `isWorkerToShell()` trước khi dùng.
+- `permissions.fs.paths` là danh sách pattern: path chính xác, `dir/**`, hoặc `*`/`**`.
+- `limits.timeoutMs` được main thread thực thi, không phải Worker.
+- `supportsMobile` được `checkMobileSupport()` (`src/lib/mobile-support.ts`) kiểm tra trước khi mở cửa sổ/chạy app trên màn hình ≤ 767px; manifest thiếu trường này bị chặn trên điện thoại. Kiểm tra quyền `apps.runSandbox` dựa trên `manifest.engine !== "native"` sau khi đã nạp manifest.
+
+Sửa contract = sửa cả hai phía; luôn chạy `npm run typecheck` + `npm test`.

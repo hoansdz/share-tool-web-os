@@ -1,0 +1,140 @@
+"use client";
+
+import { Component, Suspense, memo, useEffect, useRef, type ErrorInfo, type ReactNode } from "react";
+import { TriangleAlert } from "lucide-react";
+import { getNativeApp } from "@/apps/native";
+import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
+import { useShellStore } from "@/store/shell-store";
+import { useErrorStore } from "@/store/error-store";
+import { SchemaRenderer } from "@/components/ui-renderer/SchemaRenderer";
+
+interface BoundaryProps {
+  instanceId: string;
+  appId: string;
+  children: ReactNode;
+}
+
+interface BoundaryState {
+  error: Error | null;
+}
+
+/** A native app is trusted code, but a render bug still must not kill the shell. */
+class AppErrorBoundary extends Component<BoundaryProps, BoundaryState> {
+  state: BoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: Error): BoundaryState {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    useErrorStore.getState().report({
+      source: "app",
+      message: `${this.props.appId}: ${error.message}`,
+      detail: info.componentStack?.slice(0, 4000) ?? error.stack?.slice(0, 4000),
+    });
+  }
+
+  render(): ReactNode {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div data-webos-error className="os-scroll flex h-full flex-col items-start gap-2 overflow-auto p-4 text-sm text-[#9f1239]">
+        <div className="inline-flex items-center gap-2 font-semibold">
+          <TriangleAlert className="size-4" aria-hidden />
+          Ứng dụng gặp lỗi khi render
+        </div>
+        <pre className="os-scroll w-full overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[#fb7185]/30 bg-[#fff1f2] p-3 font-mono text-xs leading-relaxed">
+          {this.state.error.message}
+        </pre>
+        <button
+          type="button"
+          className="rounded-md border border-[var(--os-line)] bg-[var(--os-card-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--os-fg)] hover:bg-[var(--os-line-soft)]"
+          onClick={() => this.setState({ error: null })}
+        >
+          Thử lại
+        </button>
+      </div>
+    );
+  }
+}
+
+export const AppViewport = memo(function AppViewport({ instanceId }: { instanceId: string }) {
+  const status = useShellStore((state) => state.instances[instanceId]?.status ?? "booting");
+  const schema = useShellStore((state) => state.instances[instanceId]?.schema ?? null);
+  const error = useShellStore((state) => state.instances[instanceId]?.error ?? null);
+  const appId = useShellStore((state) => state.instances[instanceId]?.appId ?? "");
+  const launchPath = useShellStore((state) => state.windows[instanceId]?.launchPath);
+  const allowedOrigins = useShellStore((state) =>
+    appId ? state.apps[appId]?.permissions.net?.allowedOrigins : undefined,
+  );
+  const cli = useShellStore((state) => state.apps[appId]?.mode === "cli");
+  const NativeApp = getNativeApp(cli ? "terminal" : appId);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || NativeApp || status !== "ready" || typeof ResizeObserver === "undefined") return;
+    let lastSize = "";
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const width = Math.round(entry.contentRect.width);
+      const height = Math.round(entry.contentRect.height);
+      if (width <= 0 || height <= 0) return;
+      const key = `${width}x${height}`;
+      if (key === lastSize) return;
+      if (!lastSize) {
+        lastSize = key;
+        return;
+      }
+      lastSize = key;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        dispatchToolEvent(instanceId, "resize", "window", JSON.stringify({ width, height }));
+      }, 120);
+    });
+
+    observer.observe(el);
+    return () => {
+      if (timer) clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [NativeApp, instanceId, status]);
+
+  return (
+    <div ref={containerRef} data-app={appId} data-status={status} className="os-app-viewport min-h-0 flex-1 bg-[var(--os-surface-strong)]">
+      {status === "error" ? (
+        <div className="os-scroll flex h-full flex-col items-start gap-2 overflow-auto p-4 text-sm text-[#9f1239]">
+          <div className="inline-flex items-center gap-2 font-semibold">
+            <TriangleAlert className="size-4" aria-hidden />
+            Ứng dụng gặp lỗi
+          </div>
+          <pre className="os-scroll w-full overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[#fb7185]/30 bg-[#fff1f2] p-3 font-mono text-xs leading-relaxed">
+            {error ?? "Lỗi không xác định"}
+          </pre>
+        </div>
+      ) : (
+        <AppErrorBoundary key={`${instanceId}:${appId}`} instanceId={instanceId} appId={appId}>
+          {NativeApp ? (
+            <Suspense
+              fallback={
+                <div data-webos-loading className="flex h-full items-center justify-center font-mono text-[11px] text-[var(--os-muted)]">
+                  Đang mở ứng dụng...
+                </div>
+              }
+            >
+              <NativeApp cliAppId={cli ? appId : undefined} instanceId={instanceId} launchPath={launchPath} />
+            </Suspense>
+          ) : schema ? (
+            <SchemaRenderer instanceId={instanceId} schema={schema} allowedOrigins={allowedOrigins} />
+          ) : (
+            <div data-webos-loading className="flex h-full items-center justify-center gap-2 font-mono text-[11px] text-[var(--os-muted)]">
+              {status === "booting" ? "Đang nạp runtime..." : "Đang chờ giao diện từ ứng dụng..."}
+            </div>
+          )}
+        </AppErrorBoundary>
+      )}
+    </div>
+  );
+});

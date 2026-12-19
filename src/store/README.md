@@ -1,0 +1,25 @@
+# `src/store/` — trạng thái desktop
+
+`shell-store.ts` (zustand, không middleware) giữ toàn bộ trạng thái UI:
+
+```ts
+apps:      Record<appId, ToolManifest>     // đã validate
+windows:   Record<instanceId, { rect, z, minimized, maximized, appId }>
+instances: Record<instanceId, { status, schema, error, memoryBytes, durationMs, logs, syncCount }>
+order:     instanceId[]                     // thứ tự mobile bar/dock và scroll-snap
+activeId, zCounter, launcherOpen
+```
+
+Hành động: `registerApp`, `openWindow`, `closeWindow`, `focusWindow`, `minimizeWindow`, `restoreWindow`, `toggleMaximize`, `setRect`, `setActive`, `setStatus`, `setSchema`, `setMetrics`, `appendLog`, `markSync`, `setLauncherOpen`.
+
+## Quy ước
+
+- Không đặt `Worker`, DOM node hay promise vào store — chỉ dữ liệu thuần.
+- `setSchema` chỉ tạo object mới khi schema thực sự đổi; `SchemaRenderer` được `memo`.
+- `focusWindow` là no-op nếu cửa sổ đã active → tránh re-render cả desktop khi click trong cửa sổ.
+- `closeWindow` tính lại `activeId` theo z-index lớn nhất trong các cửa sổ còn hiển thị.
+- Log giữ tối đa 100 dòng/instance.
+
+Logs/metrics hiện chưa có UI riêng; đây là chỗ để gắn bảng "Process Monitor" ở phase sau mà không đổi runtime.
+
+`settings-store.ts` lưu localStorage (`webos:settings`): wallpaper, accent, cỡ chữ Editor/Terminal, `compact`, `showWidgets`, `showDesktopIcons`, `pinnedApps`. `pinnedApps` được lọc theo id app built-in, không trùng; mặc định ghim `files` và `terminal`. Action: `setWallpaper`, `setAccent`, `setEditorFontSize`, `setTerminalFontSize`, `setCompact`, `setShowWidgets`, `setShowDesktopIcons`, `setPinnedApps`, `togglePinnedApp`, `reset`.

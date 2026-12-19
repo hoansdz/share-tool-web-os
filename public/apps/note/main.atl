@@ -1,0 +1,92 @@
+// Note — Compose-style declarative UI with direct widget callbacks + buffered virtual FS.
+@import("os/fs")
+@import("os/env")
+
+class NoteApp extends Application {
+    var fd: Int = 0
+    var text: String = ""
+    var status: String = "Sẵn sàng"
+    var hint: String = "buffer trong RAM"
+    var tone: Tone = Tone.INFO
+
+    constructor() {
+        super()
+        this.fd = OsFs.open("note.txt", "rw")
+        val saved = OsFs.read(this.fd)
+        this.text = OsState.get("note.text")
+        if (this.text == "") {
+            this.text = saved
+        }
+        val savedStatus = OsState.get("note.status")
+        if (savedStatus != "") {
+            this.status = savedStatus
+        }
+        val savedHint = OsState.get("note.hint")
+        if (savedHint != "") {
+            this.hint = savedHint
+        }
+        if (this.status == "Chưa flush") {
+            this.tone = Tone.WARN
+        }
+    }
+
+    @override
+    fun onCreate() {
+        this.status = "Sẵn sàng"
+        this.hint = "buffer trong RAM"
+        this.tone = Tone.INFO
+        OsState.set("note.status", this.status)
+        OsState.set("note.hint", this.hint)
+    }
+
+    @override
+    fun onBuild(): Widget {
+        val header = Row([
+            Title("Note"),
+            Badge(label = "OsFs buffered", tone = Tone.INFO)
+        ])
+
+        return Column([
+            header,
+            Muted("Ghi chú nằm trong RAM rồi tự flush xuống OPFS. Trạng thái lưu bền vững trong AppData riêng."),
+            TextArea(
+                label = "Nội dung ghi chú",
+                value = this.text,
+                rows = 12,
+                placeholder = "Viết gì đó vào đây...",
+                onChange = { next ->
+                    this.text = next
+                    OsState.set("note.text", next)
+                    OsFs.write(this.fd, next)
+                    this.status = "Chưa flush"
+                    this.hint = "auto sau 2s"
+                    this.tone = Tone.WARN
+                    OsState.set("note.status", this.status)
+                    OsState.set("note.hint", this.hint)
+                }
+            ),
+            Row([
+                Button(label = "Lưu ngay", modifier = Modifier(fill = 1), onClick = {
+                    OsFs.write(this.fd, this.text)
+                    OsFs.flush(this.fd)
+                    this.status = "Đã flush"
+                    this.hint = "đã ghi xuống OPFS"
+                    this.tone = Tone.INFO
+                    OsState.set("note.status", this.status)
+                    OsState.set("note.hint", this.hint)
+                    Os.notify("Đã lưu ghi chú")
+                }),
+                Button(label = "Xem env ảo", tone = ButtonTone.GHOST, modifier = Modifier(fill = 1), onClick = {
+                    val profile = OsEnv.profile()
+                    Os.log("Virtual environment: " + profile)
+                    Os.notify("Đã ghi hồ sơ ảo vào log")
+                })
+            ]),
+            Divider(),
+            Row([
+                Stat(label = "Buffer", value = this.status, hint = this.hint, tone = this.tone),
+                Stat(label = "Đích lưu", value = "AppData + OPFS", hint = "lưu tự động", tone = Tone.INFO)
+            ])
+        ])
+    }
+}

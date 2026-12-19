@@ -1,0 +1,31 @@
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->
+
+## Autolang App Authoring & Verification Guide
+
+- When creating, editing, or reviewing any Autolang (`.atl`) app or SDK capability in this repository, read [`AUTOLANG_AGENT_GUIDE.md`](AUTOLANG_AGENT_GUIDE.md) first (standardized static `Os*` services, UI enums, removed legacy APIs, and `autolang-compiler` 0.0.34 rules).
+- Verify edits via `npm run test:autolang`, `npm run typecheck`, or the internal compiler endpoint `GET|POST /api/autolang/compile-all` (`src/app/api/autolang/compile-all/route.ts`).
+
+## Documentation Sync Requirement (Mandatory)
+
+- Every time an agent updates code, features, SDK APIs, UI components, or architecture in this repository, it MUST update all affected documentation before finishing:
+  1. Root [`README.md`](README.md) (when features, setup, architecture, or workflows change).
+  2. Module-level `README.md` files for every modified directory (for example `src/components/ui-renderer/README.md`, `src/runtime/contracts/README.md`, `src/runtime/worker/engine/autolang/README.md`, etc.).
+  3. [`AUTOLANG_AGENT_GUIDE.md`](AUTOLANG_AGENT_GUIDE.md) (when Autolang SDK APIs, widgets, enums, modifiers, compiler rules, or verification steps change).
+  4. App Studio docs in [`src/apps/native/studio/autolang-docs.ts`](src/apps/native/studio/autolang-docs.ts) (when Autolang APIs, widgets, enums, modifiers, templates, or usage guides change).
+- Run `npm run test:autolang` (which includes `src/apps/native/studio/autolang-docs.test.ts`) to confirm App Studio documentation stays in sync with the SDK and compiler.

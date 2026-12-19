@@ -1,0 +1,291 @@
+import type { TerminalLaunch, TerminalOutput } from "@/runtime/contracts/messages";
+import type { RunResult } from "@/runtime/contracts/engine";
+import type { FsChange } from "@/runtime/contracts/fs";
+import type { HostDialogRequest, NotifyLevel, TaskActionType } from "@/runtime/contracts/host-api";
+import type { ToolManifest } from "@/runtime/contracts/manifest";
+import { isWorkerToShell, type ShellToWorker } from "@/runtime/contracts/messages";
+import type { ToolEvent } from "@/runtime/contracts/ui";
+import type { UIPatch } from "@/runtime/contracts/ui-patch";
+
+export interface AppHostCallbacks {
+  onTerminal?(output: TerminalOutput): void;
+  onReady(): void;
+  onSchema(schemaJson: string): void;
+  onSchemaPatch?(patch: UIPatch): void;
+  onNotify(level: NotifyLevel, message: string): void;
+  onLog(line: string): void;
+  onResult(result: RunResult): void;
+  onSync(changes: FsChange[]): void;
+  onScheduleSet?(schedule: {
+    id: string;
+    title: string;
+    triggerAtMs: number;
+    repeatMinutes: number;
+    message: string;
+    actionType?: TaskActionType;
+    targetUrl?: string;
+    payloadJson?: string;
+  }): void;
+  onScheduleCancel?(id: string): void;
+  onScheduleRunNow?(id: string): void;
+  onToast?(level: NotifyLevel, message: string, durationMs: number): void;
+  onAppOpen?(appId: string, filePath?: string): void;
+  onAppOpenWith?(filePath: string, appId?: string): void;
+  onWindowMeta?(meta: { title?: string; dirty?: boolean }): void;
+  onDialogOpen?(request: HostDialogRequest): void;
+}
+
+const BOOT_TIMEOUT_MS = 20_000;
+const SHUTDOWN_GRACE_MS = 1_000;
+const MAX_PENDING_EVENTS = 64;
+
+/**
+ * Owns exactly one Worker per app instance. The shell-side watchdog is the
+ * authority on time limits: a Wasm loop blocks the worker thread, so the main
+ * thread is the only place that can still terminate it.
+ *
+ * Runs are strictly one at a time from the shell: while a run/event is in
+ * flight, new events wait in this queue. Every dispatched run gets its own
+ * watchdog, so a queued event can never execute unobserved by the main thread.
+ */
+export class AppHost {
+  private worker: Worker | null = null;
+  private bootTimer: ReturnType<typeof setTimeout> | null = null;
+  private runTimer: ReturnType<typeof setTimeout> | null = null;
+  private shutdownTimer: ReturnType<typeof setTimeout> | null = null;
+  private closed = false;
+  private ready = false;
+  private inFlight = false;
+  private pendingEvents: ToolEvent[] = [];
+
+  constructor(
+    private readonly instanceId: string,
+    private readonly manifest: ToolManifest,
+    private readonly source: string,
+    private readonly callbacks: AppHostCallbacks,
+    private readonly modules?: Record<string, string>,
+  ) {}
+
+  start(userId = "local", launchPath?: string, permissions?: Record<string, boolean>, terminal?: TerminalLaunch): void {
+    const worker = new Worker(new URL("../worker/tool.worker.ts", import.meta.url), {
+      type: "module",
+      name: `os:${this.manifest.id}:${this.instanceId}`,
+    });
+
+    worker.onmessage = (event: MessageEvent<unknown>) => this.handleMessage(event.data);
+    worker.onerror = (event) => {
+      this.fail(`Worker error: ${event.message || "unknown"}`);
+    };
+    worker.onmessageerror = () => this.fail("Worker message could not be deserialized");
+
+    this.worker = worker;
+    this.bootTimer = setTimeout(() => this.fail("Worker boot timeout"), BOOT_TIMEOUT_MS);
+    this.post({
+      kind: "boot",
+      instanceId: this.instanceId,
+      userId,
+      manifest: this.manifest,
+      source: this.source,
+      ...(this.modules ? { modules: this.modules } : {}),
+      launchPath,
+      terminal,
+      ...(permissions ? { permissions } : {}),
+    });
+  }
+
+  launchFile(filePath: string): void {
+    if (!this.worker || this.closed || !this.ready) return;
+    this.post({ kind: "launch", filePath });
+  }
+
+  sendEvent(event: ToolEvent): void {
+    // Events before `ready` would reach a worker with no engine; the shell
+    // ignores them instead of queueing them (the viewport is still booting).
+    if (!this.worker || this.closed || !this.ready) return;
+    if (this.inFlight) {
+      if (this.pendingEvents.length < MAX_PENDING_EVENTS) this.pendingEvents.push(event);
+      return;
+    }
+    this.begin({ kind: "event", event });
+  }
+
+  /** Ask the worker VFS to refresh changed paths (or reload full tree if omitted). */
+  reloadFs(paths?: string[]): void {
+    if (!this.worker || this.closed || !this.ready) return;
+    this.post(paths && paths.length > 0 ? { kind: "fs.reload", paths } : { kind: "fs.reload" });
+  }
+
+  /** Push the latest server-side queue snapshot down to WorkerHostAPI. */
+  syncSchedules(tasksJson: string): void {
+    if (!this.worker || this.closed || !this.ready) return;
+    this.post({ kind: "schedule.sync", tasksJson });
+  }
+
+  shutdown(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.pendingEvents = [];
+    this.inFlight = false;
+    this.clearTimer("boot");
+    this.clearTimer("run");
+    this.post({ kind: "shutdown" });
+    this.shutdownTimer = setTimeout(() => this.terminate(), SHUTDOWN_GRACE_MS);
+  }
+
+  private post(message: ShellToWorker): void {
+    this.worker?.postMessage(message);
+  }
+
+  private begin(message: ShellToWorker): void {
+    if (!this.worker || this.closed) return;
+    this.inFlight = true;
+    this.post(message);
+    this.armWatchdog();
+  }
+
+  private dispatchNext(): void {
+    if (!this.worker || this.closed || !this.ready || this.inFlight) return;
+    const next = this.pendingEvents.shift();
+    if (!next) return;
+    this.begin({ kind: "event", event: next });
+  }
+
+  private handleMessage(raw: unknown): void {
+    if (!isWorkerToShell(raw)) return;
+
+    switch (raw.kind) {
+      case "terminal":
+        if (!this.closed) this.callbacks.onTerminal?.(raw.output);
+        break;
+      case "ready":
+        this.clearTimer("boot");
+        this.ready = true;
+        this.callbacks.onReady();
+        // First execution runs under the same watchdog as tool events, so a
+        // hung tool is terminated after manifest.limits.timeoutMs.
+        this.begin({ kind: "run" });
+        break;
+      case "ui.render":
+        this.callbacks.onSchema(raw.schemaJson);
+        break;
+      case "ui.patch":
+        this.callbacks.onSchemaPatch?.(raw.patch);
+        break;
+      case "notify":
+        this.callbacks.onNotify(raw.level, raw.message);
+        break;
+      case "log":
+        this.callbacks.onLog(raw.line);
+        break;
+      case "run.result":
+        this.clearTimer("boot");
+        this.clearTimer("run");
+        this.callbacks.onResult(raw.result);
+        if (!this.ready) {
+          // Compile/boot failure: the worker never became ready. Report the
+          // original result once and terminate instead of sending `run`.
+          this.terminate();
+          break;
+        }
+        this.inFlight = false;
+        this.dispatchNext();
+        break;
+      case "fs.sync":
+        this.callbacks.onSync(raw.changes);
+        break;
+      case "schedule.set":
+        this.callbacks.onScheduleSet?.({
+          id: raw.id,
+          title: raw.title,
+          triggerAtMs: raw.triggerAtMs,
+          repeatMinutes: raw.repeatMinutes,
+          message: raw.message,
+          ...(raw.actionType ? { actionType: raw.actionType } : {}),
+          ...(raw.targetUrl ? { targetUrl: raw.targetUrl } : {}),
+          ...(raw.payloadJson ? { payloadJson: raw.payloadJson } : {}),
+        });
+        break;
+      case "schedule.cancel":
+        this.callbacks.onScheduleCancel?.(raw.id);
+        break;
+      case "schedule.run_now":
+        this.callbacks.onScheduleRunNow?.(raw.id);
+        break;
+      case "ui.toast":
+        this.callbacks.onToast?.(raw.level, raw.message, raw.durationMs);
+        break;
+      case "app.open":
+        this.callbacks.onAppOpen?.(raw.appId, raw.filePath);
+        break;
+      case "app.open_with":
+        this.callbacks.onAppOpenWith?.(raw.filePath, raw.appId);
+        break;
+      case "window.meta":
+        this.callbacks.onWindowMeta?.({
+          ...(raw.title !== undefined ? { title: raw.title } : {}),
+          ...(raw.dirty !== undefined ? { dirty: raw.dirty } : {}),
+        });
+        break;
+      case "dialog.open":
+        this.callbacks.onDialogOpen?.(raw.request);
+        break;
+      case "shutdown.ack":
+        this.terminate();
+        break;
+    }
+  }
+
+  private armWatchdog(): void {
+    if (this.runTimer !== null) return;
+    this.runTimer = setTimeout(
+      () => {
+        this.callbacks.onResult({
+          ok: false,
+          error: { kind: "limit", message: `Vượt quá ${this.manifest.limits.timeoutMs}ms — đã ngắt tiến trình` },
+          durationMs: this.manifest.limits.timeoutMs,
+          memoryBytes: 0,
+        });
+        this.terminate();
+      },
+      this.manifest.limits.timeoutMs + 300,
+    );
+  }
+
+  private fail(message: string): void {
+    this.clearTimer("boot");
+    this.pendingEvents = [];
+    this.inFlight = false;
+    this.callbacks.onResult({
+      ok: false,
+      error: { kind: "internal", message },
+      durationMs: 0,
+      memoryBytes: 0,
+    });
+    this.terminate();
+  }
+
+  private terminate(): void {
+    this.clearTimer("boot");
+    this.clearTimer("run");
+    this.pendingEvents = [];
+    this.inFlight = false;
+    if (this.shutdownTimer !== null) {
+      clearTimeout(this.shutdownTimer);
+      this.shutdownTimer = null;
+    }
+    this.worker?.terminate();
+    this.worker = null;
+    this.closed = true;
+  }
+
+  private clearTimer(which: "boot" | "run"): void {
+    if (which === "boot" && this.bootTimer !== null) {
+      clearTimeout(this.bootTimer);
+      this.bootTimer = null;
+    }
+    if (which === "run" && this.runTimer !== null) {
+      clearTimeout(this.runTimer);
+      this.runTimer = null;
+    }
+  }
+}

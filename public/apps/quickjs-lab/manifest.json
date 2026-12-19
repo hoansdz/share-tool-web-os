@@ -1,0 +1,20 @@
+{
+  "id": "quickjs-lab",
+  "name": "QuickJS Lab",
+  "version": "1.0.0",
+  "author": { "name": "WebOS Team" },
+  "engine": "quickjs",
+  "entry": "main.js",
+  "description": "App JavaScript mẫu chạy trên engine QuickJS WASM: state, tệp và mạng ảo.",
+  "icon": "monitor",
+  "multiInstance": true,
+  "supportsMobile": true,
+  "permissions": {
+    "ui": true,
+    "notifications": true,
+    "fs": { "read": true, "write": true, "paths": ["quickjs-demo.txt"] },
+    "net": { "allowedOrigins": ["https://api.demo.local"] }
+  },
+  "limits": { "maxMemoryBytes": 33554432, "maxOpcodeCount": 2000000, "timeoutMs": 4000 },
+  "ui": { "width": 620, "height": 560, "minWidth": 380, "minHeight": 380 }
+}

@@ -1,0 +1,142 @@
+import type { TerminalLaunch, TerminalOutput } from "./messages";
+import type { HostFileSystem } from "./fs";
+import type { ToolEvent, UISchema } from "./ui";
+
+export type NotifyLevel = "info" | "warn" | "error";
+export type TaskActionType = "notify" | "webhook" | "telegram";
+export type SystemDialogMode = "openFile" | "saveFile" | "selectFolder" | "confirm";
+
+export interface HostDialogRequest {
+  requestId: string;
+  mode: SystemDialogMode;
+  title?: string;
+  message?: string;
+  startDir?: string;
+  initialPath?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+}
+
+export interface HostScheduleOptions {
+  actionType?: TaskActionType;
+  targetUrl?: string;
+  payloadJson?: string;
+}
+
+export interface HostDataStore {
+  exists(path: string): number;
+  list(dir: string): string;
+  remove(path: string): number;
+  readText(path: string): string;
+  writeText(path: string, data: string): void;
+  mkdir(path: string): number;
+  stat(path: string): string;
+  readBytes?(path: string): Uint8Array;
+  writeBytes?(path: string, bytes: Uint8Array): void;
+  clear?(): void;
+  usage?(): number;
+}
+
+/** Current signed-in user + permission bits, exposed as `os.auth`. */
+export interface HostAuth {
+  userId(): string;
+  can(key: string): boolean;
+}
+
+/**
+ * What a tool can see. Deliberately free of fetch/localStorage/DOM: every
+ * capability is a host function that the worker implements and the shell
+ * mediates.
+ */
+export interface HostAPI {
+  terminal?: TerminalLaunch & { emit(output: TerminalOutput): void };
+  notify(message: string, level: string): void;
+  log(line: string): void;
+  app: {
+    launchFile(): string;
+    open?(appId: string, filePath?: string): void;
+    openWith?(filePath: string, appId?: string): void;
+  };
+  window?: {
+    setTitle(title: string): void;
+    setDirty(dirty: boolean): void;
+  };
+  dialog?: {
+    open(request: HostDialogRequest): void;
+  };
+  ui: {
+    render(schemaJson: string): void;
+    /** Optional fast path accepting an already-constructed UI schema object. */
+    renderSchema?(schema: unknown): void;
+    hasEvent(): number;
+    eventType(): string;
+    eventNode(): string;
+    eventValue(): string;
+    toast?(message: string, level: string, durationMs: number): void;
+  };
+  auth?: HostAuth;
+  state: {
+    get(key: string): string;
+    set(key: string, value: string): void;
+    remove(key: string): void;
+    clear(): void;
+    has?(key: string): boolean;
+    keys?(): string[];
+  };
+  data: HostDataStore;
+  fs: HostFileSystem;
+  clipboard: {
+    get(): string;
+    set(text: string): void;
+    clear?(): void;
+    hasText?(): boolean;
+  };
+  timer?: {
+    setTimeout(id: string, delayMs: number): boolean;
+    setInterval(id: string, intervalMs: number): boolean;
+    cancel(id: string): void;
+    cancelAll(): void;
+  };
+  keyboard?: {
+    register(id: string, shortcut: string): void;
+    unregister(id: string): void;
+    clear(): void;
+    listJson(): string;
+  };
+  theme?: {
+    isDark(): boolean;
+    mode(): string;
+    primary(): string;
+    background(): string;
+    foreground(): string;
+    accent(): string;
+  };
+  env: {
+    profileJson(): string;
+  };
+  net: {
+    fetchJson(requestJson: string): string;
+  };
+  json: {
+    escape(value: string): string;
+  };
+  schedule?: {
+    set(
+      id: string,
+      title: string,
+      triggerAtMs: number,
+      repeatMinutes: number,
+      message: string,
+      options?: HostScheduleOptions,
+    ): void;
+    cancel(id: string): void;
+    runNow?(id: string): void;
+    listJson?(): string;
+  };
+}
+
+export interface HostRuntimeState {
+  schema: UISchema | null;
+  lastEvent: ToolEvent | null;
+}

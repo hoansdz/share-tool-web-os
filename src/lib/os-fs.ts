@@ -1,0 +1,750 @@
+import { HOME, dirname, isInside, joinPath, normalizeFsPath } from "@/lib/path";
+import { sanitizeUserScopeId, seedFilesForUser, type PermissionKey } from "@/lib/permissions";
+import {
+  downloadFileFromSupabaseUsers,
+  listSupabaseUserObjects,
+  queueUserFileUpload,
+  removeFileFromSupabaseUsers,
+} from "@/lib/supabase-storage";
+import { useAuthStore } from "@/store/auth-store";
+
+export interface FsEntry {
+  name: string;
+  path: string;
+  kind: "file" | "dir";
+  size: number;
+  modifiedAt: number;
+}
+
+export interface FsStats {
+  files: number;
+  dirs: number;
+  bytes: number;
+}
+
+export type FsChangeKind = "write" | "remove" | "dir";
+
+export interface FsChangeEvent {
+  path: string;
+  kind: FsChangeKind;
+  /** `sandbox:<instanceId>` for sandbox writes, `system` for global changes. */
+  source?: string;
+}
+
+export type FsListener = (change: FsChangeEvent) => void;
+
+const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const ENCODER = new TextEncoder();
+const DECODER = new TextDecoder();
+
+const SEED_MARKER = "/home/README.md";
+
+export const HELLO_SAMPLE_ATL = `// Ứng dụng Autolang chuẩn — gắn trực tiếp onChange / onClick lên từng widget
+@import("os/fs")
+
+class HelloApp extends Application {
+    var path: String = "Documents/hello.txt"
+    var text: String = ""
+
+    constructor() {
+        super()
+        this.text = OsState.get("hello.text")
+    }
+
+    @override
+    fun onCreate() {
+        if (this.text == "" && OsFs.exists(this.path)) {
+            this.text = OsFs.readText(this.path)
+            OsState.set("hello.text", this.text)
+        }
+    }
+
+    @override
+    fun onBuild(): Widget {
+        return Column([
+            Title("Xin chào từ Autolang"),
+            Muted("Tệp: " + this.path),
+            TextArea(label = "Nội dung", value = this.text, rows = 10, onChange = { next ->
+                this.text = next
+                OsState.set("hello.text", next)
+            }),
+            Row([
+                Button(label = "Lưu", modifier = Modifier(fill = 1), onClick = {
+                    OsFs.writeText(this.path, this.text)
+                    Os.notify("Đã lưu ~/" + this.path)
+                })
+            ])
+        ])
+    }
+}
+`;
+
+export const SEED_README_DEFAULT = `# WebOS`;
+
+const SEED_FILES: Record<string, string> = {
+  "/home/README.md": `# WebOS
+
+Chào mừng tới không gian làm việc WebOS.
+
+- **Tệp tin** duyệt và quản lý toàn bộ cây thư mục.
+- **Editor** mở, chỉnh sửa và định dạng mọi tệp văn bản/mã nguồn.
+- **Terminal** chạy lệnh trực tiếp trên cùng cây thư mục.
+- **App Studio** soạn thảo mã nguồn, chạy lệnh và tạo ứng dụng mới.
+`,
+  "/home/Documents/chao-mung.md": `# Sổ tay nhanh
+
+## Phím tắt
+- Ctrl+S lưu tệp đang mở
+- Ctrl+F tìm, Ctrl+H thay thế
+- Ctrl+N tệp mới, Ctrl+O mở tệp
+- Ctrl+W đóng tab
+
+## Gợi ý
+Mở Terminal và thử \`ls\`, \`tree\`, \`cat README.md\`.
+`,
+  "/home/Documents/ke-hoach.txt": `Kế hoạch tuần này
+1. Sắp xếp tài liệu trong Tệp tin và Soạn thảo.
+2. Thử lệnh quản lý thư mục trong Terminal.
+3. Mở Kho ứng dụng để cài thêm tiện ích.
+4. Viết một ứng dụng mới dùng chuẩn Application + onBuild(): Widget trong App Studio.
+`,
+  "/home/Projects/hello.atl": HELLO_SAMPLE_ATL,
+  "/home/Projects/notes.md": `# Ghi chú dự án
+
+- Engine Autolang chạy WASM trong Worker.
+- UI là JSON khai báo, không có DOM trong sandbox.
+- Modifier lo phần layout: padding, fill, width, rounded, align.
+`,
+};
+
+interface BackendEntry {
+  kind: "file" | "dir";
+  text: string;
+  size?: number;
+  modifiedAt: number;
+}
+
+interface Backend {
+  setScope?(userId: string): void;
+  init(): Promise<void>;
+  list(dir: string): Promise<FsEntry[]>;
+  stat(path: string): Promise<BackendEntry | null>;
+  read(path: string): Promise<string>;
+  write(path: string, text: string): Promise<void>;
+  mkdir(path: string): Promise<void>;
+  remove(path: string, recursive: boolean): Promise<void>;
+  snapshot?(): Record<string, BackendEntry>;
+}
+
+/* ------------------------------ memory ------------------------------ */
+
+class MemoryBackend implements Backend {
+  private readonly scopedNodes = new Map<string, Map<string, BackendEntry>>();
+  private nodes = new Map<string, BackendEntry>();
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private userId = "usr_admin_01";
+
+  constructor() {
+    this.scopedNodes.set(this.userId, this.nodes);
+  }
+
+  setScope(userId: string): void {
+    this.userId = sanitizeUserScopeId(userId);
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    let bucket = this.scopedNodes.get(this.userId);
+    if (!bucket) {
+      bucket = new Map<string, BackendEntry>();
+      this.scopedNodes.set(this.userId, bucket);
+    }
+    this.nodes = bucket;
+  }
+
+  async init(): Promise<void> {
+    if (this.nodes.size === 0) {
+      await this.restore();
+    }
+    if (!this.nodes.has(HOME)) {
+      this.nodes.set(HOME, { kind: "dir", text: "", modifiedAt: Date.now() });
+    }
+  }
+
+  async list(dir: string): Promise<FsEntry[]> {
+    const normalized = normalizeFsPath(dir);
+    const prefix = `${normalized}/`;
+    const entries: FsEntry[] = [];
+    for (const [path, node] of this.nodes) {
+      if (!path.startsWith(prefix)) continue;
+      const rest = path.slice(prefix.length);
+      if (!rest || rest.includes("/")) continue;
+      entries.push({
+        name: rest,
+        path,
+        kind: node.kind,
+        size: node.kind === "file" ? ENCODER.encode(node.text).byteLength : 0,
+        modifiedAt: node.modifiedAt,
+      });
+    }
+    return entries.sort(compareEntries);
+  }
+
+  async stat(path: string): Promise<BackendEntry | null> {
+    return this.nodes.get(normalizeFsPath(path)) ?? null;
+  }
+
+  async read(path: string): Promise<string> {
+    const node = this.nodes.get(normalizeFsPath(path));
+    if (!node || node.kind !== "file") throw new Error(`Không tìm thấy tệp: ${path}`);
+    return node.text;
+  }
+
+  async write(path: string, text: string): Promise<void> {
+    const normalized = normalizeFsPath(path);
+    await this.ensureDir(dirname(normalized));
+    this.nodes.set(normalized, { kind: "file", text, modifiedAt: Date.now() });
+    this.persist();
+  }
+
+  async mkdir(path: string): Promise<void> {
+    await this.ensureDir(normalizeFsPath(path));
+  }
+
+  async remove(path: string, recursive: boolean): Promise<void> {
+    const normalized = normalizeFsPath(path);
+    if (normalized === HOME) throw new Error("Không thể xoá thư mục gốc");
+    const node = this.nodes.get(normalized);
+    if (!node) return;
+    if (node.kind === "dir" && !recursive) {
+      const children = await this.list(normalized);
+      if (children.length > 0) throw new Error("Thư mục không rỗng");
+    }
+    for (const key of [...this.nodes.keys()]) {
+      if (key === normalized || key.startsWith(`${normalized}/`)) this.nodes.delete(key);
+    }
+    this.persist();
+  }
+
+  snapshot(): Record<string, BackendEntry> {
+    const out: Record<string, BackendEntry> = {};
+    for (const [path, node] of this.nodes) {
+      if (path === HOME) continue;
+      out[path] = node;
+    }
+    return out;
+  }
+
+  private async ensureDir(path: string): Promise<void> {
+    const normalized = normalizeFsPath(path);
+    if (this.nodes.get(normalized)?.kind === "dir") return;
+    if (normalized !== HOME) await this.ensureDir(dirname(normalized));
+    const existing = this.nodes.get(normalized);
+    if (existing?.kind === "file") throw new Error(`Đã có tệp trùng tên: ${normalized}`);
+    this.nodes.set(normalized, { kind: "dir", text: "", modifiedAt: Date.now() });
+  }
+
+  private persist(): void {
+    if (typeof indexedDB === "undefined") return;
+    if (this.persistTimer) clearTimeout(this.persistTimer);
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      const snapshot = this.snapshot();
+      const scope = this.userId;
+      try {
+        const request = indexedDB.open("webos-fs", 1);
+        request.onupgradeneeded = () => {
+          if (!request.result.objectStoreNames.contains("tree")) request.result.createObjectStore("tree");
+        };
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction("tree", "readwrite");
+          tx.objectStore("tree").put(snapshot, `root:${scope}`);
+          tx.oncomplete = () => db.close();
+        };
+      } catch {
+        /* persistence is best effort */
+      }
+    }, 250);
+  }
+
+  private async restore(): Promise<void> {
+    if (typeof indexedDB === "undefined") return;
+    const scope = this.userId;
+    const snapshot = await new Promise<Record<string, BackendEntry> | undefined>((resolve) => {
+      try {
+        const request = indexedDB.open("webos-fs", 1);
+        request.onupgradeneeded = () => {
+          if (!request.result.objectStoreNames.contains("tree")) request.result.createObjectStore("tree");
+        };
+        request.onsuccess = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains("tree")) {
+            db.close();
+            resolve(undefined);
+            return;
+          }
+          const tx = db.transaction("tree", "readonly");
+          const get = tx.objectStore("tree").get(`root:${scope}`);
+          get.onsuccess = () => {
+            db.close();
+            resolve(get.result as Record<string, BackendEntry> | undefined);
+          };
+          get.onerror = () => {
+            db.close();
+            resolve(undefined);
+          };
+        };
+        request.onerror = () => resolve(undefined);
+      } catch {
+        resolve(undefined);
+      }
+    });
+    if (!snapshot) return;
+    for (const [path, node] of Object.entries(snapshot)) {
+      try {
+        this.nodes.set(normalizeFsPath(path), node);
+      } catch {
+        /* skip malformed keys */
+      }
+    }
+  }
+}
+
+/* ------------------------------- OPFS ------------------------------- */
+
+function opfsSegment(name: string): string {
+  // FileSystem handles accept any name, but a leading dot keeps a hidden tree
+  // tidy and avoids clashing with an app called e.g. "storage".
+  return name;
+}
+
+async function resolveDir(
+  root: FileSystemDirectoryHandle,
+  path: string,
+  create: boolean,
+): Promise<FileSystemDirectoryHandle> {
+  let dir = root;
+  for (const part of path.split("/").filter(Boolean)) {
+    dir = await dir.getDirectoryHandle(opfsSegment(part), { create });
+  }
+  return dir;
+}
+
+class OpfsBackend implements Backend {
+  private root: FileSystemDirectoryHandle | null = null;
+  private userId = "usr_admin_01";
+
+  setScope(userId: string): void {
+    this.userId = sanitizeUserScopeId(userId);
+    this.root = null;
+  }
+
+  async init(): Promise<void> {
+    const storage = await navigator.storage.getDirectory();
+    const user = await storage.getDirectoryHandle("storage", { create: true });
+    const scoped = await user.getDirectoryHandle(this.userId, { create: true });
+    const home = await scoped.getDirectoryHandle("home", { create: true });
+    this.root = home;
+  }
+
+  private handle(): FileSystemDirectoryHandle {
+    if (!this.root) throw new Error("OPFS chưa sẵn sàng");
+    return this.root;
+  }
+
+  async list(dir: string): Promise<FsEntry[]> {
+    const normalized = normalizeFsPath(dir);
+    const relative = normalized === HOME ? "" : normalized.slice(HOME.length + 1);
+    const handle = await resolveDir(this.handle(), relative, false);
+    const dirs: FsEntry[] = [];
+    const fileHandles: Array<{ name: string; handle: FileSystemFileHandle }> = [];
+    const iterator = handle as unknown as AsyncIterableIterator<[string, FileSystemHandle]>;
+    for await (const [name, child] of iterator) {
+      if (child.kind === "directory") {
+        dirs.push({ name, path: joinPath(normalized, name), kind: "dir", size: 0, modifiedAt: 0 });
+      } else {
+        fileHandles.push({ name, handle: child as FileSystemFileHandle });
+      }
+    }
+    const files = await Promise.all(
+      fileHandles.map(async ({ name, handle: fileHandle }) => {
+        const file = await fileHandle.getFile();
+        return {
+          name,
+          path: joinPath(normalized, name),
+          kind: "file" as const,
+          size: file.size,
+          modifiedAt: file.lastModified,
+        };
+      }),
+    );
+    return [...dirs, ...files].sort(compareEntries);
+  }
+
+  async stat(path: string): Promise<BackendEntry | null> {
+    const normalized = normalizeFsPath(path);
+    if (normalized === HOME) return { kind: "dir", text: "", modifiedAt: 0 };
+    const parent = await resolveDir(this.handle(), dirname(normalized).slice(HOME.length + 1), false).catch(
+      () => null,
+    );
+    if (!parent) return null;
+    const name = normalized.slice(normalized.lastIndexOf("/") + 1);
+    try {
+      const file = await (await parent.getFileHandle(name)).getFile();
+      return { kind: "file", text: "", size: file.size, modifiedAt: file.lastModified };
+    } catch {
+      /* not a file */
+    }
+    try {
+      await parent.getDirectoryHandle(name);
+      return { kind: "dir", text: "", modifiedAt: 0 };
+    } catch {
+      return null;
+    }
+  }
+
+  async read(path: string): Promise<string> {
+    const normalized = normalizeFsPath(path);
+    const handle = await resolveDir(this.handle(), dirname(normalized).slice(HOME.length + 1), false);
+    const name = normalized.slice(normalized.lastIndexOf("/") + 1);
+    const file = await (await handle.getFileHandle(name)).getFile();
+    if (file.size > MAX_FILE_BYTES) throw new Error("Tệp lớn hơn 4 MB");
+    return file.text();
+  }
+
+  async write(path: string, text: string): Promise<void> {
+    const normalized = normalizeFsPath(path);
+    const parent = await resolveDir(this.handle(), dirname(normalized).slice(HOME.length + 1), true);
+    const name = normalized.slice(normalized.lastIndexOf("/") + 1);
+    const handle = await parent.getFileHandle(name, { create: true });
+    const writable = await handle.createWritable();
+    await writable.write(text);
+    await writable.close();
+  }
+
+  async mkdir(path: string): Promise<void> {
+    const normalized = normalizeFsPath(path);
+    await resolveDir(this.handle(), normalized.slice(HOME.length + 1), true);
+  }
+
+  async remove(path: string, recursive: boolean): Promise<void> {
+    const normalized = normalizeFsPath(path);
+    if (normalized === HOME) throw new Error("Không thể xoá thư mục gốc");
+    const parent = await resolveDir(this.handle(), dirname(normalized).slice(HOME.length + 1), false);
+    const name = normalized.slice(normalized.lastIndexOf("/") + 1);
+    await parent.removeEntry(name, { recursive });
+  }
+}
+
+/* ---------------------------- service ---------------------------- */
+
+function compareEntries(a: FsEntry, b: FsEntry): number {
+  if (a.kind !== b.kind) return a.kind === "dir" ? -1 : 1;
+  return a.name.localeCompare(b.name, "vi");
+}
+
+export class OsFileSystem {
+  private readonly backend: Backend;
+  private readonly listeners = new Set<FsListener>();
+  private readonly enforcePermissions: boolean;
+  private ready: Promise<void> | null = null;
+  private cachedStats: FsStats | null = null;
+  private userId = "usr_admin_01";
+
+  constructor(options: { backend?: "auto" | "memory"; enforcePermissions?: boolean } = {}) {
+    this.backend = options.backend === "memory" ? new MemoryBackend() : createAutoBackend();
+    this.enforcePermissions = Boolean(options.enforcePermissions);
+    if (this.enforcePermissions) {
+      this.userId = sanitizeUserScopeId(useAuthStore.getState().user.id);
+      this.backend.setScope?.(this.userId);
+    }
+  }
+
+  getUserScope(): string {
+    return this.userId;
+  }
+
+  async setUserScope(userId: string): Promise<void> {
+    const next = sanitizeUserScopeId(userId);
+    if (next === this.userId && this.ready) return;
+    this.userId = next;
+    this.ready = null;
+    this.cachedStats = null;
+    this.backend.setScope?.(next);
+    await this.init();
+    this.emit({ path: HOME, kind: "dir", source: "system" });
+  }
+
+  private assertPermission(key: PermissionKey): void {
+    if (this.enforcePermissions) {
+      useAuthStore.getState().assertPermission(key);
+    }
+  }
+
+  private shouldSyncCloud(): boolean {
+    if (!this.enforcePermissions) return false;
+    const auth = useAuthStore.getState();
+    return auth.cloudSyncEnabled && auth.can("storage.sync");
+  }
+
+  init(): Promise<void> {
+    if (!this.ready) {
+      this.ready = (async () => {
+        await this.backend.init();
+        await this.seed();
+      })().catch((error) => {
+        this.ready = null;
+        throw error;
+      });
+    }
+    return this.ready;
+  }
+
+  subscribe(listener: FsListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Re-read external changes (for example a write from a sandboxed app). */
+  notifyExternal(path: string = HOME, source?: string): void {
+    this.cachedStats = null;
+    this.emit({ path, kind: "dir", source });
+  }
+
+  /** Normalize and reject anything outside `/home`. */
+  private resolve(path: string): string {
+    const normalized = normalizeFsPath(path);
+    if (!isInside(normalized, HOME)) throw new Error(`Ngoài phạm vi ~: ${path}`);
+    return normalized;
+  }
+
+  async list(dir: string = HOME): Promise<FsEntry[]> {
+    this.assertPermission("fs.read");
+    await this.init();
+    return this.backend.list(this.resolve(dir));
+  }
+
+  async exists(path: string): Promise<boolean> {
+    this.assertPermission("fs.read");
+    await this.init();
+    return (await this.backend.stat(this.resolve(path))) !== null;
+  }
+
+  async stat(path: string): Promise<{ kind: "file" | "dir"; size: number; modifiedAt: number } | null> {
+    this.assertPermission("fs.read");
+    await this.init();
+    const entry = await this.backend.stat(this.resolve(path));
+    if (!entry) return null;
+    return {
+      kind: entry.kind,
+      size: entry.kind === "dir" ? 0 : (entry.size ?? ENCODER.encode(entry.text).byteLength),
+      modifiedAt: entry.modifiedAt,
+    };
+  }
+
+  async readText(path: string): Promise<string> {
+    this.assertPermission("fs.read");
+    await this.init();
+    return this.backend.read(this.resolve(path));
+  }
+
+  async writeText(path: string, text: string): Promise<void> {
+    this.assertPermission("fs.write");
+    await this.init();
+    const normalized = this.resolve(path);
+    if (normalized === HOME) throw new Error("Không thể ghi đè thư mục gốc");
+    if (ENCODER.encode(text).byteLength > MAX_FILE_BYTES) throw new Error("Tệp lớn hơn 4 MB");
+    const parent = await this.backend.stat(dirname(normalized));
+    if (parent && parent.kind === "file") throw new Error("Thư mục cha là một tệp");
+    if (!parent) await this.backend.mkdir(dirname(normalized));
+    await this.backend.write(normalized, text);
+    this.cachedStats = null;
+    this.emit({ path: normalized, kind: "write" });
+    if (this.shouldSyncCloud()) {
+      queueUserFileUpload(this.userId, normalized, text);
+    }
+  }
+
+  async mkdir(path: string): Promise<void> {
+    this.assertPermission("fs.write");
+    await this.init();
+    const normalized = this.resolve(path);
+    const existing = await this.backend.stat(normalized);
+    if (existing) throw new Error("Đã tồn tại");
+    await this.backend.mkdir(normalized);
+    this.cachedStats = null;
+    this.emit({ path: normalized, kind: "dir" });
+  }
+
+  async remove(path: string, options: { recursive?: boolean } = {}): Promise<void> {
+    this.assertPermission("fs.delete");
+    await this.init();
+    const normalized = this.resolve(path);
+    if (normalized === HOME) throw new Error("Không thể xoá thư mục gốc");
+    await this.backend.remove(normalized, Boolean(options.recursive));
+    this.cachedStats = null;
+    this.emit({ path: normalized, kind: "remove" });
+    if (this.shouldSyncCloud()) {
+      void removeFileFromSupabaseUsers(this.userId, normalized);
+    }
+  }
+
+  async move(from: string, to: string): Promise<void> {
+    this.assertPermission("fs.write");
+    this.assertPermission("fs.delete");
+    await this.init();
+    const source = this.resolve(from);
+    const target = this.resolve(to);
+    if (source === target) return;
+    if (target.startsWith(`${source}/`)) throw new Error("Không thể chuyển thư mục vào chính nó");
+    const entry = await this.backend.stat(source);
+    if (!entry) throw new Error(`Không tìm thấy: ${from}`);
+    if (await this.backend.stat(target)) throw new Error(`Đích đã tồn tại: ${to}`);
+    if (entry.kind === "file") {
+      await this.writeText(target, await this.backend.read(source));
+      await this.backend.remove(source, false);
+      if (this.shouldSyncCloud()) {
+        void removeFileFromSupabaseUsers(this.userId, source);
+      }
+    } else {
+      await this.copyDirectory(source, target);
+      await this.backend.remove(source, true);
+    }
+    this.cachedStats = null;
+    this.emit({ path: target, kind: "write" });
+    this.emit({ path: source, kind: "remove" });
+  }
+
+  async copy(from: string, to: string): Promise<void> {
+    this.assertPermission("fs.read");
+    this.assertPermission("fs.write");
+    await this.init();
+    const source = this.resolve(from);
+    const target = this.resolve(to);
+    if (source === target) return;
+    if (target.startsWith(`${source}/`)) throw new Error("Không thể sao chép thư mục vào chính nó");
+    const entry = await this.backend.stat(source);
+    if (!entry) throw new Error(`Không tìm thấy: ${from}`);
+    if (await this.backend.stat(target)) throw new Error(`Đích đã tồn tại: ${to}`);
+    if (entry.kind === "file") {
+      await this.writeText(target, await this.backend.read(source));
+    } else {
+      await this.copyDirectory(source, target);
+    }
+    this.cachedStats = null;
+    this.emit({ path: target, kind: "write" });
+  }
+
+  async stats(): Promise<FsStats> {
+    await this.init();
+    if (this.cachedStats) return this.cachedStats;
+    const result: FsStats = { files: 0, dirs: 0, bytes: 0 };
+    const walk = async (dir: string): Promise<void> => {
+      const entries = await this.backend.list(dir);
+      const subdirs: string[] = [];
+      for (const entry of entries) {
+        if (entry.kind === "dir") {
+          result.dirs += 1;
+          subdirs.push(entry.path);
+        } else {
+          result.files += 1;
+          result.bytes += entry.size;
+        }
+      }
+      if (subdirs.length > 0) {
+        await Promise.all(subdirs.map((sub) => walk(sub)));
+      }
+    };
+    await walk(HOME);
+    this.cachedStats = result;
+    return result;
+  }
+
+  async clear(): Promise<void> {
+    this.assertPermission("storage.clear");
+    await this.init();
+    for (const entry of await this.backend.list(HOME)) {
+      await this.backend.remove(entry.path, true);
+    }
+    this.cachedStats = null;
+    await this.seed(true);
+    this.emit({ path: HOME, kind: "dir", source: "system" });
+  }
+
+  async syncWithSupabaseUsers(): Promise<{ pulled: number }> {
+    this.assertPermission("storage.sync");
+    await this.init();
+    const remoteFiles = await listSupabaseUserObjects(this.userId);
+    let pulled = 0;
+    for (const remote of remoteFiles) {
+      const local = await this.backend.stat(remote.path);
+      if (!local || local.modifiedAt < remote.updatedAt) {
+        const content = await downloadFileFromSupabaseUsers(this.userId, remote.path);
+        if (content !== null) {
+          const parent = await this.backend.stat(dirname(remote.path));
+          if (!parent) await this.backend.mkdir(dirname(remote.path));
+          await this.backend.write(remote.path, content);
+          pulled += 1;
+        }
+      }
+    }
+    if (pulled > 0) {
+      this.cachedStats = null;
+      this.emit({ path: HOME, kind: "dir", source: "supabase" });
+    }
+    return { pulled };
+  }
+
+  private async copyDirectory(source: string, target: string): Promise<void> {
+    await this.backend.mkdir(target);
+    for (const entry of await this.backend.list(source)) {
+      if (entry.kind === "dir") await this.copyDirectory(entry.path, joinPath(target, entry.name));
+      else await this.writeText(joinPath(target, entry.name), await this.backend.read(entry.path));
+    }
+  }
+
+  private async seed(force = false): Promise<void> {
+    if (!force) {
+      const marker = await this.backend.stat(SEED_MARKER).catch(() => null);
+      if (marker) {
+        const helloStat = await this.backend.stat("/home/Projects/hello.atl").catch(() => null);
+        if (helloStat) {
+          const helloText = await this.backend.read("/home/Projects/hello.atl").catch(() => "");
+          if (helloText.includes("os_state_get(") || helloText.includes("os_fs_write_text(")) {
+            await this.backend.write("/home/Projects/hello.atl", HELLO_SAMPLE_ATL);
+            this.cachedStats = null;
+          }
+        }
+        return;
+      }
+    }
+    const dirs = ["/home/Documents", "/home/Projects", "/home/Downloads", "/home/Desktop"];
+    for (const dir of dirs) {
+      if (!(await this.backend.stat(dir))) await this.backend.mkdir(dir);
+    }
+    const activeUser = this.enforcePermissions ? useAuthStore.getState().user : null;
+    const files = activeUser ? { ...SEED_FILES, ...seedFilesForUser(activeUser) } : SEED_FILES;
+    for (const [path, text] of Object.entries(files)) {
+      if (force || !(await this.backend.stat(path))) await this.backend.write(path, text);
+    }
+    this.cachedStats = null;
+  }
+
+  private emit(change: FsChangeEvent): void {
+    for (const listener of this.listeners) listener(change);
+  }
+}
+
+function createAutoBackend(): Backend {
+  if (typeof navigator === "undefined" || !navigator.storage?.getDirectory) return new MemoryBackend();
+  return new OpfsBackend();
+}
+
+/** The single shared tree every system app reads and writes. */
+export const osFs = new OsFileSystem({ enforcePermissions: true });
+
+/** Test seam: a backend that never touches OPFS or IndexedDB. */
+export function createMemoryFs(): OsFileSystem {
+  return new OsFileSystem({ backend: "memory", enforcePermissions: false });
+}

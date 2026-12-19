@@ -1,0 +1,47 @@
+# `src/apps/` — registry gói công cụ
+
+`registry.ts` là **điểm duy nhất** shell dùng để tìm và tải app. Có hai loại app:
+
+- **Native** (`kind: "native"`): app hệ thống tin cậy nằm trong `src/apps/native/` (Files, Editor, Terminal, Store, Settings, Diagnostics), manifest sinh từ descriptor, `supportsMobile: true`, không cần tải file.
+- **Sandbox** (`kind: "sandbox"`, có `engine`: `"autolang"` | `"quickjs"`): gói app chạy trong Worker. App do App Studio tạo nằm ở `~/Apps/<id>`; chỉ `public/apps/note|data-explorer|mock-api-tester|quickjs-lab` còn là gói mẫu public (note là fallback khi chưa seed). `calculator`, `focus-clock` đã chuyển thành project template trong `src/apps/native/studio/templates.ts` và nằm trong `DEFAULT_SEEDED_APPS`.
+
+```
+/apps/<id>/manifest.json   → parseManifest() (zod), supportsMobile là tuỳ chọn nhưng bắt buộc phải true để mở trên điện thoại
+/apps/<id>/<manifest.entry> → một file nguồn duy nhất, cache theo version + entry
+~/Apps/<id>/manifest.json  → app App Studio (có thể có thêm lib/*.atl, main.js modules)
+```
+
+API:
+
+- `listBuiltInApps()` — danh sách descriptor (id, icon, accent, label, kind, engine) cho icon desktop, Spotlight launcher, dock và Settings.
+- `getDescriptor(appId)` — metadata trình bày, không tin cậy cho bảo mật.
+- `nativeManifest(descriptor)` — manifest tin cậy cho app native.
+- `loadManifest(appId)` — validate + kiểm tra `manifest.id === appId`.
+- `loadApp(appId)` — trả `{ manifest, source }`.
+
+`fetch` dùng `cache: "no-store"`; cache trong module đảm bảo mỗi app chỉ tải một lần mỗi phiên, nhưng vẫn thấy thay đổi file lúc dev.
+
+## Thêm app mẫu
+
+1. Ưu tiên tạo dự án trong App Studio: chọn template, khai báo `supportsMobile` (mặc định `true`), dùng **Tài liệu Autolang** trong app để xem hướng dẫn.
+2. Nếu cần gói public: tạo `public/apps/<id>/manifest.json` + `main.atl` (Autolang) hoặc `main.js` (QuickJS) với `supportsMobile: true`.
+3. Thêm descriptor vào `DESCRIPTORS` trong `registry.ts` (kèm `kind: "sandbox"` và `engine`).
+4. app-host-manager tự đăng ký manifest, record install và mở Worker; Launcher/App Store lọc app không hỗ trợ trên điện thoại, `openApp` báo lỗi tiếng Việt nếu cố mở.
+
+Contract manifest nằm ở `src/runtime/contracts/manifest.ts`. Ví dụ thực tế nằm ở `public/apps/README.md`.
+
+## Chế độ chia sẻ
+
+`src/runtime/shell/shared-app.ts` sinh `/share/<appId>` (và `/?shared=<appId>`); component `SharedAppShell` chạy app toàn màn hình, không chrome OS, vẫn dùng dữ liệu app theo user. Liên kết sai slug hoặc app không hỗ trợ điện thoại bị chặn với thông báo tiếng Việt.
+
+## Native app
+
+Thêm app native = thêm descriptor `kind: "native"` + component trong `src/apps/native/` và map trong `src/apps/native/index.ts`. Native app là mã tin cậy của shell nên bỏ qua Worker/sandbox, nhưng dùng chung window chrome, settings, thông báo và cây FS `src/lib/os-fs.ts`. Shell vẫn bắt lỗi runtime của native app vào `useErrorStore` để hiện trong Chẩn đoán.
+
+## Đổi sang Store/CDN
+
+Chỉ thay phần `fetchText()` trong file này (URL, auth, signature). Giữ nguyên `loadApp()` trả `{ manifest, source }` nên shell và Worker không đổi.
+
+> Phase 2: verify `integrity.sha256` của source trước khi trả về.
+
+Editor tích hợp trình đọc Markdown và soạn thảo mã. Các ID `notepad-pro` và `markdown-preview` chuyển sang `editor` khi mở. Hai dự án mẫu Autolang vẫn có trong Studio.

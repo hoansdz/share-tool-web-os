@@ -1,0 +1,8 @@
+import { joinParts, sliceDto, sliceFun, sliceOsClass } from "./source-slice";
+
+export const OS_STORAGE_SOURCE = joinParts(
+  sliceDto("FsEntry"),
+  sliceFun("__cloneFsEntries"),
+  sliceOsClass("OsData"),
+  sliceOsClass("OsPreferences"),
+);

@@ -1,0 +1,424 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+} from "react";
+import { notifySystem } from "@/components/notifications/notify";
+import { detectLanguage, formatCode } from "@/lib/code-formatter";
+import { osFs } from "@/lib/os-fs";
+import { basename, dirname, displayPath, extension } from "@/lib/path";
+import { parseManifest } from "@/runtime/contracts/manifest";
+import { useShellStore } from "@/store/shell-store";
+import type { ProjectDiagnostic } from "../templates";
+import {
+  assertInsideStudioHome,
+  assertStudioFileReadable,
+  assertStudioTextSize,
+  isInsideStudioHome,
+} from "../studio-limits";
+
+export interface ExternalFileConflict {
+  path: string;
+  baseText: string;
+  draftText: string;
+  diskText: string;
+}
+
+interface SaveOptions {
+  silent?: boolean;
+  skipDiagnostics?: boolean;
+}
+
+interface UseStudioFileBufferOptions {
+  activeTab: string | null;
+  canWrite: boolean;
+  studioAutoSave: boolean;
+  studioAutoSaveSeconds: number;
+  draftFilesRef: MutableRefObject<Record<string, string>>;
+  savedFilesRef: MutableRefObject<Record<string, string>>;
+  setActiveTab: Dispatch<SetStateAction<string | null>>;
+  setOpenTabs: Dispatch<SetStateAction<string[]>>;
+  setBufferRevision: Dispatch<SetStateAction<number>>;
+  setError: Dispatch<SetStateAction<string | null>>;
+  appendOutput: (line: string) => void;
+  runDiagnostics: (options?: { forceCompile?: boolean }) => Promise<ProjectDiagnostic[]>;
+  scheduleCompileCheck: () => void;
+  onExternalConflict?: (conflict: ExternalFileConflict) => void;
+  onFileSaved?: (info: { path: string; content: string; previousContent: string | undefined }) => void;
+}
+
+/**
+ * Owns open tab buffers, dirty tracking, save/autosave and formatting.
+ * The refs are created by the caller so the compiler hook can read the same
+ * in-memory buffers without re-rendering.
+ */
+export function useStudioFileBuffer({
+  activeTab,
+  canWrite,
+  studioAutoSave,
+  studioAutoSaveSeconds,
+  draftFilesRef,
+  savedFilesRef,
+  setActiveTab,
+  setOpenTabs,
+  setBufferRevision,
+  setError,
+  appendOutput,
+  runDiagnostics,
+  scheduleCompileCheck,
+  onExternalConflict,
+  onFileSaved,
+}: UseStudioFileBufferOptions) {
+  const [dirtyFiles, setDirtyFiles] = useState<Set<string>>(() => new Set());
+  const dirtyFilesRef = useRef<Set<string>>(dirtyFiles);
+  dirtyFilesRef.current = dirtyFiles;
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const selfWriteCountRef = useRef<Map<string, number>>(new Map());
+  const scheduleAutoSaveRef = useRef<() => void>(() => {});
+  const onExternalConflictRef = useRef(onExternalConflict);
+  onExternalConflictRef.current = onExternalConflict;
+  const onFileSavedRef = useRef(onFileSaved);
+  onFileSavedRef.current = onFileSaved;
+
+  const openFile = useCallback(
+    async (filePath: string) => {
+      if (draftFilesRef.current[filePath] !== undefined) {
+        if (!isInsideStudioHome(filePath)) {
+          setError("Đường dẫn nằm ngoài thư mục ~");
+          return;
+        }
+        setOpenTabs((prev) => (prev.includes(filePath) ? prev : [...prev, filePath]));
+        setActiveTab(filePath);
+        return;
+      }
+      try {
+        await assertStudioFileReadable(filePath);
+        const text = await osFs.readText(filePath);
+        assertStudioTextSize(text);
+        draftFilesRef.current[filePath] = text;
+        savedFilesRef.current[filePath] = text;
+        setOpenTabs((prev) => (prev.includes(filePath) ? prev : [...prev, filePath]));
+        setActiveTab(filePath);
+        setBufferRevision((v) => v + 1);
+        setError(null);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    },
+    [draftFilesRef, savedFilesRef, setActiveTab, setBufferRevision, setError, setOpenTabs],
+  );
+
+  const closeTab = useCallback(
+    (path: string) => {
+      delete draftFilesRef.current[path];
+      delete savedFilesRef.current[path];
+      setDirtyFiles((prev) => {
+        const next = new Set(prev);
+        next.delete(path);
+        return next;
+      });
+      setOpenTabs((prev) => {
+        const next = prev.filter((item) => item !== path);
+        setActiveTab((curr) => {
+          if (curr !== path) return curr;
+          const oldIdx = prev.indexOf(path);
+          return next[Math.min(oldIdx, next.length - 1)] ?? null;
+        });
+        return next;
+      });
+    },
+    [draftFilesRef, savedFilesRef, setActiveTab, setOpenTabs],
+  );
+
+  const saveFile = useCallback(
+    async (path = activeTab, options?: SaveOptions): Promise<boolean> => {
+      if (!path) return false;
+      if (!canWrite) {
+        if (!options?.silent) {
+          setError("Tài khoản hiện tại chỉ có quyền xem, không thể lưu tệp.");
+        }
+        return false;
+      }
+      const content = draftFilesRef.current[path] ?? "";
+      const previousContent = savedFilesRef.current[path];
+      try {
+        assertInsideStudioHome(path);
+        assertStudioTextSize(content);
+        selfWriteCountRef.current.set(path, (selfWriteCountRef.current.get(path) ?? 0) + 1);
+        try {
+          await osFs.writeText(path, content);
+        } finally {
+          const remaining = (selfWriteCountRef.current.get(path) ?? 1) - 1;
+          if (remaining <= 0) selfWriteCountRef.current.delete(path);
+          else selfWriteCountRef.current.set(path, remaining);
+        }
+        savedFilesRef.current[path] = content;
+        const stillSameDraft = draftFilesRef.current[path] === content;
+        setDirtyFiles((prev) => {
+          const next = new Set(prev);
+          if (stillSameDraft) next.delete(path);
+          else next.add(path);
+          return next;
+        });
+        if (!stillSameDraft) {
+          scheduleAutoSaveRef.current();
+        }
+        onFileSavedRef.current?.({ path, content, previousContent });
+        const isManifest = basename(path) === "manifest.json";
+        const isAutolang = extension(path) === "atl";
+        if (isManifest) {
+          try {
+            const manifest = parseManifest(JSON.parse(content), basename(dirname(path)));
+            useShellStore.getState().registerApp(manifest);
+          } catch {
+            /* errors reported in Problems panel */
+          }
+        }
+        if (!options?.skipDiagnostics && (isManifest || isAutolang)) {
+          void runDiagnostics();
+        }
+        if (!options?.silent) {
+          appendOutput(`Đã lưu ${displayPath(path)}`);
+        }
+        setError(null);
+        return true;
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+        return false;
+      }
+    },
+    [activeTab, appendOutput, canWrite, draftFilesRef, runDiagnostics, savedFilesRef, setError],
+  );
+
+  const saveAllFiles = useCallback(
+    async (options?: SaveOptions): Promise<boolean> => {
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      const dirtyList = [...dirtyFilesRef.current];
+      let needsDiagnostics = false;
+      for (const path of dirtyList) {
+        const ok = await saveFile(path, { ...options, skipDiagnostics: true });
+        if (!ok) return false;
+        if (basename(path) === "manifest.json" || extension(path) === "atl") {
+          needsDiagnostics = true;
+        }
+      }
+      if (needsDiagnostics && !options?.skipDiagnostics) {
+        void runDiagnostics();
+      }
+      return true;
+    },
+    [runDiagnostics, saveFile],
+  );
+
+  const scheduleAutoSave = useCallback(() => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    if (!studioAutoSave || !canWrite) return;
+    autoSaveTimerRef.current = setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      if (dirtyFilesRef.current.size > 0) {
+        void saveAllFiles({ silent: true });
+      }
+    }, studioAutoSaveSeconds * 1000);
+  }, [canWrite, saveAllFiles, studioAutoSave, studioAutoSaveSeconds]);
+
+  scheduleAutoSaveRef.current = scheduleAutoSave;
+
+  const syncBufferText = useCallback(
+    (path: string, nextText: string) => {
+      draftFilesRef.current[path] = nextText;
+      scheduleAutoSave();
+      if (extension(path) === "atl" || basename(path) === "manifest.json") {
+        scheduleCompileCheck();
+      }
+    },
+    [draftFilesRef, scheduleAutoSave, scheduleCompileCheck],
+  );
+
+  const replaceFileText = useCallback(
+    (path: string, nextText: string) => {
+      draftFilesRef.current[path] = nextText;
+      setBufferRevision((v) => v + 1);
+      setDirtyFiles((prev) => {
+        const next = new Set(prev);
+        if (nextText !== (savedFilesRef.current[path] ?? "")) next.add(path);
+        else next.delete(path);
+        return next;
+      });
+      scheduleAutoSave();
+      if (basename(path) === "manifest.json" || extension(path) === "atl") {
+        void runDiagnostics();
+      }
+    },
+    [draftFilesRef, runDiagnostics, savedFilesRef, scheduleAutoSave, setBufferRevision],
+  );
+
+  const handleDirtyChange = useCallback((path: string, dirty: boolean) => {
+    setDirtyFiles((prev) => {
+      const next = new Set(prev);
+      if (dirty) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  }, []);
+
+  const formatFileOnDiskOrTab = useCallback(
+    async (path: string) => {
+      if (!canWrite) return;
+      try {
+        assertInsideStudioHome(path);
+        const raw =
+          draftFilesRef.current[path] !== undefined ? draftFilesRef.current[path] : await osFs.readText(path);
+        if (draftFilesRef.current[path] === undefined) {
+          await assertStudioFileReadable(path);
+        }
+        const formatted = formatCode(raw, detectLanguage(path));
+        assertStudioTextSize(formatted);
+        if (draftFilesRef.current[path] !== undefined) {
+          replaceFileText(path, formatted);
+        } else {
+          await osFs.writeText(path, formatted);
+          appendOutput(`Đã định dạng ${displayPath(path)}`);
+        }
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    },
+    [appendOutput, canWrite, draftFilesRef, replaceFileText, setError],
+  );
+
+  const resolveConflictKeepMine = useCallback(
+    (path: string, diskText: string) => {
+      savedFilesRef.current[path] = diskText;
+      const draftText = draftFilesRef.current[path] ?? "";
+      setDirtyFiles((prev) => {
+        const next = new Set(prev);
+        if (draftText !== diskText) next.add(path);
+        else next.delete(path);
+        return next;
+      });
+      appendOutput(`Giữ bản nháp cục bộ cho ${displayPath(path)}`);
+    },
+    [appendOutput, draftFilesRef, savedFilesRef],
+  );
+
+  const resolveConflictReload = useCallback(
+    (path: string, diskText: string) => {
+      draftFilesRef.current[path] = diskText;
+      savedFilesRef.current[path] = diskText;
+      setDirtyFiles((prev) => {
+        const next = new Set(prev);
+        next.delete(path);
+        return next;
+      });
+      setBufferRevision((v) => v + 1);
+      appendOutput(`Đã nạp lại phiên bản bên ngoài của ${displayPath(path)}`);
+      if (basename(path) === "manifest.json" || extension(path) === "atl") {
+        void runDiagnostics();
+      }
+    },
+    [appendOutput, draftFilesRef, runDiagnostics, savedFilesRef, setBufferRevision],
+  );
+
+  useEffect(() => {
+    if (!studioAutoSave && autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+  }, [studioAutoSave]);
+
+  useEffect(
+    () => () => {
+      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+      if (canWrite) {
+        for (const path of dirtyFilesRef.current) {
+          const content = draftFilesRef.current[path];
+          if (content === undefined) continue;
+          if (!isInsideStudioHome(path)) continue;
+          try {
+            assertStudioTextSize(content);
+          } catch (cause) {
+            notifySystem(
+              "error",
+              `Không thể tự lưu ${basename(path)} khi đóng: ${cause instanceof Error ? cause.message : String(cause)}`,
+            );
+            continue;
+          }
+          void osFs.writeText(path, content).catch((cause) => {
+            notifySystem(
+              "error",
+              `Lỗi lưu ${basename(path)} khi đóng App Studio: ${cause instanceof Error ? cause.message : String(cause)}`,
+            );
+          });
+        }
+      }
+    },
+    [canWrite, draftFilesRef],
+  );
+
+  useEffect(() => {
+    const unsub = osFs.subscribe((change) => {
+      if (change.kind !== "write") return;
+      const path = change.path;
+      if (draftFilesRef.current[path] === undefined) return;
+      if ((selfWriteCountRef.current.get(path) ?? 0) > 0) return;
+      void osFs
+        .readText(path)
+        .then((diskText) => {
+          const currentDraft = draftFilesRef.current[path];
+          const currentBase = savedFilesRef.current[path];
+          if (currentDraft === undefined) return;
+          if (diskText === currentDraft) {
+            savedFilesRef.current[path] = diskText;
+            setDirtyFiles((prev) => {
+              if (!prev.has(path)) return prev;
+              const next = new Set(prev);
+              next.delete(path);
+              return next;
+            });
+            return;
+          }
+          if (currentDraft === currentBase) {
+            draftFilesRef.current[path] = diskText;
+            savedFilesRef.current[path] = diskText;
+            setBufferRevision((v) => v + 1);
+            return;
+          }
+          if (diskText !== currentBase) {
+            onExternalConflictRef.current?.({
+              path,
+              baseText: currentBase ?? "",
+              draftText: currentDraft,
+              diskText,
+            });
+          }
+        })
+        .catch(() => undefined);
+    });
+    return unsub;
+  }, [draftFilesRef, savedFilesRef, setBufferRevision]);
+
+  return {
+    dirtyFiles,
+    openFile,
+    closeTab,
+    saveFile,
+    saveAllFiles,
+    syncBufferText,
+    replaceFileText,
+    handleDirtyChange,
+    formatFileOnDiskOrTab,
+    scheduleAutoSave,
+    resolveConflictKeepMine,
+    resolveConflictReload,
+  };
+}

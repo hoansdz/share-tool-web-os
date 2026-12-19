@@ -1,0 +1,163 @@
+/// <reference lib="webworker" />
+
+import type { RunResult, RuntimeEngine } from "../contracts/engine";
+import type { ShellToWorker, WorkerToShell } from "../contracts/messages";
+import { createEngine } from "./engine/factory";
+import { WorkerHostAPI } from "./host/WorkerHostAPI";
+
+const scope = self as unknown as DedicatedWorkerGlobalScope;
+
+function post(message: WorkerToShell): void {
+  scope.postMessage(message);
+}
+
+function internalResult(error: unknown): RunResult {
+  return {
+    ok: false,
+    error: { kind: "internal", message: String(error) },
+    durationMs: 0,
+    memoryBytes: 0,
+  };
+}
+
+let engine: RuntimeEngine | null = null;
+let host: WorkerHostAPI | null = null;
+let outputBudget = 0;
+let booted = false;
+let shuttingDown = false;
+let runChain: Promise<void> = Promise.resolve();
+
+async function boot(message: Extract<ShellToWorker, { kind: "boot" }>): Promise<void> {
+  if (booted) return;
+  booted = true;
+
+  try {
+    host = new WorkerHostAPI({
+      instanceId: message.instanceId,
+      userId: message.userId,
+      manifest: message.manifest,
+      launchPath: message.launchPath,
+      permissions: message.permissions,
+      incrementalUi: true,
+      post,
+    });
+    if (message.terminal) {
+      host.terminal = {
+        ...message.terminal,
+        emit(output) {
+          outputBudget -= 128 + ("text" in output ? output.text.length : 0);
+          if (outputBudget < 0) throw new Error("Terminal output limit exceeded");
+          post({ kind: "terminal", output });
+        },
+      };
+    }
+    await host.init();
+
+    engine = createEngine({
+      instanceId: message.instanceId,
+      manifest: message.manifest,
+      source: message.source,
+      modules: message.modules,
+      host,
+      setEvent: (event) => host?.setEvent(event),
+    });
+
+    const result = await engine.init();
+    if (!result.ok) {
+      // A failed compile/boot is not "ready": report the original diagnostic
+      // once and let the shell terminate this worker.
+      post({ kind: "run.result", result });
+      return;
+    }
+    post({ kind: "ready", engine: message.manifest.engine });
+  } catch (error) {
+    post({ kind: "run.result", result: internalResult(error) });
+  }
+}
+
+async function handleRun(): Promise<void> {
+  if (shuttingDown) return;
+  if (!engine) {
+    post({ kind: "run.result", result: internalResult(new Error("engine is not initialised")) });
+    return;
+  }
+  outputBudget = 65536;
+  const result = await engine.run();
+  post({ kind: "run.result", result });
+}
+
+async function handleEvent(event: Extract<ShellToWorker, { kind: "event" }>["event"]): Promise<void> {
+  if (shuttingDown) return;
+  if (!engine) {
+    post({ kind: "run.result", result: internalResult(new Error("engine is not initialised")) });
+    return;
+  }
+  outputBudget = 65536;
+  const result = await engine.dispatchEvent(event);
+  post({ kind: "run.result", result });
+}
+
+async function shutdown(): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  await runChain.catch(() => undefined);
+  try {
+    if (engine && !host?.terminal) {
+      await engine.dispatchEvent({ type: "close", nodeId: "window", value: "", seq: 0 }).catch(() => undefined);
+    }
+    engine?.destroy();
+  } finally {
+    await host?.shutdown();
+    post({ kind: "shutdown.ack" });
+  }
+}
+
+scope.onmessage = (event: MessageEvent<ShellToWorker>) => {
+  const message = event.data;
+  switch (message?.kind) {
+    case "boot":
+      void boot(message);
+      break;
+    case "run":
+      runChain = runChain
+        .then(() => handleRun())
+        .catch((error) => post({ kind: "run.result", result: internalResult(error) }));
+      break;
+    case "event":
+      runChain = runChain
+        .then(() => handleEvent(message.event))
+        .catch((error) => post({ kind: "run.result", result: internalResult(error) }));
+      break;
+    case "launch":
+      runChain = runChain
+        .then(() => {
+          host?.setLaunchPath(message.filePath);
+          if (host?.terminal) return handleRun();
+          return handleEvent({ type: "openfile", nodeId: "window", value: message.filePath, seq: 0 });
+        })
+        .catch((error) => post({ kind: "run.result", result: internalResult(error) }));
+      break;
+    case "fs.reload":
+      runChain = runChain
+        .then(async () => {
+          await host?.reloadFs(message.paths);
+          if (shuttingDown || !engine || !host || host.terminal) return;
+          const targets = message.paths?.length
+            ? [...new Set(message.paths)].filter((p) => host!.canReadPath(p)).slice(0, 5)
+            : host.canReadPath("")
+              ? [""]
+              : [];
+          for (const relPath of targets) {
+            await handleEvent({ type: "filechanged", nodeId: "fs", value: relPath, seq: 0 });
+          }
+        })
+        .catch((error) => post({ kind: "log", line: `fs reload failed: ${String(error)}` }));
+      break;
+    case "schedule.sync":
+      host?.setScheduleSnapshot(message.tasksJson);
+      break;
+    case "shutdown":
+      void shutdown();
+      break;
+  }
+};

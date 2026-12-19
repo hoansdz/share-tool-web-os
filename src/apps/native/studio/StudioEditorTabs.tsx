@@ -1,0 +1,804 @@
+"use client";
+
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  FileCode2,
+  FilePlus,
+  History,
+  Minus,
+  Plus,
+  Replace,
+  Save,
+  Search,
+  Sparkles,
+  WrapText,
+  X,
+} from "lucide-react";
+import {
+  CodeSurface,
+  lineColumnToOffset,
+  type CodeLineDiagnostic,
+  type CodeRevealTarget,
+} from "@/components/editor/CodeSurface";
+import { cn } from "@/lib/cn";
+import { detectLanguage, formatCode } from "@/lib/code-formatter";
+import { basename, displayPath } from "@/lib/path";
+import { useSettingsStore } from "@/store/settings-store";
+import { ToolButton } from "../ui";
+import {
+  getCompletions,
+  getHoverInfo,
+  getSignatureHelp,
+  type CompletionItem,
+  type HoverInfo,
+  type SignatureHelpInfo,
+} from "./autolang-language-service";
+import { findMatchesInText, replaceAllMatchesInText, replaceMatchAt, type SearchOptions } from "./studio-search";
+import { languageLabel, type ProjectDiagnostic } from "./templates";
+
+interface StudioEditorTabsProps {
+  openTabs: readonly string[];
+  activeTab: string | null;
+  dirtyFiles: ReadonlySet<string>;
+  getFileText(path: string): string;
+  getSavedText(path: string): string;
+  getProjectFiles?(): Record<string, string>;
+  canWrite: boolean;
+  bufferRevision: number;
+  autoSaveHint?: string;
+  diagnostics?: readonly ProjectDiagnostic[];
+  revealTarget?: (CodeRevealTarget & { path: string }) | null;
+  findCommand?: { mode: "find" | "replace"; seq: number } | null;
+  onSelectTab(path: string): void;
+  onCloseTab(path: string): void;
+  onSyncText(path: string, nextText: string): void;
+  onDirtyChange(path: string, dirty: boolean): void;
+  onReplaceText(path: string, nextText: string): void;
+  onJumpToIssue?(issue: ProjectDiagnostic): void;
+  onGoToDefinition?(path: string, text: string, offset: number): void;
+  onFindReferences?(path: string, text: string, offset: number): void;
+  onRenameSymbol?(path: string, text: string, offset: number): void;
+  onOpenHistory?(path: string): void;
+  onSaveFile(): void;
+  onNewFile(): void;
+}
+
+export const StudioEditorTabs = memo(function StudioEditorTabs({
+  openTabs,
+  activeTab,
+  dirtyFiles,
+  getFileText,
+  getSavedText,
+  getProjectFiles,
+  canWrite,
+  bufferRevision,
+  autoSaveHint,
+  diagnostics = [],
+  revealTarget,
+  findCommand,
+  onSelectTab,
+  onCloseTab,
+  onSyncText,
+  onDirtyChange,
+  onReplaceText,
+  onJumpToIssue,
+  onGoToDefinition,
+  onFindReferences,
+  onRenameSymbol,
+  onOpenHistory,
+  onSaveFile,
+  onNewFile,
+}: StudioEditorTabsProps) {
+  const [cursor, setCursor] = useState({ line: 1, col: 1, lineCount: 1 });
+  const wrap = useSettingsStore((state) => state.studioWordWrap);
+  const setWrap = useSettingsStore((state) => state.setStudioWordWrap);
+  const fontSize = useSettingsStore((state) => state.editorFontSize);
+  const setFontSize = useSettingsStore((state) => state.setEditorFontSize);
+
+  const [findOpen, setFindOpen] = useState(false);
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [replaceQuery, setReplaceQuery] = useState("");
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [wholeWord, setWholeWord] = useState(false);
+  const [useRegex, setUseRegex] = useState(false);
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0);
+  const [localDirty, setLocalDirty] = useState(false);
+  const [activeReveal, setActiveReveal] = useState<CodeRevealTarget | null>(null);
+  const [completion, setCompletion] = useState<{
+    items: CompletionItem[];
+    replaceStart: number;
+    replaceEnd: number;
+    activeIndex: number;
+    topPx: number;
+    leftPx: number;
+  } | null>(null);
+  const [signatureHelp, setSignatureHelp] = useState<SignatureHelpInfo | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
+
+  const editorInputRef = useRef<HTMLTextAreaElement>(null);
+  const findInputRef = useRef<HTMLInputElement>(null);
+  const revealSeqRef = useRef(0);
+  const lastExternalRevealSeqRef = useRef(-1);
+  const lastFindCmdSeqRef = useRef(-1);
+  const isAutolangActive = Boolean(activeTab && detectLanguage(activeTab) === "atl");
+
+  useEffect(() => {
+    setCompletion(null);
+    setSignatureHelp(null);
+    setHoverInfo(null);
+  }, [activeTab]);
+
+  const currentText = activeTab ? getFileText(activeTab) : "";
+  const savedText = activeTab ? getSavedText(activeTab) : "";
+
+  const searchOptions: SearchOptions = useMemo(
+    () => ({ caseSensitive, wholeWord, useRegex }),
+    [caseSensitive, useRegex, wholeWord],
+  );
+
+  const searchResult = useMemo(() => {
+    if (!findOpen || !findQuery || !activeTab) {
+      return { matches: [], error: null, truncated: false };
+    }
+    return findMatchesInText(currentText, findQuery, searchOptions);
+  }, [activeTab, currentText, findOpen, findQuery, searchOptions]);
+
+  const safeMatchIndex =
+    searchResult.matches.length > 0 ? Math.min(activeMatchIndex, searchResult.matches.length - 1) : -1;
+
+  const focusFindInput = useCallback(() => {
+    requestAnimationFrame(() => {
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    });
+  }, []);
+
+  const openFindWidget = useCallback(
+    (mode: "find" | "replace", selectedText?: string) => {
+      if (selectedText) setFindQuery(selectedText);
+      setFindOpen(true);
+      if (mode === "replace") setReplaceOpen(true);
+      focusFindInput();
+    },
+    [focusFindInput],
+  );
+
+  useEffect(() => {
+    if (!findCommand || findCommand.seq === lastFindCmdSeqRef.current) return;
+    lastFindCmdSeqRef.current = findCommand.seq;
+    if (!activeTab) return;
+    openFindWidget(findCommand.mode);
+  }, [activeTab, findCommand, openFindWidget]);
+
+  useEffect(() => {
+    if (!revealTarget || !activeTab || revealTarget.path !== activeTab) return;
+    if (revealTarget.seq === lastExternalRevealSeqRef.current) return;
+    lastExternalRevealSeqRef.current = revealTarget.seq;
+    setActiveReveal({
+      line: revealTarget.line,
+      column: revealTarget.column,
+      length: revealTarget.length,
+      focus: revealTarget.focus,
+      seq: ++revealSeqRef.current,
+    });
+  }, [activeTab, revealTarget]);
+
+  const jumpToMatch = useCallback(
+    (index: number, focusEditor = false) => {
+      const list = searchResult.matches;
+      if (list.length === 0) return;
+      const normalized = ((index % list.length) + list.length) % list.length;
+      const target = list[normalized];
+      setActiveMatchIndex(normalized);
+      setActiveReveal({
+        line: target.line,
+        column: target.column,
+        length: target.end - target.start,
+        focus: focusEditor,
+        seq: ++revealSeqRef.current,
+      });
+    },
+    [searchResult.matches],
+  );
+
+  useEffect(() => {
+    if (!findOpen || !findQuery || searchResult.matches.length === 0) return;
+    const caretOffset = lineColumnToOffset(currentText, cursor.line, cursor.col);
+    const nearestIdx = searchResult.matches.findIndex((m) => m.start >= caretOffset);
+    const idx = nearestIdx >= 0 ? nearestIdx : 0;
+    setActiveMatchIndex(idx);
+    const target = searchResult.matches[idx];
+    setActiveReveal({
+      line: target.line,
+      column: target.column,
+      length: target.end - target.start,
+      focus: false,
+      seq: ++revealSeqRef.current,
+    });
+    // Jump only when search query/options/tab change, not on every character typed in the editor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, findOpen, findQuery, searchOptions]);
+
+  const diagnosticsByFile = useMemo(() => {
+    const map = new Map<string, { errors: number; warns: number; list: ProjectDiagnostic[] }>();
+    for (const issue of diagnostics) {
+      const bucket = map.get(issue.file) ?? { errors: 0, warns: 0, list: [] };
+      if (issue.severity === "error") bucket.errors += 1;
+      else bucket.warns += 1;
+      bucket.list.push(issue);
+      map.set(issue.file, bucket);
+    }
+    return map;
+  }, [diagnostics]);
+
+  const activeLineDiagnostics = useMemo<CodeLineDiagnostic[]>(() => {
+    if (!activeTab) return [];
+    const list = diagnosticsByFile.get(activeTab)?.list ?? [];
+    return list
+      .filter((item): item is ProjectDiagnostic & { line: number } => item.line !== undefined)
+      .map((item) => ({ line: item.line, severity: item.severity, message: item.message }));
+  }, [activeTab, diagnosticsByFile]);
+
+  const activeIssueBanner = useMemo(() => {
+    if (!activeTab) return null;
+    const list = diagnosticsByFile.get(activeTab)?.list ?? [];
+    if (list.length === 0) return null;
+    return list.find((item) => item.line === cursor.line) ?? list[0];
+  }, [activeTab, cursor.line, diagnosticsByFile]);
+
+  const handleChangeText = useCallback(
+    (next: string) => {
+      if (!activeTab) return;
+      onSyncText(activeTab, next);
+      const nextDirty = next !== savedText;
+      setLocalDirty(nextDirty);
+      onDirtyChange(activeTab, nextDirty);
+    },
+    [activeTab, onDirtyChange, onSyncText, savedText],
+  );
+
+  const applyCompletionItem = useCallback(
+    (item: CompletionItem) => {
+      if (!activeTab || !completion || !canWrite) return;
+      const source = getFileText(activeTab);
+      const next =
+        source.slice(0, completion.replaceStart) + item.insertText + source.slice(completion.replaceEnd);
+      const nextOffset = completion.replaceStart + item.insertText.length;
+      onReplaceText(activeTab, next);
+      setCompletion(null);
+      requestAnimationFrame(() => {
+        const el = editorInputRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(nextOffset, nextOffset);
+        }
+      });
+    },
+    [activeTab, canWrite, completion, getFileText, onReplaceText],
+  );
+
+  const updateLanguageAssist = useCallback(
+    (info: { text: string; offset: number; line: number; col: number; topPx: number; leftPx: number }, force = false) => {
+      if (!activeTab || !isAutolangActive) {
+        setCompletion(null);
+        setSignatureHelp(null);
+        setHoverInfo(null);
+        return;
+      }
+      const projectFiles = getProjectFiles?.() ?? {};
+      const sig = getSignatureHelp(info.text, info.offset, projectFiles, activeTab);
+      setSignatureHelp(sig);
+      const hover = getHoverInfo(info.text, info.offset, projectFiles, activeTab);
+      setHoverInfo(hover);
+
+      const charBefore = info.offset > 0 ? info.text[info.offset - 1] : "";
+      const wordMatch = info.text.slice(0, info.offset).match(/[A-Za-z0-9_@]+$/);
+      const shouldShow = force || charBefore === "." || (wordMatch !== null && wordMatch[0].length >= 2);
+      if (!shouldShow) {
+        setCompletion(null);
+        return;
+      }
+      const result = getCompletions(info.text, info.offset, projectFiles, activeTab);
+      if (result.items.length === 0) {
+        setCompletion(null);
+        return;
+      }
+      setCompletion({
+        items: result.items,
+        replaceStart: result.replaceStart,
+        replaceEnd: result.replaceEnd,
+        activeIndex: 0,
+        topPx: Math.max(8, Math.min(info.topPx, 360)),
+        leftPx: Math.max(56, Math.min(info.leftPx, 460)),
+      });
+    },
+    [activeTab, getProjectFiles, isAutolangActive],
+  );
+
+  const handleEditorKeyIntercept = useCallback(
+    (event: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
+      if (!completion) return false;
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setCompletion((prev) =>
+          prev ? { ...prev, activeIndex: (prev.activeIndex + 1) % prev.items.length } : null,
+        );
+        return true;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setCompletion((prev) =>
+          prev ? { ...prev, activeIndex: (prev.activeIndex - 1 + prev.items.length) % prev.items.length } : null,
+        );
+        return true;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        const picked = completion.items[completion.activeIndex];
+        if (picked) {
+          event.preventDefault();
+          applyCompletionItem(picked);
+          return true;
+        }
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setCompletion(null);
+        return true;
+      }
+      return false;
+    },
+    [applyCompletionItem, completion],
+  );
+
+  const formatActive = useCallback(() => {
+    if (!activeTab || !canWrite) return;
+    const formatted = formatCode(getFileText(activeTab), detectLanguage(activeTab));
+    onReplaceText(activeTab, formatted);
+  }, [activeTab, canWrite, getFileText, onReplaceText]);
+
+  const replaceCurrentMatch = useCallback(() => {
+    if (!activeTab || !findQuery || !canWrite || safeMatchIndex < 0) return;
+    const match = searchResult.matches[safeMatchIndex];
+    if (!match) return;
+    const next = replaceMatchAt(getFileText(activeTab), match, findQuery, replaceQuery, searchOptions);
+    onReplaceText(activeTab, next);
+    const remainingCount = searchResult.matches.length - 1;
+    if (remainingCount > 0) {
+      setActiveMatchIndex(safeMatchIndex % remainingCount);
+    }
+  }, [activeTab, canWrite, findQuery, getFileText, onReplaceText, replaceQuery, safeMatchIndex, searchOptions, searchResult.matches]);
+
+  const replaceAllMatches = useCallback(() => {
+    if (!activeTab || !findQuery || !canWrite) return;
+    const res = replaceAllMatchesInText(getFileText(activeTab), findQuery, replaceQuery, searchOptions);
+    if (!res.error && res.count > 0) {
+      onReplaceText(activeTab, res.nextText);
+      setActiveMatchIndex(0);
+    }
+  }, [activeTab, canWrite, findQuery, getFileText, onReplaceText, replaceQuery, searchOptions]);
+
+  const searchRanges = useMemo(
+    () => (findOpen ? searchResult.matches.map((m) => ({ start: m.start, end: m.end })) : undefined),
+    [findOpen, searchResult.matches],
+  );
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-[var(--os-surface-strong)]">
+      {openTabs.length > 0 ? (
+        <div className="@container flex shrink-0 flex-wrap items-center border-b border-[var(--os-line)] bg-slate-50 pr-1">
+          <div
+            role="tablist"
+            aria-label="Các tệp đang mở"
+            className="os-scroll flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-1 @max-xl:basis-full"
+          >
+            {openTabs.map((path) => {
+              const active = path === activeTab;
+              const dirty = dirtyFiles.has(path);
+              return (
+                <div
+                  key={path}
+                  role="tab"
+                  aria-selected={active}
+                  title={displayPath(path)}
+                  onMouseDown={(event) => {
+                    if (event.button === 1) {
+                      event.preventDefault();
+                      onCloseTab(path);
+                    }
+                  }}
+                  className={cn(
+                    "group flex max-w-44 shrink-0 items-center gap-1.5 border-t-2 px-3 py-2 text-xs",
+                    active
+                      ? "border-[var(--os-accent)] bg-white font-medium text-[var(--os-fg)]"
+                      : "border-transparent text-[var(--os-muted)] hover:bg-[var(--os-line-soft)]",
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab(path)}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                  >
+                    <FileCode2 className="size-3 shrink-0 text-[var(--os-accent)]" aria-hidden />
+                    <span
+                      className={cn(
+                        "truncate",
+                        dirty && "italic",
+                        (diagnosticsByFile.get(path)?.errors ?? 0) > 0 && "text-[#be123c]",
+                      )}
+                    >
+                      {basename(path)}
+                    </span>
+                    {(diagnosticsByFile.get(path)?.errors ?? 0) > 0 ? (
+                      <span
+                        title={`${diagnosticsByFile.get(path)!.errors} lỗi`}
+                        className="rounded-full bg-[#e11d48] px-1 text-[9px] font-semibold text-white"
+                      >
+                        {diagnosticsByFile.get(path)!.errors}
+                      </span>
+                    ) : (diagnosticsByFile.get(path)?.warns ?? 0) > 0 ? (
+                      <span
+                        title={`${diagnosticsByFile.get(path)!.warns} cảnh báo`}
+                        className="rounded-full bg-[#d97706] px-1 text-[9px] font-semibold text-white"
+                      >
+                        {diagnosticsByFile.get(path)!.warns}
+                      </span>
+                    ) : dirty ? (
+                      <span className="size-1.5 shrink-0 rounded-full bg-[#b45309]" />
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Đóng tab ${basename(path)}`}
+                    onClick={() => onCloseTab(path)}
+                    className="grid size-5 shrink-0 place-items-center rounded text-slate-500 opacity-100 md:opacity-60 focus-visible:opacity-100 hover:bg-[var(--os-line)] group-hover:opacity-100"
+                  >
+                    <X className="size-2.5" aria-hidden />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          {activeTab ? (
+            <div className="os-scroll flex max-w-full shrink-0 items-center gap-1 overflow-x-auto p-1 @max-xl:w-full @max-xl:border-t @max-xl:border-slate-200">
+              <ToolButton title="Lưu tệp (Ctrl+S)" disabled={!canWrite || !dirtyFiles.has(activeTab)} onClick={onSaveFile}>
+                <Save className="size-3" aria-hidden />
+              </ToolButton>
+              <ToolButton title="Định dạng mã nguồn (Shift+Alt+F)" disabled={!canWrite} onClick={formatActive}>
+                <Sparkles className="size-3" aria-hidden /> Định dạng
+              </ToolButton>
+              {onOpenHistory ? (
+                <ToolButton title="Lịch sử phiên bản cục bộ" onClick={() => onOpenHistory(activeTab)}>
+                  <History className="size-3" aria-hidden /> Lịch sử
+                </ToolButton>
+              ) : null}
+              <ToolButton
+                title="Tìm & thay thế trong tệp (Ctrl+F / Ctrl+H)"
+                active={findOpen}
+                onClick={() => {
+                  if (findOpen) setFindOpen(false);
+                  else openFindWidget("find");
+                }}
+              >
+                <Search className="size-3" aria-hidden />
+              </ToolButton>
+              <ToolButton title="Ngắt dòng" active={wrap} onClick={() => setWrap(!wrap)}>
+                <WrapText className="size-3" aria-hidden />
+              </ToolButton>
+              <ToolButton title="Giảm cỡ chữ" onClick={() => setFontSize(fontSize - 1)}>
+                <Minus className="size-3" aria-hidden />
+              </ToolButton>
+              <span className="min-w-4 text-center font-mono text-[10px] text-[var(--os-muted)]">{fontSize}</span>
+              <ToolButton title="Tăng cỡ chữ" onClick={() => setFontSize(fontSize + 1)}>
+                <Plus className="size-3" aria-hidden />
+              </ToolButton>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {findOpen && activeTab ? (
+        <div className="flex shrink-0 flex-col gap-1.5 border-b border-[var(--os-line-soft)] bg-[var(--os-card-bg)] px-2.5 py-1.5 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              title={replaceOpen ? "Thu gọn thay thế" : "Mở rộng thay thế (Ctrl+H)"}
+              aria-label={replaceOpen ? "Thu gọn thay thế" : "Mở rộng thay thế"}
+              onClick={() => setReplaceOpen((v) => !v)}
+              className="grid size-6 shrink-0 place-items-center rounded text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
+            >
+              {replaceOpen ? <ChevronDown className="size-3.5" aria-hidden /> : <ChevronRight className="size-3.5" aria-hidden />}
+            </button>
+
+            <input
+              ref={findInputRef}
+              value={findQuery}
+              onChange={(event) => setFindQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  jumpToMatch(safeMatchIndex + (event.shiftKey ? -1 : 1), false);
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  setFindOpen(false);
+                }
+              }}
+              placeholder="Tìm trong tệp..."
+              aria-label="Tìm trong tệp"
+              spellCheck={false}
+              className="os-field w-44 rounded px-2 py-1 font-mono"
+            />
+
+            <div className="flex items-center gap-0.5">
+              <ToolButton
+                title="Phân biệt chữ hoa/thường"
+                active={caseSensitive}
+                onClick={() => setCaseSensitive((v) => !v)}
+              >
+                <span className="font-mono text-[10px]">Aa</span>
+              </ToolButton>
+              <ToolButton
+                title="Khớp toàn bộ từ"
+                active={wholeWord}
+                onClick={() => setWholeWord((v) => !v)}
+              >
+                <span className="font-mono text-[10px] underline decoration-dotted">ab</span>
+              </ToolButton>
+              <ToolButton
+                title="Sử dụng biểu thức chính quy"
+                active={useRegex}
+                onClick={() => setUseRegex((v) => !v)}
+              >
+                <span className="font-mono text-[10px]">.*</span>
+              </ToolButton>
+            </div>
+
+            <span
+              className={cn(
+                "min-w-20 font-mono text-[10px]",
+                searchResult.error ? "text-[#be123c]" : "text-[var(--os-muted)]",
+              )}
+            >
+              {searchResult.error
+                ? searchResult.error
+                : searchResult.matches.length > 0
+                  ? `${safeMatchIndex + 1} / ${searchResult.matches.length}${searchResult.truncated ? "+" : ""}`
+                  : findQuery
+                    ? "Không có kết quả"
+                    : "0 kết quả"}
+            </span>
+
+            <ToolButton
+              title="Kết quả trước (Shift+Enter)"
+              disabled={searchResult.matches.length === 0}
+              onClick={() => jumpToMatch(safeMatchIndex - 1, false)}
+            >
+              <ArrowUp className="size-3" aria-hidden />
+            </ToolButton>
+            <ToolButton
+              title="Kết quả tiếp theo (Enter)"
+              disabled={searchResult.matches.length === 0}
+              onClick={() => jumpToMatch(safeMatchIndex + 1, false)}
+            >
+              <ArrowDown className="size-3" aria-hidden />
+            </ToolButton>
+
+            <button
+              type="button"
+              aria-label="Đóng tìm kiếm"
+              onClick={() => setFindOpen(false)}
+              className="ml-auto grid size-6 place-items-center rounded text-[var(--os-muted)] hover:bg-[var(--os-line-soft)]"
+            >
+              <X className="size-3.5" aria-hidden />
+            </button>
+          </div>
+
+          {replaceOpen ? (
+            <div className="flex flex-wrap items-center gap-1.5 pl-7.5">
+              <input
+                value={replaceQuery}
+                onChange={(event) => setReplaceQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    replaceCurrentMatch();
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    setFindOpen(false);
+                  }
+                }}
+                placeholder="Thay thế bằng..."
+                aria-label="Thay thế bằng"
+                spellCheck={false}
+                className="os-field w-44 rounded px-2 py-1 font-mono"
+              />
+              <ToolButton
+                title="Thay thế vị trí hiện tại"
+                disabled={!canWrite || safeMatchIndex < 0}
+                onClick={replaceCurrentMatch}
+              >
+                <Replace className="size-3" aria-hidden /> Thay thế
+              </ToolButton>
+              <ToolButton
+                title="Thay thế tất cả trong tệp"
+                disabled={!canWrite || searchResult.matches.length === 0}
+                onClick={replaceAllMatches}
+              >
+                Thay tất cả
+              </ToolButton>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {activeTab ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <CodeSurface
+            inputRef={editorInputRef}
+            bufferKey={`${activeTab}:${bufferRevision}`}
+            initialText={currentText}
+            language={detectLanguage(activeTab)}
+            fontSize={fontSize}
+            wrap={wrap}
+            readOnly={!canWrite}
+            ariaLabel={`Trình soạn thảo ${basename(activeTab)}`}
+            lineDiagnostics={activeLineDiagnostics}
+            revealTarget={activeReveal}
+            searchMatches={searchRanges}
+            activeSearchIndex={safeMatchIndex}
+            onChangeText={handleChangeText}
+            onCursorChange={setCursor}
+            onCaretOffsetChange={(info) => updateLanguageAssist(info, false)}
+            onKeyDownIntercept={handleEditorKeyIntercept}
+            onCompleteShortcut={(offset) => {
+              const text = getFileText(activeTab);
+              const line = text.slice(0, offset).split("\n").length;
+              const col = offset - text.lastIndexOf("\n", Math.max(0, offset - 1));
+              updateLanguageAssist(
+                { text, offset, line, col, topPx: 48, leftPx: 96 },
+                true,
+              );
+            }}
+            onDefinitionShortcut={(offset) => onGoToDefinition?.(activeTab, getFileText(activeTab), offset)}
+            onReferencesShortcut={(offset) => onFindReferences?.(activeTab, getFileText(activeTab), offset)}
+            onRenameShortcut={(offset) => onRenameSymbol?.(activeTab, getFileText(activeTab), offset)}
+            onSaveShortcut={onSaveFile}
+            onFormatShortcut={formatActive}
+            onFindShortcut={(selected) => openFindWidget("find", selected)}
+            onReplaceShortcut={(selected) => openFindWidget("replace", selected)}
+            overlay={
+              isAutolangActive && (completion || signatureHelp) ? (
+                <>
+                  {signatureHelp ? (
+                    <div
+                      className="pointer-events-none absolute right-4 top-2 z-20 max-w-[min(34rem,calc(100%-2rem))] rounded-md border border-[var(--os-line)] bg-white/95 px-2.5 py-1.5 font-mono text-[11px] text-[var(--os-fg)] shadow-sm backdrop-blur"
+                      role="status"
+                      aria-label="Chữ ký hàm"
+                    >
+                      <span className="font-semibold text-[var(--os-accent)]">
+                        {signatureHelp.callable.owner ? `${signatureHelp.callable.owner}.` : ""}
+                        {signatureHelp.callable.name}
+                      </span>
+                      <span>(</span>
+                      {signatureHelp.callable.params.map((p, idx) => (
+                        <span key={p.name}>
+                          {idx > 0 ? ", " : ""}
+                          <span
+                            className={
+                              idx === signatureHelp.activeParamIndex
+                                ? "rounded bg-[var(--os-accent)]/15 px-0.5 font-semibold text-[var(--os-accent)]"
+                                : "text-[var(--os-muted)]"
+                            }
+                          >
+                            {p.name}: {p.type}
+                            {p.defaultValue !== undefined ? ` = ${p.defaultValue}` : ""}
+                          </span>
+                        </span>
+                      ))}
+                      <span>): {signatureHelp.callable.returnType}</span>
+                    </div>
+                  ) : null}
+
+                  {completion ? (
+                    <div
+                      className="os-scroll absolute z-30 max-h-60 w-80 overflow-auto rounded-md border border-[var(--os-line)] bg-white py-1 shadow-lg"
+                      style={{ top: completion.topPx, left: completion.leftPx }}
+                      role="listbox"
+                      aria-label="Gợi ý mã nguồn Autolang"
+                    >
+                      {completion.items.map((item, idx) => (
+                        <button
+                          key={`${item.kind}:${item.label}:${idx}`}
+                          type="button"
+                          role="option"
+                          aria-selected={idx === completion.activeIndex}
+                          onMouseDown={(event) => {
+                            event.preventDefault();
+                            applyCompletionItem(item);
+                          }}
+                          className={cn(
+                            "flex w-full items-start justify-between gap-2 px-2.5 py-1.5 text-left text-[11px]",
+                            idx === completion.activeIndex
+                              ? "bg-[var(--os-accent)]/14 text-[var(--os-fg)]"
+                              : "text-[var(--os-fg)] hover:bg-[var(--os-line-soft)]",
+                          )}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-mono font-medium">{item.label}</div>
+                            <div className="truncate font-mono text-[10px] text-[var(--os-muted)]">{item.detail}</div>
+                          </div>
+                          <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-slate-600">
+                            {item.kind}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </>
+              ) : null
+            }
+          />
+          {isAutolangActive && hoverInfo ? (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--os-line-soft)] bg-[var(--os-card-bg)] px-3 py-1 text-[11px]">
+              <span className="min-w-0 truncate font-mono text-[var(--os-fg)]">{hoverInfo.signature}</span>
+              {hoverInfo.documentation ? (
+                <span className="hidden shrink-0 truncate text-[var(--os-muted)] md:inline">
+                  {hoverInfo.documentation}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          {activeIssueBanner ? (
+            <button
+              type="button"
+              onClick={() => onJumpToIssue?.(activeIssueBanner)}
+              className={cn(
+                "flex shrink-0 items-center gap-2 border-t px-3 py-1 text-left text-[11px] transition-colors",
+                activeIssueBanner.severity === "error"
+                  ? "border-[#fb7185]/30 bg-[#fff1f2] text-[#9f1239] hover:bg-[#ffe4e6]"
+                  : "border-[#f59e0b]/30 bg-[#fffbeb] text-[#92400e] hover:bg-[#fef3c7]",
+              )}
+            >
+              <span className="shrink-0 font-mono font-semibold">
+                {activeIssueBanner.line !== undefined ? `Dòng ${activeIssueBanner.line}` : "Lỗi"}
+                {activeIssueBanner.column !== undefined ? `:${activeIssueBanner.column}` : ""}
+              </span>
+              <span className="min-w-0 flex-1 truncate">{activeIssueBanner.message}</span>
+              {activeIssueBanner.line !== undefined ? (
+                <span className="shrink-0 font-medium underline">Đi tới dòng</span>
+              ) : null}
+            </button>
+          ) : null}
+          <footer className="os-scroll flex shrink-0 items-center gap-3 overflow-x-auto whitespace-nowrap border-t border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600 [&>span]:shrink-0">
+            <span className="hidden max-w-44 truncate font-mono text-[var(--os-fg)] md:block">{displayPath(activeTab)}</span>
+            <span>
+              Dòng {cursor.line}, cột {cursor.col}
+            </span>
+            <span>{cursor.lineCount} dòng</span>
+            <span>{languageLabel(activeTab)}</span>
+            {autoSaveHint ? <span className="text-[var(--os-muted)]">{autoSaveHint}</span> : null}
+            <span className={cn("ml-auto", (dirtyFiles.has(activeTab) || localDirty) && "font-semibold text-[#b45309]")}>
+              {dirtyFiles.has(activeTab) || localDirty ? "Chưa lưu" : "Đã lưu"}
+            </span>
+          </footer>
+        </div>
+      ) : (
+        <div className="os-scroll flex min-h-0 flex-1 flex-col items-center justify-center-safe gap-2 overflow-y-auto p-5 text-center [&>*]:shrink-0">
+          <FileCode2 className="mb-1 size-10 text-[var(--os-accent)]" aria-hidden />
+          <p className="text-base font-semibold text-[var(--os-fg)]">Mở tệp để bắt đầu</p>
+          <p className="mb-2 max-w-64 text-xs leading-relaxed text-slate-600">
+            Chọn tệp trong cây thư mục hoặc nhấn Ctrl+P để tìm theo tên.
+          </p>
+          <ToolButton tone="primary" disabled={!canWrite} onClick={onNewFile}>
+            <FilePlus className="size-3" aria-hidden /> Tạo tệp mới
+          </ToolButton>
+        </div>
+      )}
+    </div>
+  );
+});

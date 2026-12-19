@@ -1,0 +1,886 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CUSTOM_APPS_DIR, readProjectFiles, removeCustomApp, saveCustomApp } from "@/apps/custom-apps";
+import { isBuiltInDefaultApp } from "@/apps/registry";
+import type { CodeRevealTarget } from "@/components/editor/CodeSurface";
+import { notifySystem } from "@/components/notifications/notify";
+import { osFs } from "@/lib/os-fs";
+import { dirname, joinPath } from "@/lib/path";
+import { parseManifest } from "@/runtime/contracts/manifest";
+import { closeAllAppWindows, openApp } from "@/runtime/shell/app-host-manager";
+import { useAuthStore } from "@/store/auth-store";
+import { useOpenWithStore } from "@/store/open-with-store";
+import { useSettingsStore } from "@/store/settings-store";
+import { useShellStore } from "@/store/shell-store";
+import type { NativeAppProps } from "../index";
+import { StudioBottomPanel } from "./StudioBottomPanel";
+import { StudioCommandPalette } from "./components/StudioCommandPalette";
+import { StudioDialogs } from "./components/StudioDialogs";
+import {
+  StudioConflictDialog,
+  StudioLocalHistoryDialog,
+  StudioReferencesDialog,
+  StudioRenameSymbolDialog,
+} from "./components/StudioIdeDialogs";
+import { StudioEditorTabs } from "./StudioEditorTabs";
+import { StudioExplorer } from "./StudioExplorer";
+import { StudioHeader } from "./components/StudioHeader";
+import { StudioGitPanel } from "./components/StudioGitPanel";
+import { StudioSearchPanel } from "./StudioSearchPanel";
+import { parseRuntimeErrorDiagnostic } from "./runtime-error-parser";
+import {
+  findAllReferences,
+  findDefinition,
+  getWordAtOffset,
+  renameSymbolAcrossFiles,
+  type ReferenceLocation,
+} from "./autolang-language-service";
+import { useBuildNotes } from "./hooks/use-build-notes";
+import { useStudioCompiler } from "./hooks/use-studio-compiler";
+import { useStudioFileBuffer, type ExternalFileConflict } from "./hooks/use-studio-file-buffer";
+import { useStudioModals } from "./hooks/use-studio-modals";
+import { useStudioPersistedState } from "./hooks/use-studio-persisted-state";
+import { recordFileSnapshot } from "./studio-local-history";
+import { PROJECT_TEMPLATES, markStarterAppRemoved, type ProjectDiagnostic } from "./templates";
+import { isInsideStudioHome } from "./studio-limits";
+import {
+  MAX_BUNDLE_JSON_BYTES,
+  bundleToSavePayload,
+  downloadProjectBundle,
+  parseProjectBundle,
+  serializeProjectBundle,
+} from "./studio-project-bundle";
+
+export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
+  const auth = useAuthStore();
+  const userId = auth.user.id;
+  const canWrite = auth.can("fs.write");
+  const canDelete = auth.can("fs.delete");
+  const activeId = useShellStore((state) => state.activeId);
+  const lastRequest = useOpenWithStore((state) => state.lastRequest);
+  const studioAutoSave = useSettingsStore((state) => state.studioAutoSave);
+  const studioAutoSaveSeconds = useSettingsStore((state) => state.studioAutoSaveSeconds);
+  const studioAutoCompile = useSettingsStore((state) => state.studioAutoCompile);
+
+  const draftFilesRef = useRef<Record<string, string>>({});
+  const savedFilesRef = useRef<Record<string, string>>({});
+  const [bufferRevision, setBufferRevision] = useState(0);
+  const [revealTarget, setRevealTarget] = useState<(CodeRevealTarget & { path: string }) | null>(null);
+  const [findCommand, setFindCommand] = useState<{ mode: "find" | "replace"; seq: number } | null>(null);
+  const [searchFocusSeq, setSearchFocusSeq] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<ExternalFileConflict | null>(null);
+  const [historyPath, setHistoryPath] = useState<string | null>(null);
+  const [referencesState, setReferencesState] = useState<{
+    symbol: string;
+    references: ReferenceLocation[];
+  } | null>(null);
+  const [renameState, setRenameState] = useState<{
+    symbol: string;
+    matchCount: number;
+    files: Record<string, string>;
+  } | null>(null);
+  const handledLaunchRef = useRef<string | null>(null);
+  const handledSeqRef = useRef(0);
+  const revealSeqRef = useRef(0);
+  const findCmdSeqRef = useRef(0);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const { buildNotes, appendOutput, clearOutput } = useBuildNotes();
+
+  const {
+    workspaceRoot,
+    setWorkspaceRoot,
+    terminalCwd,
+    setTerminalCwd,
+    openTabs,
+    setOpenTabs,
+    activeTab,
+    setActiveTab,
+    explorerOpen,
+    setExplorerOpen,
+    sidebarTab,
+    setSidebarTab,
+    panelOpen,
+    setPanelOpen,
+    bottomTab,
+    setBottomTab,
+  } = useStudioPersistedState({
+    userId,
+    draftFilesRef,
+    savedFilesRef,
+    setBufferRevision,
+  });
+
+  const { activeAppContext, diagnostics, lastCompileMetrics, runDiagnostics, scheduleCompileCheck } =
+    useStudioCompiler({
+      activeTab,
+      workspaceRoot,
+      studioAutoCompile,
+      draftFilesRef,
+    });
+
+  const {
+    dirtyFiles,
+    openFile,
+    closeTab,
+    saveFile,
+    saveAllFiles,
+    syncBufferText,
+    replaceFileText,
+    handleDirtyChange,
+    formatFileOnDiskOrTab,
+    resolveConflictKeepMine,
+    resolveConflictReload,
+  } = useStudioFileBuffer({
+    activeTab,
+    canWrite,
+    studioAutoSave,
+    studioAutoSaveSeconds,
+    draftFilesRef,
+    savedFilesRef,
+    setActiveTab,
+    setOpenTabs,
+    setBufferRevision,
+    setError,
+    appendOutput,
+    runDiagnostics,
+    scheduleCompileCheck,
+    onExternalConflict: (nextConflict) => {
+      setConflict(nextConflict);
+    },
+    onFileSaved: ({ path, content }) => {
+      recordFileSnapshot(userId, path, content, "Lưu tệp");
+    },
+  });
+
+  const { modal, setModal, openFolderPicker, confirmModal, duplicateEntry } = useStudioModals({
+    workspaceRoot,
+    openTabs,
+    draftFilesRef,
+    savedFilesRef,
+    canWrite,
+    setWorkspaceRoot,
+    setTerminalCwd,
+    setOpenTabs,
+    setActiveTab,
+    setError,
+    openFile,
+    closeTab,
+  });
+
+  const runningInstanceError = useShellStore((state) => {
+    if (!activeAppContext) return null;
+    for (let i = state.order.length - 1; i >= 0; i -= 1) {
+      const inst = state.instances[state.order[i]];
+      if (inst?.appId === activeAppContext.appId && inst.status === "error" && inst.error) {
+        return inst.error;
+      }
+    }
+    return null;
+  });
+
+  const activeAppEntry = activeAppContext
+    ? (useShellStore.getState().apps[activeAppContext.appId]?.entry ?? null)
+    : null;
+
+  const mergedDiagnostics: ProjectDiagnostic[] =
+    runningInstanceError && activeAppContext
+      ? [
+          ...diagnostics,
+          parseRuntimeErrorDiagnostic(runningInstanceError, {
+            appId: activeAppContext.appId,
+            appDir: activeAppContext.appDir,
+            appEntry: activeAppEntry,
+          }),
+        ]
+      : diagnostics;
+
+  const readLocalProjectFilesRelative = useCallback(async (): Promise<Record<string, string>> => {
+    if (!activeAppContext) return {};
+    const onDisk = await readProjectFiles(activeAppContext.appId);
+    const merged: Record<string, string> = { ...onDisk };
+    const prefix = `${activeAppContext.appDir}/`;
+    for (const [fullPath, content] of Object.entries(draftFilesRef.current)) {
+      if (fullPath.startsWith(prefix)) {
+        merged[fullPath.slice(prefix.length)] = content;
+      }
+    }
+    return merged;
+  }, [activeAppContext]);
+
+  const applyRemoteGitPull = useCallback(
+    async (remoteFiles: Record<string, string>) => {
+      if (!activeAppContext) return;
+      for (const [relPath, content] of Object.entries(remoteFiles)) {
+        const fullPath = joinPath(activeAppContext.appDir, relPath);
+        if (!isInsideStudioHome(fullPath)) continue;
+        const previous =
+          draftFilesRef.current[fullPath] !== undefined
+            ? draftFilesRef.current[fullPath]
+            : await osFs.readText(fullPath).catch(() => "");
+        if (previous && previous !== content) {
+          recordFileSnapshot(userId, fullPath, previous, "Trước khi kéo từ Git");
+        }
+        await osFs.writeText(fullPath, content);
+        if (draftFilesRef.current[fullPath] !== undefined) {
+          draftFilesRef.current[fullPath] = content;
+          savedFilesRef.current[fullPath] = content;
+          setBufferRevision((v) => v + 1);
+        }
+      }
+      void runDiagnostics();
+    },
+    [activeAppContext, runDiagnostics, userId],
+  );
+
+  const openFileAt = useCallback(
+    async (filePath: string, line?: number, column?: number, length?: number) => {
+      await openFile(filePath);
+      if (line !== undefined) {
+        setRevealTarget({ path: filePath, line, column, length, focus: true, seq: ++revealSeqRef.current });
+      }
+    },
+    [openFile],
+  );
+
+  const openWorkspaceSearch = useCallback(() => {
+    setExplorerOpen(true);
+    setSidebarTab("search");
+    setSearchFocusSeq((v) => v + 1);
+  }, [setExplorerOpen, setSidebarTab]);
+
+  const openDiagnosticLocation = useCallback(
+    (issue: ProjectDiagnostic) => {
+      const targetPath = issue.file.startsWith("/")
+        ? issue.file
+        : joinPath(activeAppContext?.appDir ?? workspaceRoot, issue.file);
+      if (!isInsideStudioHome(targetPath)) {
+        setError("Vị trí lỗi nằm ngoài thư mục ~");
+        return;
+      }
+      void openFileAt(targetPath, issue.line, issue.column);
+    },
+    [activeAppContext, openFileAt, setError, workspaceRoot],
+  );
+
+  useEffect(() => {
+    if (!launchPath || handledLaunchRef.current === launchPath) return;
+    handledLaunchRef.current = launchPath;
+    if (!isInsideStudioHome(launchPath)) {
+      setError("Đường dẫn mở ban đầu nằm ngoài thư mục ~");
+      return;
+    }
+    void osFs
+      .stat(launchPath)
+      .then((stat) => {
+        if (!stat) return;
+        if (stat.kind === "dir") {
+          setWorkspaceRoot(launchPath);
+          setTerminalCwd(launchPath);
+        } else {
+          setWorkspaceRoot(dirname(launchPath));
+          setTerminalCwd(dirname(launchPath));
+          void openFile(launchPath);
+        }
+      })
+      .catch(() => undefined);
+  }, [launchPath, openFile, setTerminalCwd, setWorkspaceRoot]);
+
+  const setValidatedWorkspace = useCallback(
+    (dir: string) => {
+      if (!isInsideStudioHome(dir)) {
+        setError("Thư mục làm việc phải nằm trong ~");
+        return;
+      }
+      setWorkspaceRoot(dir);
+      setTerminalCwd(dir);
+    },
+    [setError, setTerminalCwd, setWorkspaceRoot],
+  );
+
+  const exportProjectBundle = useCallback(async () => {
+    if (!activeAppContext) {
+      setError("Hãy mở một ứng dụng trong thư mục ~/Apps trước khi xuất gói dự án.");
+      return;
+    }
+    try {
+      const projectFiles = await readProjectFiles(activeAppContext.appId);
+      const files: Record<string, string> = { ...projectFiles };
+      const prefix = `${activeAppContext.appDir}/`;
+      for (const [path, text] of Object.entries(draftFilesRef.current)) {
+        if (path.startsWith(prefix)) files[path.slice(prefix.length)] = text;
+      }
+      const rawManifest = files["manifest.json"];
+      if (!rawManifest) throw new Error("Dự án thiếu tệp manifest.json.");
+      const manifest = parseManifest(JSON.parse(rawManifest), activeAppContext.appId);
+      if (manifest.id !== activeAppContext.appId) {
+        throw new Error(`Manifest id '${manifest.id}' không khớp thư mục ứng dụng '${activeAppContext.appId}'.`);
+      }
+      const result = serializeProjectBundle({ manifest, files });
+      if (!result.ok) throw new Error(result.error);
+      downloadProjectBundle(result.suggestedFileName, result.json);
+      notifySystem("info", `Đã xuất dự án ${manifest.name} (${result.suggestedFileName})`);
+      setError(null);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setError(message);
+      notifySystem("error", `Không xuất được gói dự án: ${message}`);
+    }
+  }, [activeAppContext, draftFilesRef, setError]);
+
+  const importProjectFile = useCallback(
+    async (file: File) => {
+      if (!canWrite) {
+        setError("Tài khoản hiện tại chỉ có quyền xem, không thể nhập gói dự án.");
+        return;
+      }
+      try {
+        if (file.size > MAX_BUNDLE_JSON_BYTES) {
+          throw new Error("Tệp gói dự án quá lớn để nhập.");
+        }
+        const raw = await file.text();
+        const parsed = parseProjectBundle(raw);
+        if (!parsed.ok) throw new Error(parsed.error);
+        const { manifest, source, extraFiles } = bundleToSavePayload(parsed.bundle);
+        if (isBuiltInDefaultApp(manifest.id)) {
+          throw new Error("Không thể nhập đè lên ứng dụng mặc định của hệ thống.");
+        }
+        const appDir = joinPath(CUSTOM_APPS_DIR, manifest.id);
+        const existed = await osFs.exists(appDir);
+        if (existed) {
+          closeAllAppWindows(manifest.id);
+          await removeCustomApp(manifest.id);
+          for (const tab of [...openTabs]) {
+            if (tab === appDir || tab.startsWith(`${appDir}/`)) closeTab(tab);
+          }
+        }
+        const saved = await saveCustomApp(manifest, source, extraFiles);
+        markStarterAppRemoved(saved.id, false);
+        const savedDir = joinPath(CUSTOM_APPS_DIR, saved.id);
+        setWorkspaceRoot(savedDir);
+        setTerminalCwd(savedDir);
+        await openFile(joinPath(savedDir, saved.entry));
+        setError(null);
+        notifySystem("info", `Đã nhập dự án ${saved.name} (${saved.id}) từ ${file.name || "gói dự án"}`);
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        setError(message);
+        notifySystem("error", `Không nhập được gói dự án: ${message}`);
+      }
+    },
+    [canWrite, closeTab, openFile, openTabs, setError, setTerminalCwd, setWorkspaceRoot],
+  );
+
+  useEffect(() => {
+    if (!lastRequest || lastRequest.appId !== "app-studio") return;
+    if (lastRequest.seq <= handledSeqRef.current) return;
+    if (lastRequest.targetInstanceId && lastRequest.targetInstanceId !== instanceId) return;
+    handledSeqRef.current = lastRequest.seq;
+    void openFile(lastRequest.path);
+  }, [instanceId, lastRequest, openFile]);
+
+  const getOpenProjectFiles = useCallback((): Record<string, string> => {
+    return { ...draftFilesRef.current };
+  }, []);
+
+  const readAllContextFiles = useCallback(async (): Promise<Record<string, string>> => {
+    const merged: Record<string, string> = { ...draftFilesRef.current };
+    if (activeAppContext) {
+      try {
+        const projectFiles = await readProjectFiles(activeAppContext.appId);
+        for (const [rel, text] of Object.entries(projectFiles)) {
+          const fullPath = joinPath(activeAppContext.appDir, rel);
+          if (merged[fullPath] === undefined) {
+            merged[fullPath] = text;
+          }
+        }
+      } catch {
+        /* fallback to open buffers */
+      }
+    }
+    return merged;
+  }, [activeAppContext]);
+
+  const handleGoToDefinition = useCallback(
+    async (path: string, text: string, offset: number) => {
+      const files = await readAllContextFiles();
+      const target = findDefinition(text, offset, files, path);
+      if (!target) {
+        appendOutput("Không tìm thấy định nghĩa cho biểu tượng đang chọn.");
+        return;
+      }
+      await openFileAt(target.path, target.line, target.column, target.length);
+    },
+    [appendOutput, openFileAt, readAllContextFiles],
+  );
+
+  const handleFindReferences = useCallback(
+    async (path: string, text: string, offset: number) => {
+      const token = getWordAtOffset(text, offset);
+      if (!token) return;
+      const files = await readAllContextFiles();
+      const references = findAllReferences(token.word, files);
+      setReferencesState({ symbol: token.word, references });
+    },
+    [readAllContextFiles],
+  );
+
+  const handleRenameSymbol = useCallback(
+    async (path: string, text: string, offset: number) => {
+      if (!canWrite) {
+        setError("Tài khoản hiện tại chỉ có quyền xem, không thể đổi tên biểu tượng.");
+        return;
+      }
+      const token = getWordAtOffset(text, offset);
+      if (!token || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(token.word)) return;
+      const files = await readAllContextFiles();
+      const references = findAllReferences(token.word, files);
+      if (references.length === 0) return;
+      setRenameState({ symbol: token.word, matchCount: references.length, files });
+    },
+    [canWrite, readAllContextFiles],
+  );
+
+  const confirmRenameSymbol = useCallback(
+    async (newName: string) => {
+      if (!renameState) return;
+      const { updatedFiles, changeCount } = renameSymbolAcrossFiles(
+        renameState.symbol,
+        newName,
+        renameState.files,
+      );
+      setRenameState(null);
+      if (changeCount === 0) return;
+      for (const [filePath, nextContent] of Object.entries(updatedFiles)) {
+        if (draftFilesRef.current[filePath] !== undefined) {
+          replaceFileText(filePath, nextContent);
+        } else if (isInsideStudioHome(filePath)) {
+          recordFileSnapshot(userId, filePath, await osFs.readText(filePath).catch(() => ""), `Trước khi đổi tên ${renameState.symbol}`);
+          await osFs.writeText(filePath, nextContent);
+        }
+      }
+      appendOutput(`Đã đổi tên "${renameState.symbol}" thành "${newName}" (${changeCount} vị trí).`);
+      void runDiagnostics();
+    },
+    [appendOutput, renameState, replaceFileText, runDiagnostics, userId],
+  );
+
+  const runCurrentApp = useCallback(async () => {
+    if (!activeAppContext) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const savedOk = await saveAllFiles({ skipDiagnostics: true });
+      if (!savedOk) return;
+      const raw = await osFs.readText(joinPath(activeAppContext.appDir, "manifest.json"));
+      const manifest = parseManifest(JSON.parse(raw), activeAppContext.appId);
+      useShellStore.getState().registerApp(manifest);
+
+      const issues = await runDiagnostics({ forceCompile: true });
+
+      if (issues.some((i) => i.severity === "error")) {
+        setPanelOpen(true);
+        setBottomTab("problems");
+        const firstErr = issues.find((i) => i.severity === "error");
+        if (firstErr) {
+          openDiagnosticLocation(firstErr);
+        }
+        setError("Cấu hình hoặc mã nguồn còn lỗi — xem mục Vấn đề.");
+        return;
+      }
+
+      closeAllAppWindows(manifest.id);
+      setPanelOpen(true);
+      setBottomTab("output");
+      appendOutput(`Đang chạy ${manifest.name} (${manifest.id})...`);
+      await openApp(manifest.id, { newWindow: true });
+    } catch (cause) {
+      setPanelOpen(true);
+      setBottomTab("problems");
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }, [
+    activeAppContext,
+    appendOutput,
+    openDiagnosticLocation,
+    runDiagnostics,
+    saveAllFiles,
+    setBottomTab,
+    setPanelOpen,
+  ]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (activeId !== instanceId || event.defaultPrevented) return;
+      const mod = event.ctrlKey || event.metaKey;
+      if (!mod) return;
+      const key = event.key.toLowerCase();
+      if (key === "s") {
+        event.preventDefault();
+        if (event.shiftKey) void saveAllFiles();
+        else void saveFile();
+      } else if (key === "b") {
+        event.preventDefault();
+        setExplorerOpen((v) => !v);
+      } else if (key === "j" || event.key === "`") {
+        event.preventDefault();
+        setPanelOpen((v) => !v);
+      } else if (key === "f" && event.shiftKey) {
+        event.preventDefault();
+        openWorkspaceSearch();
+      } else if (key === "e" && event.shiftKey) {
+        event.preventDefault();
+        setExplorerOpen(true);
+        setSidebarTab("explorer");
+      } else if (key === "p") {
+        event.preventDefault();
+        setModal({ kind: event.shiftKey ? "command-palette" : "quick-open" });
+      } else if (!modal && activeTab && (key === "f" || key === "h")) {
+        event.preventDefault();
+        setFindCommand({ mode: key === "h" ? "replace" : "find", seq: ++findCmdSeqRef.current });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    activeId,
+    activeTab,
+    instanceId,
+    modal,
+    openWorkspaceSearch,
+    saveAllFiles,
+    saveFile,
+    setExplorerOpen,
+    setModal,
+    setPanelOpen,
+    setSidebarTab,
+  ]);
+
+  return (
+    <div className="relative flex h-full min-h-0 flex-col bg-[var(--os-surface-strong)]">
+      <StudioHeader
+        explorerOpen={explorerOpen}
+        sidebarTab={sidebarTab}
+        panelOpen={panelOpen}
+        workspaceRoot={workspaceRoot}
+        canWrite={canWrite}
+        dirtyCount={dirtyFiles.size}
+        activeAppContext={activeAppContext}
+        busy={busy}
+        onToggleExplorer={() => setExplorerOpen((v) => !v)}
+        onToggleSearch={() => {
+          if (explorerOpen && sidebarTab === "search") {
+            setExplorerOpen(false);
+          } else {
+            openWorkspaceSearch();
+          }
+        }}
+        onTogglePanel={() => setPanelOpen((v) => !v)}
+        onOpenFolder={() => void openFolderPicker()}
+        onQuickOpen={() => setModal({ kind: "quick-open" })}
+        onOpenSettings={() => setModal({ kind: "settings" })}
+        onOpenDocs={() => setModal({ kind: "docs" })}
+        onNewApp={() =>
+          setModal({
+            kind: "new-app",
+            templateId: PROJECT_TEMPLATES[0].id,
+            slug: "my-app",
+            name: "Ứng dụng mới",
+            version: "1.0.0",
+            netOrigins: "https://api.demo.local",
+            supportsMobile: true,
+          })
+        }
+        onSaveAll={() => void saveAllFiles()}
+        onRun={() => void runCurrentApp()}
+        onExportProject={() => void exportProjectBundle()}
+        onImportProject={() => importInputRef.current?.click()}
+      />
+
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".json,.webos-project.json,application/json"
+        className="hidden"
+        aria-hidden="true"
+        tabIndex={-1}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) void importProjectFile(file);
+        }}
+      />
+
+      {error ? (
+        <div className="border-b border-[#fb7185]/30 bg-[#fff1f2] px-3 py-1.5 text-[11px] text-[#9f1239]">
+          {error}
+        </div>
+      ) : null}
+
+      <div className="flex min-h-0 flex-1 max-md:flex-col">
+        {explorerOpen ? (
+          <aside className="flex w-64 shrink-0 flex-col max-md:h-2/5 max-md:w-full max-md:border-b border-r border-[var(--os-line-soft)] bg-[var(--os-card-bg)]">
+            <div
+              role="tablist"
+              aria-label="Thanh công cụ bên trái"
+              className="grid shrink-0 grid-cols-3 border-b border-[var(--os-line-soft)] p-1 gap-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab === "explorer"}
+                onClick={() => setSidebarTab("explorer")}
+                className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                  sidebarTab === "explorer"
+                    ? "bg-[var(--os-accent)]/14 text-[var(--os-accent)]"
+                    : "text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
+                }`}
+              >
+                Thư mục
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab === "search"}
+                onClick={openWorkspaceSearch}
+                className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                  sidebarTab === "search"
+                    ? "bg-[var(--os-accent)]/14 text-[var(--os-accent)]"
+                    : "text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
+                }`}
+              >
+                Tìm kiếm
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab === "git"}
+                onClick={() => setSidebarTab("git")}
+                className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                  sidebarTab === "git"
+                    ? "bg-[var(--os-accent)]/14 text-[var(--os-accent)]"
+                    : "text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
+                }`}
+              >
+                Git
+              </button>
+            </div>
+
+            {sidebarTab === "explorer" ? (
+              <StudioExplorer
+                workspaceRoot={workspaceRoot}
+                activeFile={activeTab}
+                dirtyFiles={dirtyFiles}
+                canWrite={canWrite}
+                canDelete={canDelete}
+                onChangeWorkspace={() => void openFolderPicker()}
+                onSetWorkspace={(dirPath) => setValidatedWorkspace(dirPath)}
+                onOpenFile={(path) => { void openFile(path); if (window.matchMedia("(max-width: 767px)").matches) setExplorerOpen(false); }}
+                onNewFile={(parentDir) => setModal({ kind: "new-file", parentDir, value: "untitled.txt" })}
+                onNewFolder={(parentDir) => setModal({ kind: "new-folder", parentDir, value: "new-folder" })}
+                onRenameEntry={(entry) => setModal({ kind: "rename", entry, value: entry.name })}
+                onDuplicateFile={(entry) => void duplicateEntry(entry)}
+                onDeleteEntry={(entry) => setModal({ kind: "delete", entry })}
+                onFormatFile={(path) => void formatFileOnDiskOrTab(path)}
+                onOpenInTerminal={(dirPath) => {
+                  if (!isInsideStudioHome(dirPath)) {
+                    setError("Thư mục terminal phải nằm trong ~");
+                    return;
+                  }
+                  setTerminalCwd(dirPath);
+                  setPanelOpen(true);
+                  setBottomTab("terminal");
+                }}
+              />
+            ) : sidebarTab === "search" ? (
+              <StudioSearchPanel
+                workspaceRoot={workspaceRoot}
+                canWrite={canWrite}
+                focusSeq={searchFocusSeq}
+                getDraftText={(path) => draftFilesRef.current[path]}
+                isFileOpen={(path) => draftFilesRef.current[path] !== undefined}
+                onReplaceOpenFileText={replaceFileText}
+                onOpenMatch={(path, line, column, length) => void openFileAt(path, line, column, length)}
+              />
+            ) : (
+              <StudioGitPanel
+                activeAppId={activeAppContext?.appId ?? null}
+                canWrite={canWrite}
+                readLocalProjectFiles={readLocalProjectFilesRelative}
+                applyRemotePull={applyRemoteGitPull}
+                appendOutput={appendOutput}
+              />
+            )}
+          </aside>
+        ) : null}
+
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <StudioEditorTabs
+            openTabs={openTabs}
+            activeTab={activeTab}
+            dirtyFiles={dirtyFiles}
+            getFileText={(path) => draftFilesRef.current[path] ?? ""}
+            getSavedText={(path) => savedFilesRef.current[path] ?? ""}
+            getProjectFiles={getOpenProjectFiles}
+            canWrite={canWrite}
+            bufferRevision={bufferRevision}
+            autoSaveHint={studioAutoSave ? `Tự lưu ${studioAutoSaveSeconds}s` : "Tự lưu: Tắt"}
+            diagnostics={mergedDiagnostics}
+            revealTarget={revealTarget}
+            findCommand={findCommand}
+            onSelectTab={setActiveTab}
+            onCloseTab={closeTab}
+            onSyncText={syncBufferText}
+            onDirtyChange={handleDirtyChange}
+            onReplaceText={replaceFileText}
+            onJumpToIssue={openDiagnosticLocation}
+            onGoToDefinition={(path, text, offset) => void handleGoToDefinition(path, text, offset)}
+            onFindReferences={(path, text, offset) => void handleFindReferences(path, text, offset)}
+            onRenameSymbol={(path, text, offset) => void handleRenameSymbol(path, text, offset)}
+            onOpenHistory={(path) => setHistoryPath(path)}
+            onSaveFile={() => void saveFile()}
+            onNewFile={() => setModal({ kind: "new-file", parentDir: workspaceRoot, value: "untitled.txt" })}
+          />
+
+          <StudioBottomPanel
+            open={panelOpen}
+            tab={bottomTab}
+            terminalCwd={terminalCwd}
+            activeAppId={activeAppContext?.appId ?? null}
+            activeAppDir={activeAppContext?.appDir ?? null}
+            activeAppEntry={useShellStore.getState().apps[activeAppContext?.appId ?? ""]?.entry ?? null}
+            diagnostics={mergedDiagnostics}
+            buildNotes={buildNotes}
+            lastCompileMetrics={lastCompileMetrics}
+            onToggleOpen={() => setPanelOpen((v) => !v)}
+            onChangeTab={setBottomTab}
+            onChangeTerminalCwd={setTerminalCwd}
+            onOpenFile={(path) => void openFile(path)}
+            onOpenDiagnostic={openDiagnosticLocation}
+            onClearOutput={clearOutput}
+          />
+        </section>
+      </div>
+
+      {modal?.kind === "command-palette" ? (
+        <StudioCommandPalette
+          canWrite={canWrite}
+          canRun={Boolean(activeAppContext)}
+          autoSave={studioAutoSave}
+          autoCompile={studioAutoCompile}
+          onNewFile={() => setModal({ kind: "new-file", parentDir: workspaceRoot, value: "untitled.txt" })}
+          onNewFolder={() => setModal({ kind: "new-folder", parentDir: workspaceRoot, value: "new-folder" })}
+          onOpenFolder={() => void openFolderPicker()}
+          onQuickOpen={() => setModal({ kind: "quick-open" })}
+          onSearch={() => {
+            setModal(null);
+            openWorkspaceSearch();
+          }}
+          onRun={() => {
+            setModal(null);
+            void runCurrentApp();
+          }}
+          onToggleAutoSave={() => {
+            setModal(null);
+            useSettingsStore.getState().setStudioAutoSave(!studioAutoSave);
+          }}
+          onToggleAutoCompile={() => {
+            setModal(null);
+            useSettingsStore.getState().setStudioAutoCompile(!studioAutoCompile);
+          }}
+          onOpenSettings={() => setModal({ kind: "settings" })}
+          onOpenDocs={() => setModal({ kind: "docs" })}
+          onNewApp={() =>
+            setModal({
+              kind: "new-app",
+              templateId: PROJECT_TEMPLATES[0].id,
+              slug: "my-app",
+              name: "Ứng dụng mới",
+              version: "1.0.0",
+              netOrigins: "https://api.demo.local",
+              supportsMobile: true,
+            })
+          }
+          onSaveAll={() => {
+            setModal(null);
+            void saveAllFiles();
+          }}
+          onExportProject={() => {
+            setModal(null);
+            void exportProjectBundle();
+          }}
+          onImportProject={() => {
+            setModal(null);
+            importInputRef.current?.click();
+          }}
+          onClose={() => setModal(null)}
+        />
+      ) : null}
+
+      <StudioDialogs
+        modal={modal}
+        workspaceRoot={workspaceRoot}
+        openTabs={openTabs}
+        onClose={() => setModal(null)}
+        onConfirm={() => void confirmModal()}
+        onOpenFolderPicker={(path) => void openFolderPicker(path)}
+        onSetWorkspace={(dir) => setValidatedWorkspace(dir)}
+        onSelectFile={(path) => void openFile(path)}
+        setModal={setModal}
+      />
+
+      {conflict ? (
+        <StudioConflictDialog
+          conflict={conflict}
+          onKeepMine={() => {
+            resolveConflictKeepMine(conflict.path, conflict.diskText);
+            setConflict(null);
+          }}
+          onReload={() => {
+            resolveConflictReload(conflict.path, conflict.diskText);
+            setConflict(null);
+          }}
+          onClose={() => setConflict(null)}
+        />
+      ) : null}
+
+      {historyPath ? (
+        <StudioLocalHistoryDialog
+          userId={userId}
+          filePath={historyPath}
+          currentText={draftFilesRef.current[historyPath] ?? ""}
+          canWrite={canWrite}
+          onRestore={(content) => {
+            replaceFileText(historyPath, content);
+            setHistoryPath(null);
+            appendOutput(`Đã khôi phục phiên bản trước cho ${historyPath}`);
+          }}
+          onClose={() => setHistoryPath(null)}
+        />
+      ) : null}
+
+      {referencesState ? (
+        <StudioReferencesDialog
+          symbol={referencesState.symbol}
+          references={referencesState.references}
+          onJump={(ref) => void openFileAt(ref.path, ref.line, ref.column, ref.length)}
+          onClose={() => setReferencesState(null)}
+        />
+      ) : null}
+
+      {renameState ? (
+        <StudioRenameSymbolDialog
+          symbol={renameState.symbol}
+          matchCount={renameState.matchCount}
+          onConfirm={(newName) => void confirmRenameSymbol(newName)}
+          onClose={() => setRenameState(null)}
+        />
+      ) : null}
+    </div>
+  );
+}

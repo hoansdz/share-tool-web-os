@@ -1,0 +1,36 @@
+# `src/components/shell/` — khung desktop
+
+| File | Vai trò |
+| --- | --- |
+| `DesktopShell.tsx` | Gốc: boot, chọn layout desktop/mobile theo `useMediaQuery("(max-width: 767px)")`, áp settings (`data-wallpaper`, `data-compact`, `--os-accent`), gắn `pagehide` → `shutdownAll()`, host menu desktop và quản lý icon đang chọn |
+| `BootScreen.tsx` | Màn hình khởi động nền sáng với logo W, thanh tiến trình trong lúc `bootstrapShell()` chạy |
+| `MenuBar.tsx` | Tài khoản, thông báo, toàn màn hình và tìm kiếm trong thanh tác vụ desktop |
+| `DesktopIcons.tsx` | Biểu tượng mọi app built-in ở bên trái desktop: click chọn, double-click/Enter mở, có chấm app đang chạy và menu riêng |
+| `DesktopWindows.tsx` | Vùng hiển thị các cửa sổ trên desktop |
+| `DesktopWidgets.tsx` | Widget bên phải: lời chào + đồng hồ, thống kê bộ nhớ OS, lối tắt Chẩn đoán |
+| `ContextMenu.tsx` | Menu chuột phải dùng chung: portal vào `body`, clamp trong viewport, điều khiển bằng `↑`/`↓`/`Home`/`End`/`Enter`/`Esc`, đóng khi click ngoài |
+| `WindowFrame.tsx` | `react-rnd`: kéo, resize, min/max; lưu rect vào store khi thả tay |
+| `WindowChrome.tsx` | Khung kính mờ bo góc nền sáng; shadow/viền đổi theo cửa sổ active |
+| `TitleBar.tsx` | Ba traffic light bên trái, tên app + author + trạng thái căn giữa, badge sandbox/native bên phải; chuột phải mở menu cửa sổ |
+| `AppViewport.tsx` | `.os-app-viewport` (containment); render native app component hoặc schema renderer cho app sandbox |
+| `MobileWorkspace.tsx` | Lưới ứng dụng điện thoại mở liên kết /share/<appId> trong cùng tab. Trình duyệt xử lý Back và Forward. |
+| `Taskbar.tsx` | Thanh tác vụ dành riêng cho desktop |
+| `AppIcon.tsx` | Icon gradient bo góc; glyph co theo kích thước tile (dùng lại trong desktop, dock, launcher và title bar) |
+
+- `SharedAppShell.tsx`: chế độ chia sẻ `/share/<appId>` / `/?shared=<appId>` — đồng bộ auth/settings, `bootstrapShell({ autoOpen: false })`, nạp manifest, thử seed template nếu thiếu app, chặn mobile không hỗ trợ và chỉ render `AppViewport` + `Toaster` (không chrome OS)
+
+## Quy ước tương tác
+
+- Kéo cửa sổ chỉ ở `.os-drag-handle` (title bar) — không cho kéo từ nội dung app.
+- Nút traffic light `stopPropagation` ở `pointerDown` để không kích hoạt kéo; `Minus` thu nhỏ, `Square` phóng to, `X` đóng.
+- Cửa sổ inactive vẫn có thể đóng/focus; đèn chuyển xám để phân biệt active/inactive.
+- Desktop là nơi khởi chạy chính: double-click hoặc `Enter` trên icon mở app; click đơn chỉ chọn, click nền bỏ chọn.
+- Dock không liệt kê mọi app: chỉ giữ launcher, app đã ghim và app đang chạy. Ghim/bỏ ghim từ menu chuột phải của icon desktop/dock hoặc trang Ứng dụng trong Cài đặt.
+- Chuột phải: nền desktop (launcher, Terminal, ẩn/hiện widget/icon, chế độ gọn, Cài đặt), icon desktop (Mở/Ghim/Đóng), dock (Mở/Thu nhỏ/Ghim/Đóng), title bar (Thu nhỏ/Phóng to/Đóng). Nội dung app giữ menu native của trình duyệt để phục vụ sửa văn bản.
+- `ContextMenuProvider` đặt ở gốc shell; mọi menu là portal, focus item đầu, `Escape` trả focus cho control đã mở menu.
+- `focusWindow` bỏ qua khi cửa sổ đã active và launcher đóng → không ghi store (tránh re-render toàn desktop).
+- Mobile: mỗi cửa sổ là card `w-full snap-center`; vuốt ngang đổi app, thanh đáy phản ánh `activeId`.
+
+## Vị trí so với macOS
+
+Icon app nằm trên desktop (kiểu Windows/Unix), dock đáy chỉ là nơi ghim và theo dõi cửa sổ. Spotlight (`Cmd`/biểu tượng ở menu bar) vẫn tìm được mọi app kể cả khi ẩn icon desktop. Menu bar luôn nằm trên mọi cửa sổ; dock nằm dưới cùng; launcher là overlay mờ kiểu Spotlight ở `src/components/launcher/`.

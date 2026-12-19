@@ -1,0 +1,391 @@
+import type { ACompiler, AutolangNativeFunc } from "autolang-compiler";
+import { AUTOLANG_OS_NATIVE_NAMES } from "@/runtime/api/autolang-os-api";
+import { OS_SDK_SPECS } from "@/runtime/api/os-sdk";
+import {
+  prepareAutolangEntrySource,
+  sortAutolangModules,
+} from "@/runtime/worker/engine/autolang/AutolangEngineAdapter";
+import { ALL_AUTOLANG_MODULES } from "@/runtime/worker/engine/autolang/framework/registry";
+import { registerAutolangModules, validateModuleImports } from "@/runtime/worker/engine/autolang/framework/resolver";
+import type { ProjectDiagnostic } from "./templates";
+
+const DIAG_LOC_RE = /^([^\n:]+?):(\d+)(?::(\d+))?:\s*([\s\S]+)$/;
+
+function createCompileTimeSdkStubs(): Record<string, AutolangNativeFunc> {
+  const stubs: Record<string, AutolangNativeFunc> = {};
+  for (const spec of OS_SDK_SPECS) {
+    stubs[spec.name] = () => {
+      switch (spec.returns) {
+        case "Void":
+          return undefined;
+        case "Int":
+        case "Double":
+          return 0;
+        case "Boolean":
+          return false;
+        case "String[]":
+          return [];
+        default:
+          return "";
+      }
+    };
+  }
+  for (const nativeName of AUTOLANG_OS_NATIVE_NAMES) {
+    stubs[nativeName] = () => undefined;
+  }
+  for (const spec of OS_SDK_SPECS) {
+    if (spec.name.startsWith("ui_") && !(`__${spec.name}` in stubs)) {
+      stubs[`__${spec.name}`] = stubs[spec.name];
+    }
+  }
+  for (const mod of ALL_AUTOLANG_MODULES) {
+    for (const nativeName of mod.nativeNames ?? []) {
+      if (!(nativeName in stubs)) {
+        stubs[nativeName] = () => undefined;
+      }
+    }
+  }
+  return stubs;
+}
+
+const SDK_STUBS = createCompileTimeSdkStubs();
+
+export interface AutolangCompileMetrics {
+  durationMs: number;
+  setupMs: number;
+  compileMs: number;
+  moduleCount: number;
+  reusedCompiler: boolean;
+  droppedCount: number;
+  superseded: boolean;
+  memoryBytes?: number;
+  jsHeapUsedBytes?: number;
+  inWorker: boolean;
+  cacheHit?: boolean;
+  diskReads?: number;
+}
+
+export interface AutolangCheckResult {
+  diagnostics: ProjectDiagnostic[];
+  metrics: AutolangCompileMetrics;
+}
+
+interface PendingCheckTask {
+  entryFile: string;
+  files: Record<string, string>;
+  resolve: (result: AutolangCheckResult) => void;
+}
+
+let cachedCompiler: ACompiler | null = null;
+let cachedModules: Array<{ name: string; source: string }> = [];
+let collectedMessages: Array<{ severity: "error" | "warn"; text: string }> = [];
+let isCompiling = false;
+let pendingTask: PendingCheckTask | null = null;
+let queuedDroppedCount = 0;
+
+function readJsHeapUsedBytes(): number | undefined {
+  const perf = globalThis.performance as (Performance & { memory?: { usedJSHeapSize?: number } }) | undefined;
+  const used = perf?.memory?.usedJSHeapSize;
+  return typeof used === "number" && Number.isFinite(used) ? used : undefined;
+}
+
+function modulesEqual(
+  prev: Array<{ name: string; source: string }>,
+  next: Array<{ name: string; source: string }>,
+): boolean {
+  if (prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i += 1) {
+    if (prev[i].name !== next[i].name || prev[i].source !== next[i].source) return false;
+  }
+  return true;
+}
+
+function isRunningInWorker(): boolean {
+  return (
+    typeof globalThis.self !== "undefined" &&
+    typeof (globalThis as { WorkerGlobalScope?: unknown }).WorkerGlobalScope !== "undefined" &&
+    globalThis.self instanceof ((globalThis as unknown as { WorkerGlobalScope: new () => unknown }).WorkerGlobalScope)
+  );
+}
+
+function makeSupersededResult(droppedCount: number): AutolangCheckResult {
+  return {
+    diagnostics: [],
+    metrics: {
+      durationMs: 0,
+      setupMs: 0,
+      compileMs: 0,
+      moduleCount: 0,
+      reusedCompiler: Boolean(cachedCompiler),
+      droppedCount,
+      superseded: true,
+      jsHeapUsedBytes: readJsHeapUsedBytes(),
+      inWorker: isRunningInWorker(),
+    },
+  };
+}
+
+export function disposeAutolangCheckCompiler(): void {
+  cachedCompiler?.dispose();
+  cachedCompiler = null;
+  cachedModules = [];
+}
+
+async function ensureCompiler(
+  modules: Array<{ name: string; source: string }>,
+): Promise<{ compiler: ACompiler; reused: boolean }> {
+  if (cachedCompiler && modulesEqual(cachedModules, modules)) {
+    return { compiler: cachedCompiler, reused: true };
+  }
+
+  disposeAutolangCheckCompiler();
+
+  const { ACompiler: ACompilerClass } = await import("autolang-compiler");
+  const compiler = await ACompilerClass.create({
+    limits: {
+      maxOpcodeCount: 1_000_000,
+      maxMemoryBytes: 16_777_216,
+    },
+    libraries: {
+      file: { enabled: false },
+      http: { enabled: false },
+    },
+  });
+
+  compiler.setOnError((msg: string) => collectedMessages.push({ severity: "error", text: msg }));
+  compiler.setOnWarning((msg: string) => collectedMessages.push({ severity: "warn", text: msg }));
+  registerAutolangModules(compiler, SDK_STUBS);
+
+  for (const { name, source } of modules) {
+    compiler.registerBuiltInLibrary(name, source, { autoImport: false });
+  }
+
+  cachedCompiler = compiler;
+  cachedModules = modules;
+  return { compiler, reused: false };
+}
+
+/**
+ * Parse a raw `autolang-compiler` diagnostic string such as
+ * `"main.atl:12: Type mismatch...\nHint: ..."` or `"lib/helper:4: ..."`
+ * into a structured `{ file, line, column, message }`.
+ */
+export function parseAutolangCompilerMessage(
+  raw: string,
+  entryFile: string,
+  relFiles: Record<string, string>,
+  severity: "error" | "warn",
+  index: number,
+): ProjectDiagnostic {
+  const trimmed = raw.trim();
+  const match = DIAG_LOC_RE.exec(trimmed);
+  if (!match) {
+    return {
+      id: `atl-${severity}-${index}`,
+      severity,
+      file: entryFile,
+      message: trimmed,
+    };
+  }
+
+  const rawFile = match[1].trim();
+  const rawLine = Number.parseInt(match[2], 10);
+  const column = match[3] ? Number.parseInt(match[3], 10) : undefined;
+  const message = match[4].trim();
+
+  let resolvedFile = entryFile;
+  if (rawFile === "os_sdk" || rawFile === "app_framework") {
+    resolvedFile = entryFile;
+  } else if (relFiles[rawFile] !== undefined) {
+    resolvedFile = rawFile;
+  } else if (!rawFile.toLowerCase().endsWith(".atl") && relFiles[`${rawFile}.atl`] !== undefined) {
+    resolvedFile = `${rawFile}.atl`;
+  } else if (rawFile) {
+    resolvedFile = rawFile;
+  }
+
+  const targetSource = relFiles[resolvedFile];
+  const maxLines = targetSource ? targetSource.split("\n").length : rawLine;
+  const line = Number.isFinite(rawLine) ? Math.max(1, Math.min(rawLine, maxLines)) : undefined;
+
+  return {
+    id: `atl-${severity}-${resolvedFile}-${line ?? 0}-${index}`,
+    severity,
+    file: resolvedFile,
+    ...(line !== undefined ? { line } : {}),
+    ...(column !== undefined ? { column } : {}),
+    message,
+  };
+}
+
+async function executeCheck(
+  entryFile: string,
+  files: Record<string, string>,
+  droppedCount: number,
+): Promise<AutolangCheckResult> {
+  const startedAll = performance.now();
+  const entrySource = files[entryFile];
+  if (entrySource === undefined) {
+    return {
+      diagnostics: [],
+      metrics: {
+        durationMs: 0,
+        setupMs: 0,
+        compileMs: 0,
+        moduleCount: 0,
+        reusedCompiler: Boolean(cachedCompiler),
+        droppedCount,
+        superseded: false,
+        jsHeapUsedBytes: readJsHeapUsedBytes(),
+        inWorker: isRunningInWorker(),
+      },
+    };
+  }
+
+  const modules = sortAutolangModules(files, entryFile);
+  let setupMs = 0;
+  let compileMs = 0;
+  let reusedCompiler = false;
+  let memoryBytes: number | undefined;
+
+  const importErr = validateModuleImports([entrySource, ...modules.map((m) => m.source)]);
+  if (importErr) {
+    return {
+      diagnostics: [
+        {
+          id: "import-0",
+          severity: "error",
+          file: entryFile,
+          line: 1,
+          column: 1,
+          message: importErr,
+        },
+      ],
+      metrics: {
+        durationMs: Math.round((performance.now() - startedAll) * 100) / 100,
+        setupMs,
+        compileMs: 0,
+        moduleCount: modules.length,
+        reusedCompiler: false,
+        droppedCount: 0,
+        superseded: false,
+        inWorker: typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope,
+      },
+    };
+  }
+
+  try {
+    const setupStarted = performance.now();
+    const ensured = await ensureCompiler(modules);
+    setupMs = Math.round((performance.now() - setupStarted) * 100) / 100;
+    reusedCompiler = ensured.reused;
+
+    collectedMessages = [];
+    const prepared = prepareAutolangEntrySource(entrySource);
+    const compileStarted = performance.now();
+    await ensured.compiler.compile(entryFile, prepared);
+    compileMs = Math.round((performance.now() - compileStarted) * 100) / 100;
+    memoryBytes = ensured.compiler.getCurrentManagedMemory();
+
+    const diagnostics = collectedMessages.map((item, idx) =>
+      parseAutolangCompilerMessage(item.text, entryFile, files, item.severity, idx),
+    );
+
+    return {
+      diagnostics,
+      metrics: {
+        durationMs: Math.round((performance.now() - startedAll) * 100) / 100,
+        setupMs,
+        compileMs,
+        moduleCount: modules.length,
+        reusedCompiler,
+        droppedCount,
+        superseded: false,
+        memoryBytes,
+        jsHeapUsedBytes: readJsHeapUsedBytes(),
+        inWorker: isRunningInWorker(),
+      },
+    };
+  } catch (cause) {
+    disposeAutolangCheckCompiler();
+    return {
+      diagnostics: [
+        {
+          id: "atl-compiler-crash",
+          severity: "error",
+          file: entryFile,
+          message: cause instanceof Error ? cause.message : String(cause),
+        },
+      ],
+      metrics: {
+        durationMs: Math.round((performance.now() - startedAll) * 100) / 100,
+        setupMs,
+        compileMs,
+        moduleCount: modules.length,
+        reusedCompiler: false,
+        droppedCount,
+        superseded: false,
+        jsHeapUsedBytes: readJsHeapUsedBytes(),
+        inWorker: isRunningInWorker(),
+      },
+    };
+  }
+}
+
+async function drainCheckQueue(): Promise<void> {
+  if (isCompiling) return;
+  isCompiling = true;
+  try {
+    while (pendingTask) {
+      const task = pendingTask;
+      pendingTask = null;
+      const dropped = queuedDroppedCount;
+      queuedDroppedCount = 0;
+      const result = await executeCheck(task.entryFile, task.files, dropped);
+      task.resolve(result);
+    }
+  } finally {
+    isCompiling = false;
+    if (pendingTask) {
+      void drainCheckQueue();
+    }
+  }
+}
+
+/**
+ * Compile an Autolang entry file (plus any `.atl` modules in the project) via a
+ * cached `ACompiler` instance and return both diagnostics and compile timings.
+ * While a check is running, only the latest queued request is retained; older
+ * queued requests resolve immediately with `metrics.superseded = true`.
+ */
+export function checkAutolangSyntaxAndTypesWithMetrics(options: {
+  entryFile: string;
+  files: Record<string, string>;
+}): Promise<AutolangCheckResult> {
+  return new Promise<AutolangCheckResult>((resolve) => {
+    if (pendingTask) {
+      const stale = pendingTask;
+      queuedDroppedCount += 1;
+      stale.resolve(makeSupersededResult(queuedDroppedCount));
+    }
+    pendingTask = {
+      entryFile: options.entryFile,
+      files: options.files,
+      resolve,
+    };
+    void drainCheckQueue();
+  });
+}
+
+/**
+ * Compile an Autolang entry file (plus any `.atl` modules in the project) via a
+ * cached `ACompiler` instance and extract exact line/file diagnostics. Does not
+ * execute user code (`compile()` only).
+ */
+export async function checkAutolangSyntaxAndTypes(options: {
+  entryFile: string;
+  files: Record<string, string>;
+}): Promise<ProjectDiagnostic[]> {
+  const result = await checkAutolangSyntaxAndTypesWithMetrics(options);
+  return result.diagnostics;
+}
