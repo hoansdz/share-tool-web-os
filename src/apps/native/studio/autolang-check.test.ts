@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { ACompiler } from "autolang-compiler";
 import {
   checkAutolangSyntaxAndTypes,
   checkAutolangSyntaxAndTypesWithMetrics,
@@ -6,6 +7,25 @@ import {
 } from "./autolang-check";
 
 describe("Autolang Studio compile checker", () => {
+  it("rejects missing entries and compiler failures without callback diagnostics", async () => {
+    const entryFile = "main.atl";
+    const missing = await checkAutolangSyntaxAndTypes({ entryFile, files: {} });
+    expect(missing[0]?.severity).toBe("error");
+    const compile = vi.spyOn(ACompiler.prototype, "compile");
+    const hasError = vi.spyOn(ACompiler.prototype, "hasCompilerError");
+    try {
+      compile.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      hasError.mockReturnValueOnce(true);
+      for (let i = 0; i < 2; i++) {
+        const result = await checkAutolangSyntaxAndTypes({ entryFile, files: { "main.atl": "" } });
+        expect(result[0]).toMatchObject({ severity: "error", message: "Compilation failed" });
+      }
+    } finally {
+      compile.mockRestore();
+      hasError.mockRestore();
+    }
+  });
+
   it("parses file, line, column and module paths via regex", () => {
     const parsed = parseAutolangCompilerMessage(
       "main.atl:12:4: Type mismatch: expected 'Int' but found 'String'\nHint: check value",

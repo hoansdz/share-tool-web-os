@@ -23,3 +23,4 @@ Hành động: `registerApp`, `openWindow`, `closeWindow`, `focusWindow`, `minim
 Logs/metrics hiện chưa có UI riêng; đây là chỗ để gắn bảng "Process Monitor" ở phase sau mà không đổi runtime.
 
 `settings-store.ts` lưu localStorage (`webos:settings`): wallpaper, accent, cỡ chữ Editor/Terminal, `compact`, `showWidgets`, `showDesktopIcons`, `pinnedApps`. `pinnedApps` được lọc theo id app built-in, không trùng; mặc định ghim `files` và `terminal`. Action: `setWallpaper`, `setAccent`, `setEditorFontSize`, `setTerminalFontSize`, `setCompact`, `setShowWidgets`, `setShowDesktopIcons`, `setPinnedApps`, `togglePinnedApp`, `reset`.
+`setStatus(id, "booting")` xóa schema, lỗi và chỉ số của Worker cũ khi tải lại. ID và vị trí cửa sổ được giữ nguyên.

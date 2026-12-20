@@ -3,11 +3,11 @@
 `registry.ts` là **điểm duy nhất** shell dùng để tìm và tải app. Có hai loại app:
 
 - **Native** (`kind: "native"`): app hệ thống tin cậy nằm trong `src/apps/native/` (Files, Editor, Terminal, Store, Settings, Diagnostics), manifest sinh từ descriptor, `supportsMobile: true`, không cần tải file.
-- **Sandbox** (`kind: "sandbox"`, có `engine`: `"autolang"` | `"quickjs"`): gói app chạy trong Worker. App do App Studio tạo nằm ở `~/Apps/<id>`; chỉ `public/apps/note|data-explorer|mock-api-tester|quickjs-lab` còn là gói mẫu public (note là fallback khi chưa seed). `calculator`, `focus-clock` đã chuyển thành project template trong `src/apps/native/studio/templates.ts` và nằm trong `DEFAULT_SEEDED_APPS`.
+- **Sandbox** (`kind: "sandbox"`, có `engine`: `"autolang"` | `"quickjs"`): gói app chạy trong Worker. App do App Studio tạo nằm ở `~/Apps/<id>`; chỉ `public/apps/note|data-explorer|mock-api-tester|quickjs-lab` còn là gói mẫu public (note là fallback). `calculator`, `focus-clock` đã chuyển thành project template trong `src/apps/native/studio/templates.ts`.
 
 ```
 /apps/<id>/manifest.json   → parseManifest() (zod), supportsMobile là tuỳ chọn nhưng bắt buộc phải true để mở trên điện thoại
-/apps/<id>/<manifest.entry> → một file nguồn duy nhất, cache theo version + entry
+/apps/<id>/<manifest.entry> → entry và các module đã khai báo
 ~/Apps/<id>/manifest.json  → app App Studio (có thể có thêm lib/*.atl, main.js modules)
 ```
 
@@ -19,7 +19,7 @@ API:
 - `loadManifest(appId)` — validate + kiểm tra `manifest.id === appId`.
 - `loadApp(appId)` — trả `{ manifest, source }`.
 
-`fetch` dùng `cache: "no-store"`; cache trong module đảm bảo mỗi app chỉ tải một lần mỗi phiên, nhưng vẫn thấy thay đổi file lúc dev.
+`fetch` dùng `cache: "no-store"`; PWA dùng NetworkFirst cho /apps/ và dùng bản lưu khi mất mạng. Không giữ cache mã nguồn theo phiên.
 
 ## Thêm app mẫu
 
@@ -45,3 +45,15 @@ Chỉ thay phần `fetchText()` trong file này (URL, auth, signature). Giữ ng
 > Phase 2: verify `integrity.sha256` của source trước khi trả về.
 
 Editor tích hợp trình đọc Markdown và soạn thảo mã. Các ID `notepad-pro` và `markdown-preview` chuyển sang `editor` khi mở. Hai dự án mẫu Autolang vẫn có trong Studio.
+
+### Kiểm tra app đã lưu
+
+Đăng nhập Supabase trong WebOS chạy bằng `npm run dev` trên localhost và giữ tab mở khi chạy `npm test` hoặc `npm run test:autolang`. Mỗi lượt Vitest yêu cầu quét mới tất cả thư mục trong `~/Apps` của phiên hiện tại. Test kiểm tra manifest, entry, module Autolang và cú pháp QuickJS mà không chạy mã cá nhân. Test thất bại nếu sau 90 giây chưa nhận được dữ liệu, danh sách trống hoặc có lỗi. Bản sao nguồn tạm trong `.webos-data` được dọn sau lượt kiểm tra. Chỉ kiểm tra file đã lưu trên thiết bị này. Dự án chỉ có trên đám mây cần đồng bộ về WebOS trước.
+
+WebOS không tự cài template khi khởi động hoặc mở liên kết chia sẻ. Tài khoản thật chỉ được tạo các thư mục cơ bản. Các file đã lưu được giữ nguyên. Template Studio và kiểm thử riêng cho SDK không thay thế dữ liệu cá nhân.
+
+### Tự tải lại ứng dụng
+
+Khi cập nhật bằng AI, sửa đúng dự án đang chạy. `~/Apps/<id>` được ưu tiên trước `public/apps/<id>`. Bản public cùng tên không ghi đè bản cá nhân. Nếu dự án cá nhân hỏng, kiểm tra manifest và entry trong App Studio.
+
+Shell kiểm tra lại app GUI sandbox sau khi ghi file (gom thay đổi trong 500 ms), khi mở lại hoặc quay về tab, và mỗi 10 giây khi tab hiển thị. Khi manifest, mã chính hoặc module thay đổi, shell chờ Worker rảnh, cửa sổ đã lưu và hộp thoại đã đóng rồi thay Worker, giữ cửa sổ và file đang mở. App có bản nháp cần báo `OsWindow.setDirty(true)` và đặt lại `false` khi đã lưu. Dữ liệu đã lưu vẫn còn. Trạng thái chỉ giữ trong RAM sẽ khởi tạo lại. Lệnh CLI đọc bản mới ở lần chạy tiếp theo.

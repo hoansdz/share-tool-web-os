@@ -17,7 +17,7 @@
 | `Taskbar.tsx` | Thanh tác vụ dành riêng cho desktop |
 | `AppIcon.tsx` | Icon gradient bo góc; glyph co theo kích thước tile (dùng lại trong desktop, dock, launcher và title bar) |
 
-- `SharedAppShell.tsx`: chế độ chia sẻ `/share/<appId>` / `/?shared=<appId>` — đồng bộ auth/settings, `bootstrapShell({ autoOpen: false })`, nạp manifest, thử seed template nếu thiếu app, chặn mobile không hỗ trợ và chỉ render `AppViewport` + `Toaster` (không chrome OS)
+- `SharedAppShell.tsx`: chế độ chia sẻ `/share/<appId>` / `/?shared=<appId>` — đồng bộ auth/settings, `bootstrapShell({ autoOpen: false })`, nạp manifest, báo lỗi nếu thiếu app, chặn mobile không hỗ trợ và chỉ render `AppViewport` + `Toaster` (không chrome OS)
 
 ## Quy ước tương tác
 
@@ -34,3 +34,9 @@
 ## Vị trí so với macOS
 
 Icon app nằm trên desktop (kiểu Windows/Unix), dock đáy chỉ là nơi ghim và theo dõi cửa sổ. Spotlight (`Cmd`/biểu tượng ở menu bar) vẫn tìm được mọi app kể cả khi ẩn icon desktop. Menu bar luôn nằm trên mọi cửa sổ; dock nằm dưới cùng; launcher là overlay mờ kiểu Spotlight ở `src/components/launcher/`.
+
+### Kiểm tra app đã lưu
+
+Đăng nhập Supabase trong WebOS chạy bằng `npm run dev` trên localhost và giữ tab mở khi chạy `npm test` hoặc `npm run test:autolang`. Mỗi lượt Vitest yêu cầu quét mới tất cả thư mục trong `~/Apps` của phiên hiện tại. Test kiểm tra manifest, entry, module Autolang và cú pháp QuickJS mà không chạy mã cá nhân. Test thất bại nếu sau 90 giây chưa nhận được dữ liệu, danh sách trống hoặc có lỗi. Bản sao nguồn tạm trong `.webos-data` được dọn sau lượt kiểm tra. Chỉ kiểm tra file đã lưu trên thiết bị này. Dự án chỉ có trên đám mây cần đồng bộ về WebOS trước.
+
+WebOS không tự cài template khi khởi động hoặc mở liên kết chia sẻ. Tài khoản thật chỉ được tạo các thư mục cơ bản. Các file đã lưu được giữ nguyên. Template Studio và kiểm thử riêng cho SDK không thay thế dữ liệu cá nhân.

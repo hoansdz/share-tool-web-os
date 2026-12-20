@@ -37,7 +37,7 @@ import {
   type ReferenceLocation,
 } from "./autolang-language-service";
 import { useBuildNotes } from "./hooks/use-build-notes";
-import { useStudioCompiler } from "./hooks/use-studio-compiler";
+import { resolveAppFolderForContext, useStudioCompiler } from "./hooks/use-studio-compiler";
 import { useStudioFileBuffer, type ExternalFileConflict } from "./hooks/use-studio-file-buffer";
 import { useStudioModals } from "./hooks/use-studio-modals";
 import { useStudioPersistedState } from "./hooks/use-studio-persisted-state";
@@ -70,6 +70,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
   const [findCommand, setFindCommand] = useState<{ mode: "find" | "replace"; seq: number } | null>(null);
   const [searchFocusSeq, setSearchFocusSeq] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<ExternalFileConflict | null>(null);
   const [historyPath, setHistoryPath] = useState<string | null>(null);
@@ -198,6 +199,9 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
         ]
       : diagnostics;
 
+  const errorCount = mergedDiagnostics.filter((item) => item.severity === "error").length;
+  const warningCount = mergedDiagnostics.filter((item) => item.severity !== "error").length;
+
   const readLocalProjectFilesRelative = useCallback(async (): Promise<Record<string, string>> => {
     if (!activeAppContext) return {};
     const onDisk = await readProjectFiles(activeAppContext.appId);
@@ -214,6 +218,12 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
   const applyRemoteGitPull = useCallback(
     async (remoteFiles: Record<string, string>) => {
       if (!activeAppContext) return;
+      for (const relPath of Object.keys(remoteFiles)) {
+        const path = joinPath(activeAppContext.appDir, relPath);
+        if (draftFilesRef.current[path] !== savedFilesRef.current[path]) {
+          throw new Error("Hãy lưu bản nháp trước khi kéo từ Git: " + path);
+        }
+      }
       for (const [relPath, content] of Object.entries(remoteFiles)) {
         const fullPath = joinPath(activeAppContext.appDir, relPath);
         if (!isInsideStudioHome(fullPath)) continue;
@@ -265,6 +275,71 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     },
     [activeAppContext, openFileAt, setError, workspaceRoot],
   );
+
+  const checkProjectErrors = useCallback(async () => {
+    setChecking(true);
+    setError(null);
+    try {
+      const ctx = await resolveAppFolderForContext(activeTab, workspaceRoot);
+      const issues = await runDiagnostics({ forceCompile: true });
+      const runtimeIssues =
+        runningInstanceError && ctx
+          ? [
+              parseRuntimeErrorDiagnostic(runningInstanceError, {
+                appId: ctx.appId,
+                appDir: ctx.appDir,
+                appEntry: useShellStore.getState().apps[ctx.appId]?.entry ?? null,
+              }),
+            ]
+          : [];
+      const allIssues = [...issues, ...runtimeIssues];
+      const errors = allIssues.filter((item) => item.severity === "error");
+      const errorFiles = new Set(errors.map((item) => item.file));
+
+      setPanelOpen(true);
+      setBottomTab("problems");
+
+      if (!ctx) {
+        if (errors.length > 0) {
+          setError(`Không đang ở trong dự án. Tệp hiện tại có ${errors.length} lỗi.`);
+        } else {
+          const message = "Không đang ở trong dự án (không tìm thấy manifest.json trong thư mục hiện tại).";
+          setError(message);
+          appendOutput(message);
+        }
+        return;
+      }
+
+      if (errors.length > 0) {
+        setError(
+          `Dự án ${ctx.appId}: phát hiện ${errors.length} lỗi trong ${errorFiles.size} tệp. Các tệp lỗi đã được đánh dấu đỏ.`,
+        );
+        appendOutput(`Kiểm tra lỗi ${ctx.appId}: ${errors.length} lỗi trong ${errorFiles.size} tệp.`);
+        const firstErr = errors[0];
+        if (firstErr) {
+          openDiagnosticLocation(firstErr);
+        }
+      } else {
+        const warns = allIssues.filter((item) => item.severity !== "error");
+        appendOutput(
+          warns.length > 0
+            ? `Kiểm tra lỗi ${ctx.appId}: không có lỗi, có ${warns.length} cảnh báo.`
+            : `Kiểm tra lỗi ${ctx.appId}: không phát hiện lỗi nào.`,
+        );
+      }
+    } finally {
+      setChecking(false);
+    }
+  }, [
+    activeTab,
+    appendOutput,
+    openDiagnosticLocation,
+    runDiagnostics,
+    runningInstanceError,
+    setBottomTab,
+    setPanelOpen,
+    workspaceRoot,
+  ]);
 
   useEffect(() => {
     if (!launchPath || handledLaunchRef.current === launchPath) return;
@@ -351,6 +426,13 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
         const appDir = joinPath(CUSTOM_APPS_DIR, manifest.id);
         const existed = await osFs.exists(appDir);
         if (existed) {
+          if (Object.keys(draftFilesRef.current).some(path =>
+            path.startsWith(appDir + "/") && draftFilesRef.current[path] !== savedFilesRef.current[path])) {
+            throw new Error("Hãy lưu bản nháp trước khi nhập lại dự án.");
+          }
+          if (Object.values(useShellStore.getState().windows).some(win => win.appId === manifest.id && win.dirty)) {
+            throw new Error("Hãy lưu thay đổi trong ứng dụng đang chạy trước khi nhập lại dự án.");
+          }
           closeAllAppWindows(manifest.id);
           await removeCustomApp(manifest.id);
           for (const tab of [...openTabs]) {
@@ -382,8 +464,39 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     void openFile(lastRequest.path);
   }, [instanceId, lastRequest, openFile]);
 
+  const cachedProjectFilesRef = useRef<Record<string, string>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    const syncProjectFiles = async () => {
+      if (!activeAppContext) {
+        cachedProjectFilesRef.current = {};
+        return;
+      }
+      try {
+        const projectFiles = await readProjectFiles(activeAppContext.appId);
+        if (cancelled) return;
+        const mapped: Record<string, string> = {};
+        for (const [rel, text] of Object.entries(projectFiles)) {
+          mapped[joinPath(activeAppContext.appDir, rel)] = text;
+        }
+        cachedProjectFilesRef.current = mapped;
+      } catch {
+        if (!cancelled) cachedProjectFilesRef.current = {};
+      }
+    };
+    void syncProjectFiles();
+    const unsubscribe = osFs.subscribe(() => {
+      void syncProjectFiles();
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [activeAppContext]);
+
   const getOpenProjectFiles = useCallback((): Record<string, string> => {
-    return { ...draftFilesRef.current };
+    return { ...cachedProjectFilesRef.current, ...draftFilesRef.current };
   }, []);
 
   const readAllContextFiles = useCallback(async (): Promise<Record<string, string>> => {
@@ -492,6 +605,10 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
         return;
       }
 
+      if (Object.values(useShellStore.getState().windows).some(win => win.appId === manifest.id && win.dirty)) {
+        setError("Hãy lưu thay đổi trong ứng dụng đang chạy trước khi khởi động lại.");
+        return;
+      }
       closeAllAppWindows(manifest.id);
       setPanelOpen(true);
       setBottomTab("output");
@@ -570,6 +687,9 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
         workspaceRoot={workspaceRoot}
         canWrite={canWrite}
         dirtyCount={dirtyFiles.size}
+        errorCount={errorCount}
+        warningCount={warningCount}
+        checking={checking}
         activeAppContext={activeAppContext}
         busy={busy}
         onToggleExplorer={() => setExplorerOpen((v) => !v)}
@@ -597,6 +717,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
           })
         }
         onSaveAll={() => void saveAllFiles()}
+        onCheckErrors={() => void checkProjectErrors()}
         onRun={() => void runCurrentApp()}
         onExportProject={() => void exportProjectBundle()}
         onImportProject={() => importInputRef.current?.click()}
@@ -676,13 +797,16 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
                 workspaceRoot={workspaceRoot}
                 activeFile={activeTab}
                 dirtyFiles={dirtyFiles}
+                diagnostics={mergedDiagnostics}
+                activeAppContext={activeAppContext}
                 canWrite={canWrite}
                 canDelete={canDelete}
                 onChangeWorkspace={() => void openFolderPicker()}
                 onSetWorkspace={(dirPath) => setValidatedWorkspace(dirPath)}
                 onOpenFile={(path) => { void openFile(path); if (window.matchMedia("(max-width: 767px)").matches) setExplorerOpen(false); }}
-                onNewFile={(parentDir) => setModal({ kind: "new-file", parentDir, value: "untitled.txt" })}
+                onNewFile={(parentDir, defaultName) => setModal({ kind: "new-file", parentDir, value: defaultName ?? "untitled.txt" })}
                 onNewFolder={(parentDir) => setModal({ kind: "new-folder", parentDir, value: "new-folder" })}
+                onNewSchedule={(targetDir) => setModal({ kind: "new-schedule", targetDir, value: "syncData" })}
                 onRenameEntry={(entry) => setModal({ kind: "rename", entry, value: entry.name })}
                 onDuplicateFile={(entry) => void duplicateEntry(entry)}
                 onDeleteEntry={(entry) => setModal({ kind: "delete", entry })}
@@ -754,6 +878,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
             activeAppId={activeAppContext?.appId ?? null}
             activeAppDir={activeAppContext?.appDir ?? null}
             activeAppEntry={useShellStore.getState().apps[activeAppContext?.appId ?? ""]?.entry ?? null}
+            hasActiveProject={Boolean(activeAppContext)}
             diagnostics={mergedDiagnostics}
             buildNotes={buildNotes}
             lastCompileMetrics={lastCompileMetrics}
@@ -780,6 +905,10 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
           onSearch={() => {
             setModal(null);
             openWorkspaceSearch();
+          }}
+          onCheckErrors={() => {
+            setModal(null);
+            void checkProjectErrors();
           }}
           onRun={() => {
             setModal(null);

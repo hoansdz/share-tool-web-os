@@ -1,0 +1,194 @@
+import type { ACompiler } from "autolang-compiler";
+import { createClientSchedulerStubs, OS_SCHEDULER_CLIENT_SDK_SOURCE } from "../sdk/client/os-scheduler";
+import { createServerTaskStubs, OS_TASK_SERVER_SDK_SOURCE } from "../sdk/server/os-task";
+import { generateClientSdk, generateServerSdkForSchedule, type GeneratedClientSdk } from "../codegen";
+import type {
+  ScheduleDiagnostic,
+  ScheduleEntry,
+  ScheduleProjectDiscovery,
+} from "../contracts/types";
+import { validateScheduleBoundaries } from "../manifest/boundaries";
+import { discoverScheduleProject } from "../manifest/discovery";
+
+const DIAG_LOC_RE = /^([^\n:]+?):(\d+)(?::(\d+))?:\s*([\s\S]+)$/;
+
+function parseDiagnosticLine(
+  raw: string,
+  fallbackFile: string,
+  severity: "error" | "warn",
+  target: "client" | "schedule",
+  index: number,
+  knownFiles: Set<string>,
+): ScheduleDiagnostic {
+  const trimmed = raw.trim();
+  const match = DIAG_LOC_RE.exec(trimmed);
+  if (!match) {
+    return {
+      id: `sched-diag-${target}-${severity}-${index}`,
+      severity,
+      file: fallbackFile,
+      message: trimmed,
+      target,
+    };
+  }
+  const rawFile = match[1].trim();
+  const rawLine = Number.parseInt(match[2], 10);
+  const column = match[3] ? Number.parseInt(match[3], 10) : undefined;
+  const message = match[4].trim();
+
+  // Map errors originating from generated virtual libraries back to the user entry file
+  // so generated code never hides or misleads diagnostics.
+  let file = fallbackFile;
+  if (knownFiles.has(rawFile)) {
+    file = rawFile;
+  } else if (!rawFile.startsWith("__scheduler") && !rawFile.startsWith("os_scheduler") && !rawFile.startsWith("os_task")) {
+    if (knownFiles.has(`${rawFile}.atl`)) file = `${rawFile}.atl`;
+  }
+
+  return {
+    id: `sched-diag-${target}-${severity}-${index}`,
+    severity,
+    file,
+    ...(Number.isFinite(rawLine) ? { line: Math.max(1, rawLine) } : {}),
+    ...(column !== undefined ? { column } : {}),
+    message,
+    target,
+  };
+}
+
+/**
+ * Compile a single Schedule script in isolation with the `schedule` compiler target:
+ * - NO UI widgets, Modifier, Render, OsUi, OsWindow, Scheduler, OsScheduler.
+ * - YES OsTask, getInput(), setOutput(), shared modules, std libraries.
+ */
+export async function compileScheduleEntry(
+  entry: ScheduleEntry,
+  sharedModules: Record<string, string>,
+): Promise<{
+  ok: boolean;
+  diagnostics: ScheduleDiagnostic[];
+  serverSdkSource: string;
+}> {
+  const serverSdk = generateServerSdkForSchedule(entry);
+  const collected: Array<{ severity: "error" | "warn"; text: string }> = [];
+  const knownFiles = new Set<string>([
+    entry.sourcePath,
+    ...Object.keys(sharedModules).map((k) => `${k}.atl`),
+  ]);
+
+  let compiler: ACompiler | null = null;
+  try {
+    const { ACompiler: ACompilerClass } = await import("autolang-compiler");
+    compiler = await ACompilerClass.create({
+      limits: {
+        maxOpcodeCount: 1_000_000,
+        maxMemoryBytes: 16_777_216,
+      },
+      libraries: {
+        file: { enabled: false },
+        http: { enabled: false },
+      },
+    });
+    compiler.setOnError((msg: string) => collected.push({ severity: "error", text: msg }));
+    compiler.setOnWarning((msg: string) => collected.push({ severity: "warn", text: msg }));
+
+    // Register ONLY server-safe Scheduler SDK (`OsTask` + per-script `getInput`/`setOutput`).
+    // Notice: NO UI modules, NO client Scheduler/OsScheduler!
+    compiler.registerBuiltInLibrary(
+      "os_task_sdk",
+      OS_TASK_SERVER_SDK_SOURCE,
+      { autoImport: true },
+      createServerTaskStubs(),
+    );
+    compiler.registerBuiltInLibrary(
+      `__scheduler_server_${entry.name}`,
+      serverSdk.source,
+      { autoImport: true },
+    );
+
+    // Register shared modules
+    for (const [modId, source] of Object.entries(sharedModules).sort(([a], [b]) => a.localeCompare(b))) {
+      compiler.registerBuiltInLibrary(modId, source, { autoImport: false });
+    }
+
+    const compiled = await compiler.compile(entry.sourcePath, entry.source);
+    if ((!compiled || compiler.hasCompilerError()) && !collected.some((c) => c.severity === "error")) {
+      collected.push({ severity: "error", text: `Biên dịch thất bại cho ${entry.sourcePath}` });
+    }
+
+    const diagnostics = collected.map((c, idx) =>
+      parseDiagnosticLine(c.text, entry.sourcePath, c.severity, "schedule", idx, knownFiles),
+    );
+    const hasError = diagnostics.some((d) => d.severity === "error");
+    return { ok: !hasError, diagnostics, serverSdkSource: serverSdk.source };
+  } catch (err) {
+    return {
+      ok: false,
+      diagnostics: [
+        {
+          id: `sched-compile-crash-${entry.name}`,
+          severity: "error",
+          file: entry.sourcePath,
+          message: err instanceof Error ? err.message : String(err),
+          target: "schedule",
+        },
+      ],
+      serverSdkSource: serverSdk.source,
+    };
+  } finally {
+    compiler?.dispose();
+  }
+}
+
+export interface ProjectScheduleBuildResult {
+  ok: boolean;
+  discovery: ScheduleProjectDiscovery;
+  clientSdk: GeneratedClientSdk;
+  scheduleResults: Array<{
+    name: string;
+    sourcePath: string;
+    ok: boolean;
+    diagnostics: ScheduleDiagnostic[];
+  }>;
+  diagnostics: ScheduleDiagnostic[];
+}
+
+/**
+ * Full Schedule-aware project build pipeline (Phases 1–4):
+ * 1. Discover schedule entries and shared modules
+ * 2. Validate manifests and JSON schemas
+ * 3. Validate direct & transitive import boundaries
+ * 4. Generate Server SDK & compile every Schedule entry
+ * 5. Generate Client SDK (`Scheduler.*`, `OsScheduler`)
+ */
+export async function buildProjectSchedules(
+  files: Record<string, string>,
+): Promise<ProjectScheduleBuildResult> {
+  const discovery = discoverScheduleProject(files);
+  const clientSdk = generateClientSdk(discovery.schedules);
+  const boundaryDiagnostics = validateScheduleBoundaries(discovery);
+  const allDiagnostics: ScheduleDiagnostic[] = [...discovery.errors, ...boundaryDiagnostics];
+
+  const scheduleResults: ProjectScheduleBuildResult["scheduleResults"] = [];
+  for (const entry of discovery.schedules) {
+    const res = await compileScheduleEntry(entry, discovery.sharedModules);
+    scheduleResults.push({
+      name: entry.name,
+      sourcePath: entry.sourcePath,
+      ok: res.ok,
+      diagnostics: res.diagnostics,
+    });
+    allDiagnostics.push(...res.diagnostics);
+  }
+
+  const hasError = allDiagnostics.some((d) => d.severity === "error");
+  return {
+    ok: !hasError,
+    discovery,
+    clientSdk,
+    scheduleResults,
+    diagnostics: allDiagnostics,
+  };
+}
+
+export { OS_SCHEDULER_CLIENT_SDK_SOURCE, createClientSchedulerStubs };

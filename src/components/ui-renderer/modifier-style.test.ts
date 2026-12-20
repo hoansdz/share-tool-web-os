@@ -28,10 +28,12 @@ describe("modifierStyle", () => {
 it("maps paint, typography, dimensions and effects", () => {
   expect(modifierStyle({
     background: "#fff", color: "#000", fontSize: 18, fontWeight: "bold", textAlign: "center",
+    fontFamily: "mono", noWrap: true,
     fillMaxWidth: true, fillMaxHeight: true, height: 128, margin: 4, border: 1, borderColor: "#333",
     opacity: 0.75, aspectRatio: 1.5, shadow: 4,
   })).toMatchObject({
     background: "#fff", color: "#000", fontSize: 18, fontWeight: "bold", textAlign: "center",
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace", whiteSpace: "nowrap",
     width: "100%", height: "100%", margin: 4, border: "1px solid #333",
     opacity: 0.75, aspectRatio: 1.5, boxShadow: "0 2px 4px #0003",
   });

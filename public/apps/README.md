@@ -13,37 +13,36 @@ apps/<id>/
 
 App chỉ hiển thị/mở được trên điện thoại khi manifest khai báo `"supportsMobile": true`; thiếu trường hoặc `false` sẽ bị ẩn khỏi Launcher/App Store và bị chặn khi mở.
 
-## App 1 — `note` (Module A + C)
+## App 1 — `note` (Module A + C, bản dự phòng)
 
 - Quyền: `ui`, `notifications`, `fs: { read, write, paths: ["note.txt"] }`.
-- Luồng: `os_fs_open("note.txt","rw")` → đọc buffer → hiển thị textarea.
-- Gõ: `change` → `os_state_set` + `os_fs_write` (chỉ RAM), stat "Buffer" chuyển `Chưa flush` / cảnh báo màu hổ phách.
-- "Lưu ngay": `os_fs_flush` → ghi OPFS → stat "Đã flush" + toast `[Nguồn: Note • Wasm]`.
-- "Xem env ảo": `os_env_profile()` → ghi log; chứng minh tool không thấy thiết bị thật.
+- Luồng: `OsFs.open("note.txt", "rw")` → đọc buffer → hiển thị `TextArea`.
+- Gõ: `onChange` → `OsState.set` + `OsFs.write` (chỉ RAM) + `OsWindow.setDirty(true)`, stat "Buffer" chuyển `Chưa flush` / `Tone.WARN`.
+- "Lưu ngay": `OsFs.flush` → ghi OPFS + `OsWindow.setDirty(false)` → stat "Đã flush" + thông báo `Os.notify`.
+- "Xem env ảo": `OsEnv.profile()` → ghi log; chứng minh tool không thấy thiết bị thật.
 - Tự flush: 2 s idle, 2 MB buffer, hoặc khi đóng cửa sổ (`host.shutdown()` → `flushAll()` + `drain()`).
 
 ## App 2 — `mock-api-tester` (Module B)
 
 - Quyền net: `allowedOrigins: ["https://api.demo.local","https://weather.mock.local"]`.
-- `os_net_fetch('{"method":"GET","url":"…"}')` trả JSON response từ fixture provider (không egress).
+- `OsNet.fetch('{"method":"GET","url":"…"}')` trả JSON response từ fixture provider (không egress).
 - Thử nhanh: `…/v1/users/42`, `…/v1/users`, `https://weather.mock.local/v1/current`; URL ngoài danh sách → `403 origin_not_allowed`; route lạ → `404 route_not_found`.
 - Xóa `src/runtime/worker/host/providers/mock/` và trả provider thật trong `providers/index.ts` là app này chạy với API thật mà **không sửa một dòng .atl** (khi provider chuyển sang async, xem README của providers).
 
 ## App 3 — `quickjs-lab` (QuickJS WASM)
 
 - Manifest: `engine: "quickjs"`, `entry: "main.js"`, quyền `ui`, `notifications`, `fs`, `net` (cùng fixture provider).
-- Toàn bộ script chạy lại mỗi lần render/sự kiện trong `QuickJSContext` mới; state giữ qua `os_state_get/set`.
-- Global có sẵn: mọi `os_*`/`ui_*` sinh từ `OS_SDK_SPECS`, alias Compose-style (`Render`, `Button`, `Clicked`, …), object `os`/`ui`, `console` nối vào log của app. Không có DOM, `fetch` thật, `localStorage`, `std`, `require`, `process`.
-- Tham số tuỳ chọn bị bỏ qua trong JS được pad đúng default trong spec (giống Autolang).
+- Chạy trên `QuickJSEngineAdapter` (context bền vững cho `Application`, giữ state qua `os.state.get/set`).
+- API chuẩn cho QuickJS: đối tượng `os.*` (`os.state`, `os.fs`, `os.net`, `os.notify`, `os.data`, `os.env`, `os.app`, `os.window`, `os.dialog`, ...), `console` nối vào log của app và widget callback trực tiếp (`onClick`, `onChange`, `onSelect`). Không có DOM, `fetch` thật, `localStorage`, `std`, `require`, `process`.
 - Thử: `+1`, `Ghi tệp` → tạo `quickjs-demo.txt` trong `~/`, `GET /status` → fixture 200 từ `api.demo.local`.
 
 ## Viết app mới — checklist
 
-1. `manifest.json`: `id` slug, `engine` (`"autolang"` hoặc `"quickjs"`), `entry` (`main.atl` / `main.js`), `supportsMobile` (đặt `true` nếu giao diện dùng được trên điện thoại), `limits` (RAM 16 MB, opcode 2 M, timeout 3000 ms là mặc định hợp lý), `ui` (width/height/minWidth/minHeight), chỉ khai báo quyền thật sự dùng.
-2. Source: chỉ dùng hàm `os_*` / `ui_*` (hoặc alias Compose). Không có DOM, `fetch` thật, `localStorage`, `std/file`, `std/http`.
-3. Đọc sự kiện bằng `os_ui_event_type/node/value` / `Clicked`/`Changed` (rỗng nếu lần chạy đầu). Giữ state trong `os_state_set/get` giữa các lần chạy.
-4. Render lại **toàn bộ** schema mỗi lần chạy — renderer diff theo object nên rẻ.
-5. Thêm descriptor vào `src/apps/registry.ts` (kèm `engine` cho app sandbox) hoặc tạo dự án trong App Studio để tự động seed vào `~/Apps`.
+1. `manifest.json`: `id` slug, `engine` (`"autolang"` hoặc `"quickjs"`), `entry` (`main.atl` / `main.js`), `supportsMobile` (đặt `true` nếu giao diện dùng được trên điện thoại), `limits` (RAM 16–32 MB, opcode 2 M, timeout 3000–4000 ms là mặc định hợp lý), `ui` (width/height/minWidth/minHeight), chỉ khai báo quyền thật sự dùng.
+2. Source Autolang (`.atl`): xem đặc tả đầy đủ tại [`AUTOLANG_AGENT_GUIDE.md`](../../AUTOLANG_AGENT_GUIDE.md). Chỉ dùng dịch vụ tĩnh `Os*`, các Enum chuẩn (`Tone`, `ButtonTone`, `SplitDirection`, `TreeNodeKind`, `ImageFit`, `FilePickerMode`), kiểu `Bool` và callback trực tiếp trên widget (`onClick`, `onChange`, `onSelect`, `onClose`). Các hàm phẳng cũ (`os_*`, `ui_*`, `Clicked`, `Changed`) đã bị xóa khỏi Autolang.
+3. Source QuickJS (`.js`): dùng đối tượng `os.*`, `class ... extends Application` và widget callback trực tiếp. Không có DOM, `fetch` thật, `localStorage`, `std/file`, `std/http`.
+4. Với ứng dụng có bản nháp chưa lưu, gọi `OsWindow.setDirty(true)` (QuickJS: `os.window.setDirty(true)`) khi thay đổi và đặt lại `false` sau khi lưu để shell cảnh báo trước khi đóng hoặc tự tải lại.
+5. Thêm descriptor vào `src/apps/registry.ts` (kèm `engine` cho app sandbox) hoặc tạo dự án trong App Studio để tự động lưu vào `~/Apps`.
 
 ## Bộ UI — Compose-style (`Row`, `TextArea`, …)
 

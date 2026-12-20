@@ -1,4 +1,11 @@
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { getQuickJS } from "quickjs-emscripten";
+import { setTimeout as delay } from "node:timers/promises";
+import { collectUserApps } from "./user-snapshot";
+import { saveCustomApp, removeCustomApp } from "./custom-apps";
+import { HELLO_SAMPLE_ATL } from "@/lib/os-fs";
+
+
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { HostAPI } from "@/runtime/contracts/host-api";
@@ -180,7 +187,7 @@ function findNode(
   if (!node || typeof node !== "object") return null;
   const rec = node as Record<string, unknown>;
   if (pred(rec)) return rec;
-  for (const key of ["children", "nodes", "tabs"] as const) {
+  for (const key of ["children", "footer", "sidebarFooter", "trailingActions", "nodes", "tabs"] as const) {
     const arr = rec[key];
     if (Array.isArray(arr)) {
       for (const item of arr) {
@@ -446,7 +453,7 @@ describe("Autolang apps end-to-end suite", () => {
       const titleInput = findNode(schedUi.schema.root, (n) => n.type === "input" && n.label === "Tiêu đề nhắc việc");
       const actionSelect = findNode(schedUi.schema.root, (n) => n.type === "select" && n.label === "Hành động khi đến giờ");
       const targetInput = findNode(schedUi.schema.root, (n) => n.type === "input" && n.label === "Đích gọi / Chat ID");
-      const payloadInput = findNode(schedUi.schema.root, (n) => n.type === "input" && n.label === "Payload JSON");
+      const payloadInput = findNode(schedUi.schema.root, (n) => n.type === "textarea" && n.id === "task.payload.json");
       if (!titleInput?.id || !actionSelect?.id || !targetInput?.id || !payloadInput?.id) {
         throw new Error("missing schedule queue inputs");
       }
@@ -458,7 +465,7 @@ describe("Autolang apps end-to-end suite", () => {
 
       const preSaveUi = validateUiJson(harness.schema());
       if (!preSaveUi.ok) throw new Error(preSaveUi.error);
-      const saveBtn = findNode(preSaveUi.schema.root, (n) => n.type === "button" && n.label === "Đặt lịch ngay");
+      const saveBtn = findNode(preSaveUi.schema.root, (n) => n.type === "button" && n.label === "Lưu tác vụ");
       if (!saveBtn?.id) throw new Error("missing save button");
       expect((await engine.dispatchEvent({ type: "click", nodeId: String(saveBtn.id), seq: 7 })).ok).toBe(true);
 
@@ -470,9 +477,9 @@ describe("Autolang apps end-to-end suite", () => {
       // Switch to List view to run task immediately and sync queue statuses
       const afterSaveUi = validateUiJson(harness.schema());
       if (!afterSaveUi.ok) throw new Error(afterSaveUi.error);
-      const listModeBtn = findNode(afterSaveUi.schema.root, (n) => n.type === "button" && n.label === "Danh sách");
-      if (!listModeBtn?.id) throw new Error("missing Danh sách view button");
-      expect((await engine.dispatchEvent({ type: "click", nodeId: String(listModeBtn.id), seq: 8 })).ok).toBe(true);
+      const viewSeg = findNode(afterSaveUi.schema.root, (n) => n.type === "segmentedcontrol" && n.id === "sched.view.mode");
+      if (!viewSeg?.id) throw new Error("missing sched.view.mode SegmentedControl");
+      expect((await engine.dispatchEvent({ type: "change", nodeId: String(viewSeg.id), value: "Danh sách", seq: 8 })).ok).toBe(true);
 
       const postSaveUi = validateUiJson(harness.schema());
       if (!postSaveUi.ok) throw new Error(postSaveUi.error);
@@ -489,6 +496,13 @@ describe("Autolang apps end-to-end suite", () => {
       expect((await engine.dispatchEvent({ type: "click", nodeId: String(syncBtn.id), seq: 10 })).ok).toBe(true);
       expect(harness.schema()).toContain("Đã thực thi");
       expect(harness.schema()).toContain("Webhook HTTP 200");
+      expect(harness.schema()).toContain("Chi tiết & Cài đặt tác vụ");
+      expect((await engine.dispatchEvent({ type: "click", nodeId: "note.nav", value: "tab.logs", seq: 11 })).ok).toBe(true);
+      const logsUi = validateUiJson(harness.schema());
+      if (!logsUi.ok) throw new Error(logsUi.error);
+      expect(harness.schema()).toContain("Request Payload");
+      expect(harness.schema()).toContain("Response Body");
+      expect(harness.schema()).toContain("Chạy lại tác vụ");
     } finally {
       engine.destroy();
     }
@@ -526,9 +540,9 @@ describe("Autolang apps end-to-end suite", () => {
       expect((await migEngine.dispatchEvent({ type: "click", nodeId: "note.nav", value: "tab.schedule", seq: 1 })).ok).toBe(true);
       const migCalUi = validateUiJson(migHarness.schema());
       if (!migCalUi.ok) throw new Error(migCalUi.error);
-      const migListBtn = findNode(migCalUi.schema.root, (n) => n.type === "button" && n.label === "Danh sách");
-      if (migListBtn?.id) {
-        expect((await migEngine.dispatchEvent({ type: "click", nodeId: String(migListBtn.id), value: "", seq: 2 })).ok).toBe(true);
+      const migSeg = findNode(migCalUi.schema.root, (n) => n.type === "segmentedcontrol" && n.id === "sched.view.mode");
+      if (migSeg?.id) {
+        expect((await migEngine.dispatchEvent({ type: "change", nodeId: String(migSeg.id), value: "Danh sách", seq: 2 })).ok).toBe(true);
       }
       expect(migHarness.schema()).toContain("Lịch cũ cần giữ lại");
       expect(migHarness.dataFiles.has("schedules-v2.json")).toBe(true);
@@ -538,3 +552,83 @@ describe("Autolang apps end-to-end suite", () => {
     }
   }, 40_000);
 });
+
+async function checkSavedApps(apps: Awaited<ReturnType<typeof collectUserApps>>) {
+  const failures: string[] = [];
+  for (const app of apps) {
+    try {
+      if ("error" in app) throw new Error(app.error);
+      const manifest = parseManifest(JSON.parse(app.manifest));
+
+      if (!Object.hasOwn(app.files, manifest.entry)) throw new Error("Missing " + manifest.entry);
+      if (manifest.engine === "quickjs") {
+        const context = (await getQuickJS()).newContext();
+        try {
+          for (const [file, source] of Object.entries(app.files)) {
+            const code = file === manifest.entry ? source :
+              "(function(module, exports, require, __filename) {\n" + source + "\n})";
+            const result = context.evalCode(code, file, { type: "global", compileOnly: true });
+            if (result.error) {
+              const error = context.dump(result.error);
+              result.error.dispose();
+              failures.push(app.name + "/" + file + ": " + error.message);
+            } else result.value.dispose();
+          }
+        } finally {
+          context.dispose();
+        }
+        continue;
+      }
+      if (manifest.engine !== "autolang") throw new Error("Unexpected engine");
+      const diagnostics = await checkAutolangSyntaxAndTypes({ entryFile: manifest.entry, files: app.files });
+      for (const d of diagnostics) failures.push(app.name + ": " + JSON.stringify(d));
+    } catch (error) {
+      failures.push(app.name + ": " + String(error));
+    }
+  }
+  return failures;
+}
+
+it("compiles every saved project from the signed-in user's ~/Apps", async () => {
+  const dir = resolve(".webos-data");
+  mkdirSync(dir, { recursive: true });
+  const id = crypto.randomUUID();
+  const request = resolve(dir, "apps-request");
+  const response = resolve(dir, id + ".json");
+  writeFileSync(request, id);
+  try {
+    // Background tabs can run their polling timer only once a minute.
+    const deadline = Date.now() + 90_000;
+    while (!existsSync(response) && Date.now() < deadline) await delay(250);
+    if (!existsSync(response)) throw new Error("No live ~/Apps response from signed-in WebOS on localhost. No user apps verified.");
+    const snapshot = JSON.parse(readFileSync(response, "utf8"));
+    expect(snapshot.id).toBe(id);
+    expect(snapshot.owner).toMatch(/^[a-f0-9-]{36}$/i);
+    expect(snapshot.error).toBeUndefined();
+    expect(Array.isArray(snapshot.apps)).toBe(true);
+    expect(snapshot.apps.length).toBeGreaterThan(0);
+    console.info("~/Apps", snapshot.apps.map((app: { name: string }) => app.name));
+    expect(await checkSavedApps(snapshot.apps)).toEqual([]);
+  } finally {
+    if (existsSync(request) && readFileSync(request, "utf8") === id) rmSync(request);
+    rmSync(response, { force: true });
+  }
+}, 210_000);
+
+it("detects invalid user edits and missing entries in saved projects", async () => {
+  const id = "snapshot-demo";
+  const manifest = buildProjectManifest({ id, name: "Demo", authorName: "Test", engine: "autolang", entry: "main.atl" });
+  try {
+    await saveCustomApp(manifest, HELLO_SAMPLE_ATL, { "lib/demo.atl": "// demo" });
+    const apps = (await collectUserApps()).filter(app => app.name === id);
+    expect(apps[0].files?.["lib/demo.atl"]).toBe("// demo");
+    expect(await checkSavedApps(apps)).toEqual([]);
+    const files = apps[0].files!;
+    files["main.atl"] = 'os_state_set("k", "v")';
+    expect(await checkSavedApps(apps)).toEqual(expect.arrayContaining([expect.stringContaining(id)]));
+    delete files["main.atl"];
+    expect(await checkSavedApps(apps)).toEqual([id + ": Error: Missing main.atl"]);
+  } finally {
+    await removeCustomApp(id);
+  }
+}, 30_000);

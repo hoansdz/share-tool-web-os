@@ -148,6 +148,14 @@ export function useStudioFileBuffer({
       try {
         assertInsideStudioHome(path);
         assertStudioTextSize(content);
+        if (previousContent !== undefined) {
+          const diskText = await osFs.readText(path);
+          if (diskText !== previousContent && diskText !== content) {
+            onExternalConflictRef.current?.({ path, baseText: previousContent, draftText: content, diskText });
+            return false;
+          }
+          if (draftFilesRef.current[path] !== content) return false;
+        }
         selfWriteCountRef.current.set(path, (selfWriteCountRef.current.get(path) ?? 0) + 1);
         try {
           await osFs.writeText(path, content);
@@ -353,7 +361,18 @@ export function useStudioFileBuffer({
             );
             continue;
           }
-          void osFs.writeText(path, content).catch((cause) => {
+          const base = savedFilesRef.current[path];
+          const owner = osFs.getUserScope();
+          void osFs.readText(path).catch(() => undefined).then(async disk => {
+            if (owner !== osFs.getUserScope() || disk === content) return;
+            if (disk !== base) {
+              const backup = "/home/Documents/" + basename(path) + "." + crypto.randomUUID() + ".draft.txt";
+              await osFs.writeText(backup, content);
+              notifySystem("info", "Tệp đã thay đổi bên ngoài. Bản nháp được lưu tại " + displayPath(backup));
+              return;
+            }
+            await osFs.writeText(path, content);
+          }).catch((cause) => {
             notifySystem(
               "error",
               `Lỗi lưu ${basename(path)} khi đóng App Studio: ${cause instanceof Error ? cause.message : String(cause)}`,
@@ -362,13 +381,11 @@ export function useStudioFileBuffer({
         }
       }
     },
-    [canWrite, draftFilesRef],
+    [canWrite, draftFilesRef, savedFilesRef],
   );
 
   useEffect(() => {
-    const unsub = osFs.subscribe((change) => {
-      if (change.kind !== "write") return;
-      const path = change.path;
+    const refresh = (path: string) => {
       if (draftFilesRef.current[path] === undefined) return;
       if ((selfWriteCountRef.current.get(path) ?? 0) > 0) return;
       void osFs
@@ -403,8 +420,17 @@ export function useStudioFileBuffer({
           }
         })
         .catch(() => undefined);
+    };
+    const refreshAll = () => Object.keys(draftFilesRef.current).forEach(refresh);
+    const unsub = osFs.subscribe((change) => {
+      if (change.path === "/home") refreshAll();
+      else if (change.kind !== "remove") refresh(change.path);
     });
-    return unsub;
+    window.addEventListener("focus", refreshAll);
+    return () => {
+      window.removeEventListener("focus", refreshAll);
+      unsub();
+    };
   }, [draftFilesRef, savedFilesRef, setBufferRevision]);
 
   return {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Ellipsis, Files, BookOpen, Download, FolderOpen, PanelBottom, PanelLeft, Play, Plus, Save, Search, Settings2, Upload } from "lucide-react";
+import { Ellipsis, Files, BookOpen, Download, FolderOpen, PanelBottom, PanelLeft, Play, Plus, Save, Search, Settings2, ShieldCheck, Upload } from "lucide-react";
 import { displayPath } from "@/lib/path";
 import { ToolButton } from "../../ui";
 import type { ActiveAppContext } from "../hooks/use-studio-compiler";
@@ -14,6 +14,9 @@ interface StudioHeaderProps {
   workspaceRoot: string;
   canWrite: boolean;
   dirtyCount: number;
+  errorCount: number;
+  warningCount: number;
+  checking: boolean;
   activeAppContext: ActiveAppContext | null;
   busy: boolean;
   onToggleExplorer(): void;
@@ -25,6 +28,7 @@ interface StudioHeaderProps {
   onOpenDocs(): void;
   onNewApp(): void;
   onSaveAll(): void;
+  onCheckErrors(): void;
   onRun(): void;
   onExportProject(): void;
   onImportProject(): void;
@@ -37,6 +41,9 @@ export function StudioHeader({
   workspaceRoot,
   canWrite,
   dirtyCount,
+  errorCount,
+  warningCount,
+  checking,
   activeAppContext,
   busy,
   onToggleExplorer,
@@ -48,6 +55,7 @@ export function StudioHeader({
   onOpenDocs,
   onNewApp,
   onSaveAll,
+  onCheckErrors,
   onRun,
   onExportProject,
   onImportProject,
@@ -64,6 +72,7 @@ export function StudioHeader({
     { label: "Mở thư mục", icon: FolderOpen, action: onOpenFolder },
     { label: "Mở nhanh tệp", icon: Files, action: onQuickOpen },
     { label: "Tìm trong dự án", icon: Search, action: onToggleSearch },
+    { label: "Kiểm tra lỗi", icon: ShieldCheck, action: onCheckErrors, disabled: busy || checking },
     { label: "Tạo ứng dụng từ mẫu", icon: Plus, action: onNewApp, disabled: !canWrite },
     { label: "Nhập dự án", icon: Upload, action: onImportProject, disabled: !canWrite },
     { label: "Xuất dự án", icon: Download, action: onExportProject, disabled: !activeAppContext },
@@ -102,6 +111,28 @@ export function StudioHeader({
             <Save className="size-3.5" aria-hidden /> {dirtyCount}
           </ToolButton>
         )}
+        <ToolButton
+          tone={errorCount > 0 ? "danger" : "ghost"}
+          title={
+            activeAppContext
+              ? `Kiểm tra lỗi dự án ${activeAppContext.appId}`
+              : "Kiểm tra lỗi (đang ngoài dự án)"
+          }
+          disabled={busy || checking}
+          onClick={onCheckErrors}
+        >
+          <ShieldCheck className="size-3.5" aria-hidden />
+          <span className="hidden @lg:inline">{checking ? "Đang kiểm tra" : "Kiểm tra"}</span>
+          {errorCount > 0 ? (
+            <span className="rounded-full bg-[#e11d48] px-1 text-[9px] font-semibold leading-4 text-white">
+              {errorCount}
+            </span>
+          ) : warningCount > 0 ? (
+            <span className="rounded-full bg-[#d97706] px-1 text-[9px] font-semibold leading-4 text-white">
+              {warningCount}
+            </span>
+          ) : null}
+        </ToolButton>
         {activeAppContext ? (
           <ToolButton tone="primary" title={`Chạy ${activeAppContext.appId}`} disabled={busy} onClick={onRun}>
             <Play className="size-3 fill-current" aria-hidden /> Chạy

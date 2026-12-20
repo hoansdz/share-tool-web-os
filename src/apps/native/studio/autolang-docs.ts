@@ -330,15 +330,15 @@ class DemoApp extends Application {
         columns: ["Nhóm", "Widget chuẩn hóa trong Autolang"],
         rows: [
           ["Chữ", "Title, Heading, Text, Muted"],
-          ["Bố cục", "Row, Column, RowGap, ColumnGap, Card, CardSub, Panel, Divider, Grid, Scroll, Collapsible(defaultOpen: Bool), Split(SplitDirection), Stack, Wrap, Center, Align, Box, Expanded, AspectRatio, ResponsiveLayout, AdaptiveScaffold, ResizableSplit, Section, StickyHeader, Page"],
+          ["Bố cục", "Row, RowEx(noWrap, clickable), Column, ColumnEx(clickable), RowGap, ColumnGap, Card, CardEx(clickable), CardSub, Panel, Divider, Grid, Scroll, Collapsible(defaultOpen: Bool), Split(SplitDirection), Stack, Wrap, Center, Align, Box, Expanded, AspectRatio, ResponsiveLayout, AdaptiveScaffold(sidebarFooter, activeBar), ResizableSplit(minFirstWidth, maxFirstWidth), Section, StickyHeader, Page"],
           ["Điều hướng", "NavigationItem, Sidebar, NavigationRail, BottomNavigation, Drawer, AppBar, MenuDefinition, MenuBar, SegmentedControl, BreadcrumbItem, Breadcrumb, Pagination, StepItem, Stepper, Tabs, Tab, Tree, TreeNode"],
           ["Hành động", "Button(ButtonTone, ButtonSize, disabled, loading, icon), Icon, IconButton, ButtonGroup, DropdownButton, SplitButton, FloatingActionButton, ToggleButton, Link, Chip, FilterChip, ActionMenu, Tooltip"],
-          ["Biểu mẫu & nhập liệu", "Input(required, disabled, error, helperText, maxLength, prefixIcon, suffixIcon), TextArea, Select, Checkbox, Switch, Slider, RadioGroup, DatePicker, TimePicker, NumberInput, PasswordInput, CodeEditor, FilePicker, Form, FormField, SearchBar, Autocomplete, ComboBox, MultiSelect, TagInput, ColorPicker, DateRangePicker, Rating, FileDropZone, RichTextEditor"],
-          ["Hiển thị dữ liệu", "Badge(Tone), Stat(Tone), Alert(Tone), Code, Items, ListItem(Tone), Progress, ProgressPercent, Table, Cells, LazyList, LazyTable, Markdown, Image(ImageFit), WebView, DataGrid, CalendarEvent, Calendar, WeekCalendar, Agenda, TimelineItem, Timeline, Kanban, Avatar, Tag, KeyValue, DescriptionList, Accordion, EmptyState, Skeleton, VirtualList"],
-          ["Phản hồi & lớp phủ", "Modal, Spinner, LoadingOverlay, Snackbar, Popover, BottomSheet, SideSheet, Banner, ConfirmDialog, ProgressRing"],
+          ["Biểu mẫu & nhập liệu", "Input(required, disabled, error, helperText, maxLength, prefixIcon, suffixIcon), TextArea(error, helperText, disabled, readOnly, monospace, dark), Select, Checkbox, Switch, Slider, RadioGroup, DatePicker, TimePicker, NumberInput, PasswordInput, CodeEditor, FilePicker, Form, FormField, SearchBar(shortcut, onShortcut), Autocomplete, ComboBox, MultiSelect, TagInput, ColorPicker, DateRangePicker, Rating, FileDropZone, EditorAction, RichTextEditor(extraActions, trailingActions)"],
+          ["Hiển thị dữ liệu", "Badge(Tone), Stat(Tone), Alert(Tone), Code, Items, ListItem(Tone), Progress, ProgressPercent, Table, Cells, LazyList, LazyTable, Markdown, Image(ImageFit), WebView, DataGrid, CalendarEvent, Calendar(showNavigation), WeekCalendar, Agenda, TimelineItem, Timeline, Kanban, Avatar, Tag, KeyValue, DescriptionList, Accordion, EmptyState, Skeleton, VirtualList"],
+          ["Phản hồi & lớp phủ", "Modal(footer, maxWidth, maxHeight, scrollable), Spinner, LoadingOverlay, Snackbar, Popover, BottomSheet, SideSheet, Banner, ConfirmDialog, ProgressRing"],
           ["Biểu đồ & đồ họa", "Chart(ChartType), LineChart, BarChart, PieChart, DonutChart, AreaChart, Sparkline, Gauge, Canvas"],
           ["Sự kiện", "OsUi.event(), OsUi.clicked(id), OsUi.changed(id), OsUi.rightClicked(id), OsUi.resized(), OsUi.viewport(), OsUi.value()"],
-          ["Khác", "Modifier, ModifierEx, Theme, Render, Scaffold, Toolbar, StatusBar, Spacer, ContextMenu, OnRightClick, MenuItem"],
+          ["Khác", "Modifier, ModifierEx(fontSize, fontWeight, textAlign, fontFamily, noWrap), Theme, Render, Scaffold, Toolbar, ToolbarEx(noWrap), StatusBar, StatusBarEx(right, dotColor), Spacer, ContextMenu, OnRightClick, MenuItem"],
         ],
       },
       {
@@ -374,7 +374,7 @@ if (OsUi.clicked("save")) {
       },
       {
         kind: "paragraph",
-        text: "Modifier hỗ trợ padding, fill (trọng số 1–4), width, height, fillMaxWidth, fillMaxHeight, aspectRatio, margin, rounded, align, background, color, border (px), borderColor, shadow (px), opacity (0.0–1.0), textAlign, fontSize và fontWeight. ModifierEx bổ sung minWidth, maxWidth, minHeight, maxHeight, paddingHorizontal, paddingVertical, radius, overflow (Overflow), cursor (Cursor), visible (Bool) và disabled (Bool). Có thể dùng màu hex hoặc màu ngữ nghĩa Theme.SURFACE, Theme.BACKGROUND, Theme.PRIMARY, Theme.SECONDARY, Theme.TEXT, Theme.TEXT_MUTED, Theme.BORDER, Theme.DANGER, Theme.SUCCESS, Theme.WARNING, Theme.ACCENT để tự thích ứng sáng/tối.",
+        text: "Modifier hỗ trợ padding, fill (trọng số 1–4), width, height, fillMaxWidth, fillMaxHeight, aspectRatio, margin, rounded, align, background, color, border (px), borderColor, shadow (px), opacity (0.0–1.0), textAlign, fontSize và fontWeight. ModifierEx bổ sung minWidth, maxWidth, minHeight, maxHeight, paddingHorizontal, paddingVertical, radius, overflow (Overflow), cursor (Cursor), visible (Bool), disabled (Bool), fontSize, fontWeight, textAlign, fontFamily (\"sans\" | \"mono\" | \"serif\") và noWrap (Bool). Có thể dùng màu hex hoặc màu ngữ nghĩa Theme.SURFACE, Theme.BACKGROUND, Theme.PRIMARY, Theme.SECONDARY, Theme.TEXT, Theme.TEXT_MUTED, Theme.BORDER, Theme.DANGER, Theme.SUCCESS, Theme.WARNING, Theme.ACCENT để tự thích ứng sáng/tối.",
       },
       {
         kind: "code",
@@ -762,6 +762,8 @@ fun saveTodos(items: Array<TodoItem>) {
           "POST /api/autolang/compile-all nhận JSON như bên dưới, tối đa 40 tệp và tổng 512 KB.",
           "HTTP 200 khi errorCount và warningCount đều bằng 0. Với HTTP 422, xem results[].diagnostics để tìm tệp, dòng, cột và thông báo. HTTP 400 báo yêu cầu sai định dạng hoặc vượt giới hạn.",
           "Từ thư mục dự án, chạy npm run test:autolang để kiểm tra biên dịch và thực thi, npm run typecheck để kiểm tra TypeScript hoặc npm test để chạy toàn bộ kiểm thử.",
+          "App GUI tự tải lại khi mã thay đổi. Dùng OsWindow.setDirty(true) khi có bản nháp và OsWindow.setDirty(false) sau khi lưu. ~/Apps được ưu tiên hơn app public cùng id.",
+          "Giữ WebOS đang đăng nhập trên localhost khi chạy test. Vitest yêu cầu quét mới ~/Apps của phiên Supabase và báo lỗi nếu không nhận được dự án. Studio cũng báo lỗi nếu compiler trả về false dù không gửi chi tiết.",
         ],
       },
       {

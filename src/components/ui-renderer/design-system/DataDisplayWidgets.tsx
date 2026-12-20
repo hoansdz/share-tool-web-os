@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Copy, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { UICalendarEvent, UINode } from "@/runtime/contracts/ui";
@@ -214,6 +214,9 @@ export const CalendarNodeView = memo(function CalendarNodeView({
   instanceId: string;
 }) {
   const [viewMonth, setViewMonth] = useState(node.month);
+  useEffect(() => {
+    setViewMonth(node.month);
+  }, [node.month]);
   const { cells, year, monthIdx } = useMemo(() => buildMonthGrid(viewMonth), [viewMonth]);
   const eventsByDate = useMemo(() => {
     const map = new Map<string, UICalendarEvent[]>();
@@ -230,36 +233,38 @@ export const CalendarNodeView = memo(function CalendarNodeView({
       className="flex flex-col gap-2 rounded-xl border border-[var(--os-theme-border-soft)] bg-[var(--os-theme-surface)] p-3"
       style={node.modifier ? modifierStyle(node.modifier) : undefined}
     >
-      <div className="flex items-center justify-between">
+      <div className="os-calendar-header flex items-center justify-between">
         <strong className="text-[14px] font-semibold text-[var(--os-theme-text)]">
           Tháng {monthIdx + 1}/{year}
         </strong>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            aria-label="Tháng trước"
-            onClick={() => {
-              const next = shiftMonth(viewMonth, -1);
-              setViewMonth(next);
-              dispatchToolEvent(instanceId, "change", `${node.id}:month`, next);
-            }}
-            className="os-button os-button-outline os-button-sm"
-          >
-            <ChevronLeft className="size-3.5" aria-hidden />
-          </button>
-          <button
-            type="button"
-            aria-label="Tháng sau"
-            onClick={() => {
-              const next = shiftMonth(viewMonth, 1);
-              setViewMonth(next);
-              dispatchToolEvent(instanceId, "change", `${node.id}:month`, next);
-            }}
-            className="os-button os-button-outline os-button-sm"
-          >
-            <ChevronRight className="size-3.5" aria-hidden />
-          </button>
-        </div>
+        {node.showNavigation !== false ? (
+          <div className="os-calendar-nav flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Tháng trước"
+              onClick={() => {
+                const next = shiftMonth(viewMonth, -1);
+                setViewMonth(next);
+                dispatchToolEvent(instanceId, "change", `${node.id}:month`, next);
+              }}
+              className="os-button os-button-outline os-button-sm"
+            >
+              <ChevronLeft className="size-3.5" aria-hidden />
+            </button>
+            <button
+              type="button"
+              aria-label="Tháng sau"
+              onClick={() => {
+                const next = shiftMonth(viewMonth, 1);
+                setViewMonth(next);
+                dispatchToolEvent(instanceId, "change", `${node.id}:month`, next);
+              }}
+              className="os-button os-button-outline os-button-sm"
+            >
+              <ChevronRight className="size-3.5" aria-hidden />
+            </button>
+          </div>
+        ) : null}
       </div>
       <div className="os-calendar-grid text-center text-[11px] font-semibold text-[var(--os-theme-text-muted)]">
         {WEEKDAY_LABELS.map((w) => (

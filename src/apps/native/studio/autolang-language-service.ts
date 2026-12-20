@@ -282,12 +282,9 @@ function parseSdkMetadataFromSource(source: string): SdkMetadata {
   const functions = new Map<string, CallableSignature>();
 
   // 1. Enums
-  for (const match of source.matchAll(/^enum\s+(\w+)\s*\{([^}]*)\}/gm)) {
+  for (const match of source.matchAll(/^enum\s+([A-Za-z_]\w*)(?:\s*\([^)]*\))?\s*\{([^}]*)\}/gm)) {
     const name = match[1];
-    const members = match[2]
-      .split(",")
-      .map((s) => s.replace(/\/\/.*/g, "").trim())
-      .filter((s) => /^\w+$/.test(s));
+    const members = parseEnumMembers(match[2]);
     enums.set(name, { name, members });
   }
 
@@ -406,6 +403,17 @@ interface ProjectSymbol {
   line: number;
   column: number;
   callable?: CallableSignature;
+  enumMembers?: string[];
+}
+
+function parseEnumMembers(body: string): string[] {
+  return body
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/.*/g, "")
+    .split(/[,\n;]+/)
+    .map((s) => s.trim())
+    .map((s) => s.match(/^([A-Za-z_][A-Za-z0-9_]*)(?:\s*(?:=|\(|$))/)?.[1] ?? "")
+    .filter(Boolean);
 }
 
 function offsetToLineCol(text: string, offset: number): { line: number; column: number } {
@@ -483,16 +491,18 @@ function parseSymbolsInFile(path: string, content: string): ProjectSymbol[] {
   }
 
   // Enums
-  for (const match of content.matchAll(/\benum\s+(\w+)/g)) {
+  for (const match of content.matchAll(/\benum\s+([A-Za-z_]\w*)(?:\s*\([^)]*\))?\s*\{([^}]*)\}/g)) {
     const name = match[1];
+    const enumMembers = parseEnumMembers(match[2]);
     const pos = offsetToLineCol(content, (match.index ?? 0) + match[0].indexOf(name));
     symbols.push({
       name,
       kind: "enum",
-      detail: `enum ${name}`,
+      detail: enumMembers.length > 0 ? `enum ${name} { ${enumMembers.join(", ")} }` : `enum ${name}`,
       path,
       line: pos.line,
       column: pos.column,
+      enumMembers,
     });
   }
 
@@ -564,6 +574,27 @@ export function getCompletions(
       return { items, replaceStart: memberCtx.replaceStart, replaceEnd: safeOffset };
     }
 
+    const allFiles: Record<string, string> = { ...projectFiles, [currentPath]: text };
+    for (const [path, content] of Object.entries(allFiles)) {
+      const projectEnum = parseSymbolsInFile(path, content).find(
+        (sym) => sym.kind === "enum" && sym.name === memberCtx.owner && sym.enumMembers,
+      );
+      if (projectEnum?.enumMembers) {
+        for (const member of projectEnum.enumMembers) {
+          if (!needle || member.toLowerCase().startsWith(needle)) {
+            items.push({
+              label: member,
+              insertText: member,
+              kind: "enum-member",
+              detail: `${projectEnum.name}.${member}`,
+              documentation: path === currentPath ? "Trong tệp hiện tại" : `Từ ${path}`,
+            });
+          }
+        }
+        return { items, replaceStart: memberCtx.replaceStart, replaceEnd: safeOffset };
+      }
+    }
+
     return { items: [], replaceStart: memberCtx.replaceStart, replaceEnd: safeOffset };
   }
 
@@ -589,7 +620,7 @@ export function getCompletions(
     for (const sym of parseSymbolsInFile(path, content)) {
       push({
         label: sym.name,
-        insertText: sym.kind === "function" ? `${sym.name}(` : sym.name,
+        insertText: sym.kind === "function" ? `${sym.name}(` : sym.kind === "enum" ? `${sym.name}.` : sym.name,
         kind: sym.kind,
         detail: sym.detail,
         documentation: path === currentPath ? "Trong tệp hiện tại" : `Từ ${path}`,

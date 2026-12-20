@@ -137,12 +137,12 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 
 ### 4.2. Các Widget chuẩn hóa chính
 
-- **Khung & Bố cục**: `Render(widget)`, `Page(children, modifier)`, `Scaffold(body, topBar, bottomBar, gap, modifier)`, `Toolbar(children, gap, modifier)`, `StatusBar(items, modifier)`, `Spacer(modifier)`, `Row(children, gap = 8, modifier)`, `RowGap(gap, children, modifier)`, `Column(children, gap = 10, modifier)`, `ColumnGap(gap, children, modifier)`, `Grid(columns, children, gap = 10, modifier)`, `Scroll(height, children, modifier)`, `Card(title, children, modifier)`, `CardSub(title, subtitle, children, modifier)`, `Panel(children, modifier)`, `Divider(modifier)`.
+- **Khung & Bố cục**: `Render(widget)`, `Page(children, modifier)`, `Scaffold(body, topBar, bottomBar, gap, modifier)`, `Toolbar(children, gap, modifier)`, `ToolbarEx(children, gap, noWrap, modifier)`, `StatusBar(items, modifier)`, `StatusBarEx(items, right, dotColor, modifier)`, `Spacer(modifier)`, `Row(children, gap = 8, modifier)`, `RowEx(children, gap, noWrap, modifier, clickable, onClick, id)`, `RowGap(gap, children, modifier)`, `Column(children, gap = 10, modifier)`, `ColumnEx(children, gap, modifier, clickable, onClick, id)`, `ColumnGap(gap, children, modifier)`, `Grid(columns, children, gap = 10, modifier)`, `Scroll(height, children, modifier)`, `Card(title, children, modifier)`, `CardEx(title, children, subtitle, modifier, clickable, onClick, id)`, `CardSub(title, subtitle, children, modifier)`, `Panel(children, modifier)`, `Divider(modifier)`.
 - **Văn bản & Hiển thị**: `Title(value, modifier)`, `Heading(value, modifier)`, `Text(value, modifier)`, `Muted(value, modifier)`, `Code(value, modifier)`, `Markdown(value, modifier)`, `Items(items, modifier)`, `ItemsId(id, items, modifier)`, `Progress(value: Double, modifier)`, `ProgressPercent(percent: Int, modifier)`, `Table(caption, columns, rows, modifier)`, `TableId(id, caption, columns, rows, modifier)`, `Cells(values)`, `WebView(url, title, height = 360, modifier)`, `ContextMenu(node, items)`, `OnRightClick(node)`, `Tab(id, label)`.
 - **Widget dùng Enum / `Bool` / Callback trực tiếp**:
   - `Button(label, onClick = ..., tone: ButtonTone = ButtonTone.PRIMARY, modifier = "", id = "", disabled: Bool = false, loading: Bool = false, icon = "", size: ButtonSize = ButtonSize.MD)`
   - `Input(label, value, onChange = ..., placeholder = "", modifier = "", id = "", required: Bool = false, disabled: Bool = false, error = "", helperText = "", maxLength = 0, prefixIcon = "", suffixIcon = "")`
-  - `TextArea(label, value, onChange = ..., rows = 8, placeholder = "", modifier = "", id = "")`
+  - `TextArea(label, value, onChange = ..., rows = 8, placeholder = "", modifier = "", id = "", error = "", helperText = "", disabled: Bool = false, readOnly: Bool = false, monospace: Bool = false, dark: Bool = false)`
   - `Select(label, value, options: String[], onChange = ..., modifier = "", id = "")`
   - `Checkbox(label, checked: Bool, onChange: (Bool) -> Void = ..., modifier = "", id = "")`
   - `Switch(label, checked: Bool, onChange: (Bool) -> Void = ..., modifier = "", id = "")`
@@ -159,7 +159,7 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
   - `TreeNode(id, label, children, kind: TreeNodeKind = TreeNodeKind.FILE, expanded: Bool = true, badge = "")`
   - `LazyList(items, pageSize = 40, height = 340, searchable: Bool = true, modifier = "", onSelect = ..., onRightClick = ..., id = "")`
   - `LazyTable(caption, columns, rows, pageSize = 40, height = 340, searchable: Bool = true, modifier = "", onSelect = ..., onRightClick = ..., id = "")`
-  - `Modal(title, open: Bool, children, modifier = "", onClose = ..., closeId = "")`
+  - `Modal(title, open: Bool, children, modifier = "", onClose = ..., closeId = "", footer = [], maxWidth = 0, maxHeight = "", scrollable: Bool = true)`
   - `MenuItem(label, danger: Bool = false, onSelect = ..., id = "")`
   - `Badge(label, tone: Tone = Tone.INFO, modifier = "")`
   - `Stat(label, value, hint = "", tone: Tone = Tone.INFO, modifier = "")`
@@ -170,13 +170,13 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
   - `FilePicker(id, label, value, mode: FilePickerMode = FilePickerMode.FILE, startDir = "", placeholder = "", height = 320, emptyText = "", modifier = "")`
 - **Layout `Modifier(...)` & `ModifierEx(...)`**:
   - `Modifier(...)` hỗ trợ `padding`, `fill` (1..4), `width`, `height`, `rounded`, `align`, `background`, `color`, `textAlign`, `fontSize`, `fontWeight`, `margin`, `border`, `borderColor`, `shadow`, `opacity`, `fillMaxWidth`, `fillMaxHeight`, `aspectRatio`.
-  - `ModifierEx(...)` bổ sung `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `paddingHorizontal`, `paddingVertical`, `radius`, `overflow: Overflow`, `cursor: Cursor`, `visible: Bool`, `disabled: Bool` và chấp nhận màu ngữ nghĩa từ `Theme.*`.
+  - `ModifierEx(...)` bổ sung `minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `paddingHorizontal`, `paddingVertical`, `radius`, `overflow: Overflow`, `cursor: Cursor`, `visible: Bool`, `disabled: Bool`, `fontSize`, `fontWeight`, `textAlign`, `fontFamily` (`"sans" | "mono" | "serif"`), `noWrap: Bool` và chấp nhận màu ngữ nghĩa từ `Theme.*`.
 - **WebOS Design System (7 nhóm widget cấp cao)**:
   - **Điều hướng**: `NavigationItem`, `Sidebar`, `NavigationRail`, `BottomNavigation`, `Drawer`, `AppBar`, `MenuDefinition`, `MenuBar`, `SegmentedControl`, `BreadcrumbItem`, `Breadcrumb`, `Pagination`, `StepItem`, `Stepper`.
-  - **Bố cục**: `Stack`, `Wrap`, `Center`, `Align`, `Box`, `Expanded`, `AspectRatio`, `ResponsiveLayout`, `AdaptiveScaffold` (tự chuyển Sidebar / NavigationRail / AppBar + Drawer + BottomNavigation theo kích thước cửa sổ), `ResizableSplit`, `Section`, `StickyHeader`.
+  - **Bố cục**: `Stack`, `Wrap`, `Center`, `Align`, `Box`, `Expanded`, `AspectRatio`, `ResponsiveLayout`, `AdaptiveScaffold` (tự chuyển Sidebar / NavigationRail / AppBar + Drawer + BottomNavigation theo kích thước cửa sổ; hỗ trợ `sidebarFooter`, `activeBar`), `ResizableSplit` (hỗ trợ `minFirstWidth`, `maxFirstWidth`), `Section`, `StickyHeader`.
   - **Hành động**: `Icon`, `IconButton`, `ButtonGroup`, `DropdownButton`, `SplitButton`, `FloatingActionButton`, `ToggleButton`, `Link`, `Chip`, `FilterChip`, `ActionMenu`, `Tooltip`.
-  - **Biểu mẫu**: `Form`, `FormField`, `SearchBar`, `Autocomplete`, `ComboBox`, `MultiSelect`, `TagInput`, `ColorPicker`, `DateRangePicker`, `Rating`, `FileDropZone`, `RichTextEditor`.
-  - **Hiển thị dữ liệu**: `DataGrid`, `CalendarEvent`, `Calendar`, `WeekCalendar`, `Agenda`, `TimelineItem`, `Timeline`, `Kanban`, `Avatar`, `Tag`, `KeyValue`, `DescriptionList`, `Accordion`, `EmptyState`, `Skeleton`, `VirtualList`.
+  - **Biểu mẫu**: `Form`, `FormField`, `SearchBar` (hỗ trợ `shortcut`, `onShortcut`), `Autocomplete`, `ComboBox`, `MultiSelect`, `TagInput`, `ColorPicker`, `DateRangePicker`, `Rating`, `FileDropZone`, `EditorAction`, `RichTextEditor` (hỗ trợ `extraActions`, `trailingActions`).
+  - **Hiển thị dữ liệu**: `DataGrid`, `CalendarEvent`, `Calendar` (hỗ trợ `showNavigation`), `WeekCalendar`, `Agenda`, `TimelineItem`, `Timeline`, `Kanban`, `Avatar`, `Tag`, `KeyValue`, `DescriptionList`, `Accordion`, `EmptyState`, `Skeleton`, `VirtualList`.
   - **Phản hồi & Lớp phủ**: `Spinner`, `LoadingOverlay`, `Snackbar`, `Popover`, `BottomSheet`, `SideSheet`, `Banner`, `ConfirmDialog`, `ProgressRing`.
   - **Biểu đồ & Đồ họa**: `Chart(ChartType, ...)`, `LineChart`, `BarChart`, `PieChart`, `DonutChart`, `AreaChart`, `Sparkline`, `Gauge`, `Canvas`.
 
@@ -373,3 +373,32 @@ fun saveTodos(items: Array<TodoItem>) {
     OsData.writeText("todos.json", payload)
 }
 ```
+
+### Kiểm tra app đã lưu
+
+Đăng nhập Supabase trong WebOS chạy bằng `npm run dev` trên localhost và giữ tab mở khi chạy `npm test` hoặc `npm run test:autolang`. Mỗi lượt Vitest yêu cầu quét mới tất cả thư mục trong `~/Apps` của phiên hiện tại. Test kiểm tra manifest, entry, module Autolang và cú pháp QuickJS mà không chạy mã cá nhân. Test thất bại nếu sau 90 giây chưa nhận được dữ liệu, danh sách trống hoặc có lỗi. Bản sao nguồn tạm trong `.webos-data` được dọn sau lượt kiểm tra. Chỉ kiểm tra file đã lưu trên thiết bị này. Dự án chỉ có trên đám mây cần đồng bộ về WebOS trước.
+
+WebOS không tự cài template khi khởi động hoặc mở liên kết chia sẻ. Tài khoản thật chỉ được tạo các thư mục cơ bản. Các file đã lưu được giữ nguyên. Template Studio và kiểm thử riêng cho SDK không thay thế dữ liệu cá nhân.
+
+### Tự tải lại ứng dụng
+
+Khi cập nhật bằng AI, sửa đúng dự án đang chạy. `~/Apps/<id>` được ưu tiên trước `public/apps/<id>`. Bản public cùng tên không ghi đè bản cá nhân. Nếu dự án cá nhân hỏng, kiểm tra manifest và entry trong App Studio.
+
+Shell kiểm tra lại app GUI sandbox sau khi ghi file (gom thay đổi trong 500 ms), khi mở lại hoặc quay về tab, và mỗi 10 giây khi tab hiển thị. Khi manifest, mã chính hoặc module thay đổi, shell chờ Worker rảnh, cửa sổ đã lưu và hộp thoại đã đóng rồi thay Worker, giữ cửa sổ và file đang mở. App có bản nháp cần báo `OsWindow.setDirty(true)` và đặt lại `false` khi đã lưu. Dữ liệu đã lưu vẫn còn. Trạng thái chỉ giữ trong RAM sẽ khởi tạo lại. Lệnh CLI đọc bản mới ở lần chạy tiếp theo.
+
+
+## 8. Chương trình nền Schedule (tùy chọn)
+
+Dự án Autolang có thể khai báo thêm thư mục `schedule/` cho các tác vụ nền và `shared/` cho mã dùng chung:
+
+- Mỗi tệp `schedule/<ten>.atl` là một điểm vào độc lập; `<ten>.manifest.json` là tệp tùy chọn khai báo `input`, `output`, `execution` (`maxTasks`, `maxConcurrent`, `timeoutSeconds`, `onDuplicate`, `onBusy`, `retry`), `result` (`enabled`, `retentionDays` tối đa 7 ngày) và `permissions`. Hỗ trợ đồng thời cú pháp rút gọn Autolang (`String`, `Int`, `Double`, `Bool`, `Array<T>`, `Object`) lẫn JSON Schema tiêu chuẩn.
+- Manifest được phân tích bằng JSON AST có vị trí dòng/cột (không dùng regex) và phát chẩn đoán `SCH001`–`SCH012` (tham số bắt buộc sau mặc định, sai kiểu mặc định, định danh không hợp lệ, trùng tên hệ thống, vượt giới hạn, ngoài enum, kiểu không hỗ trợ, thiếu trường bắt buộc, mâu thuẫn khai báo, trùng thuộc tính JSON, manifest mồ côi, cấu hình execution/result sai).
+- Target **client** có dịch vụ tĩnh `OsScheduler` (`list`, `get`, `cancel`, `restart`, `delete`, `enable`, `disable`, `getLogs`, `getHistory`, `getOutput`), `ScheduleTrigger` và API tự sinh theo **Builder Pattern**:
+  - `Scheduler.<ten>(..., taskName: String = "none")` chỉ khởi tạo builder, **không** thực thi ngay.
+  - Chuỗi cấu hình: `.every(seconds)`, `.cron(expression, timezone)`, `.delay(seconds)`, `.at(isoTime)`, `.autoDelete(bool)`, `.maxAge(seconds)`.
+  - Thực thi kèm callback lambda tùy chọn: `.start { result -> ... }`, `.last { result -> ... }`, `.lastOrStart { result -> ... }`.
+  - Khi bỏ qua `taskName` hoặc truyền `"none"`, Go Server tự cấp tên `none1`, `none2`, ... và mặc định `autoDelete = true`. Tác vụ định kỳ không tự xóa sau mỗi lượt chạy.
+  - `Scheduler.get<Ten>(taskName)` dùng để khôi phục tay cầm tác vụ hiện có.
+- Target **schedule** chỉ có `OsTask`, `getInput()` và `setOutput(...)` kèm module trong `shared/`; không có widget giao diện, `Modifier`, `Render`, `OsUi`, `OsWindow`, `Scheduler`, `OsScheduler`.
+- Dự án không có `schedule/` tiếp tục hoạt động bình thường.
+- Các tên thuộc tính cấp gốc `taskName`, `trigger`, `autoDelete`, `maxAgeSeconds` được dành riêng cho hệ thống.

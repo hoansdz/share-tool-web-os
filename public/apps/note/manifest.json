@@ -5,7 +5,7 @@
   "author": { "name": "WebOS Team" },
   "engine": "autolang",
   "entry": "main.atl",
-  "description": "Ghi chú nhỏ, lưu đệm trong RAM rồi flush xuống OPFS.",
+  "description": "Ghi chú dự phòng, lưu đệm trong RAM rồi flush xuống OPFS.",
   "icon": "notebook",
   "multiInstance": true,
   "supportsMobile": true,

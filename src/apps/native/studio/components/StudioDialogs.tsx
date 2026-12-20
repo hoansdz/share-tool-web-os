@@ -168,6 +168,29 @@ export function StudioDialogs({
         </Dialog>
       ) : null}
 
+      {modal?.kind === "new-schedule" ? (
+        <Dialog title="Tạo Schedule mới" onClose={onClose}>
+          <p className="mb-2 text-[11px] leading-relaxed text-[var(--os-muted)]">
+            Tự động tạo 2 tệp mẫu: <strong>{modal.value.trim() || "name"}.atl</strong> và{" "}
+            <strong>{modal.value.trim() || "name"}.manifest.json</strong>.
+          </p>
+          <TextField
+            autoFocus
+            label="Tên Schedule"
+            value={modal.value}
+            onChange={(value) => setModal({ ...modal, value })}
+            onEnter={onConfirm}
+            mono
+          />
+          <div className="mt-3 flex justify-end gap-1.5">
+            <ToolButton onClick={onClose}>Huỷ</ToolButton>
+            <ToolButton tone="primary" onClick={onConfirm}>
+              Tạo 2 tệp
+            </ToolButton>
+          </div>
+        </Dialog>
+      ) : null}
+
       {modal?.kind === "new-file" || modal?.kind === "new-folder" || modal?.kind === "rename" ? (
         <Dialog
           title={

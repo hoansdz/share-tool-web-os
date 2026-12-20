@@ -6,12 +6,12 @@
 
 Bộ kết xuất mở rộng được tách mô-đun dưới `src/components/ui-renderer/design-system/` và định kiểu qua `src/app/design-system.css` (token sáng/tối + container queries):
 
-- `icons.tsx` / `types.ts`: danh sách biểu tượng an toàn (chỉ dùng trong nút điều khiển hoặc widget `Icon`), ánh xạ kiểu và kích thước cho `ButtonTone` (7 giá trị) và `ButtonSize`.
+- `icons.tsx` / `types.ts`: danh sách biểu tượng an toàn (bổ sung nhóm biểu tượng ghi chú/soạn thảo/tác vụ như `pin`, `pin-off`, `bold`, `italic`, `heading`, `quote`, `table`, `list-checks`, `list-ordered`, `webhook`, `wifi`, `sun`, `moon`, ...), ánh xạ kiểu và kích thước cho `ButtonTone` (7 giá trị) và `ButtonSize`.
 - `NavigationWidgets.tsx`: `sidebar`, `navigationrail`, `bottomnavigation`, `drawer`, `appbar`, `menubar`, `segmentedcontrol`, `breadcrumb`, `pagination`, `stepper`.
-- `LayoutWidgets.tsx`: `stack`, `wrap`, `center`, `align`, `box`, `aspectratio`, `responsivelayout`, `adaptivescaffold` (tự chuyển Sidebar ≥ 900px, NavigationRail 620–899px, AppBar + Drawer + BottomNavigation < 620px), `resizablesplit` (kéo đổi tỷ lệ + phím mũi tên), `section`, `stickyheader`.
+- `LayoutWidgets.tsx`: `stack`, `wrap`, `center`, `align`, `box`, `aspectratio`, `responsivelayout`, `adaptivescaffold` (hỗ trợ `sidebarFooter`, `activeBar`, ghim `bottomBar` toàn chiều ngang), `resizablesplit` (hỗ trợ `minFirstWidth`/`maxFirstWidth`), `section`, `stickyheader`.
 - `ActionWidgets.tsx`: `buttongroup`, `dropdownbutton`, `splitbutton`, `fab`, `togglebutton`, `link`, `chip`, `actionmenu`, `tooltip`, cộng `iconbutton` và `button` mở rộng (`disabled`, `loading`, `icon`, `size`).
-- `FormWidgets.tsx`: `form`, `formfield`, `searchbar`, `autocomplete`, `combobox`, `multiselect`, `taginput`, `colorpicker`, `daterangepicker`, `rating`, `filedropzone`, `richtexteditor`, cùng `input` mở rộng (`required`, `disabled`, `error`, `helperText`, `maxLength`, `prefixIcon`, `suffixIcon`).
-- `DataDisplayWidgets.tsx`: `datagrid`, `calendar`, `weekcalendar`, `agenda`, `timeline`, `kanban`, `avatar`, `tag`, `keyvalue`, `descriptionlist`, `accordion`, `emptystate`, `skeleton`, `virtuallist`.
+- `FormWidgets.tsx`: `form`, `formfield`, `searchbar` (hỗ trợ `shortcut` + nhấn `${id}:shortcut`), `autocomplete`, `combobox`, `multiselect`, `taginput`, `colorpicker`, `daterangepicker`, `rating`, `filedropzone`, `richtexteditor` (hỗ trợ `extraActions` chèn tại vị trí con trỏ và `trailingActions`), cùng `input` mở rộng.
+- `DataDisplayWidgets.tsx`: `datagrid`, `calendar` (đồng bộ `month` từ bên ngoài và hỗ trợ `showNavigation`), `weekcalendar`, `agenda`, `timeline`, `kanban`, `avatar`, `tag`, `keyvalue`, `descriptionlist`, `accordion`, `emptystate`, `skeleton`, `virtuallist`.
 - `FeedbackWidgets.tsx`: `spinner`, `loadingoverlay`, `snackbar`, `popover`, `bottomsheet`, `sidesheet`, `banner`, `confirmdialog`, `progressring`.
 - `ChartWidgets.tsx`: `chart` (`line`, `bar`, `pie`, `donut`, `area`, `sparkline`, `gauge`) và `canvas` (lệnh vẽ vector SVG an toàn).
 
@@ -19,9 +19,9 @@ Bộ kết xuất mở rộng được tách mô-đun dưới `src/components/ui
 
 Định nghĩa ở `src/runtime/contracts/ui.ts`:
 
-`text` (`h1|h2|body|muted`), `button` (`primary|secondary|ghost|outline|danger|success|link`, `sm|md|lg`, `disabled`, `loading`, `icon`), `input`, `textarea`, `select`, `checkbox`, `switch`, `slider`, `radiogroup`, `row`, `column`, `card` (`default|accent`), `tabs`, `table`, `stat`, `badge` (`info|warn|error`), `alert`, `progress` (0..1), `divider`, `list`, `grid`, `scroll`, `collapsible`, `image`, `webview`, `codeeditor`, `split`, `tree`, `filepicker`, `markdown`, `toolbar`, `statusbar`, `spacer`, `modal`, `code`.
+`text` (`h1|h2|body|muted`), `button` (`primary|secondary|ghost|outline|danger|success|link`, `sm|md|lg`, `disabled`, `loading`, `icon`), `input`, `textarea` (`error`, `helperText`, `disabled`, `readOnly`, `monospace`, `dark`), `select`, `checkbox`, `switch`, `slider`, `radiogroup`, `row` (`noWrap`, `clickable`), `column` (`clickable`), `card` (`default|accent`, `clickable`), `tabs`, `table`, `stat`, `badge` (`info|warn|error`), `alert`, `progress` (0..1), `divider`, `list`, `grid`, `scroll`, `collapsible`, `image`, `webview`, `codeeditor`, `split`, `tree`, `filepicker`, `markdown`, `toolbar` (`noWrap`), `statusbar` (`rightItems`, `dotColor`), `spacer`, `modal` (`maxWidth`, `maxHeight`, `scrollable`, `footer`), `code`.
 
-`modifier-style.ts` ánh xạ `Modifier` / `ModifierEx` (`minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `paddingHorizontal`, `paddingVertical`, `radius`, `overflow`, `cursor`, `visible`, `disabled`, cùng các khóa gốc) và chuyển đổi màu ngữ nghĩa `theme:*` sang biến CSS tương ứng.
+`modifier-style.ts` ánh xạ `Modifier` / `ModifierEx` (`minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `paddingHorizontal`, `paddingVertical`, `radius`, `overflow`, `cursor`, `visible`, `disabled`, `fontSize`, `fontWeight`, `textAlign`, `fontFamily`, `noWrap`, cùng các khóa gốc) và chuyển đổi màu ngữ nghĩa `theme:*` sang biến CSS tương ứng.
 
 ## Hợp đồng tương tác
 

@@ -111,16 +111,23 @@ fun ModifierEx(
     fillMaxWidth: Bool = false,
     fillMaxHeight: Bool = false,
     height: Int = -1,
-    width: Int = -1
+    width: Int = -1,
+    fontSize: Int = 0,
+    fontWeight: String = "",
+    textAlign: String = "",
+    fontFamily: String = "",
+    noWrap: Bool = false
 ): String {
     val visFlag = if (visible) 1 else 0
     val disFlag = if (disabled) 1 else 0
+    val noWrapFlag = if (noWrap) 1 else 0
     return __ui_modifier_ext(
         minWidth, maxWidth, minHeight, maxHeight,
         paddingHorizontal, paddingVertical, radius,
         __overflowStr(overflow), __cursorStr(cursor),
         visFlag, disFlag, background, color, border, borderColor,
-        padding, fill, fillMaxWidth, fillMaxHeight, height, width
+        padding, fill, fillMaxWidth, fillMaxHeight, height, width,
+        fontSize, fontWeight, textAlign, fontFamily, noWrapFlag
     )
 }
 
@@ -368,7 +375,9 @@ fun AdaptiveScaffold(
     actions: String[] = [],
     onSelect: (String) -> Void = __os_noop_str,
     modifier: String = "",
-    id: String = ""
+    id: String = "",
+    sidebarFooter: String[] = [],
+    activeBar: Bool = false
 ): Widget {
     val wid = __os_next_id(id)
     if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
@@ -376,7 +385,8 @@ fun AdaptiveScaffold(
         onSelect(OsUi.value())
         OsUi.__setSkipAlloc(1)
     }
-    return __ui_adaptive_scaffold(wid, title, subtitle, navigation, selected, body, topBar, bottomBar, actions, modifier)
+    val barFlag = if (activeBar) 1 else 0
+    return __ui_adaptive_scaffold(wid, title, subtitle, navigation, selected, body, topBar, bottomBar, actions, sidebarFooter, barFlag, modifier)
 }
 
 fun ResizableSplit(
@@ -386,9 +396,11 @@ fun ResizableSplit(
     direction: SplitDirection = SplitDirection.HORIZONTAL,
     height: Int = 460,
     gap: Int = 8,
-    modifier: String = ""
+    modifier: String = "",
+    minFirstWidth: Int = 0,
+    maxFirstWidth: Int = 0
 ): Widget {
-    return __ui_resizable_split(first, second, ratio, __splitDirStr(direction), height, gap, modifier)
+    return __ui_resizable_split(first, second, ratio, __splitDirStr(direction), height, gap, minFirstWidth, maxFirstWidth, modifier)
 }
 
 fun Section(
@@ -619,16 +631,24 @@ fun SearchBar(
     debounceMs: Int = 150,
     clearable: Bool = true,
     modifier: String = "",
-    id: String = ""
+    id: String = "",
+    shortcut: String = "",
+    onShortcut: () -> Void = __os_noop
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active == 1) {
+        if (OsUi.changed(wid)) {
+            __os_event_handled = 1
+            onChange(OsUi.value())
+            OsUi.__setSkipAlloc(1)
+        } else if (shortcut != "" && OsUi.clicked(wid + ":shortcut")) {
+            __os_event_handled = 1
+            onShortcut()
+            OsUi.__setSkipAlloc(1)
+        }
     }
     val clrFlag = if (clearable) 1 else 0
-    return __ui_search_bar(wid, value, placeholder, debounceMs, clrFlag, modifier)
+    return __ui_search_bar(wid, value, placeholder, debounceMs, clrFlag, shortcut, modifier)
 }
 
 fun Autocomplete(
@@ -779,6 +799,15 @@ fun FileDropZone(
     return __ui_file_dropzone(wid, label, hint, accept, mulFlag, modifier)
 }
 
+fun EditorAction(
+    label: String,
+    snippet: String,
+    icon: String = "",
+    tooltip: String = ""
+): String {
+    return __ui_editor_action(label, snippet, icon, tooltip)
+}
+
 fun RichTextEditor(
     label: String,
     value: String,
@@ -786,7 +815,9 @@ fun RichTextEditor(
     placeholder: String = "",
     height: Int = 220,
     modifier: String = "",
-    id: String = ""
+    id: String = "",
+    extraActions: String[] = [],
+    trailingActions: String[] = []
 ): Widget {
     val wid = __os_next_id(id)
     if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
@@ -794,7 +825,7 @@ fun RichTextEditor(
         onChange(OsUi.value())
         OsUi.__setSkipAlloc(1)
     }
-    return __ui_rich_text_editor(wid, label, value, placeholder, height, modifier)
+    return __ui_rich_text_editor(wid, label, value, placeholder, height, extraActions, trailingActions, modifier)
 }
 
 // 5. Data Display widgets
@@ -849,7 +880,8 @@ fun Calendar(
     onSelectDate: (String) -> Void = __os_noop_str,
     onMonthChange: (String) -> Void = __os_noop_str,
     modifier: String = "",
-    id: String = ""
+    id: String = "",
+    showNavigation: Bool = true
 ): Widget {
     val wid = __os_next_id(id)
     if (__os_dispatch_active == 1) {
@@ -863,7 +895,8 @@ fun Calendar(
             OsUi.__setSkipAlloc(1)
         }
     }
-    return __ui_calendar(wid, month, selectedDate, events, modifier)
+    val navFlag = if (showNavigation) 1 else 0
+    return __ui_calendar(wid, month, selectedDate, events, navFlag, modifier)
 }
 
 fun WeekCalendar(

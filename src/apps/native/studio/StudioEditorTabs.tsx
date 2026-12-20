@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowDown,
   ArrowUp,
@@ -23,6 +24,7 @@ import {
   lineColumnToOffset,
   type CodeLineDiagnostic,
   type CodeRevealTarget,
+  type CodeSurfaceHandle,
 } from "@/components/editor/CodeSurface";
 import { cn } from "@/lib/cn";
 import { detectLanguage, formatCode } from "@/lib/code-formatter";
@@ -121,7 +123,9 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
 
   const editorInputRef = useRef<HTMLTextAreaElement>(null);
+  const codeSurfaceRef = useRef<CodeSurfaceHandle>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
+  const completionListRef = useRef<HTMLDivElement>(null);
   const revealSeqRef = useRef(0);
   const lastExternalRevealSeqRef = useRef(-1);
   const lastFindCmdSeqRef = useRef(-1);
@@ -132,6 +136,14 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
     setSignatureHelp(null);
     setHoverInfo(null);
   }, [activeTab]);
+
+  useEffect(() => {
+    if (!completion) return;
+    const list = completionListRef.current;
+    if (!list) return;
+    const activeEl = list.querySelector<HTMLElement>('[aria-selected="true"]');
+    activeEl?.scrollIntoView({ block: "nearest" });
+  }, [completion]);
 
   const currentText = activeTab ? getFileText(activeTab) : "";
   const savedText = activeTab ? getSavedText(activeTab) : "";
@@ -265,21 +277,27 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
   const applyCompletionItem = useCallback(
     (item: CompletionItem) => {
       if (!activeTab || !completion || !canWrite) return;
-      const source = getFileText(activeTab);
-      const next =
-        source.slice(0, completion.replaceStart) + item.insertText + source.slice(completion.replaceEnd);
-      const nextOffset = completion.replaceStart + item.insertText.length;
-      onReplaceText(activeTab, next);
-      setCompletion(null);
-      requestAnimationFrame(() => {
-        const el = editorInputRef.current;
-        if (el) {
-          el.focus();
-          el.setSelectionRange(nextOffset, nextOffset);
+      const surface = codeSurfaceRef.current;
+      if (surface) {
+        const source = getFileText(activeTab);
+        const next =
+          source.slice(0, completion.replaceStart) + item.insertText + source.slice(completion.replaceEnd);
+        surface.replaceRange(completion.replaceStart, completion.replaceEnd, item.insertText);
+        const nextDirty = next !== savedText;
+        setLocalDirty(nextDirty);
+        onDirtyChange(activeTab, nextDirty);
+        if (!item.insertText.endsWith(".")) {
+          setCompletion(null);
         }
-      });
+      } else {
+        const source = getFileText(activeTab);
+        const next =
+          source.slice(0, completion.replaceStart) + item.insertText + source.slice(completion.replaceEnd);
+        onReplaceText(activeTab, next);
+        setCompletion(null);
+      }
     },
-    [activeTab, canWrite, completion, getFileText, onReplaceText],
+    [activeTab, canWrite, completion, getFileText, onDirtyChange, onReplaceText, savedText],
   );
 
   const updateLanguageAssist = useCallback(
@@ -308,16 +326,31 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
         setCompletion(null);
         return;
       }
+      const rect = editorInputRef.current?.getBoundingClientRect();
+      const popupWidth = 320;
+      const popupMaxHeight = 240;
+      const lineStep = Math.round(fontSize * 1.6 * 10) / 10;
+      let nextTop = info.topPx;
+      let nextLeft = info.leftPx;
+      if (rect) {
+        const belowTop = rect.top + info.topPx;
+        const aboveTop = belowTop - lineStep - popupMaxHeight;
+        nextTop =
+          belowTop + popupMaxHeight > window.innerHeight - 12 && aboveTop >= 8
+            ? aboveTop
+            : Math.max(8, Math.min(belowTop, window.innerHeight - popupMaxHeight - 12));
+        nextLeft = Math.max(8, Math.min(rect.left + info.leftPx, window.innerWidth - popupWidth - 8));
+      }
       setCompletion({
         items: result.items,
         replaceStart: result.replaceStart,
         replaceEnd: result.replaceEnd,
         activeIndex: 0,
-        topPx: Math.max(8, Math.min(info.topPx, 360)),
-        leftPx: Math.max(56, Math.min(info.leftPx, 460)),
+        topPx: nextTop,
+        leftPx: nextLeft,
       });
     },
-    [activeTab, getProjectFiles, isAutolangActive],
+    [activeTab, fontSize, getProjectFiles, isAutolangActive],
   );
 
   const handleEditorKeyIntercept = useCallback(
@@ -640,6 +673,7 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
         <div className="flex min-h-0 flex-1 flex-col">
           <CodeSurface
             inputRef={editorInputRef}
+            surfaceRef={codeSurfaceRef}
             bufferKey={`${activeTab}:${bufferRevision}`}
             initialText={currentText}
             language={detectLanguage(activeTab)}
@@ -704,41 +738,45 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
                     </div>
                   ) : null}
 
-                  {completion ? (
-                    <div
-                      className="os-scroll absolute z-30 max-h-60 w-80 overflow-auto rounded-md border border-[var(--os-line)] bg-white py-1 shadow-lg"
-                      style={{ top: completion.topPx, left: completion.leftPx }}
-                      role="listbox"
-                      aria-label="Gợi ý mã nguồn Autolang"
-                    >
-                      {completion.items.map((item, idx) => (
-                        <button
-                          key={`${item.kind}:${item.label}:${idx}`}
-                          type="button"
-                          role="option"
-                          aria-selected={idx === completion.activeIndex}
-                          onMouseDown={(event) => {
-                            event.preventDefault();
-                            applyCompletionItem(item);
-                          }}
-                          className={cn(
-                            "flex w-full items-start justify-between gap-2 px-2.5 py-1.5 text-left text-[11px]",
-                            idx === completion.activeIndex
-                              ? "bg-[var(--os-accent)]/14 text-[var(--os-fg)]"
-                              : "text-[var(--os-fg)] hover:bg-[var(--os-line-soft)]",
-                          )}
+                  {completion && typeof document !== "undefined"
+                    ? createPortal(
+                        <div
+                          ref={completionListRef}
+                          className="os-scroll fixed z-[1000] max-h-60 w-80 overflow-auto rounded-md border border-[var(--os-line)] bg-white py-1 shadow-xl"
+                          style={{ top: completion.topPx, left: completion.leftPx }}
+                          role="listbox"
+                          aria-label="Gợi ý mã nguồn Autolang"
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate font-mono font-medium">{item.label}</div>
-                            <div className="truncate font-mono text-[10px] text-[var(--os-muted)]">{item.detail}</div>
-                          </div>
-                          <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-slate-600">
-                            {item.kind}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
+                          {completion.items.map((item, idx) => (
+                            <button
+                              key={`${item.kind}:${item.label}:${idx}`}
+                              type="button"
+                              role="option"
+                              aria-selected={idx === completion.activeIndex}
+                              onMouseDown={(event) => {
+                                event.preventDefault();
+                                applyCompletionItem(item);
+                              }}
+                              className={cn(
+                                "flex w-full items-start justify-between gap-2 px-2.5 py-1.5 text-left text-[11px]",
+                                idx === completion.activeIndex
+                                  ? "bg-[var(--os-accent)]/14 text-[var(--os-fg)]"
+                                  : "text-[var(--os-fg)] hover:bg-[var(--os-line-soft)]",
+                              )}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-mono font-medium">{item.label}</div>
+                                <div className="truncate font-mono text-[10px] text-[var(--os-muted)]">{item.detail}</div>
+                              </div>
+                              <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-slate-600">
+                                {item.kind}
+                              </span>
+                            </button>
+                          ))}
+                        </div>,
+                        document.body,
+                      )
+                    : null}
                 </>
               ) : null
             }

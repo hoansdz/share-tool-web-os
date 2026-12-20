@@ -310,7 +310,9 @@ export const useShellStore = create<ShellState>()((set, get) => ({
       return {
         instances: {
           ...state.instances,
-          [instanceId]: { ...inst, status, error: status === "error" ? error : inst.error },
+          [instanceId]: status === "booting"
+            ? { ...inst, status, schema: null, error: null, memoryBytes: 0, durationMs: 0 }
+            : { ...inst, status, error: status === "error" ? error : inst.error },
         },
       };
     });

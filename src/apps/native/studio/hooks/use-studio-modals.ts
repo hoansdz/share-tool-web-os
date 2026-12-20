@@ -5,6 +5,7 @@ import { osFs, type FsEntry } from "@/lib/os-fs";
 import { basename, dirname, extension, joinPath } from "@/lib/path";
 import { uninstallApp } from "@/runtime/shell/app-host-manager";
 import { buildProjectManifest, markStarterAppRemoved, PROJECT_TEMPLATES } from "../templates";
+import { createDefaultScheduleManifest, createDefaultScheduleScript } from "../scheduler";
 import { assertInsideStudioHome, isInsideStudioHome, studioPathError } from "../studio-limits";
 
 export type ModalState =
@@ -15,6 +16,7 @@ export type ModalState =
   | { kind: "docs" }
   | { kind: "new-file"; parentDir: string; value: string }
   | { kind: "new-folder"; parentDir: string; value: string }
+  | { kind: "new-schedule"; targetDir: string; value: string }
   | { kind: "rename"; entry: FsEntry; value: string }
   | { kind: "delete"; entry: FsEntry }
   | { kind: "settings" }
@@ -97,6 +99,29 @@ export function useStudioModals({
         assertInsideStudioHome(target);
         if (await osFs.exists(target)) return setError(`Đã tồn tại: ${name}`);
         await osFs.mkdir(target);
+      } else if (modal.kind === "new-schedule") {
+        const name = modal.value.trim();
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+          return setError("Tên Schedule phải là định danh Autolang hợp lệ (ví dụ: syncData)");
+        }
+        const scheduleDir = basename(modal.targetDir).toLowerCase() === "schedule"
+          ? modal.targetDir
+          : joinPath(modal.targetDir, "schedule");
+        assertInsideStudioHome(scheduleDir);
+        const scriptPath = joinPath(scheduleDir, `${name}.atl`);
+        const manifestPath = joinPath(scheduleDir, `${name}.manifest.json`);
+        if (await osFs.exists(scriptPath)) return setError(`Đã tồn tại: ${name}.atl`);
+        if (await osFs.exists(manifestPath)) return setError(`Đã tồn tại: ${name}.manifest.json`);
+        if (!(await osFs.exists(scheduleDir))) {
+          await osFs.mkdir(scheduleDir);
+        }
+        await osFs.writeText(scriptPath, createDefaultScheduleScript(name));
+        await osFs.writeText(
+          manifestPath,
+          JSON.stringify(createDefaultScheduleManifest(name), null, 2),
+        );
+        await openFile(scriptPath);
+        notifySystem("info", `Đã tạo Schedule ${name} (${name}.atl & ${name}.manifest.json)`);
       } else if (modal.kind === "rename") {
         const name = modal.value.trim();
         const invalid = validateName(name);

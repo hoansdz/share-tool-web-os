@@ -69,7 +69,7 @@ Bốn module thiết kế:
 | A — UI an toàn | `contain: layout paint style`, title bar do OS vẽ, badge `Wasm Sandboxed`, toast gắn nguồn, `os.ui.render(schemaJson)` | ✅ |
 | B — Sandbox | 1 Worker/tool, giới hạn opcode + RAM, watchdog terminate, `os.net.fetch`/`os.env` ảo hóa, không egress | ✅ |
 | C — FS đệm | fd + buffer RAM + `isDirty`, đọc ngay sau ghi, tự flush 2s / 2MB / khi đóng, ghi OPFS rồi `fs.sync`; cây chung với Files/Editor/Terminal | ✅ (đồng bộ Supabase là phase 2) |
-| D — Store / sideload | catalog mock + cài/gỡ IndexedDB, seed app Studio mặc định nhưng gỡ được; schema Supabase `0001` + `0002` cho users/apps/sharing | Mock ✅ / Supabase SQL ✅ |
+| D — Store / sideload | catalog mock + cài/gỡ IndexedDB, cài app Studio theo yêu cầu; schema Supabase `0001` + `0002` cho users/apps/sharing | Mock ✅ / Supabase SQL ✅ |
 
 ## Giao diện & thư viện UI
 
@@ -82,7 +82,7 @@ Bốn module thiết kế:
 ## Điện thoại, App Studio & chế độ chia sẻ
 
 - `supportsMobile` nằm trong manifest (`zod.strict()`). Thiếu hoặc `false` đều là **không hỗ trợ**: app bị ẩn khỏi Launcher/App Store trên màn hình ≤ 767px và nếu cố mở (kể cả từ liên kết chia sẻ) sẽ báo “Ứng dụng <tên> không hỗ trợ điện thoại.” thay vì tạo cửa sổ.
-- App viết được bằng App Studio (`calculator`, `markdown-preview`, `focus-clock`, `note`, `notepad-pro`) là project template QuickJS/Autolang nằm trong `~/Apps`, được seed sẵn nhưng gỡ được trong App Store; core native chỉ giữ các app hệ thống. `public/apps/note` chỉ là fallback cho bản dựng chưa seed.
+- App viết được bằng App Studio (`calculator`, `markdown-preview`, `focus-clock`, `note`, `notepad-pro`) là project template QuickJS/Autolang nằm trong `~/Apps`, cài theo yêu cầu từ App Store; core native chỉ giữ các app hệ thống. `public/apps/note` chỉ là fallback cho bản dựng chưa seed.
 - App Store có nút chia sẻ sao chép `/share/<appId>`; mở `/share/<appId>` hoặc `/?shared=<appId>` chạy thẳng app toàn màn hình (`SharedAppShell`), **không** menu bar, dock/taskbar, cửa sổ hay nút đóng của OS. Dữ liệu AppData/FS vẫn theo tài khoản hiện tại; shell thử seed từ template nếu app chưa cài.
 - App Studio có nút **Tài liệu** và lệnh **Tài liệu Autolang** (Ctrl+Shift+P): hướng dẫn manifest/`supportsMobile`, `@import`, vòng đời `Application`, Compose UI, `os.*`, lịch hẹn, chia sẻ, giới hạn C5 và ví dụ hoàn chỉnh. Nội dung là dữ liệu thuần trong `src/apps/native/studio/autolang-docs.ts`.
 - SQL Supabase: `supabase/migrations/0001_webos_core.sql` → `0002_webos_users_apps_sharing.sql` → `supabase/seed.sql` (xem [`supabase/README.md`](supabase/README.md)).
@@ -121,3 +121,15 @@ Bốn module thiết kế:
 Mỗi thư mục kiến trúc có `README.md` riêng mô tả nội dung và hợp đồng của nó. Bắt đầu từ [`src/README.md`](src/README.md).
 #   s h a r e - t o o l - w e b - o s  
  
+
+### Kiểm tra app đã lưu
+
+Đăng nhập Supabase trong WebOS chạy bằng `npm run dev` trên localhost và giữ tab mở khi chạy `npm test` hoặc `npm run test:autolang`. Mỗi lượt Vitest yêu cầu quét mới tất cả thư mục trong `~/Apps` của phiên hiện tại. Test kiểm tra manifest, entry, module Autolang và cú pháp QuickJS mà không chạy mã cá nhân. Test thất bại nếu sau 90 giây chưa nhận được dữ liệu, danh sách trống hoặc có lỗi. Bản sao nguồn tạm trong `.webos-data` được dọn sau lượt kiểm tra. Chỉ kiểm tra file đã lưu trên thiết bị này. Dự án chỉ có trên đám mây cần đồng bộ về WebOS trước.
+
+WebOS không tự cài template khi khởi động hoặc mở liên kết chia sẻ. Tài khoản thật chỉ được tạo các thư mục cơ bản. Các file đã lưu được giữ nguyên. Template Studio và kiểm thử riêng cho SDK không thay thế dữ liệu cá nhân.
+
+### Tự tải lại ứng dụng
+
+Khi cập nhật bằng AI, sửa đúng dự án đang chạy. `~/Apps/<id>` được ưu tiên trước `public/apps/<id>`. Bản public cùng tên không ghi đè bản cá nhân. Nếu dự án cá nhân hỏng, kiểm tra manifest và entry trong App Studio.
+
+Shell kiểm tra lại app GUI sandbox sau khi ghi file (gom thay đổi trong 500 ms), khi mở lại hoặc quay về tab, và mỗi 10 giây khi tab hiển thị. Khi manifest, mã chính hoặc module thay đổi, shell chờ Worker rảnh, cửa sổ đã lưu và hộp thoại đã đóng rồi thay Worker, giữ cửa sổ và file đang mở. App có bản nháp cần báo `OsWindow.setDirty(true)` và đặt lại `false` khi đã lưu. Dữ liệu đã lưu vẫn còn. Trạng thái chỉ giữ trong RAM sẽ khởi tạo lại. Lệnh CLI đọc bản mới ở lần chạy tiếp theo.

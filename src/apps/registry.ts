@@ -116,12 +116,7 @@ const DESCRIPTORS: readonly AppDescriptor[] = [
   },
 ] as const;
 
-const manifestCache = new Map<string, Promise<ToolManifest>>();
-const sourceCache = new Map<string, Promise<string>>();
-
 async function fetchText(url: string, label: string): Promise<string> {
-  // Module-level caches below hold the bytes for the whole session. The HTTP
-  // cache is bypassed so editing an app during development is visible on reload.
   const response = await fetch(url, { cache: "no-store" });
   if (!response.ok) throw new Error(`Không tải được ${label} (${response.status})`);
   return response.text();
@@ -169,25 +164,17 @@ export async function loadManifest(appId: string): Promise<ToolManifest> {
   const descriptor = getDescriptor(appId);
   if (descriptor?.kind === "native") return nativeManifest(descriptor);
 
-  const custom = await loadCustomApp(appId);
+  const custom = await loadCustomApp(appId, { strict: true });
   if (custom) return custom.manifest;
 
-  let pending = manifestCache.get(appId);
-  if (!pending) {
-    pending = fetchText(`/apps/${appId}/manifest.json`, `manifest của ${appId}`)
-      .then((raw) => {
-        const manifest = parseManifest(JSON.parse(raw), `apps/${appId}`);
-        if (manifest.id !== appId) throw new Error(`Manifest ${appId} khai báo sai id`);
-        if (manifest.modules) manifestCache.delete(appId);
-        return manifest;
-      })
-      .catch((error) => {
-        manifestCache.delete(appId);
-        throw error;
-      });
-    manifestCache.set(appId, pending);
-  }
-  return pending;
+  return loadPublicManifest(appId);
+}
+
+async function loadPublicManifest(appId: string) {
+  const raw = await fetchText(`/apps/${appId}/manifest.json`, appId);
+  const manifest = parseManifest(JSON.parse(raw), `apps/${appId}`);
+  if (manifest.id !== appId) throw new Error("Manifest id mismatch: " + appId);
+  return manifest;
 }
 
 export async function loadApp(
@@ -198,21 +185,11 @@ export async function loadApp(
     return { manifest: nativeManifest(descriptor), source: "" };
   }
 
-  const custom = await loadCustomApp(appId);
+  const custom = await loadCustomApp(appId, { strict: true });
   if (custom) return custom;
 
-  const manifest = await loadManifest(appId);
-  const key = `${appId}:${manifest.version}:${manifest.entry}`;
-  let pending = sourceCache.get(key);
-  if (!pending) {
-    pending = fetchText(`/apps/${appId}/${manifest.entry}`, `mã nguồn của ${appId}`).catch((error) => {
-      sourceCache.delete(key);
-      throw error;
-    });
-    sourceCache.set(key, pending);
-  }
-  const source = await pending;
-  if (manifest.modules) sourceCache.delete(key);
+  const manifest = await loadPublicManifest(appId);
+  const source = await fetchText(`/apps/${appId}/${manifest.entry}`, appId);
   if (manifest.engine === "autolang" && manifest.modules?.length) {
     const entries = await Promise.all(manifest.modules.map(async path => {
       const text = await fetchText(`/apps/${appId}/${path}`, path);

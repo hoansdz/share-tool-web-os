@@ -22,7 +22,7 @@ import { cn } from "@/lib/cn";
 import { osFs, type FsEntry } from "@/lib/os-fs";
 import { HOME, dirname, displayPath, isInside, joinPath, normalizeFsPath } from "@/lib/path";
 import { useLazyList } from "@/lib/use-lazy-list";
-import type { UIContextMenuItem, UINode, UISchema, UITextVariant, UITreeNode } from "@/runtime/contracts/ui";
+import { resolvePaint, type UIContextMenuItem, type UINode, type UISchema, type UITextVariant, type UITreeNode } from "@/runtime/contracts/ui";
 import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
 import { MarkdownNode } from "@/components/editor/MarkdownNode";
 import { editorChanges } from "@/runtime/shell/editor-changes";
@@ -257,8 +257,16 @@ const TextareaNode = memo(function TextareaNode({ node, instanceId }: { node: Ex
       <textarea
         id={domId}
         aria-label={node.label || node.placeholder || "Nhập văn bản"}
+        aria-invalid={node.error ? true : undefined}
+        disabled={node.disabled}
+        readOnly={node.readOnly}
         style={node.modifier && fieldStyle(node.modifier)}
-        className="os-field os-scroll resize-y leading-relaxed"
+        className={cn(
+          "os-field os-scroll resize-y leading-relaxed",
+          node.monospace && "os-textarea-mono",
+          node.dark && "os-textarea-dark",
+          node.error && "border-[var(--os-theme-danger)]",
+        )}
         rows={node.rows ?? 8}
         value={field.value}
         placeholder={node.placeholder}
@@ -267,6 +275,13 @@ const TextareaNode = memo(function TextareaNode({ node, instanceId }: { node: Ex
         onBlur={field.onBlur}
         spellCheck={false}
       />
+      {node.error ? (
+        <span role="alert" className="text-[11px] text-[var(--os-theme-danger)]">
+          {node.error}
+        </span>
+      ) : node.helperText ? (
+        <span className="text-[11px] text-[var(--os-theme-text-muted)]">{node.helperText}</span>
+      ) : null}
     </div>
   );
 });
@@ -1323,27 +1338,87 @@ function renderNode(
     case "radiogroup":
       return <RadioGroupNode node={node} instanceId={instanceId} />;
 
-    case "row":
+    case "row": {
+      const clickProps =
+        node.clickable && node.id
+          ? {
+              role: "button" as const,
+              tabIndex: 0,
+              onClick: () => dispatchToolEvent(instanceId, "click", node.id!, ""),
+              onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  dispatchToolEvent(instanceId, "click", node.id!, "");
+                }
+              },
+            }
+          : {};
       return (
-        <div className="os-row flex min-w-0 flex-wrap items-center" style={{ gap: node.gap ?? 8, ...modifierStyle(node.modifier ?? {}) }}>
+        <div
+          className={cn(
+            "os-row flex min-w-0 items-center",
+            node.noWrap ? "os-row-nowrap flex-nowrap overflow-x-auto" : "flex-wrap",
+            node.clickable && node.id && "os-clickable-container cursor-pointer",
+          )}
+          style={{ gap: node.gap ?? 8, ...modifierStyle(node.modifier ?? {}) }}
+          {...clickProps}
+        >
           {node.children.map((child, index) => (
             <NodeView key={child.id ?? `${node.type}-${index}`} node={child} instanceId={instanceId} allowedOrigins={allowedOrigins} />
           ))}
         </div>
       );
+    }
 
-    case "column":
+    case "column": {
+      const clickProps =
+        node.clickable && node.id
+          ? {
+              role: "button" as const,
+              tabIndex: 0,
+              onClick: () => dispatchToolEvent(instanceId, "click", node.id!, ""),
+              onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  dispatchToolEvent(instanceId, "click", node.id!, "");
+                }
+              },
+            }
+          : {};
       return (
-        <div className="os-column flex min-w-0 flex-col" style={{ gap: node.gap ?? 10, ...modifierStyle(node.modifier ?? {}) }}>
+        <div
+          className={cn("os-column flex min-w-0 flex-col", node.clickable && node.id && "os-clickable-container cursor-pointer")}
+          style={{ gap: node.gap ?? 10, ...modifierStyle(node.modifier ?? {}) }}
+          {...clickProps}
+        >
           {node.children.map((child, index) => (
             <NodeView key={child.id ?? `${node.type}-${index}`} node={child} instanceId={instanceId} allowedOrigins={allowedOrigins} />
           ))}
         </div>
       );
+    }
 
-    case "card":
+    case "card": {
+      const clickProps =
+        node.clickable && node.id
+          ? {
+              role: "button" as const,
+              tabIndex: 0,
+              onClick: () => dispatchToolEvent(instanceId, "click", node.id!, ""),
+              onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  dispatchToolEvent(instanceId, "click", node.id!, "");
+                }
+              },
+            }
+          : {};
       return (
-        <section style={node.modifier && modifierStyle(node.modifier)} className={cn("os-card", node.tone === "accent" && "os-card-accent")}>
+        <section
+          style={node.modifier && modifierStyle(node.modifier)}
+          className={cn("os-card", node.tone === "accent" && "os-card-accent", node.clickable && node.id && "os-clickable-container cursor-pointer")}
+          {...clickProps}
+        >
           {node.title ? <h3 className="os-card-title">{node.title}</h3> : null}
           {node.subtitle ? <p className="os-card-subtitle">{node.subtitle}</p> : null}
           <div className="flex min-w-0 flex-col gap-2.5">
@@ -1353,6 +1428,7 @@ function renderNode(
           </div>
         </section>
       );
+    }
 
     case "tabs":
       return <TabsNode node={node} instanceId={instanceId} allowedOrigins={allowedOrigins} />;
@@ -1497,7 +1573,10 @@ function renderNode(
     case "toolbar":
       return (
         <div
-          className="os-widget-toolbar flex min-w-0 flex-wrap items-center rounded-lg border border-[var(--os-line-soft)] bg-[var(--os-card-bg)] px-2 py-1.5"
+          className={cn(
+            "os-widget-toolbar flex min-w-0 items-center rounded-lg border border-[var(--os-line-soft)] bg-[var(--os-card-bg)] px-2 py-1.5",
+            node.noWrap ? "os-row-nowrap flex-nowrap overflow-x-auto" : "flex-wrap",
+          )}
           style={{ gap: node.gap ?? 6 }}
         >
           {node.children.map((child, index) => (
@@ -1511,16 +1590,36 @@ function renderNode(
         </div>
       );
 
-    case "statusbar":
+    case "statusbar": {
+      const dotBg = resolvePaint(node.dotColor);
       return (
         <div className="os-widget-status flex min-w-0 flex-wrap items-center gap-3 rounded-md border border-[var(--os-line-soft)] bg-[var(--os-card-bg)] px-2.5 py-1 font-mono text-[10px] text-[var(--os-muted)]">
-          {node.items.map((item, index) => (
-            <span key={index} className="truncate">
-              {item}
-            </span>
-          ))}
+          <div className="flex min-w-0 items-center gap-3">
+            {dotBg ? (
+              <span
+                className="os-statusbar-dot shrink-0 rounded-full"
+                style={{ width: 7, height: 7, background: dotBg }}
+                aria-hidden
+              />
+            ) : null}
+            {node.items.map((item, index) => (
+              <span key={index} className="truncate">
+                {item}
+              </span>
+            ))}
+          </div>
+          {node.rightItems && node.rightItems.length > 0 ? (
+            <div className="ml-auto flex min-w-0 items-center gap-3">
+              {node.rightItems.map((item, index) => (
+                <span key={index} className="truncate">
+                  {item}
+                </span>
+              ))}
+            </div>
+          ) : null}
         </div>
       );
+    }
 
     case "spacer":
       return <span className="flex-1" aria-hidden />;
@@ -1534,19 +1633,30 @@ function renderNode(
           aria-modal="true"
           aria-label={node.title}
         >
-          <div className="w-full max-w-md rounded-xl border border-[var(--os-line)] bg-[var(--os-surface-strong)] p-3.5 shadow-xl">
-            <div className="mb-2.5 flex items-center justify-between border-b border-[var(--os-line-soft)] pb-2">
-              <h3 className="text-[12px] font-semibold text-[var(--os-fg)]">{node.title}</h3>
+          <div
+            className="os-modal flex w-full flex-col overflow-hidden rounded-xl border border-[var(--os-line)] bg-[var(--os-surface-strong)] shadow-xl"
+            style={{
+              maxWidth: node.maxWidth ?? 580,
+              maxHeight: node.maxHeight ?? "85vh",
+            }}
+          >
+            <div className="os-modal-header flex shrink-0 items-center justify-between border-b border-[var(--os-line-soft)] px-4 py-3">
+              <h3 className="text-[14px] font-semibold text-[var(--os-fg)]">{node.title}</h3>
               <button
                 type="button"
                 aria-label="Đóng hộp thoại"
                 onClick={() => dispatchToolEvent(instanceId, "click", node.closeId, "")}
-                className="grid size-5 place-items-center rounded text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
+                className="grid size-6 place-items-center rounded text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
               >
-                <X className="size-3.5" aria-hidden />
+                <X className="size-4" aria-hidden />
               </button>
             </div>
-            <div className="flex flex-col gap-2.5">
+            <div
+              className={cn(
+                "os-modal-body flex min-h-0 flex-1 flex-col gap-2.5 px-4 py-3",
+                node.scrollable !== false && "os-scroll overflow-y-auto",
+              )}
+            >
               {node.children.map((child, index) => (
                 <NodeView
                   key={child.id ?? `modal-${index}`}
@@ -1556,6 +1666,18 @@ function renderNode(
                 />
               ))}
             </div>
+            {node.footer && node.footer.length > 0 ? (
+              <div className="os-modal-footer flex shrink-0 items-center gap-2 border-t border-[var(--os-line-soft)] bg-[var(--os-theme-background)] px-4 py-2.5">
+                {node.footer.map((child, index) => (
+                  <NodeView
+                    key={child.id ?? `modal-footer-${index}`}
+                    node={child}
+                    instanceId={instanceId}
+                    allowedOrigins={allowedOrigins}
+                  />
+                ))}
+              </div>
+            ) : null}
           </div>
         </div>
       );
@@ -1775,7 +1897,15 @@ function renderNode(
     case "filedropzone":
       return <FileDropZoneNodeView node={node} instanceId={instanceId} />;
     case "richtexteditor":
-      return <RichTextEditorNodeView node={node} instanceId={instanceId} />;
+      return (
+        <RichTextEditorNodeView
+          node={node}
+          instanceId={instanceId}
+          renderChild={(child, key) => (
+            <NodeView key={key} node={child} instanceId={instanceId} allowedOrigins={allowedOrigins} />
+          )}
+        />
+      );
 
     // 5. Data Display
     case "datagrid":

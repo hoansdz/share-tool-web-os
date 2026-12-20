@@ -964,10 +964,13 @@ describe("shipped Autolang / QuickJS apps and custom app storage", () => {
       if (!node || typeof node !== "object") return null;
       const rec = node as Record<string, unknown>;
       if (pred(rec)) return rec;
-      if (Array.isArray(rec.children)) {
-        for (const ch of rec.children) {
-          const hit = walkNodes(ch, pred);
-          if (hit) return hit;
+      for (const k of ["children", "footer", "sidebarFooter", "trailingActions"]) {
+        const arr = rec[k];
+        if (Array.isArray(arr)) {
+          for (const ch of arr) {
+            const hit = walkNodes(ch, pred);
+            if (hit) return hit;
+          }
         }
       }
       for (const k of ["first", "second", "content", "topBar", "body", "bottomBar"]) {
@@ -1034,7 +1037,7 @@ describe("shipped Autolang / QuickJS apps and custom app storage", () => {
       if (!parsedAfterInput.ok) throw new Error(parsedAfterInput.error);
       const saveSchedBtn = walkNodes(
         parsedAfterInput.schema.root,
-        (n) => n.type === "button" && n.label === "Đặt lịch ngay",
+        (n) => n.type === "button" && n.label === "Lưu tác vụ",
       );
       if (!saveSchedBtn || typeof saveSchedBtn.id !== "string") throw new Error("missing save schedule button");
       const savedSched = await engine.dispatchEvent({ type: "click", nodeId: saveSchedBtn.id, seq: 5 });

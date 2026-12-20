@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import type { UINode } from "@/runtime/contracts/ui";
 import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
 import { modifierStyle } from "../modifier-style";
+import { RenderIcon } from "./icons";
 import type { RenderChildFn } from "./types";
 
 export const FormNodeView = memo(function FormNodeView({
@@ -87,10 +88,10 @@ export const SearchBarNodeView = memo(function SearchBarNodeView({
         placeholder={node.placeholder ?? "Tìm kiếm..."}
         aria-label={node.placeholder ?? "Tìm kiếm"}
         onChange={(e) => emit(e.target.value)}
-        className="os-field w-full pr-14"
+        className={cn("os-field w-full", node.shortcut ? "pr-24" : "pr-14")}
         spellCheck={false}
       />
-      <div className="absolute right-1.5 flex items-center gap-0.5">
+      <div className="absolute right-1.5 flex items-center gap-1">
         {node.clearable !== false && value ? (
           <button
             type="button"
@@ -103,6 +104,16 @@ export const SearchBarNodeView = memo(function SearchBarNodeView({
             className="grid size-6 place-items-center rounded text-[var(--os-theme-text-muted)] hover:bg-[var(--os-theme-secondary)]"
           >
             <X className="size-3.5" aria-hidden />
+          </button>
+        ) : null}
+        {node.shortcut ? (
+          <button
+            type="button"
+            aria-label={`Phím tắt ${node.shortcut}`}
+            onClick={() => dispatchToolEvent(instanceId, "click", `${node.id}:shortcut`, "")}
+            className="os-search-shortcut rounded border border-[var(--os-theme-border)] bg-[var(--os-theme-secondary)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--os-theme-text-muted)] transition-colors hover:text-[var(--os-theme-text)]"
+          >
+            {node.shortcut}
           </button>
         ) : null}
         <button
@@ -441,9 +452,11 @@ export const FileDropZoneNodeView = memo(function FileDropZoneNodeView({
 export const RichTextEditorNodeView = memo(function RichTextEditorNodeView({
   node,
   instanceId,
+  renderChild,
 }: {
   node: Extract<UINode, { type: "richtexteditor" }>;
   instanceId: string;
+  renderChild?: RenderChildFn;
 }) {
   const [value, setValue] = useState(node.value);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
@@ -460,16 +473,32 @@ export const RichTextEditorNodeView = memo(function RichTextEditorNodeView({
     dispatchToolEvent(instanceId, "change", node.id, next);
   };
 
+  const insertAtCursor = (snippet: string) => {
+    const el = taRef.current;
+    const start = el ? el.selectionStart : value.length;
+    const end = el ? el.selectionEnd : value.length;
+    const next = `${value.slice(0, start)}${snippet}${value.slice(end)}`;
+    setValue(next);
+    dispatchToolEvent(instanceId, "change", node.id, next);
+    if (el) {
+      requestAnimationFrame(() => {
+        el.focus();
+        const pos = start + snippet.length;
+        el.setSelectionRange(pos, pos);
+      });
+    }
+  };
+
   return (
     <div className="os-field-wrap" style={node.modifier ? modifierStyle(node.modifier) : undefined}>
       {node.label ? <span className="os-field-label">{node.label}</span> : null}
       <div className="overflow-hidden rounded-lg border border-[var(--os-theme-border)] bg-[var(--os-theme-surface)]">
-        <div className="flex items-center gap-1 border-b border-[var(--os-theme-border-soft)] bg-[var(--os-theme-secondary)] px-2 py-1">
+        <div className="os-rte-toolbar flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-[var(--os-theme-border-soft)] bg-[var(--os-theme-secondary)] px-2 py-1">
           <button
             type="button"
             aria-label="In đậm"
             onClick={() => wrap("**")}
-            className="grid size-6 place-items-center rounded hover:bg-[var(--os-theme-surface)]"
+            className="grid size-6 shrink-0 place-items-center rounded hover:bg-[var(--os-theme-surface)]"
           >
             <Bold className="size-3.5" aria-hidden />
           </button>
@@ -477,24 +506,46 @@ export const RichTextEditorNodeView = memo(function RichTextEditorNodeView({
             type="button"
             aria-label="In nghiêng"
             onClick={() => wrap("*")}
-            className="grid size-6 place-items-center rounded hover:bg-[var(--os-theme-surface)]"
+            className="grid size-6 shrink-0 place-items-center rounded hover:bg-[var(--os-theme-surface)]"
           >
             <Italic className="size-3.5" aria-hidden />
           </button>
           <button
             type="button"
             onClick={() => wrap("## ", "")}
-            className="rounded px-1.5 py-0.5 text-[11px] font-semibold hover:bg-[var(--os-theme-surface)]"
+            className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold hover:bg-[var(--os-theme-surface)]"
           >
             H2
           </button>
           <button
             type="button"
             onClick={() => wrap("- ", "")}
-            className="rounded px-1.5 py-0.5 text-[11px] hover:bg-[var(--os-theme-surface)]"
+            className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] hover:bg-[var(--os-theme-surface)]"
           >
             Danh sách
           </button>
+          {node.extraActions && node.extraActions.length > 0 ? (
+            <>
+              <span className="mx-0.5 h-4 w-px shrink-0 bg-[var(--os-theme-border)]" aria-hidden />
+              {node.extraActions.map((act, idx) => (
+                <button
+                  key={`${act.label}-${idx}`}
+                  type="button"
+                  title={act.tooltip || act.label}
+                  onClick={() => insertAtCursor(act.snippet)}
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] text-[var(--os-theme-text)] hover:bg-[var(--os-theme-surface)]"
+                >
+                  {act.icon ? <RenderIcon name={act.icon} size={12} className="shrink-0" /> : null}
+                  <span>{act.label}</span>
+                </button>
+              ))}
+            </>
+          ) : null}
+          {node.trailingActions && node.trailingActions.length > 0 && renderChild ? (
+            <div className="ml-auto flex shrink-0 items-center gap-1 pl-2">
+              {node.trailingActions.map((child, idx) => renderChild(child, child.id ?? `rte-act-${idx}`))}
+            </div>
+          ) : null}
         </div>
         <textarea
           ref={taRef}

@@ -87,6 +87,7 @@ function buildTemplateManifest(tpl: ProjectTemplate): ToolManifest {
     id: tpl.id,
     name: tpl.name,
     authorName: tpl.author,
+    version: tpl.version,
     engine: tpl.engine,
     entry: tpl.entry,
     description: tpl.description,

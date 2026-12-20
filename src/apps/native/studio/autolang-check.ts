@@ -7,6 +7,11 @@ import {
 } from "@/runtime/worker/engine/autolang/AutolangEngineAdapter";
 import { ALL_AUTOLANG_MODULES } from "@/runtime/worker/engine/autolang/framework/registry";
 import { registerAutolangModules, validateModuleImports } from "@/runtime/worker/engine/autolang/framework/resolver";
+import {
+  buildProjectSchedules,
+  createClientSchedulerStubs,
+  OS_SCHEDULER_CLIENT_SDK_SOURCE,
+} from "@/runtime/autolang/scheduler";
 import type { ProjectDiagnostic } from "./templates";
 
 const DIAG_LOC_RE = /^([^\n:]+?):(\d+)(?::(\d+))?:\s*([\s\S]+)$/;
@@ -78,6 +83,7 @@ interface PendingCheckTask {
 
 let cachedCompiler: ACompiler | null = null;
 let cachedModules: Array<{ name: string; source: string }> = [];
+let cachedClientSchedulerSource = "";
 let collectedMessages: Array<{ severity: "error" | "warn"; text: string }> = [];
 let isCompiling = false;
 let pendingTask: PendingCheckTask | null = null;
@@ -129,12 +135,18 @@ export function disposeAutolangCheckCompiler(): void {
   cachedCompiler?.dispose();
   cachedCompiler = null;
   cachedModules = [];
+  cachedClientSchedulerSource = "";
 }
 
 async function ensureCompiler(
   modules: Array<{ name: string; source: string }>,
+  clientSchedulerSource = "",
 ): Promise<{ compiler: ACompiler; reused: boolean }> {
-  if (cachedCompiler && modulesEqual(cachedModules, modules)) {
+  if (
+    cachedCompiler &&
+    modulesEqual(cachedModules, modules) &&
+    cachedClientSchedulerSource === clientSchedulerSource
+  ) {
     return { compiler: cachedCompiler, reused: true };
   }
 
@@ -156,12 +168,27 @@ async function ensureCompiler(
   compiler.setOnWarning((msg: string) => collectedMessages.push({ severity: "warn", text: msg }));
   registerAutolangModules(compiler, SDK_STUBS);
 
+  if (clientSchedulerSource) {
+    compiler.registerBuiltInLibrary(
+      "os_scheduler_sdk",
+      OS_SCHEDULER_CLIENT_SDK_SOURCE,
+      { autoImport: true },
+      createClientSchedulerStubs(),
+    );
+    compiler.registerBuiltInLibrary(
+      "__scheduler_client_generated",
+      clientSchedulerSource,
+      { autoImport: true },
+    );
+  }
+
   for (const { name, source } of modules) {
     compiler.registerBuiltInLibrary(name, source, { autoImport: false });
   }
 
   cachedCompiler = compiler;
   cachedModules = modules;
+  cachedClientSchedulerSource = clientSchedulerSource;
   return { compiler, reused: false };
 }
 
@@ -227,7 +254,7 @@ async function executeCheck(
   const entrySource = files[entryFile];
   if (entrySource === undefined) {
     return {
-      diagnostics: [],
+      diagnostics: [{ id: "missing-entry", file: entryFile, severity: "error", message: "Missing " + entryFile }],
       metrics: {
         durationMs: 0,
         setupMs: 0,
@@ -242,7 +269,37 @@ async function executeCheck(
     };
   }
 
-  const modules = sortAutolangModules(files, entryFile);
+  const hasScheduleDir = Object.keys(files).some((k) => k.replace(/\\/g, "/").startsWith("schedule/"));
+  const hasSharedDir = Object.keys(files).some((k) => k.replace(/\\/g, "/").startsWith("shared/"));
+  let clientSchedulerSource = "";
+  const extraDiagnostics: ProjectDiagnostic[] = [];
+
+  if (hasScheduleDir || hasSharedDir) {
+    const scheduleBuild = await buildProjectSchedules(files);
+    for (const d of scheduleBuild.diagnostics) {
+      extraDiagnostics.push({
+        id: d.id,
+        severity: d.severity,
+        file: d.file,
+        ...(d.line !== undefined ? { line: d.line } : {}),
+        ...(d.column !== undefined ? { column: d.column } : {}),
+        message: d.message,
+      });
+    }
+    if (scheduleBuild.discovery.schedules.length > 0 && scheduleBuild.discovery.errors.length === 0) {
+      clientSchedulerSource = scheduleBuild.clientSdk.source;
+    }
+  }
+
+  const clientOnlyFiles: Record<string, string> = {};
+  for (const [k, v] of Object.entries(files)) {
+    const norm = k.replace(/\\/g, "/");
+    if (!norm.startsWith("schedule/")) {
+      clientOnlyFiles[k] = v;
+    }
+  }
+
+  const modules = sortAutolangModules(clientOnlyFiles, entryFile);
   let setupMs = 0;
   let compileMs = 0;
   let reusedCompiler = false;
@@ -252,6 +309,7 @@ async function executeCheck(
   if (importErr) {
     return {
       diagnostics: [
+        ...extraDiagnostics,
         {
           id: "import-0",
           severity: "error",
@@ -276,20 +334,27 @@ async function executeCheck(
 
   try {
     const setupStarted = performance.now();
-    const ensured = await ensureCompiler(modules);
+    const ensured = await ensureCompiler(modules, clientSchedulerSource);
     setupMs = Math.round((performance.now() - setupStarted) * 100) / 100;
     reusedCompiler = ensured.reused;
 
     collectedMessages = [];
     const prepared = prepareAutolangEntrySource(entrySource);
     const compileStarted = performance.now();
-    await ensured.compiler.compile(entryFile, prepared);
+    const compiled = await ensured.compiler.compile(entryFile, prepared);
+    if ((!compiled || ensured.compiler.hasCompilerError()) &&
+        !collectedMessages.some(item => item.severity === "error")) {
+      collectedMessages.push({ severity: "error", text: "Compilation failed" });
+    }
     compileMs = Math.round((performance.now() - compileStarted) * 100) / 100;
     memoryBytes = ensured.compiler.getCurrentManagedMemory();
 
-    const diagnostics = collectedMessages.map((item, idx) =>
-      parseAutolangCompilerMessage(item.text, entryFile, files, item.severity, idx),
-    );
+    const diagnostics = [
+      ...extraDiagnostics,
+      ...collectedMessages.map((item, idx) =>
+        parseAutolangCompilerMessage(item.text, entryFile, files, item.severity, idx),
+      ),
+    ];
 
     return {
       diagnostics,

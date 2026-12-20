@@ -24,7 +24,7 @@ interface UseStudioCompilerOptions {
   draftFilesRef: MutableRefObject<Record<string, string>>;
 }
 
-async function resolveAppFolderForContext(
+export async function resolveAppFolderForContext(
   activeFile: string | null,
   workspaceRoot: string,
 ): Promise<ActiveAppContext | null> {

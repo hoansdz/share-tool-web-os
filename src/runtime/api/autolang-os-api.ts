@@ -894,7 +894,31 @@ fun __ui_button_ext(id: String, label: String, tone: String, disabled: Int, load
 fun __ui_input_ext(id: String, label: String, value: String, placeholder: String, required: Int, disabled: Int, error: String, helperText: String, maxLength: Int, prefixIcon: String, suffixIcon: String, modifier: String): String
 
 @native("__ui_modifier_ext")
-fun __ui_modifier_ext(minWidth: Int, maxWidth: Int, minHeight: Int, maxHeight: Int, paddingHorizontal: Int, paddingVertical: Int, radius: Int, overflow: String, cursor: String, visible: Int, disabled: Int, background: String, color: String, border: Int, borderColor: String, padding: Int, fill: Int, fillMaxWidth: Bool, fillMaxHeight: Bool, height: Int, width: Int): String
+fun __ui_modifier_ext(minWidth: Int, maxWidth: Int, minHeight: Int, maxHeight: Int, paddingHorizontal: Int, paddingVertical: Int, radius: Int, overflow: String, cursor: String, visible: Int, disabled: Int, background: String, color: String, border: Int, borderColor: String, padding: Int, fill: Int, fillMaxWidth: Bool, fillMaxHeight: Bool, height: Int, width: Int, fontSize: Int, fontWeight: String, textAlign: String, fontFamily: String, noWrap: Int): String
+
+@native("__ui_modal_ext")
+fun __ui_modal_ext(title: String, closeId: String, open: Int, children: String[], footer: String[], maxWidth: Int, maxHeight: String, scrollable: Int, modifier: String): String
+
+@native("__ui_textarea_ext")
+fun __ui_textarea_ext(id: String, label: String, value: String, rows: Int, placeholder: String, error: String, helperText: String, disabled: Int, readOnly: Int, monospace: Int, dark: Int, modifier: String): String
+
+@native("__ui_statusbar_ext")
+fun __ui_statusbar_ext(items: String[], rightItems: String[], dotColor: String, modifier: String): String
+
+@native("__ui_row_ext")
+fun __ui_row_ext(id: String, gap: Int, noWrap: Int, clickable: Int, children: String[], modifier: String): String
+
+@native("__ui_column_ext")
+fun __ui_column_ext(id: String, gap: Int, clickable: Int, children: String[], modifier: String): String
+
+@native("__ui_card_ext")
+fun __ui_card_ext(id: String, title: String, subtitle: String, clickable: Int, children: String[], modifier: String): String
+
+@native("__ui_toolbar_ext")
+fun __ui_toolbar_ext(gap: Int, noWrap: Int, children: String[], modifier: String): String
+
+@native("__ui_editor_action")
+fun __ui_editor_action(label: String, snippet: String, icon: String, tooltip: String): String
 
 @native("__ui_nav_item")
 fun __ui_nav_item(id: String, label: String, icon: String, badge: String, group: String, disabled: Int): String
@@ -960,10 +984,10 @@ fun __ui_aspect_ratio(ratio: Double, child: String, modifier: String): String
 fun __ui_responsive_layout(desktop: String, tablet: String, mobile: String, modifier: String): String
 
 @native("__ui_adaptive_scaffold")
-fun __ui_adaptive_scaffold(id: String, title: String, subtitle: String, navigation: String[], selected: String, body: String, topBar: String, bottomBar: String, actions: String[], modifier: String): String
+fun __ui_adaptive_scaffold(id: String, title: String, subtitle: String, navigation: String[], selected: String, body: String, topBar: String, bottomBar: String, actions: String[], sidebarFooter: String[], activeBar: Int, modifier: String): String
 
 @native("__ui_resizable_split")
-fun __ui_resizable_split(first: String, second: String, ratio: Int, direction: String, height: Int, gap: Int, modifier: String): String
+fun __ui_resizable_split(first: String, second: String, ratio: Int, direction: String, height: Int, gap: Int, minFirstWidth: Int, maxFirstWidth: Int, modifier: String): String
 
 @native("__ui_section")
 fun __ui_section(title: String, subtitle: String, children: String[], actions: String[], modifier: String): String
@@ -1011,7 +1035,7 @@ fun __ui_form(children: String[], gap: Int, modifier: String): String
 fun __ui_form_field(label: String, child: String, required: Int, helperText: String, error: String, modifier: String): String
 
 @native("__ui_search_bar")
-fun __ui_search_bar(id: String, value: String, placeholder: String, debounceMs: Int, clearable: Int, modifier: String): String
+fun __ui_search_bar(id: String, value: String, placeholder: String, debounceMs: Int, clearable: Int, shortcut: String, modifier: String): String
 
 @native("__ui_autocomplete")
 fun __ui_autocomplete(id: String, label: String, value: String, options: String[], placeholder: String, error: String, helperText: String, modifier: String): String
@@ -1038,7 +1062,7 @@ fun __ui_rating(id: String, label: String, value: Double, max: Int, readOnly: In
 fun __ui_file_dropzone(id: String, label: String, hint: String, accept: String, multiple: Int, modifier: String): String
 
 @native("__ui_rich_text_editor")
-fun __ui_rich_text_editor(id: String, label: String, value: String, placeholder: String, height: Int, modifier: String): String
+fun __ui_rich_text_editor(id: String, label: String, value: String, placeholder: String, height: Int, extraActions: String[], trailingActions: String[], modifier: String): String
 
 @native("__ui_datagrid")
 fun __ui_datagrid(id: String, caption: String, columnsJson: String, rows: String[], sortable: Int, filterable: Int, editable: Int, pageSize: Int, height: Int, modifier: String): String
@@ -1047,7 +1071,7 @@ fun __ui_datagrid(id: String, caption: String, columnsJson: String, rows: String
 fun __ui_calendar_event(id: String, title: String, date: String, time: String, endTime: String, tone: String, description: String): String
 
 @native("__ui_calendar")
-fun __ui_calendar(id: String, month: String, selectedDate: String, events: String[], modifier: String): String
+fun __ui_calendar(id: String, month: String, selectedDate: String, events: String[], showNavigation: Int, modifier: String): String
 
 @native("__ui_week_calendar")
 fun __ui_week_calendar(id: String, weekStart: String, selectedDate: String, events: String[], modifier: String): String

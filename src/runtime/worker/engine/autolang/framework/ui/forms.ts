@@ -16,6 +16,7 @@ export const UI_FORMS_SOURCE = joinParts(
   uiNative("__ui_date_range_picker"),
   uiNative("__ui_rating"),
   uiNative("__ui_file_dropzone"),
+  uiNative("__ui_editor_action"),
   uiNative("__ui_rich_text_editor"),
   `fun DatePicker(
     label: String,
@@ -127,5 +128,6 @@ export const UI_FORMS_SOURCE = joinParts(
   dsFun("DateRangePicker"),
   dsFun("Rating"),
   dsFun("FileDropZone"),
+  dsFun("EditorAction"),
   dsFun("RichTextEditor"),
 );

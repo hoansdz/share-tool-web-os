@@ -80,6 +80,12 @@ export type UIListItem =
  * layout stays declarative and fully bounded by the validator.
  */
 export type UIModifier = z.infer<typeof modifierSchema>;
+export type UIEditorAction = {
+  label: string;
+  snippet: string;
+  icon?: string;
+  tooltip?: string;
+};
 
 export type UINode =
   | { type: "text"; id?: string; value: string; variant?: UITextVariant; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
@@ -155,20 +161,27 @@ export type UINode =
       placeholder?: string;
       rows?: number;
       label?: string;
+      error?: string;
+      helperText?: string;
+      disabled?: boolean;
+      readOnly?: boolean;
+      monospace?: boolean;
+      dark?: boolean;
       contextMenu?: UIContextMenuItem[];
       rightClick?: boolean;
       modifier?: UIModifier;
     }
   | { type: "select"; id: string; value: string; options: string[]; label?: string; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "checkbox"; id: string; label: string; checked: boolean; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
-  | { type: "row"; id?: string; gap?: number; children: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
-  | { type: "column"; id?: string; gap?: number; children: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
+  | { type: "row"; id?: string; gap?: number; noWrap?: boolean; clickable?: boolean; children: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
+  | { type: "column"; id?: string; gap?: number; clickable?: boolean; children: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | {
       type: "card";
       id?: string;
       title?: string;
       subtitle?: string;
       tone?: UICardTone;
+      clickable?: boolean;
       children: UINode[];
       contextMenu?: UIContextMenuItem[];
       rightClick?: boolean;
@@ -329,8 +342,8 @@ export type UINode =
       rightClick?: boolean;
       modifier?: UIModifier;
     }
-  | { type: "toolbar"; id?: string; gap?: number; children: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
-  | { type: "statusbar"; id?: string; items: string[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
+  | { type: "toolbar"; id?: string; gap?: number; noWrap?: boolean; children: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
+  | { type: "statusbar"; id?: string; items: string[]; rightItems?: string[]; dotColor?: string; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "spacer"; id?: string; modifier?: UIModifier }
   | {
       type: "modal";
@@ -338,6 +351,10 @@ export type UINode =
       title: string;
       open: boolean;
       closeId: string;
+      maxWidth?: number;
+      maxHeight?: string;
+      scrollable?: boolean;
+      footer?: UINode[];
       children: UINode[];
       contextMenu?: UIContextMenuItem[];
       rightClick?: boolean;
@@ -362,8 +379,8 @@ export type UINode =
   | { type: "box"; id?: string; children: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "aspectratio"; id?: string; ratio: number; child: UINode; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "responsivelayout"; id?: string; desktop: UINode; tablet?: UINode; mobile?: UINode; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
-  | { type: "adaptivescaffold"; id: string; title: string; subtitle?: string; navigation: UINavigationItem[]; selected: string; body: UINode; topBar?: UINode; bottomBar?: UINode; actions?: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
-  | { type: "resizablesplit"; id?: string; direction?: "horizontal" | "vertical"; ratio?: number; minRatio?: number; maxRatio?: number; gap?: number; height?: number; first: UINode; second: UINode; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
+  | { type: "adaptivescaffold"; id: string; title: string; subtitle?: string; navigation: UINavigationItem[]; selected: string; body: UINode; topBar?: UINode; bottomBar?: UINode; actions?: UINode[]; sidebarFooter?: UINode[]; activeBar?: boolean; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
+  | { type: "resizablesplit"; id?: string; direction?: "horizontal" | "vertical"; ratio?: number; minRatio?: number; maxRatio?: number; minFirstWidth?: number; maxFirstWidth?: number; gap?: number; height?: number; first: UINode; second: UINode; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "section"; id?: string; title: string; subtitle?: string; actions?: UINode[]; children: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "stickyheader"; id?: string; offset?: number; children: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   // 3. Actions
@@ -381,7 +398,7 @@ export type UINode =
   // 4. Forms
   | { type: "form"; id?: string; gap?: number; children: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "formfield"; id?: string; label: string; required?: boolean; helperText?: string; error?: string; child: UINode; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
-  | { type: "searchbar"; id: string; value: string; placeholder?: string; debounceMs?: number; clearable?: boolean; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
+  | { type: "searchbar"; id: string; value: string; placeholder?: string; debounceMs?: number; clearable?: boolean; shortcut?: string; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "autocomplete"; id: string; label?: string; value: string; options: string[]; placeholder?: string; error?: string; helperText?: string; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "combobox"; id: string; label?: string; value: string; options: string[]; placeholder?: string; error?: string; helperText?: string; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "multiselect"; id: string; label?: string; values: string[]; options: string[]; placeholder?: string; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
@@ -390,10 +407,10 @@ export type UINode =
   | { type: "daterangepicker"; id: string; label?: string; start: string; end: string; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "rating"; id: string; label?: string; value: number; max?: number; readOnly?: boolean; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "filedropzone"; id: string; label?: string; hint?: string; accept?: string; multiple?: boolean; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
-  | { type: "richtexteditor"; id: string; label?: string; value: string; placeholder?: string; height?: number; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
+  | { type: "richtexteditor"; id: string; label?: string; value: string; placeholder?: string; height?: number; extraActions?: UIEditorAction[]; trailingActions?: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   // 5. Data Display
   | { type: "datagrid"; id: string; caption?: string; columns: UIDataColumn[]; rows: string[][]; sortable?: boolean; filterable?: boolean; editable?: boolean; pageSize?: number; height?: number; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
-  | { type: "calendar"; id: string; month: string; selectedDate?: string; events?: UICalendarEvent[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
+  | { type: "calendar"; id: string; month: string; selectedDate?: string; events?: UICalendarEvent[]; showNavigation?: boolean; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "weekcalendar"; id: string; weekStart: string; selectedDate?: string; events?: UICalendarEvent[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "agenda"; id?: string; items: UICalendarEvent[]; emptyText?: string; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "timeline"; id?: string; items: UITimelineItem[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
@@ -445,6 +462,8 @@ export const modifierSchema = z
     textAlign: z.enum(["left", "center", "right", "start", "end", "justify"]).optional(),
     fontSize: z.number().int().min(8).max(120).optional(),
     fontWeight: z.enum(["normal", "bold", "lighter", "bolder", "100", "200", "300", "400", "500", "600", "700", "800", "900"]).optional(),
+    fontFamily: z.enum(["sans", "mono", "serif"]).optional(),
+    noWrap: z.boolean().optional(),
     height: z.number().int().min(0).max(2000).optional(),
     minHeight: z.number().int().min(0).max(2000).optional(),
     maxHeight: z.number().int().min(0).max(2000).optional(),
@@ -595,6 +614,12 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
       placeholder: z.string().max(200).optional(),
       rows: z.number().int().min(2).max(40).optional(),
       label: OPTIONAL_LABEL,
+      error: z.string().max(300).optional(),
+      helperText: z.string().max(300).optional(),
+      disabled: z.boolean().optional(),
+      readOnly: z.boolean().optional(),
+      monospace: z.boolean().optional(),
+      dark: z.boolean().optional(),
       contextMenu: CONTEXT_MENU,
       rightClick: z.boolean().optional(),
       modifier: MODIFIER,
@@ -622,6 +647,8 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
       type: z.literal("row"),
       id: OPTIONAL_ID,
       gap: z.number().min(0).max(32).optional(),
+      noWrap: z.boolean().optional(),
+      clickable: z.boolean().optional(),
       children: z.array(uiNodeSchema).max(64),
       contextMenu: CONTEXT_MENU,
       rightClick: z.boolean().optional(),
@@ -631,6 +658,7 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
       type: z.literal("column"),
       id: OPTIONAL_ID,
       gap: z.number().min(0).max(32).optional(),
+      clickable: z.boolean().optional(),
       children: z.array(uiNodeSchema).max(64),
       contextMenu: CONTEXT_MENU,
       rightClick: z.boolean().optional(),
@@ -642,6 +670,7 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
       title: z.string().max(120).optional(),
       subtitle: z.string().max(240).optional(),
       tone: z.enum(["default", "accent"]).optional(),
+      clickable: z.boolean().optional(),
       children: z.array(uiNodeSchema).max(32),
       contextMenu: CONTEXT_MENU,
       rightClick: z.boolean().optional(),
@@ -875,6 +904,7 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
       type: z.literal("toolbar"),
       id: OPTIONAL_ID,
       gap: z.number().min(0).max(24).optional(),
+      noWrap: z.boolean().optional(),
       children: z.array(uiNodeSchema).max(32),
       contextMenu: CONTEXT_MENU,
       rightClick: z.boolean().optional(),
@@ -884,6 +914,8 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
       type: z.literal("statusbar"),
       id: OPTIONAL_ID,
       items: z.array(z.string().max(160)).max(16),
+      rightItems: z.array(z.string().max(160)).max(16).optional(),
+      dotColor: paint.optional(),
       contextMenu: CONTEXT_MENU,
       rightClick: z.boolean().optional(),
       modifier: MODIFIER,
@@ -899,6 +931,10 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
       title: z.string().min(1).max(120),
       open: z.boolean(),
       closeId: REQUIRED_ID,
+      maxWidth: z.number().int().min(200).max(1400).optional(),
+      maxHeight: z.string().regex(/^\d{1,4}(?:px|vh|%|rem)$/).optional(),
+      scrollable: z.boolean().optional(),
+      footer: z.array(uiNodeSchema).max(12).optional(),
       children: z.array(uiNodeSchema).max(32),
       contextMenu: CONTEXT_MENU,
       rightClick: z.boolean().optional(),
@@ -1082,6 +1118,8 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
       topBar: uiNodeSchema.optional(),
       bottomBar: uiNodeSchema.optional(),
       actions: z.array(uiNodeSchema).max(12).optional(),
+      sidebarFooter: z.array(uiNodeSchema).max(12).optional(),
+      activeBar: z.boolean().optional(),
       contextMenu: CONTEXT_MENU,
       rightClick: z.boolean().optional(),
       modifier: MODIFIER,
@@ -1093,6 +1131,8 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
       ratio: z.number().min(10).max(90).optional(),
       minRatio: z.number().min(10).max(80).optional(),
       maxRatio: z.number().min(20).max(90).optional(),
+      minFirstWidth: z.number().int().min(80).max(1200).optional(),
+      maxFirstWidth: z.number().int().min(120).max(1600).optional(),
       gap: z.number().min(0).max(32).optional(),
       height: z.number().int().min(120).max(1200).optional(),
       first: uiNodeSchema,
@@ -1272,6 +1312,7 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
       placeholder: z.string().max(200).optional(),
       debounceMs: z.number().int().min(0).max(2000).optional(),
       clearable: z.boolean().optional(),
+      shortcut: z.string().max(24).optional(),
       contextMenu: CONTEXT_MENU,
       rightClick: z.boolean().optional(),
       modifier: MODIFIER,
@@ -1373,6 +1414,18 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
       value: z.string().max(100_000),
       placeholder: z.string().max(200).optional(),
       height: z.number().int().min(120).max(900).optional(),
+      extraActions: z
+        .array(
+          z.object({
+            label: z.string().min(1).max(60),
+            snippet: z.string().max(1000),
+            icon: z.string().max(40).optional(),
+            tooltip: z.string().max(120).optional(),
+          }),
+        )
+        .max(16)
+        .optional(),
+      trailingActions: z.array(uiNodeSchema).max(8).optional(),
       contextMenu: CONTEXT_MENU,
       rightClick: z.boolean().optional(),
       modifier: MODIFIER,
@@ -1399,6 +1452,7 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
       month: z.string().regex(/^\d{4}-\d{2}$/),
       selectedDate: z.string().max(16).optional(),
       events: z.array(calendarEventSchema).max(500).optional(),
+      showNavigation: z.boolean().optional(),
       contextMenu: CONTEXT_MENU,
       rightClick: z.boolean().optional(),
       modifier: MODIFIER,
@@ -1796,6 +1850,18 @@ function inspect(node: UINode, depth: number, counter: { n: number }): string | 
       if (errM) return errM;
     }
   }
+  if (node.type === "modal" && node.footer) {
+    for (const foot of node.footer) {
+      const err = inspect(foot, depth + 1, counter);
+      if (err) return err;
+    }
+  }
+  if (node.type === "richtexteditor" && node.trailingActions) {
+    for (const act of node.trailingActions) {
+      const err = inspect(act, depth + 1, counter);
+      if (err) return err;
+    }
+  }
   if (node.type === "adaptivescaffold") {
     const errB = inspect(node.body, depth + 1, counter);
     if (errB) return errB;
@@ -1806,6 +1872,12 @@ function inspect(node: UINode, depth: number, counter: { n: number }): string | 
     if (node.bottomBar) {
       const errBt = inspect(node.bottomBar, depth + 1, counter);
       if (errBt) return errBt;
+    }
+    if (node.sidebarFooter) {
+      for (const foot of node.sidebarFooter) {
+        const errF = inspect(foot, depth + 1, counter);
+        if (errF) return errF;
+      }
     }
   }
   return null;

@@ -113,6 +113,14 @@ fun extractTimePart(dateTime: String): String {
     return "09:00"
 }
 
+fun extractMonthKey(dateTime: String): String {
+    val d = extractDatePart(dateTime)
+    if (d.length() >= 7) {
+        return d.substring(0, 7)
+    }
+    return OsTime.local().substring(0, 7)
+}
+
 fun formatDisplayDate(dateKey: String): String {
     val d = extractDatePart(dateKey)
     if (d.length() < 10) { return d }
@@ -184,7 +192,7 @@ fun firstWeekdayOffsetMonday(year: Int, month: Int): Int {
 }
 
 fun previewText(content: String, maxChars: Int): String {
-    val clean = content.replace("\\n", " ").replace("# ", "").replace("## ", "").trim()
+    val clean = content.replace("\\n", " ").replace("# ", "").replace("## ", "").replace("- [ ] ", "").replace("- [x] ", "").trim()
     if (clean == "") { return "Chưa có nội dung..." }
     return OsText.truncate(clean, maxChars, "...")
 }
@@ -194,6 +202,7 @@ fun repeatOptionToMinutes(opt: String): Int {
         "Hàng giờ" -> 60
         "Hàng ngày" -> 1440
         "Hàng tuần" -> 10080
+        "Hàng tháng" -> 43200
         else -> 0
     }
 }
@@ -203,6 +212,7 @@ fun minutesToRepeatOption(mins: Int): String {
         60 -> "Hàng giờ"
         1440 -> "Hàng ngày"
         10080 -> "Hàng tuần"
+        43200 -> "Hàng tháng"
         else -> "Một lần"
     }
 }
@@ -257,10 +267,36 @@ fun queueStatusLabel(status: String): String {
     }
 }
 
+fun logHttpBadge(status: String): String {
+    return when (status) {
+        "succeeded" -> "200 OK"
+        "failed" -> "500 Lỗi"
+        "running" -> "Đang chạy"
+        "cancelled" -> "Tạm dừng"
+        else -> "Đang chờ"
+    }
+}
+
+fun logMethodLabel(actionType: String): String {
+    return when (actionType) {
+        "webhook" -> "POST"
+        "telegram" -> "POST"
+        else -> "LOCAL"
+    }
+}
+
 fun queueStatusTone(status: String): Tone {
     return when (status) {
         "failed" -> Tone.ERROR
         "running" -> Tone.WARN
+        else -> Tone.INFO
+    }
+}
+
+fun priorityTone(priority: String): Tone {
+    return when (priority) {
+        "Cao" -> Tone.ERROR
+        "Trung bình" -> Tone.WARN
         else -> Tone.INFO
     }
 }
@@ -298,6 +334,77 @@ fun scheduleTone(item: ScheduleItem): Tone {
         else -> Tone.INFO
     }
 }
+
+fun validateJsonText(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed == "") { return "" }
+    try {
+        val ignored = OsFormat.json(trimmed, false)
+        if (ignored == "") { return "" }
+        return ""
+    } catch (e) {
+        return "JSON không hợp lệ. Vui lòng kiểm tra dấu ngoặc, dấu phẩy và dấu nháy kép."
+    }
+}
+
+fun prettyJsonText(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed == "") { return "{}" }
+    try {
+        return OsFormat.json(trimmed, true)
+    } catch (e) {
+        return raw
+    }
+}
+
+fun safeShortId(raw: String, maxLen: Int): String {
+    if (raw.length() <= maxLen) { return raw }
+    return raw.substring(0, maxLen)
+}
+
+fun jsonEscapeInline(raw: String): String {
+    return raw.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"").replace("\\n", "\\\\n")
+}
+
+fun buildLogResponseJson(status: String, detail: String, at: String): String {
+    val code = when (status) {
+        "succeeded" -> "200"
+        "failed" -> "500"
+        "running" -> "202"
+        else -> "102"
+    }
+    val safeDetail = jsonEscapeInline(detail)
+    val safeAt = jsonEscapeInline(at)
+    val raw = "{\\"status\\":\\"" + status + "\\",\\"httpCode\\":" + code + ",\\"message\\":\\"" + safeDetail + "\\",\\"timestamp\\":\\"" + safeAt + "\\"}"
+    return prettyJsonText(raw)
+}
+
+fun noteTemplateTitle(templateKey: String): String {
+    return when (templateKey) {
+        "checklist" -> "Checklist công việc trong ngày"
+        "webhook" -> "Cấu hình Webhook Edge Function"
+        else -> "Ghi chú cuộc họp"
+    }
+}
+
+fun noteTemplateCategory(templateKey: String): String {
+    return when (templateKey) {
+        "webhook" -> "Tự động hóa"
+        else -> "Công việc"
+    }
+}
+
+fun noteTemplateContent(templateKey: String): String {
+    return when (templateKey) {
+        "checklist" -> "## Mục tiêu chính\\n- [ ] Hoàn tất rà soát hàng đợi Edge Function\\n- [ ] Kiểm tra thông báo Telegram định kỳ\\n- [ ] Xuất bản sao lưu ra ~/Documents\\n\\n## Ghi chú bổ sung\\n"
+        "webhook" -> "## Thông tin kết nối\\n- Đích gọi: https://hooks.example.com/edge\\n- Phương thức: POST\\n\\n## Payload mẫu\\n\`\`\`json\\n{\\n  \\"event\\": \\"task_due\\",\\n  \\"source\\": \\"workspace\\"\\n}\\n\`\`\`"
+        else -> "## Thành phần & Thời gian\\n- Thời gian: " + OsTime.local() + "\\n- Chủ đề: \\n\\n## Nội dung trao đổi\\n- \\n\\n## Việc cần làm\\n- [ ] Giao đầu việc tiếp theo\\n"
+    }
+}
+
+fun buildDescriptionEntryJson(label: String, value: String): String {
+    return "{\\"label\\":\\"" + jsonEscapeInline(label) + "\\",\\"value\\":\\"" + jsonEscapeInline(value) + "\\"}"
+}
 `;
 
 const STORAGE_ATL = `@import("std/json")
@@ -309,6 +416,8 @@ const STORAGE_ATL = `@import("std/json")
 val NOTES_FILE: String = "notes.json"
 val LEGACY_SCHEDULES_FILE: String = "schedules.json"
 val SCHEDULES_FILE: String = "schedules-v2.json"
+val TRASH_FILE: String = "trash.json"
+val LOGS_FILE: String = "exec-logs.json"
 val DB_NOTES: String = "note_notes"
 val DB_SCHEDULES: String = "note_schedules"
 val DB_TRASH: String = "note_trash"
@@ -343,20 +452,6 @@ fun syncSchedulesToDb(items: Array<ScheduleItem>) {
 }
 
 fun loadStoredNotes(): Array<NoteItem> {
-    try {
-        if (OsDb.count(DB_NOTES) > 0) {
-            val rawDb = Json.decodeArrayFromString<NoteItem>(OsDb.list(DB_NOTES))
-            var outDb: Array<NoteItem> = []
-            var d: Int = 0
-            while (d < rawDb.size()) {
-                val r = rawDb[d]
-                outDb.add(NoteItem(r.id + "", r.title + "", r.category + "", r.pinned, r.content + "", r.updatedAt + ""))
-                d = d + 1
-            }
-            return outDb
-        }
-    } catch (e) {
-    }
     if (!OsData.exists(NOTES_FILE)) { return [] }
     try {
         val raw = Json.decodeArrayFromString<NoteItem>(OsData.readText(NOTES_FILE))
@@ -366,9 +461,6 @@ fun loadStoredNotes(): Array<NoteItem> {
             val r = raw[i]
             out.add(NoteItem(r.id + "", r.title + "", r.category + "", r.pinned, r.content + "", r.updatedAt + ""))
             i = i + 1
-        }
-        if (out.size() > 0) {
-            syncNotesToDb(out)
         }
         return out
     } catch (e) {
@@ -382,11 +474,24 @@ fun saveStoredNotes(notes: Array<NoteItem>) {
     OsData.writeText(NOTES_FILE, payload)
 }
 
+fun saveTrashedNotesList(items: Array<TrashedNoteItem>) {
+    OsDb.clear(DB_TRASH)
+    var i: Int = 0
+    while (i < items.size()) {
+        val r = items[i]
+        val tid = r.id + ""
+        val recPayload: String = Json.encodeToString(TrashedNoteItem(tid, r.title + "", r.category + "", r.pinned, r.content + "", r.updatedAt + "", r.deletedAt + ""))
+        OsDb.put(DB_TRASH, tid, recPayload)
+        i = i + 1
+    }
+    val payload: String = Json.encodeToString(items)
+    OsData.writeText(TRASH_FILE, payload)
+}
+
 fun loadTrashedNotes(): Array<TrashedNoteItem> {
+    if (!OsData.exists(TRASH_FILE)) { return [] }
     try {
-        val rawJson = OsDb.list(DB_TRASH)
-        if (rawJson == "" || rawJson == "[]") { return [] }
-        val raw = Json.decodeArrayFromString<TrashedNoteItem>(rawJson)
+        val raw = Json.decodeArrayFromString<TrashedNoteItem>(OsData.readText(TRASH_FILE))
         var out: Array<TrashedNoteItem> = []
         var i: Int = 0
         while (i < raw.size()) {
@@ -404,21 +509,50 @@ fun saveTrashedNote(item: TrashedNoteItem) {
     val tid = item.id + ""
     val payload: String = Json.encodeToString(item)
     OsDb.put(DB_TRASH, tid, payload)
+    var next: Array<TrashedNoteItem> = [item]
+    val existing = loadTrashedNotes()
+    var i: Int = 0
+    while (i < existing.size()) {
+        val r = existing[i]
+        if ((r.id + "") != tid) {
+            next.add(TrashedNoteItem(r.id + "", r.title + "", r.category + "", r.pinned, r.content + "", r.updatedAt + "", r.deletedAt + ""))
+        }
+        i = i + 1
+    }
+    val listPayload: String = Json.encodeToString(next)
+    OsData.writeText(TRASH_FILE, listPayload)
 }
 
 fun removeTrashedNote(id: String) {
     OsDb.remove(DB_TRASH, id)
+    val existing = loadTrashedNotes()
+    var kept: Array<TrashedNoteItem> = []
+    var i: Int = 0
+    while (i < existing.size()) {
+        val r = existing[i]
+        if ((r.id + "") != id) {
+            kept.add(TrashedNoteItem(r.id + "", r.title + "", r.category + "", r.pinned, r.content + "", r.updatedAt + "", r.deletedAt + ""))
+        }
+        i = i + 1
+    }
+    val listPayload: String = Json.encodeToString(kept)
+    OsData.writeText(TRASH_FILE, listPayload)
 }
 
 fun clearTrashedNotes() {
     OsDb.clear(DB_TRASH)
+    OsData.writeText(TRASH_FILE, "[]")
+}
+
+fun saveExecLogsList(items: Array<ExecLogItem>) {
+    val payload: String = Json.encodeToString(items)
+    OsData.writeText(LOGS_FILE, payload)
 }
 
 fun loadExecLogs(): Array<ExecLogItem> {
+    if (!OsData.exists(LOGS_FILE)) { return [] }
     try {
-        val rawJson = OsDb.list(DB_LOGS)
-        if (rawJson == "" || rawJson == "[]") { return [] }
-        val raw = Json.decodeArrayFromString<ExecLogItem>(rawJson)
+        val raw = Json.decodeArrayFromString<ExecLogItem>(OsData.readText(LOGS_FILE))
         var out: Array<ExecLogItem> = []
         var i: Int = 0
         while (i < raw.size()) {
@@ -449,10 +583,20 @@ fun appendExecLog(item: ExecLogItem) {
     val lid = item.id + ""
     val payload: String = Json.encodeToString(item)
     OsDb.put(DB_LOGS, lid, payload)
+    var next: Array<ExecLogItem> = [item]
+    val existing = loadExecLogs()
+    var i: Int = 0
+    while (i < existing.size() && i < 199) {
+        val prev = existing[i]
+        next.add(ExecLogItem(prev.id + "", prev.scheduleId + "", prev.scheduleTitle + "", prev.actionType + "", prev.status + "", prev.detail + "", prev.at + "", prev.timestampMs))
+        i = i + 1
+    }
+    saveExecLogsList(next)
 }
 
 fun clearExecLogs() {
     OsDb.clear(DB_LOGS)
+    OsData.writeText(LOGS_FILE, "[]")
 }
 
 fun loadLegacySchedules(): Array<ScheduleItem> {
@@ -491,29 +635,6 @@ fun loadLegacySchedules(): Array<ScheduleItem> {
 }
 
 fun loadStoredSchedules(): Array<ScheduleItem> {
-    try {
-        if (OsDb.count(DB_SCHEDULES) > 0) {
-            val rawDb = Json.decodeArrayFromString<ScheduleItem>(OsDb.list(DB_SCHEDULES))
-            var outDb: Array<ScheduleItem> = []
-            var d: Int = 0
-            while (d < rawDb.size()) {
-                val r = rawDb[d]
-                val actType = if ((r.actionType + "") == "") "notify" else (r.actionType + "")
-                val pJson = if ((r.payloadJson + "") == "") "{}" else (r.payloadJson + "")
-                val qStat = if ((r.queueStatus + "") == "") (if (r.done) "cancelled" else "queued") else (r.queueStatus + "")
-                outDb.add(
-                    ScheduleItem(
-                        r.id + "", r.title + "", r.dueAt + "", r.repeatMinutes, r.priority + "", r.noteId + "",
-                        r.done, r.detail + "", actType, r.targetUrl + "", pJson, qStat,
-                        r.lastRunAt + "", r.lastRunResult + ""
-                    )
-                )
-                d = d + 1
-            }
-            return outDb
-        }
-    } catch (e) {
-    }
     if (OsData.exists(SCHEDULES_FILE)) {
         try {
             val raw = Json.decodeArrayFromString<ScheduleItem>(OsData.readText(SCHEDULES_FILE))
@@ -696,6 +817,7 @@ const STATE_ATL = `@import("lib/models")
 @import("os/fs")
 @import("os/editor")
 @import("os/schedule")
+@import("os/clipboard")
 
 fun parsePositiveInt(raw: String, fallback: Int): Int {
     if (raw == "") { return fallback }
@@ -724,23 +846,54 @@ class NoteWorkspace {
     var noteCategory: String = "Tất cả"
     var notePage: Int = 1
     var notePreviewMode: Bool = false
+    var noteEditorRev: Int = 0
 
     var scheduleFilter: String = "Tất cả"
+    var scheduleChannelFilter: String = "Tất cả"
     var scheduleSearch: String = ""
     var schedulePage: Int = 1
     var scheduleViewMode: String = "Lịch"
     var calendarAnchorDate: String = ""
+    var calendarMonth: String = ""
+
+    var selectedScheduleId: String = ""
+    var inspTitle: String = ""
+    var inspDueAt: String = ""
+    var inspRepeat: String = "Một lần"
+    var inspPriority: String = "Trung bình"
+    var inspNoteId: String = ""
+    var inspDetail: String = ""
+    var inspAction: String = "Thông báo hệ thống"
+    var inspTargetUrl: String = ""
+    var inspPayloadJson: String = "{}"
+    var inspPayloadError: String = ""
+    var inspJsonRev: Int = 0
+    var inspPayloadExpanded: Bool = false
 
     var automationSearch: String = ""
     var webhookConfigOpen: Bool = false
+    var settingsOpen: Bool = false
+    var quickSearchOpen: Bool = false
+    var quickSearchQuery: String = ""
     var defaultWebhookUrl: String = ""
     var defaultTelegramChatId: String = ""
 
     var logSearch: String = ""
     var logStatusFilter: String = "Tất cả"
+    var logPage: Int = 1
+    var selectedLogId: String = ""
     var pageSize: Int = 10
     var liveRefreshEnabled: Bool = true
     var clockTick: Int = 0
+    var lastSyncAt: String = ""
+
+    var confirmClearLogsOpen: Bool = false
+    var confirmEmptyTrashOpen: Bool = false
+    var confirmPurgeId: String = ""
+
+    var snackbarOpen: Bool = false
+    var snackbarMessage: String = ""
+    var snackbarTone: Tone = Tone.INFO
 
     var taskModalOpen: Bool = false
     var editingScheduleId: String = ""
@@ -753,6 +906,15 @@ class NoteWorkspace {
     var draftAction: String = "Thông báo hệ thống"
     var draftTargetUrl: String = ""
     var draftPayloadJson: String = "{}"
+    var draftPayloadError: String = ""
+    var inspDirty: Bool = false
+
+    fun setInspectorDirty(dirty: Bool) {
+        if (this.inspDirty != dirty) {
+            this.inspDirty = dirty
+            OsWindow.setDirty(dirty)
+        }
+    }
 
     var seq: Int = 10
 
@@ -760,6 +922,13 @@ class NoteWorkspace {
         this.seq = this.seq + 1
         OsState.set("seq", this.seq.toString())
         return prefix + "_" + this.seq.toString()
+    }
+
+    fun showToast(message: String, tone: Tone = Tone.INFO) {
+        this.snackbarMessage = message
+        this.snackbarTone = tone
+        this.snackbarOpen = true
+        Os.notify(message, tone)
     }
 
     fun init() {
@@ -771,7 +940,10 @@ class NoteWorkspace {
         this.scheduleViewMode = OsPreferences.getString("sched_view_mode", "Lịch")
         this.defaultWebhookUrl = OsPreferences.getString("default_webhook_url", "")
         this.defaultTelegramChatId = OsPreferences.getString("default_telegram_chat_id", "")
-        this.calendarAnchorDate = extractDatePart(OsTime.local())
+        val nowLocal = OsTime.local()
+        this.calendarAnchorDate = extractDatePart(nowLocal)
+        this.calendarMonth = extractMonthKey(nowLocal)
+        this.lastSyncAt = extractTimePart(nowLocal)
 
         val savedSel = OsState.get("note.selected")
         if (savedSel != "") { this.selectedNoteId = savedSel }
@@ -790,6 +962,7 @@ class NoteWorkspace {
         this.draftAction = OsState.get("sched.draftAction", "Thông báo hệ thống")
         this.draftTargetUrl = OsState.get("sched.draftTargetUrl")
         this.draftPayloadJson = OsState.get("sched.draftPayloadJson", "{}")
+        this.draftPayloadError = validateJsonText(this.draftPayloadJson)
 
         if (OsState.get("seeded") != "1") {
             val now = OsTime.local()
@@ -874,6 +1047,14 @@ class NoteWorkspace {
             OsState.set("note.selected", this.selectedNoteId)
         }
 
+        if (this.schedules.size() > 0) {
+            this.selectScheduleForInspector(this.schedules[0].id + "")
+        }
+
+        if (this.execLogs.size() > 0) {
+            this.selectedLogId = this.execLogs[0].id + ""
+        }
+
         if (this.draftDueAt == "") {
             this.draftDueAt = OsTime.addMinutes("", 15)
             OsState.set("sched.draftDueAt", this.draftDueAt)
@@ -904,9 +1085,22 @@ class NoteWorkspace {
         OsState.set("sched.filter", flt)
     }
 
+    fun setScheduleChannelFilter(ch: String) {
+        this.scheduleChannelFilter = ch
+        this.schedulePage = 1
+    }
+
     fun setScheduleViewMode(mode: String) {
         this.scheduleViewMode = mode
         OsPreferences.setString("sched_view_mode", mode)
+    }
+
+    fun setPageSize(nextSize: Int) {
+        this.pageSize = if (nextSize < 4) 10 else nextSize
+        this.notePage = 1
+        this.schedulePage = 1
+        this.logPage = 1
+        OsPreferences.setInt("page_size", this.pageSize)
     }
 
     fun setLiveRefresh(enabled: Bool) {
@@ -925,7 +1119,12 @@ class NoteWorkspace {
         OsPreferences.setString("default_webhook_url", this.defaultWebhookUrl)
         OsPreferences.setString("default_telegram_chat_id", this.defaultTelegramChatId)
         this.webhookConfigOpen = false
-        Os.notify("Đã lưu cấu hình Webhook mặc định")
+        this.showToast("Đã lưu cấu hình Webhook mặc định")
+    }
+
+    fun copyToClipboard(text: String, label: String) {
+        OsClipboard.set(text)
+        this.showToast("Đã sao chép " + label)
     }
 
     fun shiftCalendarMonth(deltaMonths: Int) {
@@ -941,6 +1140,21 @@ class NoteWorkspace {
             year = year + 1
         }
         this.calendarAnchorDate = makeDateKey(year, month, 1)
+        this.calendarMonth = year.toString() + "-" + padTwo(month)
+    }
+
+    fun setCalendarDate(dateKey: String) {
+        if (dateKey.length() >= 10) {
+            this.calendarAnchorDate = dateKey.substring(0, 10)
+            this.calendarMonth = dateKey.substring(0, 7)
+        }
+    }
+
+    fun setCalendarMonthValue(monthKey: String) {
+        if (monthKey.length() >= 7) {
+            this.calendarMonth = monthKey.substring(0, 7)
+            this.calendarAnchorDate = monthKey.substring(0, 7) + "-01"
+        }
     }
 
     fun recordLog(schedId: String, schedTitle: String, actionType: String, status: String, detail: String) {
@@ -956,6 +1170,140 @@ class NoteWorkspace {
             i = i + 1
         }
         this.execLogs = next
+        this.selectedLogId = lid
+    }
+
+    fun findScheduleById(id: String): Int {
+        var i: Int = 0
+        while (i < this.schedules.size()) {
+            if ((this.schedules[i].id + "") == id) { return i }
+            i = i + 1
+        }
+        return -1
+    }
+
+    fun selectScheduleForInspector(id: String) {
+        val idx = this.findScheduleById(id)
+        if (idx < 0) {
+            this.selectedScheduleId = ""
+            this.setInspectorDirty(false)
+            return
+        }
+        val s = this.schedules[idx]
+        val sid = s.id + ""
+        val sTitle = s.title + ""
+        val sDue = s.dueAt + ""
+        val sRep = s.repeatMinutes
+        val sPri = s.priority + ""
+        val sNote = s.noteId + ""
+        val sDet = s.detail + ""
+        val sAct = s.actionType + ""
+        val sUrl = s.targetUrl + ""
+        val sPayload = if ((s.payloadJson + "") == "") "{}" else (s.payloadJson + "")
+        this.selectedScheduleId = sid
+        this.inspTitle = sTitle
+        this.inspDueAt = sDue
+        this.inspRepeat = minutesToRepeatOption(sRep)
+        this.inspPriority = sPri
+        this.inspNoteId = sNote
+        this.inspDetail = sDet
+        this.inspAction = actionTypeToOption(sAct)
+        this.inspTargetUrl = sUrl
+        this.inspPayloadJson = prettyJsonText(sPayload)
+        this.inspPayloadError = validateJsonText(this.inspPayloadJson)
+        this.inspJsonRev = this.inspJsonRev + 1
+        this.setInspectorDirty(false)
+    }
+
+    fun setInspPayloadJson(v: String) {
+        this.inspPayloadJson = v
+        this.inspPayloadError = validateJsonText(v)
+        this.setInspectorDirty(true)
+    }
+
+    fun formatInspPayloadJson() {
+        val err = validateJsonText(this.inspPayloadJson)
+        if (err != "") {
+            this.inspPayloadError = err
+            this.showToast(err, Tone.ERROR)
+            return
+        }
+        this.inspPayloadJson = prettyJsonText(this.inspPayloadJson)
+        this.inspPayloadError = ""
+        this.inspJsonRev = this.inspJsonRev + 1
+        this.setInspectorDirty(true)
+        this.showToast("Đã định dạng Payload JSON")
+    }
+
+    fun applyInspectorPresetMinutes(mins: Int) {
+        this.inspDueAt = OsTime.addMinutes("", mins)
+        this.setInspectorDirty(true)
+    }
+
+    fun saveInspectorChanges(): Bool {
+        if (this.selectedScheduleId == "") { return false }
+        val cleanTitle = this.inspTitle.trim()
+        if (cleanTitle == "") {
+            this.showToast("Vui lòng nhập tiêu đề tác vụ", Tone.WARN)
+            return false
+        }
+        val cleanDue = this.inspDueAt.trim()
+        if (!OsTime.isValid(cleanDue)) {
+            this.showToast("Thời gian phải đúng định dạng YYYY-MM-DD HH:mm", Tone.ERROR)
+            return false
+        }
+        val actType = actionOptionToType(this.inspAction)
+        val cleanTarget = this.inspTargetUrl.trim()
+        if (actType == "webhook" && cleanTarget == "") {
+            this.showToast("Tác vụ Webhook cần nhập URL đích", Tone.WARN)
+            return false
+        }
+        if (actType == "telegram" && cleanTarget == "") {
+            this.showToast("Tác vụ Telegram cần nhập Chat ID", Tone.WARN)
+            return false
+        }
+        val jsonErr = validateJsonText(this.inspPayloadJson)
+        if (jsonErr != "") {
+            this.inspPayloadError = jsonErr
+            this.showToast(jsonErr, Tone.ERROR)
+            return false
+        }
+        var cleanPayload = this.inspPayloadJson.trim()
+        if (cleanPayload == "") {
+            cleanPayload = if (this.inspNoteId != "") "{\\"noteId\\":\\"" + this.inspNoteId + "\\"}" else "{}"
+        }
+        val repMins = repeatOptionToMinutes(this.inspRepeat)
+        val idx = this.findScheduleById(this.selectedScheduleId)
+        if (idx < 0) { return false }
+        val s = this.schedules[idx]
+        s.title = cleanTitle
+        s.dueAt = cleanDue
+        s.repeatMinutes = repMins
+        s.priority = this.inspPriority
+        s.noteId = this.inspNoteId
+        s.detail = this.inspDetail
+        s.actionType = actType
+        s.targetUrl = cleanTarget
+        s.payloadJson = cleanPayload
+        if (!s.done) {
+            s.queueStatus = "queued"
+            enqueueScheduleItem(s)
+        }
+        applyQueueSnapshot(this.schedules)
+        saveStoredSchedules(this.schedules)
+        this.setInspectorDirty(false)
+        this.lastSyncAt = extractTimePart(OsTime.local())
+        this.showToast("Đã lưu thay đổi tác vụ: " + cleanTitle)
+        return true
+    }
+
+    fun runInspectorScheduleNow() {
+        if (this.selectedScheduleId == "") { return }
+        if (this.inspPayloadError != "") {
+            this.showToast(this.inspPayloadError, Tone.ERROR)
+            return
+        }
+        this.runScheduleNow(this.selectedScheduleId)
     }
 
     fun setDraftTitle(v: String) {
@@ -995,7 +1343,19 @@ class NoteWorkspace {
 
     fun setDraftPayloadJson(v: String) {
         this.draftPayloadJson = v
+        this.draftPayloadError = validateJsonText(v)
         OsState.set("sched.draftPayloadJson", v)
+    }
+
+    fun formatDraftPayloadJson() {
+        val err = validateJsonText(this.draftPayloadJson)
+        if (err != "") {
+            this.draftPayloadError = err
+            this.showToast(err, Tone.ERROR)
+            return
+        }
+        this.setDraftPayloadJson(prettyJsonText(this.draftPayloadJson))
+        this.showToast("Đã định dạng Payload JSON")
     }
 
     fun saveDraftState() {
@@ -1019,6 +1379,7 @@ class NoteWorkspace {
     fun selectNote(id: String) {
         this.selectedNoteId = id
         this.notePreviewMode = false
+        this.noteEditorRev = this.noteEditorRev + 1
         OsState.set("note.selected", id)
     }
 
@@ -1041,9 +1402,47 @@ class NoteWorkspace {
         this.notes.add(item)
         this.selectedNoteId = id
         this.notePreviewMode = false
+        this.noteEditorRev = this.noteEditorRev + 1
         OsState.set("note.selected", id)
         saveStoredNotes(this.notes)
-        Os.notify("Đã tạo ghi chú mới")
+        this.showToast("Đã tạo ghi chú mới")
+    }
+
+    fun createNoteFromTemplate(templateKey: String) {
+        val id = this.nextId("n")
+        val tTitle = noteTemplateTitle(templateKey)
+        val tCat = noteTemplateCategory(templateKey)
+        val tBody = noteTemplateContent(templateKey)
+        val item = NoteItem(id, tTitle, tCat, false, tBody, OsTime.local())
+        this.notes.add(item)
+        this.selectedNoteId = id
+        this.notePreviewMode = false
+        this.noteEditorRev = this.noteEditorRev + 1
+        OsState.set("note.selected", id)
+        saveStoredNotes(this.notes)
+        this.showToast("Đã tạo từ mẫu: " + tTitle)
+    }
+
+    fun insertNoteSnippet(snippetKind: String) {
+        val idx = this.selectedNoteIndex()
+        if (idx < 0) { return }
+        val snippet = when (snippetKind) {
+            "bold" -> "**chữ đậm**"
+            "italic" -> "*chữ nghiêng*"
+            "h2" -> "\\n## Tiêu đề mục"
+            "checklist" -> "\\n- [ ] Mục cần thực hiện"
+            "code" -> "\\n\`\`\`json\\n{\\n  \\"key\\": \\"value\\"\\n}\\n\`\`\`"
+            "quote" -> "\\n> Trích dẫn hoặc lưu ý quan trọng"
+            "table" -> "\\n| Hạng mục | Trạng thái | Ghi chú |\\n| --- | --- | --- |\\n| Mục 1 | Đang xử lý | |"
+            "link" -> " [Tên liên kết](https://example.com)"
+            "ol" -> "\\n1. Bước thứ nhất\\n2. Bước thứ hai"
+            else -> "\\n- Mục mới"
+        }
+        val target = this.notes[idx]
+        target.content = (target.content + "") + snippet
+        target.updatedAt = OsTime.local()
+        this.noteEditorRev = this.noteEditorRev + 1
+        saveStoredNotes(this.notes)
     }
 
     fun duplicateSelectedNote() {
@@ -1059,9 +1458,10 @@ class NoteWorkspace {
         val copyItem = NoteItem(copyId, srcTitle + " (bản sao)", srcCat, false, srcCont, nowLocal)
         this.notes.add(copyItem)
         this.selectedNoteId = copyId
+        this.noteEditorRev = this.noteEditorRev + 1
         OsState.set("note.selected", copyId)
         saveStoredNotes(this.notes)
-        Os.notify("Đã nhân bản ghi chú")
+        this.showToast("Đã nhân bản ghi chú")
     }
 
     fun updateSelectedTitle(nextTitle: String) {
@@ -1112,8 +1512,9 @@ class NoteWorkspace {
         val curCont = target.content
         target.content = OsFormat.code(curCont, "md")
         target.updatedAt = OsTime.local()
+        this.noteEditorRev = this.noteEditorRev + 1
         saveStoredNotes(this.notes)
-        Os.notify("Đã định dạng nội dung ghi chú")
+        this.showToast("Đã định dạng nội dung ghi chú")
     }
 
     fun deleteSelectedNote() {
@@ -1154,9 +1555,10 @@ class NoteWorkspace {
         }
         this.notes = kept
         this.selectedNoteId = if (kept.size() > 0) kept[0].id else ""
+        this.noteEditorRev = this.noteEditorRev + 1
         OsState.set("note.selected", this.selectedNoteId)
         saveStoredNotes(this.notes)
-        Os.notify("Đã chuyển ghi chú vào thùng rác", Tone.WARN)
+        this.showToast("Đã chuyển ghi chú vào thùng rác", Tone.WARN)
     }
 
     fun restoreTrashedNote(id: String) {
@@ -1169,10 +1571,11 @@ class NoteWorkspace {
                 val restored = NoteItem(tid, t.title + "", t.category + "", t.pinned, t.content + "", OsTime.local())
                 this.notes.add(restored)
                 this.selectedNoteId = tid
+                this.noteEditorRev = this.noteEditorRev + 1
                 OsState.set("note.selected", tid)
                 removeTrashedNote(tid)
                 saveStoredNotes(this.notes)
-                Os.notify("Đã khôi phục ghi chú: " + (t.title + ""), Tone.INFO)
+                this.showToast("Đã khôi phục ghi chú: " + (t.title + ""), Tone.INFO)
             } else {
                 remaining.add(TrashedNoteItem(tid, t.title + "", t.category + "", t.pinned, t.content + "", t.updatedAt + "", t.deletedAt + ""))
             }
@@ -1194,13 +1597,15 @@ class NoteWorkspace {
             i = i + 1
         }
         this.trash = remaining
-        Os.notify("Đã xóa vĩnh viễn ghi chú", Tone.WARN)
+        this.confirmPurgeId = ""
+        this.showToast("Đã xóa vĩnh viễn ghi chú", Tone.WARN)
     }
 
     fun emptyTrash() {
         clearTrashedNotes()
         this.trash = []
-        Os.notify("Đã dọn sạch thùng rác", Tone.INFO)
+        this.confirmEmptyTrashOpen = false
+        this.showToast("Đã dọn sạch thùng rác", Tone.INFO)
     }
 
     fun openNewTaskModal(dateKey: String) {
@@ -1213,6 +1618,7 @@ class NoteWorkspace {
         this.draftAction = "Thông báo hệ thống"
         this.draftTargetUrl = ""
         this.draftPayloadJson = "{}"
+        this.draftPayloadError = ""
         if (dateKey != "") {
             this.draftDueAt = combineDateAndTime(dateKey, "09:00")
         } else {
@@ -1246,6 +1652,7 @@ class NoteWorkspace {
             this.draftDetail = "Gửi thông tin định dạng JSON đến địa chỉ Webhook tùy chỉnh."
             this.draftPayloadJson = "{\\"event\\":\\"scheduled_sync\\"}"
         }
+        this.draftPayloadError = validateJsonText(this.draftPayloadJson)
         this.saveDraftState()
         this.taskModalOpen = true
     }
@@ -1255,17 +1662,20 @@ class NoteWorkspace {
         if (idx < 0) { return }
         val list = this.notes
         val note = list[idx]
-        val nTitle = note.title
-        val nId = note.id
+        val nTitle = note.title + ""
+        val nId = note.id + ""
+        val nCont = note.content + ""
+        val prefillDetail = if (nCont.trim() == "") ("Nhắc từ ghi chú: " + nTitle) else OsText.truncate(nCont.trim(), 500, "...")
         this.editingScheduleId = ""
         this.draftTitle = nTitle
         this.draftNoteId = nId
         this.draftDueAt = OsTime.addMinutes("", 15)
         this.draftPriority = "Cao"
-        this.draftDetail = "Nhắc từ ghi chú: " + nTitle
+        this.draftDetail = prefillDetail
         this.draftAction = "Thông báo hệ thống"
         this.draftTargetUrl = ""
         this.draftPayloadJson = "{\\"noteId\\":\\"" + nId + "\\"}"
+        this.draftPayloadError = ""
         this.saveDraftState()
         this.activeTab = NoteTab.SCHEDULE
         OsState.set("ui.tab", tabToKey(this.activeTab))
@@ -1288,62 +1698,65 @@ class NoteWorkspace {
         this.draftAction = "Thông báo hệ thống"
         this.draftTargetUrl = ""
         this.draftPayloadJson = "{}"
+        this.draftPayloadError = ""
         this.saveDraftState()
     }
 
     fun editSchedule(id: String) {
-        val list = this.schedules
-        var i: Int = 0
-        while (i < list.size()) {
-            val s = list[i]
-            val sid = s.id
-            if (sid == id) {
-                val sTitle = s.title
-                val sDue = s.dueAt
-                val sRep = s.repeatMinutes
-                val sPri = s.priority
-                val sNote = s.noteId
-                val sDet = s.detail
-                val sAct = s.actionType
-                val sUrl = s.targetUrl
-                val sPayload = s.payloadJson
-                this.editingScheduleId = sid
-                this.draftTitle = sTitle
-                this.draftDueAt = sDue
-                this.draftRepeat = minutesToRepeatOption(sRep)
-                this.draftPriority = sPri
-                this.draftNoteId = sNote
-                this.draftDetail = sDet
-                this.draftAction = actionTypeToOption(sAct)
-                this.draftTargetUrl = sUrl
-                this.draftPayloadJson = if (sPayload == "") "{}" else sPayload
-                this.saveDraftState()
-                this.taskModalOpen = true
-                return
-            }
-            i = i + 1
-        }
+        val idx = this.findScheduleById(id)
+        if (idx < 0) { return }
+        val s = this.schedules[idx]
+        val sid = s.id + ""
+        val sTitle = s.title + ""
+        val sDue = s.dueAt + ""
+        val sRep = s.repeatMinutes
+        val sPri = s.priority + ""
+        val sNote = s.noteId + ""
+        val sDet = s.detail + ""
+        val sAct = s.actionType + ""
+        val sUrl = s.targetUrl + ""
+        val sPayload = if ((s.payloadJson + "") == "") "{}" else (s.payloadJson + "")
+        this.editingScheduleId = sid
+        this.draftTitle = sTitle
+        this.draftDueAt = sDue
+        this.draftRepeat = minutesToRepeatOption(sRep)
+        this.draftPriority = sPri
+        this.draftNoteId = sNote
+        this.draftDetail = sDet
+        this.draftAction = actionTypeToOption(sAct)
+        this.draftTargetUrl = sUrl
+        this.draftPayloadJson = sPayload
+        this.draftPayloadError = validateJsonText(sPayload)
+        this.saveDraftState()
+        this.selectScheduleForInspector(sid)
+        this.taskModalOpen = true
     }
 
     fun saveScheduleDraft() {
         val cleanTitle = this.draftTitle.trim()
         if (cleanTitle == "") {
-            Os.notify("Vui lòng nhập tiêu đề tác vụ", Tone.WARN)
+            this.showToast("Vui lòng nhập tiêu đề tác vụ", Tone.WARN)
             return
         }
         val cleanDue = this.draftDueAt.trim()
         if (!OsTime.isValid(cleanDue)) {
-            Os.notify("Thời gian phải đúng định dạng YYYY-MM-DD HH:mm", Tone.ERROR)
+            this.showToast("Thời gian phải đúng định dạng YYYY-MM-DD HH:mm", Tone.ERROR)
             return
         }
         val actType = actionOptionToType(this.draftAction)
         val cleanTarget = this.draftTargetUrl.trim()
         if (actType == "webhook" && cleanTarget == "") {
-            Os.notify("Tác vụ Webhook cần nhập URL đích", Tone.WARN)
+            this.showToast("Tác vụ Webhook cần nhập URL đích", Tone.WARN)
             return
         }
         if (actType == "telegram" && cleanTarget == "") {
-            Os.notify("Tác vụ Telegram cần nhập Chat ID", Tone.WARN)
+            this.showToast("Tác vụ Telegram cần nhập Chat ID", Tone.WARN)
+            return
+        }
+        val jsonErr = validateJsonText(this.draftPayloadJson)
+        if (jsonErr != "") {
+            this.draftPayloadError = jsonErr
+            this.showToast(jsonErr, Tone.ERROR)
             return
         }
         var cleanPayload = this.draftPayloadJson.trim()
@@ -1351,6 +1764,7 @@ class NoteWorkspace {
             cleanPayload = if (this.draftNoteId != "") "{\\"noteId\\":\\"" + this.draftNoteId + "\\"}" else "{}"
         }
         val repMins = repeatOptionToMinutes(this.draftRepeat)
+        var savedId = this.editingScheduleId
 
         if (this.editingScheduleId != "") {
             val list = this.schedules
@@ -1373,9 +1787,10 @@ class NoteWorkspace {
                 }
                 i = i + 1
             }
-            Os.notify("Đã cập nhật tác vụ hẹn giờ: " + cleanTitle)
+            this.showToast("Đã cập nhật tác vụ hẹn giờ: " + cleanTitle)
         } else {
             val newId = this.nextId("s")
+            savedId = newId
             val created = ScheduleItem(
                 newId,
                 cleanTitle,
@@ -1394,11 +1809,15 @@ class NoteWorkspace {
             )
             this.schedules.add(created)
             enqueueScheduleItem(created)
-            Os.notify("Đã thêm vào hàng đợi lúc " + cleanDue)
+            this.showToast("Đã thêm vào hàng đợi lúc " + cleanDue)
         }
 
         applyQueueSnapshot(this.schedules)
         saveStoredSchedules(this.schedules)
+        this.lastSyncAt = extractTimePart(OsTime.local())
+        if (savedId != "") {
+            this.selectScheduleForInspector(savedId)
+        }
         this.resetScheduleDraft()
         this.taskModalOpen = false
     }
@@ -1460,11 +1879,43 @@ class NoteWorkspace {
                 s.queueStatus = "queued"
                 enqueueScheduleItem(s)
                 saveStoredSchedules(this.schedules)
-                Os.notify("Đã hoãn lịch tới " + nextDue)
+                if (this.selectedScheduleId == id) {
+                    this.inspDueAt = nextDue
+                }
+                this.showToast("Đã hoãn lịch tới " + nextDue)
                 return
             }
             i = i + 1
         }
+    }
+
+    fun runDraftTest() {
+        val jsonErr = validateJsonText(this.draftPayloadJson)
+        if (jsonErr != "") {
+            this.draftPayloadError = jsonErr
+            this.showToast(jsonErr, Tone.ERROR)
+            return
+        }
+        if (this.editingScheduleId != "") {
+            this.runScheduleNow(this.editingScheduleId)
+            return
+        }
+        val cleanTitle = this.draftTitle.trim()
+        if (cleanTitle == "") {
+            this.showToast("Vui lòng nhập tiêu đề tác vụ trước khi chạy thử", Tone.WARN)
+            return
+        }
+        val actType = actionOptionToType(this.draftAction)
+        val cleanTarget = this.draftTargetUrl.trim()
+        if (actType == "webhook" && cleanTarget == "") {
+            this.showToast("Tác vụ Webhook cần nhập URL đích", Tone.WARN)
+            return
+        }
+        if (actType == "telegram" && cleanTarget == "") {
+            this.showToast("Tác vụ Telegram cần nhập Chat ID", Tone.WARN)
+            return
+        }
+        this.showToast("Dữ liệu hợp lệ. Hãy lưu tác vụ để chạy thử ngay.")
     }
 
     fun runScheduleNow(id: String) {
@@ -1491,13 +1942,14 @@ class NoteWorkspace {
         if (!ok) {
             this.recordLog(id, targetTitle, targetAction, "failed", "Không kích hoạt được tác vụ ngay lúc này")
             saveStoredSchedules(this.schedules)
-            Os.notify("Không kích hoạt được tác vụ ngay lúc này", Tone.ERROR)
+            this.showToast("Không kích hoạt được tác vụ ngay lúc này", Tone.ERROR)
             return
         }
         applyQueueSnapshot(this.schedules)
         this.recordLog(id, targetTitle, targetAction, "running", "Đã kích hoạt chạy thủ công")
         saveStoredSchedules(this.schedules)
-        Os.notify("Đã gửi yêu cầu chạy Edge Function cho tác vụ")
+        this.lastSyncAt = extractTimePart(OsTime.local())
+        this.showToast("Đã gửi yêu cầu chạy Edge Function cho tác vụ")
     }
 
     fun syncQueueStatuses() {
@@ -1512,7 +1964,8 @@ class NoteWorkspace {
             i = i + 1
         }
         saveStoredSchedules(this.schedules)
-        Os.notify("Đã đồng bộ trạng thái hàng đợi (" + updated.toString() + " tác vụ)")
+        this.lastSyncAt = extractTimePart(OsTime.local())
+        this.showToast("Đã đồng bộ trạng thái hàng đợi (" + updated.toString() + " tác vụ)")
     }
 
     fun deleteSchedule(id: String) {
@@ -1531,8 +1984,15 @@ class NoteWorkspace {
         if (this.editingScheduleId == id) {
             this.resetScheduleDraft()
         }
+        if (this.selectedScheduleId == id) {
+            if (kept.size() > 0) {
+                this.selectScheduleForInspector(kept[0].id + "")
+            } else {
+                this.selectedScheduleId = ""
+            }
+        }
         saveStoredSchedules(this.schedules)
-        Os.notify("Đã xóa lịch hẹn", Tone.WARN)
+        this.showToast("Đã xóa lịch hẹn", Tone.WARN)
     }
 
     fun openLinkedNote(noteId: String) {
@@ -1544,12 +2004,12 @@ class NoteWorkspace {
 
     fun exportAll() {
         val outPath = exportWorkspaceMarkdown(this.notes, this.schedules)
-        Os.notify("Đã xuất ra ~/" + outPath)
+        this.showToast("Đã xuất ra ~/" + outPath)
     }
 }
 `;
 
-const MAIN_ATL = `// Lịch & Tự động hóa — viết 100% bằng Autolang chuẩn hóa kèm hàng đợi Edge Function
+const MAIN_ATL = `// Lịch & Tự động hóa — viết 100% bằng Autolang Design System kèm hàng đợi Edge Function
 @import("lib/models")
 @import("lib/storage")
 @import("lib/state")
@@ -1560,6 +2020,7 @@ const MAIN_ATL = `// Lịch & Tự động hóa — viết 100% bằng Autolang 
 @import("ui/data")
 @import("ui/overlay")
 @import("ui/editor")
+@import("ui/calendar")
 
 class NoteScheduleApp extends Application {
     var ws: NoteWorkspace = NoteWorkspace()
@@ -1573,6 +2034,7 @@ class NoteScheduleApp extends Application {
     fun onCreate() {
         Os.log("Khởi chạy Lịch & Tự động hóa (Autolang)")
         OsKeyboard.register("note.new", "Ctrl+N")
+        OsKeyboard.register("note.quick", "Ctrl+K")
         OsKeyboard.register("note.export", "Ctrl+Shift+E")
         OsKeyboard.register("note.tab.notes", "Alt+1")
         OsKeyboard.register("note.tab.sched", "Alt+2")
@@ -1590,6 +2052,7 @@ class NoteScheduleApp extends Application {
             this.ws.clockTick = this.ws.clockTick + 1
             if (applyQueueSnapshot(this.ws.schedules) > 0) {
                 saveStoredSchedules(this.ws.schedules)
+                this.ws.lastSyncAt = extractTimePart(OsTime.local())
             }
         }
     }
@@ -1600,6 +2063,9 @@ class NoteScheduleApp extends Application {
             "note.new" -> {
                 this.ws.setTab("tab.notes")
                 this.ws.createNewNote()
+            }
+            "note.quick" -> {
+                this.ws.quickSearchOpen = !this.ws.quickSearchOpen
             }
             "note.export" -> this.ws.exportAll()
             "note.tab.notes" -> this.ws.setTab("tab.notes")
@@ -1647,7 +2113,7 @@ class NoteScheduleApp extends Application {
         return out
     }
 
-    fun renderNoteCard(item: NoteItem): Widget {
+    fun buildNoteCard(item: NoteItem): Widget {
         val nId = item.id + ""
         val nTitle = item.title + ""
         val nCat = item.category + ""
@@ -1655,53 +2121,52 @@ class NoteScheduleApp extends Application {
         val nCont = item.content + ""
         val nPin = item.pinned
         val isSel = nId == this.ws.selectedNoteId
-        val borderCol = if (isSel) "#4f46e5" else "#e2e8f0"
-        val bgCol = if (isSel) "#f5f6ff" else "#ffffff"
+        val borderCol = if (isSel) Theme.ACCENT else Theme.BORDER
+        val bgCol = Theme.SURFACE
         val titlePrefix = if (nPin) "Ghim · " else ""
-        val excerpt = previewText(nCont, 92)
+        val excerpt = previewText(nCont, 110)
 
-        return Column([
+        return ColumnEx([
+            Text(titlePrefix + nTitle, Modifier(fontWeight = "600", fontSize = 13, color = Theme.TEXT)),
             Row([
-                Button(
-                    label = titlePrefix + nTitle,
-                    tone = if (isSel) ButtonTone.PRIMARY else ButtonTone.GHOST,
-                    modifier = Modifier(fill = 1),
-                    onClick = { this.ws.selectNote(nId) }
-                )
-            ], gap = 4),
-            Muted(formatDisplayDateTime(nUpd)),
-            Row([
-                Badge(label = nCat, tone = if (nCat == "Ý tưởng") Tone.WARN else Tone.INFO)
-            ], gap = 4),
+                Tag(label = nCat, tone = if (nCat == "Ý tưởng") Tone.WARN else Tone.INFO),
+                Spacer(Modifier(fill = 1)),
+                Muted(formatDisplayDateTime(nUpd))
+            ], gap = 6),
             Muted(excerpt)
-        ], gap = 4, modifier = Modifier(background = bgCol, border = 1, borderColor = borderCol, rounded = 10, padding = 10))
+        ], gap = 6, modifier = ModifierEx(background = bgCol, border = 1, borderColor = borderCol, radius = 12, padding = 12), clickable = true, onClick = { this.ws.selectNote(nId) }, id = "note.card." + nId)
     }
 
-    fun renderCategoryPill(label: String): Widget {
+    fun renderNoteCategoryChip(label: String): Widget {
         val isAct = this.ws.noteCategory == label
-        return Button(
+        return FilterChip(
             label = label,
-            tone = if (isAct) ButtonTone.PRIMARY else ButtonTone.GHOST,
-            onClick = { this.ws.setNoteCategory(label) }
+            selected = isAct,
+            onToggle = { this.ws.setNoteCategory(label) }
         )
     }
 
     fun buildNotesTopBar(): Widget {
         return Toolbar([
-            Row([
-                Muted("Ghi chú  /"),
-                Heading("Tất cả ghi chú")
-            ], gap = 6),
-            Input(
-                label = "",
+            Breadcrumb(
+                items = [
+                    BreadcrumbItem("bc.notes.root", "Ghi chú"),
+                    BreadcrumbItem("bc.notes.cur", "Tất cả ghi chú")
+                ],
+                onSelect = { id -> if (id == "bc.notes.root") { this.ws.setNoteCategory("Tất cả") } }
+            ),
+            SearchBar(
                 value = this.ws.noteSearch,
                 placeholder = "Tìm ghi chú...",
                 modifier = Modifier(fill = 1),
+                id = "note.search.bar",
+                shortcut = "Ctrl+K",
+                onShortcut = { this.ws.quickSearchOpen = true },
                 onChange = { next -> this.ws.setNoteSearch(next) }
             ),
-            Button(label = "Xuất ra ~/Documents", tone = ButtonTone.GHOST, onClick = { this.ws.exportAll() }),
-            Button(label = "+ Tạo ghi chú mới", tone = ButtonTone.PRIMARY, onClick = { this.ws.createNewNote() })
-        ], gap = 10)
+            Button(label = "Xuất ra ~/Documents", tone = ButtonTone.OUTLINE, size = ButtonSize.SM, icon = "download", onClick = { this.ws.exportAll() }),
+            Button(label = "+ Tạo ghi chú mới", tone = ButtonTone.PRIMARY, size = ButtonSize.SM, onClick = { this.ws.createNewNote() })
+        ], gap = 8)
     }
 
     fun buildNotesPane(): Widget {
@@ -1719,47 +2184,54 @@ class NoteScheduleApp extends Application {
         var cardWidgets: Widget[] = []
         var i: Int = startIdx
         while (i < endIdx) {
-            cardWidgets.add(this.renderNoteCard(list[i]))
+            cardWidgets.add(this.buildNoteCard(list[i]))
             i = i + 1
         }
         if (cardWidgets.size() == 0) {
-            cardWidgets.add(Muted("Không tìm thấy ghi chú phù hợp."))
+            cardWidgets.add(EmptyState(
+                title = "Không có ghi chú phù hợp",
+                description = "Thử đổi từ khóa tìm kiếm hoặc tạo ghi chú mới.",
+                actionLabel = "+ Tạo ghi chú mới",
+                onAction = { this.ws.createNewNote() }
+            ))
         }
 
         val listCol = Column([
-            Row([
-                this.renderCategoryPill("Tất cả"),
-                this.renderCategoryPill("Công việc"),
-                this.renderCategoryPill("Ý tưởng"),
-                this.renderCategoryPill("Tự động hóa")
+            Wrap([
+                this.renderNoteCategoryChip("Tất cả"),
+                this.renderNoteCategoryChip("Công việc"),
+                this.renderNoteCategoryChip("Ý tưởng"),
+                this.renderNoteCategoryChip("Tự động hóa")
             ], gap = 6),
             Scroll(height = 430, children = cardWidgets),
-            Row([
-                Button(
-                    label = "Trước",
-                    tone = ButtonTone.GHOST,
-                    onClick = { if (this.ws.notePage > 1) { this.ws.notePage = this.ws.notePage - 1 } }
-                ),
-                Spacer(Modifier(fill = 1)),
-                Muted("Trang " + this.ws.notePage.toString() + "/" + totalPages.toString() + " (" + totalNotes.toString() + ")"),
-                Spacer(Modifier(fill = 1)),
-                Button(
-                    label = "Sau",
-                    tone = ButtonTone.GHOST,
-                    onClick = { if (this.ws.notePage < totalPages) { this.ws.notePage = this.ws.notePage + 1 } }
-                )
-            ], gap = 6)
-        ], gap = 10, modifier = Modifier(background = "#ffffff", border = 1, borderColor = "#e2e8f0", rounded = 12, padding = 12))
+            Pagination(
+                page = this.ws.notePage,
+                totalPages = totalPages,
+                totalItems = totalNotes,
+                id = "note.list.pager",
+                onChange = { next -> this.ws.notePage = parseSmallInt(next, 1) }
+            )
+        ], gap = 10, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 12))
 
         val idx = this.ws.selectedNoteIndex()
-        var editorCol: Widget = Card("Chưa chọn ghi chú", [
-            Muted("Chọn một ghi chú bên trái hoặc bấm + Tạo ghi chú mới để bắt đầu."),
-            Button(label = "Tạo ghi chú đầu tiên", onClick = { this.ws.createNewNote() })
-        ])
+        var editorCol: Widget = Column([
+            EmptyState(
+                title = "Chưa có ghi chú nào được chọn",
+                description = "Chọn một ghi chú ở danh sách bên trái hoặc bắt đầu nhanh từ các mẫu có sẵn.",
+                actionLabel = "+ Tạo ghi chú đầu tiên",
+                onAction = { this.ws.createNewNote() }
+            ),
+            Wrap([
+                Button(label = "Ghi chú họp", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { this.ws.createNoteFromTemplate("meeting") }),
+                Button(label = "Checklist", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { this.ws.createNoteFromTemplate("checklist") }),
+                Button(label = "Cấu hình Webhook", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { this.ws.createNoteFromTemplate("webhook") })
+            ], gap = 8)
+        ], gap = 12, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 20))
 
         if (idx >= 0) {
             val notesArr = this.ws.notes
             val active = notesArr[idx]
+            val actId = safeShortId(active.id + "", 16)
             val actTitle = active.title + ""
             val actCat = active.category + ""
             val actCont = active.content + ""
@@ -1768,15 +2240,44 @@ class NoteScheduleApp extends Application {
             val stats = OsText.stats(actCont)
 
             val contentWidget: Widget = if (this.ws.notePreviewMode) {
-                Scroll(height = 340, children = [
-                    if (actCont.trim() == "") Muted("Chưa có nội dung để xem trước.") else Markdown(actCont)
-                ])
+                Column([
+                    RowEx([
+                        Muted("Chế độ xem trước Markdown"),
+                        Spacer(Modifier(fill = 1)),
+                        Button(
+                            label = "Soạn thảo",
+                            tone = ButtonTone.PRIMARY,
+                            size = ButtonSize.SM,
+                            onClick = { this.ws.notePreviewMode = false }
+                        )
+                    ], gap = 6, noWrap = true),
+                    Scroll(height = 330, children = [
+                        if (actCont.trim() == "") Muted("Chưa có nội dung để xem trước.") else Markdown(actCont)
+                    ])
+                ], gap = 8)
             } else {
-                TextArea(
+                RichTextEditor(
                     label = "",
                     value = actCont,
-                    rows = 15,
-                    placeholder = "Viết nội dung ghi chú tại đây...",
+                    placeholder = "Viết nội dung ghi chú tại đây (hỗ trợ Markdown)...",
+                    height = 340,
+                    id = "note.rt." + actId + "." + this.ws.noteEditorRev.toString(),
+                    extraActions = [
+                        EditorAction("Mã nguồn", "\\n\`\`\`json\\n{\\n  \\"key\\": \\"value\\"\\n}\\n\`\`\`", "code", "Chèn khối mã nguồn"),
+                        EditorAction("Checklist", "\\n- [ ] Mục cần thực hiện", "list-checks", "Chèn danh sách công việc"),
+                        EditorAction("Trích dẫn", "\\n> Trích dẫn hoặc lưu ý quan trọng", "quote", "Chèn trích dẫn"),
+                        EditorAction("Bảng", "\\n| Hạng mục | Trạng thái | Ghi chú |\\n| --- | --- | --- |\\n| Mục 1 | Đang xử lý | |", "table", "Chèn bảng"),
+                        EditorAction("Liên kết", " [Tên liên kết](https://example.com)", "link", "Chèn liên kết")
+                    ],
+                    trailingActions = [
+                        Button(label = "Định dạng", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.formatSelectedMarkdown() }),
+                        Button(
+                            label = "Xem trước",
+                            tone = ButtonTone.OUTLINE,
+                            size = ButtonSize.SM,
+                            onClick = { this.ws.notePreviewMode = true }
+                        )
+                    ],
                     onChange = { next -> this.ws.updateSelectedContent(next) }
                 )
             }
@@ -1787,53 +2288,91 @@ class NoteScheduleApp extends Application {
                         label = "",
                         value = actTitle,
                         placeholder = "Nhập tiêu đề ghi chú...",
-                        modifier = Modifier(fill = 1, fontSize = 18, fontWeight = "700"),
+                        modifier = Modifier(fill = 1, fontSize = 18, fontWeight = "600"),
+                        id = "note.title." + actId,
                         onChange = { next -> this.ws.updateSelectedTitle(next) }
                     ),
                     Button(
-                        label = "Đặt lịch từ ghi chú này",
-                        tone = ButtonTone.GHOST,
+                        label = "Đặt lịch",
+                        tone = ButtonTone.OUTLINE,
+                        size = ButtonSize.SM,
+                        icon = "calendar",
                         onClick = { this.ws.scheduleFromSelectedNote() }
-                    )
-                ], gap = 8),
-                Row([
-                    Muted("Cập nhật lúc: " + formatDisplayDateTime(actUpd)),
-                    Badge(label = actCat, tone = if (actCat == "Ý tưởng") Tone.WARN else Tone.INFO),
-                    Spacer(Modifier(fill = 1)),
-                    Select(
-                        label = "",
-                        value = actCat,
-                        options = ["Công việc", "Ý tưởng", "Tự động hóa", "Học tập", "Cá nhân"],
-                        onChange = { next -> this.ws.updateSelectedCategory(next) }
-                    )
-                ], gap = 8),
-                Row([
-                    Button(
+                    ),
+                    IconButton(
+                        icon = if (actPin) "pin-off" else "pin",
                         label = if (actPin) "Bỏ ghim" else "Ghim",
                         tone = if (actPin) ButtonTone.PRIMARY else ButtonTone.GHOST,
+                        size = ButtonSize.SM,
                         onClick = { this.ws.togglePinSelected() }
                     ),
-                    Button(label = "Định dạng", tone = ButtonTone.GHOST, onClick = { this.ws.formatSelectedMarkdown() }),
-                    Button(
-                        label = if (this.ws.notePreviewMode) "Soạn thảo" else "Xem trước",
-                        tone = if (this.ws.notePreviewMode) ButtonTone.PRIMARY else ButtonTone.GHOST,
-                        onClick = { this.ws.notePreviewMode = !this.ws.notePreviewMode }
+                    IconButton(
+                        icon = "copy",
+                        label = "Nhân bản",
+                        tone = ButtonTone.GHOST,
+                        size = ButtonSize.SM,
+                        onClick = { this.ws.duplicateSelectedNote() }
                     ),
-                    Button(label = "Nhân bản", tone = ButtonTone.GHOST, onClick = { this.ws.duplicateSelectedNote() }),
-                    Spacer(Modifier(fill = 1)),
-                    Button(label = "Xóa", tone = ButtonTone.GHOST, modifier = Modifier(color = "#be123c"), onClick = { this.ws.deleteSelectedNote() })
+                    IconButton(
+                        icon = "trash",
+                        label = "Xóa",
+                        tone = ButtonTone.GHOST,
+                        size = ButtonSize.SM,
+                        modifier = Modifier(color = Theme.DANGER),
+                        onClick = { this.ws.deleteSelectedNote() }
+                    )
                 ], gap = 6),
-                Divider(),
+                Row([
+                    Muted("Cập nhật lúc: " + formatDisplayDateTime(actUpd)),
+                    Tag(label = actCat, tone = if (actCat == "Ý tưởng") Tone.WARN else Tone.INFO)
+                ], gap = 8),
                 contentWidget,
-                Muted(stats.lines.toString() + " dòng  ·  " + stats.chars.toString() + " ký tự  ·  Tự động lưu")
-            ], gap = 8, modifier = Modifier(background = "#ffffff", border = 1, borderColor = "#e2e8f0", rounded = 12, padding = 16))
+                Row([
+                    Muted(stats.lines.toString() + " dòng  ·  " + stats.words.toString() + " từ  ·  " + stats.chars.toString() + " ký tự"),
+                    Spacer(Modifier(fill = 1)),
+                    Muted("Tự động lưu")
+                ], gap = 8)
+            ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 16))
         }
 
-        return Split(first = listCol, second = editorCol, ratio = 35, direction = SplitDirection.HORIZONTAL, height = 540, gap = 12)
+        return ResizableSplit(first = listCol, second = editorCol, ratio = 32, direction = SplitDirection.HORIZONTAL, height = 540, gap = 12, minFirstWidth = 280, maxFirstWidth = 340)
+    }
+
+    fun countSchedulesUpcoming(): Int {
+        var total: Int = 0
+        var i: Int = 0
+        while (i < this.ws.schedules.size()) {
+            val s = this.ws.schedules[i]
+            if (!s.done && !isScheduleOverdue(s)) { total = total + 1 }
+            i = i + 1
+        }
+        return total
+    }
+
+    fun countSchedulesOverdue(): Int {
+        var total: Int = 0
+        var i: Int = 0
+        while (i < this.ws.schedules.size()) {
+            val s = this.ws.schedules[i]
+            if (!s.done && isScheduleOverdue(s)) { total = total + 1 }
+            i = i + 1
+        }
+        return total
+    }
+
+    fun countSchedulesDone(): Int {
+        var total: Int = 0
+        var i: Int = 0
+        while (i < this.ws.schedules.size()) {
+            if (this.ws.schedules[i].done) { total = total + 1 }
+            i = i + 1
+        }
+        return total
     }
 
     fun filteredSchedules(): Array<ScheduleItem> {
         val needle = this.ws.scheduleSearch.trim().toLowerCase()
+        val chFilter = this.ws.scheduleChannelFilter
         val schedArr = this.ws.schedules
         var out: Array<ScheduleItem> = []
         var i: Int = 0
@@ -1842,6 +2381,7 @@ class NoteScheduleApp extends Application {
             val sTitle = s.title + ""
             val sDet = s.detail + ""
             val sTarget = s.targetUrl + ""
+            val sAct = s.actionType + ""
             val overdue = isScheduleOverdue(s)
             val filterOk = when (this.ws.scheduleFilter) {
                 "Sắp tới" -> (!s.done && !overdue)
@@ -1849,8 +2389,14 @@ class NoteScheduleApp extends Application {
                 "Đã xong" -> s.done
                 else -> true
             }
+            val channelOk = when (chFilter) {
+                "Thông báo" -> sAct == "notify"
+                "Webhook" -> sAct == "webhook"
+                "Telegram" -> sAct == "telegram"
+                else -> true
+            }
             val searchOk = needle == "" || sTitle.toLowerCase().contains(needle) || sDet.toLowerCase().contains(needle) || sTarget.toLowerCase().contains(needle)
-            if (filterOk && searchOk) {
+            if (filterOk && channelOk && searchOk) {
                 out.add(s)
             }
             i = i + 1
@@ -1871,6 +2417,21 @@ class NoteScheduleApp extends Application {
         return out
     }
 
+    fun buildKpiCard(label: String, count: Int, hint: String, tone: Tone, filterKey: String): Widget {
+        val isActive = this.ws.scheduleFilter == filterKey
+        val borderCol = if (isActive) Theme.ACCENT else Theme.BORDER
+        return Column([
+            Stat(label = label, value = count.toString(), hint = hint, tone = tone),
+            Button(
+                label = if (isActive) "Đang lọc" else "Xem danh sách",
+                tone = if (isActive) ButtonTone.PRIMARY else ButtonTone.GHOST,
+                size = ButtonSize.SM,
+                modifier = Modifier(fillMaxWidth = true),
+                onClick = { this.ws.setScheduleFilter(filterKey) }
+            )
+        ], gap = 6, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = borderCol, radius = 12, padding = 10))
+    }
+
     fun renderScheduleRow(item: ScheduleItem): Widget {
         val sid = item.id + ""
         val sTitle = item.title + ""
@@ -1884,6 +2445,7 @@ class NoteScheduleApp extends Application {
         val sTarget = item.targetUrl + ""
         val sQStat = item.queueStatus + ""
         val sLastRes = item.lastRunResult + ""
+        val isSel = sid == this.ws.selectedScheduleId
 
         val statusText = scheduleStatusLabel(item)
         val repText = minutesToRepeatOption(sRep)
@@ -1892,28 +2454,34 @@ class NoteScheduleApp extends Application {
         val qTone = queueStatusTone(sQStat)
 
         var actionButtons: Widget[] = [
-            Button(label = "Chạy thử ngay", tone = ButtonTone.PRIMARY, onClick = { this.ws.runScheduleNow(sid) }),
+            Button(label = "Chạy thử ngay", tone = ButtonTone.PRIMARY, size = ButtonSize.SM, icon = "play", onClick = { this.ws.runScheduleNow(sid) }),
+            Button(
+                label = "Cài đặt",
+                tone = if (isSel) ButtonTone.SECONDARY else ButtonTone.OUTLINE,
+                size = ButtonSize.SM,
+                onClick = { this.ws.selectScheduleForInspector(sid) }
+            ),
             Button(
                 label = if (sDone) "Mở lại" else "Hoàn thành",
                 tone = ButtonTone.GHOST,
+                size = ButtonSize.SM,
                 onClick = { this.ws.toggleScheduleDone(sid) }
             ),
-            Button(label = "Hoãn +15p", tone = ButtonTone.GHOST, onClick = { this.ws.snoozeSchedule(sid, 15) }),
-            Button(label = "Sửa", tone = ButtonTone.GHOST, onClick = { this.ws.editSchedule(sid) })
+            Button(label = "Hoãn +15p", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.snoozeSchedule(sid, 15) })
         ]
         if (sNoteId != "") {
-            actionButtons.add(Button(label = "Mở ghi chú", tone = ButtonTone.GHOST, onClick = { this.ws.openLinkedNote(sNoteId) }))
+            actionButtons.add(Button(label = "Ghi chú", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.openLinkedNote(sNoteId) }))
         }
-        actionButtons.add(Button(label = "Xóa", tone = ButtonTone.GHOST, modifier = Modifier(color = "#be123c"), onClick = { this.ws.deleteSchedule(sid) }))
+        actionButtons.add(Button(label = "Xóa", tone = ButtonTone.GHOST, size = ButtonSize.SM, modifier = Modifier(color = Theme.DANGER), onClick = { this.ws.deleteSchedule(sid) }))
 
         var cardChildren: Widget[] = [
-            Row([
+            Wrap([
                 Badge(label = actBadge, tone = if (sAct == "notify") Tone.INFO else Tone.WARN),
                 Badge(label = qLabel, tone = qTone),
-                Badge(label = sPri, tone = if (sPri == "Cao") Tone.ERROR else Tone.INFO)
+                Badge(label = sPri, tone = priorityTone(sPri))
             ], gap = 6),
             Text(formatDisplayDateTime(sDue) + "  ·  " + statusText + "  ·  " + repText),
-            if (sDet != "") Muted(sDet) else Muted("Tự động chạy qua hàng đợi Edge Function khi đến giờ hẹn")
+            if (sDet != "") Muted(OsText.truncate(sDet, 140, "...")) else Muted("Tự động chạy qua hàng đợi Edge Function khi đến giờ hẹn")
         ]
         if (sTarget != "") {
             cardChildren.add(Muted("Đích: " + sTarget))
@@ -1921,9 +2489,211 @@ class NoteScheduleApp extends Application {
         if (sLastRes != "") {
             cardChildren.add(Muted("Kết quả gần nhất: " + sLastRes))
         }
-        cardChildren.add(Row(actionButtons, gap = 6))
+        cardChildren.add(Wrap(actionButtons, gap = 6))
 
-        return Card(title = sTitle, children = cardChildren)
+        return Card(
+            title = sTitle,
+            children = cardChildren,
+            modifier = ModifierEx(
+                background = Theme.SURFACE,
+                border = 1,
+                borderColor = if (isSel) Theme.ACCENT else Theme.BORDER,
+                radius = 12
+            )
+        )
+    }
+
+    fun buildScheduleInspector(): Widget {
+        if (this.ws.selectedScheduleId == "") {
+            return Column([
+                EmptyState(
+                    title = "Chọn một tác vụ để xem chi tiết",
+                    description = "Nhấn nút Cài đặt trên thẻ tác vụ bên trái để chỉnh thời gian, kênh gửi và Payload JSON.",
+                    actionLabel = "+ Tạo tác vụ mới",
+                    onAction = { this.ws.openNewTaskModal("") }
+                )
+            ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 16))
+        }
+
+        val selId = safeShortId(this.ws.selectedScheduleId, 16)
+        val curDatePart = extractDatePart(this.ws.inspDueAt)
+        val curTimePart = extractTimePart(this.ws.inspDueAt)
+        val jsonInvalid = this.ws.inspPayloadError != ""
+        val editorHeight = if (this.ws.inspPayloadExpanded) 240 else 135
+
+        var bodyItems: Widget[] = [
+            Input(
+                label = "Tiêu đề tác vụ",
+                value = this.ws.inspTitle,
+                placeholder = "Tên tác vụ...",
+                id = "insp.title." + selId,
+                onChange = { v ->
+                    this.ws.inspTitle = v
+                    this.ws.setInspectorDirty(true)
+                }
+            ),
+            Row([
+                DatePicker(
+                    label = "Ngày",
+                    value = curDatePart,
+                    modifier = Modifier(fill = 1),
+                    id = "insp.date." + selId,
+                    onChange = { d ->
+                        this.ws.inspDueAt = combineDateAndTime(d, curTimePart)
+                        this.ws.setInspectorDirty(true)
+                    }
+                ),
+                TimePicker(
+                    label = "Giờ",
+                    value = curTimePart,
+                    modifier = Modifier(fill = 1),
+                    id = "insp.time." + selId,
+                    onChange = { tm ->
+                        this.ws.inspDueAt = combineDateAndTime(curDatePart, tm)
+                        this.ws.setInspectorDirty(true)
+                    }
+                )
+            ], gap = 6),
+            Input(
+                label = "Thời điểm thực hiện (YYYY-MM-DD HH:mm)",
+                value = this.ws.inspDueAt,
+                placeholder = "2026-12-19 18:00",
+                id = "insp.due." + selId,
+                onChange = { v ->
+                    this.ws.inspDueAt = v
+                    this.ws.setInspectorDirty(true)
+                }
+            ),
+            Wrap([
+                Chip(label = "+5p", onClick = { this.ws.applyInspectorPresetMinutes(5) }),
+                Chip(label = "+15p", onClick = { this.ws.applyInspectorPresetMinutes(15) }),
+                Chip(label = "+1 giờ", onClick = { this.ws.applyInspectorPresetMinutes(60) }),
+                Chip(label = "+1 ngày", onClick = { this.ws.applyInspectorPresetMinutes(1440) })
+            ], gap = 6),
+            Row([
+                Select(
+                    label = "Lặp lại",
+                    value = this.ws.inspRepeat,
+                    options = ["Một lần", "Hàng giờ", "Hàng ngày", "Hàng tuần", "Hàng tháng"],
+                    modifier = Modifier(fill = 1),
+                    id = "insp.rep." + selId,
+                    onChange = { v ->
+                        this.ws.inspRepeat = v
+                        this.ws.setInspectorDirty(true)
+                    }
+                ),
+                Select(
+                    label = "Ưu tiên",
+                    value = this.ws.inspPriority,
+                    options = ["Thấp", "Trung bình", "Cao"],
+                    modifier = Modifier(fill = 1),
+                    id = "insp.pri." + selId,
+                    onChange = { v ->
+                        this.ws.inspPriority = v
+                        this.ws.setInspectorDirty(true)
+                    }
+                )
+            ], gap = 8),
+            Select(
+                label = "Hành động khi đến giờ",
+                value = this.ws.inspAction,
+                options = ["Thông báo hệ thống", "Gọi Webhook (Edge Function)", "Gửi Telegram"],
+                id = "insp.act." + selId,
+                onChange = { v ->
+                    this.ws.inspAction = v
+                    this.ws.setInspectorDirty(true)
+                }
+            ),
+            Input(
+                label = "Đích gọi / Chat ID",
+                value = this.ws.inspTargetUrl,
+                placeholder = "https://... hoặc Telegram Chat ID",
+                id = "insp.url." + selId,
+                onChange = { v ->
+                    this.ws.inspTargetUrl = v
+                    this.ws.setInspectorDirty(true)
+                }
+            ),
+            Row([
+                Text("Payload JSON", Modifier(fontWeight = "600", fill = 1)),
+                Button(
+                    label = if (this.ws.inspPayloadExpanded) "Thu gọn" else "Mở rộng",
+                    tone = ButtonTone.GHOST,
+                    size = ButtonSize.SM,
+                    onClick = { this.ws.inspPayloadExpanded = !this.ws.inspPayloadExpanded }
+                ),
+                Button(
+                    label = "Format JSON",
+                    tone = ButtonTone.SECONDARY,
+                    size = ButtonSize.SM,
+                    onClick = { this.ws.formatInspPayloadJson() }
+                )
+            ], gap = 6),
+            CodeEditor(
+                value = this.ws.inspPayloadJson,
+                language = "json",
+                height = editorHeight,
+                wrap = true,
+                fontSize = 12,
+                id = "insp.json." + selId + "." + this.ws.inspJsonRev.toString(),
+                onChange = { v -> this.ws.setInspPayloadJson(v) }
+            )
+        ]
+
+        if (jsonInvalid) {
+            bodyItems.add(Banner(
+                tone = Tone.ERROR,
+                title = "Lỗi cú pháp JSON",
+                message = this.ws.inspPayloadError
+            ))
+        }
+
+        bodyItems.add(TextArea(
+            label = "Ghi chú kèm theo",
+            value = this.ws.inspDetail,
+            rows = 3,
+            placeholder = "Nội dung gửi đi khi đến giờ hẹn...",
+            id = "insp.det." + selId,
+            onChange = { v ->
+                this.ws.inspDetail = v
+                this.ws.setInspectorDirty(true)
+            }
+        ))
+
+        return Column([
+            Section(
+                title = "Chi tiết & Cài đặt tác vụ",
+                subtitle = this.ws.inspTitle,
+                children = []
+            ),
+            Scroll(height = 370, children = bodyItems),
+            Divider(),
+            Row([
+                Button(
+                    label = "Chạy thử",
+                    tone = ButtonTone.OUTLINE,
+                    size = ButtonSize.SM,
+                    icon = "play",
+                    disabled = jsonInvalid,
+                    onClick = { this.ws.runInspectorScheduleNow() }
+                ),
+                Spacer(Modifier(fill = 1)),
+                Button(
+                    label = "Hủy",
+                    tone = ButtonTone.GHOST,
+                    size = ButtonSize.SM,
+                    onClick = { this.ws.selectScheduleForInspector(this.ws.selectedScheduleId) }
+                ),
+                Button(
+                    label = "Lưu thay đổi",
+                    tone = ButtonTone.PRIMARY,
+                    size = ButtonSize.SM,
+                    icon = "save",
+                    disabled = jsonInvalid,
+                    onClick = { this.ws.saveInspectorChanges() }
+                )
+            ], gap = 6)
+        ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 14))
     }
 
     fun renderDayDetailCard(item: ScheduleItem): Widget {
@@ -1936,62 +2706,68 @@ class NoteScheduleApp extends Application {
         val sAct = item.actionType + ""
         val repText = minutesToRepeatOption(sRep)
         val statusText = if (sDone) "Hoàn thành" else scheduleStatusLabel(item)
-        val priTone = if (sPri == "Cao") Tone.ERROR else (if (sPri == "Trung bình") Tone.WARN else Tone.INFO)
 
         return Column([
             Row([
-                Text(sTitle, Modifier(fontWeight = "650", fill = 1)),
+                Text(sTitle, Modifier(fontWeight = "600", fill = 1)),
                 Badge(label = actionTypeBadge(sAct), tone = Tone.INFO)
             ], gap = 6),
             Muted(repText + ", " + extractTimePart(sDue)),
             Row([
                 Badge(label = statusText, tone = if (sDone) Tone.INFO else scheduleTone(item)),
-                Badge(label = sPri, tone = priTone),
+                Badge(label = sPri, tone = priorityTone(sPri)),
                 Spacer(Modifier(fill = 1)),
-                Button(label = "Chạy", tone = ButtonTone.GHOST, onClick = { this.ws.runScheduleNow(sid) }),
-                Button(label = "Sửa", tone = ButtonTone.GHOST, onClick = { this.ws.editSchedule(sid) })
+                Button(label = "Chạy", tone = ButtonTone.OUTLINE, size = ButtonSize.SM, onClick = { this.ws.runScheduleNow(sid) }),
+                Button(label = "Sửa", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.editSchedule(sid) })
             ], gap = 4)
-        ], gap = 6, modifier = Modifier(background = "#ffffff", border = 1, borderColor = "#e2e8f0", rounded = 10, padding = 10))
+        ], gap = 6, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 10, padding = 10))
     }
 
     fun buildScheduleTopBar(): Widget {
         val subLabel = if (this.ws.scheduleViewMode == "Danh sách") "Chế độ Danh sách" else "Chế độ Lịch"
         return Toolbar([
-            Row([
-                Muted("Lịch & Tác vụ  /"),
-                Heading(subLabel)
-            ], gap = 6),
+            Breadcrumb(
+                items = [
+                    BreadcrumbItem("bc.sched.root", "Lịch & Tác vụ"),
+                    BreadcrumbItem("bc.sched.cur", subLabel)
+                ]
+            ),
             Spacer(Modifier(fill = 1)),
-            Button(label = "+ Tạo tác vụ mới", tone = ButtonTone.PRIMARY, onClick = { this.ws.openNewTaskModal("") })
-        ], gap = 10)
+            Button(label = "Xuất ra ~/Documents", tone = ButtonTone.OUTLINE, size = ButtonSize.SM, icon = "download", onClick = { this.ws.exportAll() }),
+            Button(label = "+ Tạo tác vụ mới", tone = ButtonTone.PRIMARY, size = ButtonSize.SM, onClick = { this.ws.openNewTaskModal("") })
+        ], gap = 8)
     }
 
     fun buildSchedulePane(): Widget {
         val viewMode = this.ws.scheduleViewMode
         val todayKey = extractDatePart(OsTime.local())
-        val anchor = this.ws.calendarAnchorDate
-        val year = parseSmallInt(anchor.substring(0, 4), 2026)
-        val month = parseSmallInt(anchor.substring(5, 7), 1)
+        val totalAll = this.ws.schedules.size()
+        val totalUpcoming = this.countSchedulesUpcoming()
+        val totalOverdue = this.countSchedulesOverdue()
+        val totalDone = this.countSchedulesDone()
 
         val modeSwitch = Row([
-            Button(
-                label = "Danh sách",
-                tone = if (viewMode == "Danh sách") ButtonTone.PRIMARY else ButtonTone.GHOST,
-                onClick = { this.ws.setScheduleViewMode("Danh sách") }
-            ),
-            Button(
-                label = "Lịch",
-                tone = if (viewMode == "Lịch") ButtonTone.PRIMARY else ButtonTone.GHOST,
-                onClick = { this.ws.setScheduleViewMode("Lịch") }
+            SegmentedControl(
+                options = ["Danh sách", "Lịch"],
+                value = viewMode,
+                id = "sched.view.mode",
+                onChange = { next -> this.ws.setScheduleViewMode(next) }
             ),
             Spacer(Modifier(fill = 1)),
-            Button(label = "<", tone = ButtonTone.GHOST, onClick = { this.ws.shiftCalendarMonth(-1) }),
-            Button(label = "Hôm nay", tone = ButtonTone.GHOST, onClick = { this.ws.calendarAnchorDate = todayKey }),
-            Button(label = ">", tone = ButtonTone.GHOST, onClick = { this.ws.shiftCalendarMonth(1) }),
-            Heading("Tháng " + padTwo(month) + ", " + year.toString())
+            Button(label = "<", tone = ButtonTone.OUTLINE, size = ButtonSize.SM, onClick = { this.ws.shiftCalendarMonth(-1) }),
+            Button(label = "Hôm nay", tone = ButtonTone.OUTLINE, size = ButtonSize.SM, onClick = { this.ws.setCalendarDate(todayKey) }),
+            Button(label = ">", tone = ButtonTone.OUTLINE, size = ButtonSize.SM, onClick = { this.ws.shiftCalendarMonth(1) }),
+            Muted(this.ws.calendarMonth)
         ], gap = 6)
 
         if (viewMode == "Danh sách") {
+            val kpiRow = Grid(4, [
+                this.buildKpiCard("Tổng tác vụ", totalAll, "Tất cả mục", Tone.INFO, "Tất cả"),
+                this.buildKpiCard("Sắp tới", totalUpcoming, "Đang chờ chạy", Tone.INFO, "Sắp tới"),
+                this.buildKpiCard("Quá hạn", totalOverdue, "Cần xử lý", Tone.ERROR, "Quá hạn"),
+                this.buildKpiCard("Hoàn thành", totalDone, "Đã xong", Tone.INFO, "Đã xong")
+            ], gap = 10)
+
             val list = this.filteredSchedules()
             val pSize = if (this.ws.pageSize < 4) 10 else this.ws.pageSize
             val totalFiltered = list.size()
@@ -2010,107 +2786,105 @@ class NoteScheduleApp extends Application {
                 i = i + 1
             }
             if (schedWidgets.size() == 0) {
-                schedWidgets.add(Muted("Chưa có lịch hoặc tác vụ tự động nào trong mục này."))
+                schedWidgets.add(EmptyState(
+                    title = "Không có tác vụ trong mục này",
+                    description = "Tạo tác vụ mới hoặc đổi bộ lọc để xem các lịch hẹn khác.",
+                    actionLabel = "+ Tạo tác vụ mới",
+                    onAction = { this.ws.openNewTaskModal("") }
+                ))
             }
 
-            return Column([
-                modeSwitch,
+            val leftList = Column([
+                Wrap([
+                    FilterChip(label = "Tất cả (" + totalAll.toString() + ")", selected = this.ws.scheduleFilter == "Tất cả", onToggle = { this.ws.setScheduleFilter("Tất cả") }),
+                    FilterChip(label = "Sắp tới (" + totalUpcoming.toString() + ")", selected = this.ws.scheduleFilter == "Sắp tới", onToggle = { this.ws.setScheduleFilter("Sắp tới") }),
+                    FilterChip(label = "Quá hạn (" + totalOverdue.toString() + ")", selected = this.ws.scheduleFilter == "Quá hạn", onToggle = { this.ws.setScheduleFilter("Quá hạn") }),
+                    FilterChip(label = "Đã xong (" + totalDone.toString() + ")", selected = this.ws.scheduleFilter == "Đã xong", onToggle = { this.ws.setScheduleFilter("Đã xong") })
+                ], gap = 6),
                 Row([
-                    Input(
-                        label = "",
+                    SearchBar(
                         value = this.ws.scheduleSearch,
                         placeholder = "Tìm lịch hẹn...",
                         modifier = Modifier(fill = 2),
+                        id = "sched.search.bar",
                         onChange = { next -> this.ws.setScheduleSearch(next) }
                     ),
                     Select(
                         label = "",
-                        value = this.ws.scheduleFilter,
-                        options = ["Tất cả", "Sắp tới", "Quá hạn", "Đã xong"],
+                        value = this.ws.scheduleChannelFilter,
+                        options = ["Tất cả", "Thông báo", "Webhook", "Telegram"],
                         modifier = Modifier(fill = 1),
-                        onChange = { next -> this.ws.setScheduleFilter(next) }
+                        onChange = { next -> this.ws.setScheduleChannelFilter(next) }
                     ),
                     Button(
                         label = "Đồng bộ hàng đợi",
-                        tone = ButtonTone.GHOST,
+                        tone = ButtonTone.OUTLINE,
+                        size = ButtonSize.SM,
+                        icon = "refresh",
                         onClick = { this.ws.syncQueueStatuses() }
                     )
                 ], gap = 8),
-                Scroll(height = 420, children = schedWidgets),
-                Row([
-                    Button(
-                        label = "Trang trước",
-                        tone = ButtonTone.GHOST,
-                        onClick = { if (this.ws.schedulePage > 1) { this.ws.schedulePage = this.ws.schedulePage - 1 } }
-                    ),
-                    Spacer(Modifier(fill = 1)),
-                    Muted("Trang " + this.ws.schedulePage.toString() + "/" + totalPages.toString() + " (" + totalFiltered.toString() + " tác vụ)"),
-                    Spacer(Modifier(fill = 1)),
-                    Button(
-                        label = "Trang sau",
-                        tone = ButtonTone.GHOST,
-                        onClick = { if (this.ws.schedulePage < totalPages) { this.ws.schedulePage = this.ws.schedulePage + 1 } }
-                    )
-                ], gap = 6)
+                Scroll(height = 340, children = schedWidgets),
+                Pagination(
+                    page = this.ws.schedulePage,
+                    totalPages = totalPages,
+                    totalItems = totalFiltered,
+                    id = "sched.list.pager",
+                    onChange = { next -> this.ws.schedulePage = parseSmallInt(next, 1) }
+                )
+            ], gap = 8)
+
+            val splitPanel = ResizableSplit(
+                first = leftList,
+                second = this.buildScheduleInspector(),
+                ratio = 55,
+                direction = SplitDirection.HORIZONTAL,
+                height = 460,
+                gap = 12,
+                minFirstWidth = 300,
+                maxFirstWidth = 720
+            )
+
+            return Column([
+                modeSwitch,
+                kpiRow,
+                splitPanel
             ], gap = 10)
         }
 
-        val weekdayHeaders: Widget[] = [
-            Text("T2", Modifier(textAlign = "center", fontWeight = "650", color = "#475569")),
-            Text("T3", Modifier(textAlign = "center", fontWeight = "650", color = "#475569")),
-            Text("T4", Modifier(textAlign = "center", fontWeight = "650", color = "#475569")),
-            Text("T5", Modifier(textAlign = "center", fontWeight = "650", color = "#475569")),
-            Text("T6", Modifier(textAlign = "center", fontWeight = "650", color = "#475569")),
-            Text("T7", Modifier(textAlign = "center", fontWeight = "650", color = "#475569")),
-            Text("CN", Modifier(textAlign = "center", fontWeight = "650", color = "#475569"))
-        ]
-
-        val leadBlanks = firstWeekdayOffsetMonday(year, month)
-        val totalDays = daysInMonth(year, month)
-        var cells: Widget[] = []
-        var b: Int = 0
-        while (b < leadBlanks) {
-            cells.add(Column([Muted("")], gap = 2, modifier = Modifier(background = "#f8fafc", border = 1, borderColor = "#eef2f6", rounded = 8, padding = 6, height = 74)))
-            b = b + 1
-        }
-        var dayNum: Int = 1
-        while (dayNum <= totalDays) {
-            val dKey = makeDateKey(year, month, dayNum)
-            val dayTasks = this.tasksForDate(dKey)
-            val cnt = dayTasks.size()
-            val isSelected = dKey == anchor
-            val isToday = dKey == todayKey
-            val borderCol = if (isSelected) "#4f46e5" else "#e2e8f0"
-            val bgCol = if (isSelected) "#eef2ff" else (if (isToday) "#f8fafc" else "#ffffff")
-
-            var cellChildren: Widget[] = [
-                Button(
-                    label = dayNum.toString(),
-                    tone = if (isSelected || isToday) ButtonTone.PRIMARY else ButtonTone.GHOST,
-                    onClick = { this.ws.calendarAnchorDate = dKey }
-                )
-            ]
-            var tIdx: Int = 0
-            while (tIdx < cnt && tIdx < 1) {
-                val tItem = dayTasks[tIdx]
-                val shortLabel = extractTimePart(tItem.dueAt + "") + " " + OsText.truncate(tItem.title + "", 10, "..")
-                cellChildren.add(Badge(shortLabel, scheduleTone(tItem)))
-                tIdx = tIdx + 1
-            }
-            if (cnt > 1) {
-                cellChildren.add(Muted("+" + (cnt - 1).toString() + " việc"))
-            }
-            cells.add(Column(cellChildren, gap = 3, modifier = Modifier(background = bgCol, border = 1, borderColor = borderCol, rounded = 8, padding = 5, height = 74)))
-            dayNum = dayNum + 1
+        val anchor = this.ws.calendarAnchorDate
+        val calMonth = if (this.ws.calendarMonth != "") this.ws.calendarMonth else extractMonthKey(anchor)
+        var calEvents: String[] = []
+        var eIdx: Int = 0
+        while (eIdx < this.ws.schedules.size()) {
+            val s = this.ws.schedules[eIdx]
+            val sid = s.id + ""
+            val sTitle = s.title + ""
+            val sDue = s.dueAt + ""
+            val sDet = s.detail + ""
+            calEvents.add(CalendarEvent(
+                id = sid,
+                title = sTitle,
+                date = extractDatePart(sDue),
+                time = extractTimePart(sDue),
+                tone = scheduleTone(s),
+                description = sDet
+            ))
+            eIdx = eIdx + 1
         }
 
         val calendarPane = Column([
             modeSwitch,
-            Grid(7, weekdayHeaders, gap = 4),
-            Scroll(height = 420, children = [
-                Grid(7, cells, gap = 4)
-            ])
-        ], gap = 8, modifier = Modifier(background = "#ffffff", border = 1, borderColor = "#e2e8f0", rounded = 12, padding = 12))
+            Calendar(
+                month = calMonth,
+                selectedDate = anchor,
+                events = calEvents,
+                id = "sched.cal",
+                showNavigation = false,
+                onSelectDate = { d -> this.ws.setCalendarDate(d) },
+                onMonthChange = { m -> this.ws.setCalendarMonthValue(m) }
+            )
+        ], gap = 10)
 
         val selectedTasks = this.tasksForDate(anchor)
         var detailCards: Widget[] = []
@@ -2120,46 +2894,59 @@ class NoteScheduleApp extends Application {
             dIdx = dIdx + 1
         }
         if (detailCards.size() == 0) {
-            detailCards.add(Muted("Chưa có tác vụ nào trong ngày " + formatDisplayDate(anchor) + "."))
+            detailCards.add(EmptyState(
+                title = "Chưa có tác vụ nào",
+                description = "Chưa có lịch nào vào ngày " + formatDisplayDate(anchor) + "."
+            ))
         }
 
         val rightDetail = Column([
-            Heading(formatDisplayDate(anchor)),
-            Muted(selectedTasks.size().toString() + " tác vụ đã lên lịch"),
+            Section(
+                title = formatDisplayDate(anchor),
+                subtitle = selectedTasks.size().toString() + " tác vụ đã lên lịch",
+                children = []
+            ),
             Button(
                 label = "+ Thêm lịch ngày này",
-                tone = ButtonTone.GHOST,
+                tone = ButtonTone.OUTLINE,
+                size = ButtonSize.SM,
                 modifier = Modifier(fillMaxWidth = true),
                 onClick = { this.ws.openNewTaskModal(anchor) }
             ),
-            Scroll(height = 370, children = detailCards),
+            Scroll(height = 300, children = detailCards),
             Button(
                 label = "Đồng bộ hàng đợi",
-                tone = ButtonTone.GHOST,
+                tone = ButtonTone.SECONDARY,
+                size = ButtonSize.SM,
+                icon = "refresh",
                 modifier = Modifier(fillMaxWidth = true),
                 onClick = { this.ws.syncQueueStatuses() }
             )
-        ], gap = 8, modifier = Modifier(background = "#ffffff", border = 1, borderColor = "#e2e8f0", rounded = 12, padding = 12))
+        ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 14))
 
-        return Split(first = calendarPane, second = rightDetail, ratio = 68, direction = SplitDirection.HORIZONTAL, height = 540, gap = 12)
+        return ResizableSplit(first = calendarPane, second = rightDetail, ratio = 68, direction = SplitDirection.HORIZONTAL, height = 460, gap = 12, minFirstWidth = 360, maxFirstWidth = 820)
     }
 
     fun buildAutomationTopBar(): Widget {
         return Toolbar([
-            Row([
-                Muted("Tự động hóa  /"),
-                Heading("Quy trình & Mẫu")
-            ], gap = 6),
-            Input(
-                label = "",
+            Breadcrumb(
+                items = [
+                    BreadcrumbItem("bc.auto.root", "Tự động hóa"),
+                    BreadcrumbItem("bc.auto.cur", "Quy trình & Mẫu")
+                ]
+            ),
+            SearchBar(
                 value = this.ws.automationSearch,
                 placeholder = "Tìm quy trình...",
                 modifier = Modifier(fill = 1),
+                id = "auto.search.bar",
+                shortcut = "Ctrl+K",
+                onShortcut = { this.ws.quickSearchOpen = true },
                 onChange = { next -> this.ws.automationSearch = next }
             ),
-            Button(label = "Cấu hình Webhook", tone = ButtonTone.GHOST, onClick = { this.ws.webhookConfigOpen = true }),
-            Button(label = "+ Tạo quy trình mới", tone = ButtonTone.PRIMARY, onClick = { this.ws.openNewTaskModal("") })
-        ], gap = 10)
+            Button(label = "Cấu hình Webhook", tone = ButtonTone.OUTLINE, size = ButtonSize.SM, icon = "settings", onClick = { this.ws.webhookConfigOpen = true }),
+            Button(label = "+ Tạo quy trình mới", tone = ButtonTone.PRIMARY, size = ButtonSize.SM, onClick = { this.ws.openNewTaskModal("") })
+        ], gap = 8)
     }
 
     fun buildAutomationPane(): Widget {
@@ -2181,7 +2968,7 @@ class NoteScheduleApp extends Application {
                 val statusLine = if (sActive) ("Hoạt động" + (if (sLastRun != "") " · Đã chạy " + sLastRun else " · Chờ kích hoạt")) else "Tạm dừng"
                 activeCards.add(Column([
                     Row([
-                        Text(sTitle, Modifier(fontWeight = "650", fontSize = 14, fill = 1)),
+                        Text(sTitle, Modifier(fontWeight = "600", fontSize = 14, fill = 1)),
                         Switch(
                             label = "",
                             checked = sActive,
@@ -2195,150 +2982,357 @@ class NoteScheduleApp extends Application {
                     Muted(statusLine),
                     Divider(),
                     Row([
-                        Badge(label = actionChannelTag(sAct), tone = Tone.INFO),
+                        Tag(label = actionChannelTag(sAct), tone = Tone.INFO),
                         Spacer(Modifier(fill = 1)),
-                        Button(label = "Chạy thử", tone = ButtonTone.GHOST, onClick = { this.ws.runScheduleNow(sid) })
+                        Button(label = "Sửa", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.editSchedule(sid) }),
+                        Button(label = "Chạy thử", tone = ButtonTone.OUTLINE, size = ButtonSize.SM, icon = "play", onClick = { this.ws.runScheduleNow(sid) })
                     ], gap = 6)
-                ], gap = 8, modifier = Modifier(background = "#ffffff", border = 1, borderColor = "#e2e8f0", rounded = 12, padding = 14)))
+                ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 14)))
             }
             i = i + 1
         }
-        if (activeCards.size() == 0) {
-            activeCards.add(Card("Chưa có quy trình", [
-                Muted("Bấm + Tạo quy trình mới hoặc chọn một mẫu tự động hóa nhanh bên dưới.")
-            ]))
+        val activeSectionContent: Widget = if (activeCards.size() == 0) {
+            EmptyState(
+                title = "Chưa có quy trình phù hợp",
+                description = "Tạo quy trình mới hoặc chọn nhanh từ 3 mẫu tự động hóa bên dưới.",
+                actionLabel = "+ Tạo quy trình mới",
+                onAction = { this.ws.openNewTaskModal("") }
+            )
+        } else {
+            Grid(2, activeCards, gap = 12)
         }
 
         val templatesGrid = Grid(3, [
             Column([
-                Text("Gửi tin Telegram khi đến hạn", Modifier(fontWeight = "650", fontSize = 14)),
+                Center([
+                    Icon(name = "send", size = 18, color = "#0284C7")
+                ], modifier = ModifierEx(background = "#E0F2FE", radius = 10, width = 36, height = 36)),
+                Text("Gửi tin Telegram khi đến hạn", Modifier(fontWeight = "600", fontSize = 14)),
                 Muted("Thông báo tự động qua nhóm Telegram khi tác vụ đến hạn xử lý"),
                 Spacer(Modifier(fill = 1)),
                 Button(
                     label = "+ Dùng mẫu",
-                    tone = ButtonTone.GHOST,
+                    tone = ButtonTone.SECONDARY,
+                    size = ButtonSize.SM,
                     modifier = Modifier(fillMaxWidth = true),
                     onClick = { this.ws.applyAutomationTemplate("telegram_due") }
                 )
-            ], gap = 8, modifier = Modifier(background = "#ffffff", border = 1, borderColor = "#e2e8f0", rounded = 12, padding = 14)),
+            ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 14)),
             Column([
-                Text("Gọi Webhook kèm Payload JSON", Modifier(fontWeight = "650", fontSize = 14)),
+                Center([
+                    Icon(name = "workflow", size = 18, color = "#4F46E5")
+                ], modifier = ModifierEx(background = "#EEF2FF", radius = 10, width = 36, height = 36)),
+                Text("Gọi Webhook kèm Payload JSON", Modifier(fontWeight = "600", fontSize = 14)),
                 Muted("Gửi nội dung JSON đến địa chỉ Webhook tùy chỉnh khi sự kiện kích hoạt"),
                 Spacer(Modifier(fill = 1)),
                 Button(
                     label = "+ Dùng mẫu",
-                    tone = ButtonTone.GHOST,
+                    tone = ButtonTone.SECONDARY,
+                    size = ButtonSize.SM,
                     modifier = Modifier(fillMaxWidth = true),
                     onClick = { this.ws.applyAutomationTemplate("webhook_json") }
                 )
-            ], gap = 8, modifier = Modifier(background = "#ffffff", border = 1, borderColor = "#e2e8f0", rounded = 12, padding = 14)),
+            ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 14)),
             Column([
-                Text("Xuất ghi chú ra ~/Documents", Modifier(fontWeight = "650", fontSize = 14)),
+                Center([
+                    Icon(name = "download", size = 18, color = "#059669")
+                ], modifier = ModifierEx(background = "#ECFDF5", radius = 10, width = 36, height = 36)),
+                Text("Xuất ghi chú ra ~/Documents", Modifier(fontWeight = "600", fontSize = 14)),
                 Muted("Tự động sao lưu và xuất toàn bộ ghi chú cùng lịch hẹn ra thư mục cá nhân"),
                 Spacer(Modifier(fill = 1)),
                 Button(
                     label = "+ Dùng mẫu",
-                    tone = ButtonTone.GHOST,
+                    tone = ButtonTone.SECONDARY,
+                    size = ButtonSize.SM,
                     modifier = Modifier(fillMaxWidth = true),
                     onClick = { this.ws.applyAutomationTemplate("export_docs") }
                 )
-            ], gap = 8, modifier = Modifier(background = "#ffffff", border = 1, borderColor = "#e2e8f0", rounded = 12, padding = 14))
+            ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 14))
         ], gap = 12)
 
-        return Scroll(height = 540, children = [
+        return Scroll(height = 550, children = [
             Column([
-                Heading("Quy trình đang hoạt động"),
-                Grid(2, activeCards, gap = 12),
-                Heading("Mẫu tự động hóa nhanh"),
-                templatesGrid
-            ], gap = 14)
+                Section(
+                    title = "Quy trình đang hoạt động",
+                    subtitle = this.ws.schedules.size().toString() + " quy trình trong hệ thống",
+                    children = [activeSectionContent]
+                ),
+                Section(
+                    title = "Mẫu tự động hóa nhanh",
+                    subtitle = "Khởi tạo nhanh quy trình chuẩn chỉ với một bước",
+                    children = [templatesGrid]
+                )
+            ], gap = 16)
         ])
     }
 
     fun buildLogsTopBar(): Widget {
         return Toolbar([
-            Row([
-                Muted("Nhật ký Edge  /"),
-                Heading("Lịch sử thực thi")
-            ], gap = 6),
-            Spacer(Modifier(fill = 1)),
-            Button(label = "Đồng bộ hàng đợi", tone = ButtonTone.GHOST, onClick = { this.ws.syncQueueStatuses() }),
+            Breadcrumb(
+                items = [
+                    BreadcrumbItem("bc.logs.root", "Nhật ký Edge"),
+                    BreadcrumbItem("bc.logs.cur", "Lịch sử thực thi")
+                ]
+            ),
+            SearchBar(
+                value = this.ws.logSearch,
+                placeholder = "Tìm mã lỗi, tác vụ...",
+                modifier = Modifier(fill = 1),
+                id = "logs.search.bar",
+                shortcut = "Ctrl+K",
+                onShortcut = { this.ws.quickSearchOpen = true },
+                onChange = { v ->
+                    this.ws.logSearch = v
+                    this.ws.logPage = 1
+                }
+            ),
+            Button(label = "Làm mới", tone = ButtonTone.OUTLINE, size = ButtonSize.SM, icon = "refresh", onClick = { this.ws.syncQueueStatuses() }),
             Button(
                 label = "Xóa lịch sử",
                 tone = ButtonTone.GHOST,
-                onClick = {
-                    clearExecLogs()
-                    this.ws.execLogs = []
-                    Os.notify("Đã xóa lịch sử thực thi tác vụ")
-                }
+                size = ButtonSize.SM,
+                icon = "trash",
+                onClick = { this.ws.confirmClearLogsOpen = true }
             )
         ], gap = 8)
+    }
+
+    fun countLogsByStatus(targetStatus: String): Int {
+        var total: Int = 0
+        var i: Int = 0
+        while (i < this.ws.execLogs.size()) {
+            if ((this.ws.execLogs[i].status + "") == targetStatus) { total = total + 1 }
+            i = i + 1
+        }
+        return total
+    }
+
+    fun buildLogInspector(logList: Array<ExecLogItem>): Widget {
+        var foundIdx: Int = -1
+        var i: Int = 0
+        while (i < logList.size()) {
+            if ((logList[i].id + "") == this.ws.selectedLogId) {
+                foundIdx = i
+            }
+            i = i + 1
+        }
+        if (foundIdx < 0 && logList.size() > 0) {
+            foundIdx = 0
+        }
+        if (foundIdx < 0) {
+            return Column([
+                EmptyState(
+                    title = "Chưa chọn lượt thực thi",
+                    description = "Chọn một dòng nhật ký bên trái để xem chi tiết yêu cầu và phản hồi."
+                )
+            ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 16))
+        }
+
+        val lg = logList[foundIdx]
+        val lId = safeShortId(lg.id + "", 16)
+        val lSchedId = lg.scheduleId + ""
+        val lTitle = lg.scheduleTitle + ""
+        val lAct = lg.actionType + ""
+        val lStat = lg.status + ""
+        val lDet = lg.detail + ""
+        val lAt = lg.at + ""
+
+        var reqUrl = "Nội bộ hệ thống"
+        var reqPayload = "{}"
+        val sIdx = this.ws.findScheduleById(lSchedId)
+        if (sIdx >= 0) {
+            val s = this.ws.schedules[sIdx]
+            val sUrl = s.targetUrl + ""
+            if (sUrl != "") { reqUrl = sUrl }
+            val sP = s.payloadJson + ""
+            if (sP != "") { reqPayload = prettyJsonText(sP) }
+        }
+        val respBody = buildLogResponseJson(lStat, lDet, lAt)
+        val descJson = "[" +
+            buildDescriptionEntryJson("Phương thức", logMethodLabel(lAct)) + "," +
+            buildDescriptionEntryJson("Mã trạng thái", logHttpBadge(lStat)) + "," +
+            buildDescriptionEntryJson("Loại tác vụ", actionTypeBadge(lAct)) + "," +
+            buildDescriptionEntryJson("Thời điểm", lAt) +
+        "]"
+
+        return Column([
+            Row([
+                Text(lTitle, Modifier(fontWeight = "600", fontSize = 15, fill = 1)),
+                Badge(label = logHttpBadge(lStat), tone = queueStatusTone(lStat))
+            ], gap = 8),
+            Muted("Thực thi lúc: " + lAt),
+            KeyValue(label = "Đích gọi URL", value = reqUrl, mono = true, copyable = true),
+            DescriptionList(itemsJson = descJson, columns = 2),
+            Row([
+                Text("Request Payload", Modifier(fontWeight = "600", fill = 1)),
+                Button(
+                    label = "Sao chép",
+                    tone = ButtonTone.GHOST,
+                    size = ButtonSize.SM,
+                    onClick = { this.ws.copyToClipboard(reqPayload, "Request Payload") }
+                )
+            ], gap = 6),
+            CodeEditor(
+                value = reqPayload,
+                language = "json",
+                height = 125,
+                wrap = true,
+                fontSize = 12,
+                readOnly = true,
+                id = "log.req." + lId
+            ),
+            Row([
+                Text("Response Body", Modifier(fontWeight = "600", fill = 1)),
+                Button(
+                    label = "Sao chép",
+                    tone = ButtonTone.GHOST,
+                    size = ButtonSize.SM,
+                    onClick = { this.ws.copyToClipboard(respBody, "Response Body") }
+                )
+            ], gap = 6),
+            CodeEditor(
+                value = respBody,
+                language = "json",
+                height = 125,
+                wrap = true,
+                fontSize = 12,
+                readOnly = true,
+                id = "log.res." + lId
+            ),
+            Divider(),
+            Row([
+                Button(
+                    label = "Sao chép JSON",
+                    tone = ButtonTone.OUTLINE,
+                    size = ButtonSize.SM,
+                    icon = "copy",
+                    onClick = { this.ws.copyToClipboard(respBody, "JSON phản hồi") }
+                ),
+                Spacer(Modifier(fill = 1)),
+                Button(
+                    label = "Chạy lại tác vụ",
+                    tone = ButtonTone.PRIMARY,
+                    size = ButtonSize.SM,
+                    icon = "play",
+                    disabled = lSchedId == "",
+                    onClick = { this.ws.runScheduleNow(lSchedId) }
+                )
+            ], gap = 8)
+        ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 14))
     }
 
     fun buildLogsPane(): Widget {
         val q = this.ws.logSearch.trim().toLowerCase()
         val sFilter = this.ws.logStatusFilter
-        var rows: String[] = []
+        var filtered: Array<ExecLogItem> = []
         var i: Int = 0
         while (i < this.ws.execLogs.size()) {
             val lg = this.ws.execLogs[i]
             val lTitle = lg.scheduleTitle + ""
-            val lAct = lg.actionType + ""
             val lStat = lg.status + ""
             val lDet = lg.detail + ""
-            val lAt = lg.at + ""
-            val matchText = q == "" || lTitle.toLowerCase().contains(q) || lDet.toLowerCase().contains(q)
+            val matchText = q == "" || lTitle.toLowerCase().contains(q) || lDet.toLowerCase().contains(q) || logHttpBadge(lStat).toLowerCase().contains(q)
             val matchStat = sFilter == "Tất cả" || lStat == sFilter
             if (matchText && matchStat) {
-                rows.add(Cells([lTitle, actionTypeBadge(lAct), queueStatusLabel(lStat), lDet, lAt]))
+                filtered.add(lg)
             }
             i = i + 1
         }
-        val tableWidget: Widget = if (rows.size() > 0) {
-            LazyTable(
-                caption = "Tổng cộng " + rows.size().toString() + " bản ghi thực thi",
-                columns = ["Tác vụ", "Hành động", "Trạng thái", "Chi tiết / Lỗi", "Thời điểm"],
-                rows = rows,
-                pageSize = 20,
-                height = 410,
-                searchable = false,
-                id = "note.logs.table"
-            )
-        } else {
-            Muted("Chưa có lịch sử thực thi tác vụ.")
+
+        val totalAll = this.ws.execLogs.size()
+        val totalOk = this.countLogsByStatus("succeeded")
+        val totalErr = this.countLogsByStatus("failed")
+        val totalRun = this.countLogsByStatus("running")
+
+        val filterBar = Wrap([
+            FilterChip(label = "Tất cả (" + totalAll.toString() + ")", selected = sFilter == "Tất cả", onToggle = { this.ws.logStatusFilter = "Tất cả"; this.ws.logPage = 1 }),
+            FilterChip(label = "Thành công (" + totalOk.toString() + ")", selected = sFilter == "succeeded", onToggle = { this.ws.logStatusFilter = "succeeded"; this.ws.logPage = 1 }),
+            FilterChip(label = "Thất bại (" + totalErr.toString() + ")", selected = sFilter == "failed", onToggle = { this.ws.logStatusFilter = "failed"; this.ws.logPage = 1 }),
+            FilterChip(label = "Đang chạy (" + totalRun.toString() + ")", selected = sFilter == "running", onToggle = { this.ws.logStatusFilter = "running"; this.ws.logPage = 1 })
+        ], gap = 6)
+
+        val pSize = if (this.ws.pageSize < 4) 10 else this.ws.pageSize
+        val totalFiltered = filtered.size()
+        var totalPages = (totalFiltered + pSize - 1) / pSize
+        if (totalPages < 1) { totalPages = 1 }
+        if (this.ws.logPage > totalPages) { this.ws.logPage = totalPages }
+        if (this.ws.logPage < 1) { this.ws.logPage = 1 }
+        val startIdx = (this.ws.logPage - 1) * pSize
+        var endIdx = startIdx + pSize
+        if (endIdx > totalFiltered) { endIdx = totalFiltered }
+
+        var logCards: Widget[] = []
+        var j: Int = startIdx
+        while (j < endIdx) {
+            val lg = filtered[j]
+            val lid = lg.id + ""
+            val lTitle = lg.scheduleTitle + ""
+            val lAct = lg.actionType + ""
+            val lStat = lg.status + ""
+            val lAt = lg.at + ""
+            val isSel = lid == this.ws.selectedLogId || (this.ws.selectedLogId == "" && j == 0)
+            logCards.add(ColumnEx([
+                Row([
+                    Badge(label = logHttpBadge(lStat), tone = queueStatusTone(lStat)),
+                    Text(lTitle, Modifier(fontWeight = "600", fill = 1)),
+                    Button(
+                        label = "Chi tiết",
+                        tone = if (isSel) ButtonTone.PRIMARY else ButtonTone.GHOST,
+                        size = ButtonSize.SM,
+                        onClick = { this.ws.selectedLogId = lid }
+                    )
+                ], gap = 8),
+                Muted(logMethodLabel(lAct) + " · " + extractTimePart(lAt) + " · " + actionTypeBadge(lAct) + " · " + queueStatusLabel(lStat))
+            ], gap = 4, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = if (isSel) Theme.ACCENT else Theme.BORDER, radius = 10, padding = 10), clickable = true, onClick = { this.ws.selectedLogId = lid }, id = "log.card." + lid))
+            j = j + 1
+        }
+        if (logCards.size() == 0) {
+            logCards.add(EmptyState(
+                title = "Chưa có lịch sử thực thi",
+                description = "Chạy thử một tác vụ hoặc bấm Làm mới để đồng bộ kết quả từ Edge Function."
+            ))
         }
 
-        return Card("Lịch sử thực thi tác vụ & trạng thái lỗi", [
-            Row([
-                Input(
-                    label = "Tìm kiếm",
-                    value = this.ws.logSearch,
-                    placeholder = "Tên tác vụ hoặc thông báo lỗi...",
-                    modifier = Modifier(fill = 1),
-                    onChange = { v -> this.ws.logSearch = v }
-                ),
-                Select(
-                    label = "Trạng thái",
-                    value = this.ws.logStatusFilter,
-                    options = ["Tất cả", "queued", "running", "succeeded", "failed", "cancelled"],
-                    onChange = { v -> this.ws.logStatusFilter = v }
-                )
-            ], gap = 8),
-            tableWidget
-        ])
+        val leftCol = Column([
+            filterBar,
+            Scroll(height = 410, children = logCards),
+            Pagination(
+                page = this.ws.logPage,
+                totalPages = totalPages,
+                totalItems = totalFiltered,
+                id = "logs.list.pager",
+                onChange = { next -> this.ws.logPage = parseSmallInt(next, 1) }
+            )
+        ], gap = 8)
+
+        return ResizableSplit(
+            first = leftCol,
+            second = this.buildLogInspector(filtered),
+            ratio = 55,
+            direction = SplitDirection.HORIZONTAL,
+            height = 540,
+            gap = 12,
+            minFirstWidth = 300,
+            maxFirstWidth = 720
+        )
     }
 
     fun buildTrashTopBar(): Widget {
         return Toolbar([
-            Row([
-                Muted("Thùng rác  /"),
-                Heading("Ghi chú đã xóa")
-            ], gap = 6),
+            Breadcrumb(
+                items = [
+                    BreadcrumbItem("bc.trash.root", "Thùng rác"),
+                    BreadcrumbItem("bc.trash.cur", "Ghi chú đã xóa")
+                ]
+            ),
             Spacer(Modifier(fill = 1)),
             Button(
                 label = "Dọn sạch thùng rác",
-                tone = ButtonTone.GHOST,
-                onClick = { this.ws.emptyTrash() }
+                tone = ButtonTone.OUTLINE,
+                size = ButtonSize.SM,
+                icon = "trash",
+                disabled = this.ws.trash.size() == 0,
+                onClick = { this.ws.confirmEmptyTrashOpen = true }
             )
         ], gap = 8)
     }
@@ -2354,25 +3348,31 @@ class NoteScheduleApp extends Application {
             val tDel = t.deletedAt + ""
             cards.add(Card(tTitle, [
                 Row([
-                    Badge(tCat, Tone.INFO),
+                    Tag(tCat, Tone.INFO),
                     Muted("Xóa lúc: " + tDel),
                     Spacer(Modifier(fill = 1)),
                     Button(
                         label = "Khôi phục",
                         tone = ButtonTone.PRIMARY,
+                        size = ButtonSize.SM,
                         onClick = { this.ws.restoreTrashedNote(tid) }
                     ),
                     Button(
                         label = "Xóa vĩnh viễn",
                         tone = ButtonTone.GHOST,
-                        onClick = { this.ws.purgeTrashedNote(tid) }
+                        size = ButtonSize.SM,
+                        modifier = Modifier(color = Theme.DANGER),
+                        onClick = { this.ws.confirmPurgeId = tid }
                     )
                 ], gap = 6)
             ]))
             i = i + 1
         }
         if (cards.size() == 0) {
-            cards.add(Muted("Thùng rác trống."))
+            return EmptyState(
+                title = "Thùng rác trống",
+                description = "Các ghi chú đã xóa sẽ tạm lưu tại đây để bạn khôi phục khi cần."
+            )
         }
 
         return Card("Khôi phục ghi chú đã xóa", [
@@ -2385,98 +3385,124 @@ class NoteScheduleApp extends Application {
         val curDatePart = extractDatePart(this.ws.draftDueAt)
         val curTimePart = extractTimePart(this.ws.draftDueAt)
         val modalTitle = if (this.ws.editingScheduleId != "") "Cập nhật tác vụ" else "Tạo tác vụ mới"
+        val jsonInvalid = this.ws.draftPayloadError != ""
+
+        val modalBody = Column([
+            Input(
+                label = "Tiêu đề nhắc việc",
+                value = this.ws.draftTitle,
+                placeholder = "Ví dụ: Gửi báo cáo ngày, Đồng bộ dữ liệu...",
+                onChange = { next -> this.ws.setDraftTitle(next) }
+            ),
+            Column([
+                Row([
+                    DatePicker(
+                        label = "Ngày",
+                        value = curDatePart,
+                        modifier = Modifier(fill = 1),
+                        id = "sched.date",
+                        onChange = { d -> this.ws.setDraftDueAt(combineDateAndTime(d, curTimePart)) }
+                    ),
+                    TimePicker(
+                        label = "Giờ",
+                        value = curTimePart,
+                        modifier = Modifier(fill = 1),
+                        id = "sched.time",
+                        onChange = { tm -> this.ws.setDraftDueAt(combineDateAndTime(curDatePart, tm)) }
+                    )
+                ], gap = 8),
+                Wrap([
+                    Button(label = "+5p", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { this.ws.applyPresetMinutes(5) }),
+                    Button(label = "+15p", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { this.ws.applyPresetMinutes(15) }),
+                    Button(label = "+1 giờ", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { this.ws.applyPresetMinutes(60) }),
+                    Button(label = "+1 ngày", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { this.ws.applyPresetMinutes(1440) })
+                ], gap = 6)
+            ], gap = 6),
+            Row([
+                Select(
+                    label = "Lặp lại",
+                    value = this.ws.draftRepeat,
+                    options = ["Một lần", "Hàng giờ", "Hàng ngày", "Hàng tuần", "Hàng tháng"],
+                    modifier = Modifier(fill = 1),
+                    onChange = { next -> this.ws.setDraftRepeat(next) }
+                ),
+                Select(
+                    label = "Ưu tiên",
+                    value = this.ws.draftPriority,
+                    options = ["Cao", "Trung bình", "Thấp"],
+                    modifier = Modifier(fill = 1),
+                    onChange = { next -> this.ws.setDraftPriority(next) }
+                )
+            ], gap = 8),
+            Select(
+                label = "Hành động khi đến giờ",
+                value = this.ws.draftAction,
+                options = ["Thông báo hệ thống", "Gọi Webhook (Edge Function)", "Gửi Telegram"],
+                onChange = { next -> this.ws.setDraftAction(next) }
+            ),
+            Input(
+                label = "Đích gọi / Chat ID",
+                value = this.ws.draftTargetUrl,
+                placeholder = "https://... hoặc Telegram Chat ID",
+                onChange = { next -> this.ws.setDraftTargetUrl(next) }
+            ),
+            Column([
+                Row([
+                    Text("Payload JSON", Modifier(fontWeight = "600", fontSize = 12, fill = 1)),
+                    Button(label = "Format JSON", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.formatDraftPayloadJson() })
+                ], gap = 6),
+                TextArea(
+                    label = "",
+                    value = this.ws.draftPayloadJson,
+                    rows = 4,
+                    placeholder = "{\\"source\\":\\"note\\"}",
+                    id = "task.payload.json",
+                    error = this.ws.draftPayloadError,
+                    monospace = true,
+                    dark = true,
+                    onChange = { next -> this.ws.setDraftPayloadJson(next) }
+                )
+            ], gap = 4),
+            Input(
+                label = "Ghi chú kèm theo",
+                value = this.ws.draftDetail,
+                placeholder = "Nội dung gửi đi khi đến giờ hẹn...",
+                onChange = { next -> this.ws.setDraftDetail(next) }
+            )
+        ], gap = 10)
 
         return Modal(
             title = modalTitle,
             open = this.ws.taskModalOpen,
             onClose = { this.ws.taskModalOpen = false },
             closeId = "task.modal.close",
-            children = [
-                Column([
-                    Input(
-                        label = "Tiêu đề nhắc việc",
-                        value = this.ws.draftTitle,
-                        placeholder = "Ví dụ: Gửi báo cáo ngày, Đồng bộ dữ liệu...",
-                        onChange = { next -> this.ws.setDraftTitle(next) }
-                    ),
-                    Row([
-                        DatePicker(
-                            label = "Ngày",
-                            value = curDatePart,
-                            modifier = Modifier(fill = 1),
-                            id = "sched.date",
-                            onChange = { d -> this.ws.setDraftDueAt(combineDateAndTime(d, curTimePart)) }
-                        ),
-                        TimePicker(
-                            label = "Giờ",
-                            value = curTimePart,
-                            modifier = Modifier(fill = 1),
-                            id = "sched.time",
-                            onChange = { tm -> this.ws.setDraftDueAt(combineDateAndTime(curDatePart, tm)) }
-                        )
-                    ], gap = 6),
-                    Input(
-                        label = "Thời điểm (YYYY-MM-DD HH:mm)",
-                        value = this.ws.draftDueAt,
-                        placeholder = "2026-12-19 18:00",
-                        onChange = { next -> this.ws.setDraftDueAt(next) }
-                    ),
-                    Row([
-                        Button(label = "+5p", tone = ButtonTone.GHOST, onClick = { this.ws.applyPresetMinutes(5) }),
-                        Button(label = "+15p", tone = ButtonTone.GHOST, onClick = { this.ws.applyPresetMinutes(15) }),
-                        Button(label = "+1 giờ", tone = ButtonTone.GHOST, onClick = { this.ws.applyPresetMinutes(60) }),
-                        Button(label = "+1 ngày", tone = ButtonTone.GHOST, onClick = { this.ws.applyPresetMinutes(1440) })
-                    ], gap = 6),
-                    Row([
-                        Select(
-                            label = "Lặp lại",
-                            value = this.ws.draftRepeat,
-                            options = ["Một lần", "Hàng giờ", "Hàng ngày", "Hàng tuần"],
-                            modifier = Modifier(fill = 1),
-                            onChange = { next -> this.ws.setDraftRepeat(next) }
-                        ),
-                        Select(
-                            label = "Ưu tiên",
-                            value = this.ws.draftPriority,
-                            options = ["Cao", "Trung bình", "Thấp"],
-                            modifier = Modifier(fill = 1),
-                            onChange = { next -> this.ws.setDraftPriority(next) }
-                        )
-                    ], gap = 8),
-                    Select(
-                        label = "Hành động khi đến giờ",
-                        value = this.ws.draftAction,
-                        options = ["Thông báo hệ thống", "Gọi Webhook (Edge Function)", "Gửi Telegram"],
-                        onChange = { next -> this.ws.setDraftAction(next) }
-                    ),
-                    Input(
-                        label = "Đích gọi / Chat ID",
-                        value = this.ws.draftTargetUrl,
-                        placeholder = "https://... hoặc Telegram Chat ID",
-                        onChange = { next -> this.ws.setDraftTargetUrl(next) }
-                    ),
-                    Input(
-                        label = "Payload JSON",
-                        value = this.ws.draftPayloadJson,
-                        placeholder = "{\\"source\\":\\"note\\"}",
-                        onChange = { next -> this.ws.setDraftPayloadJson(next) }
-                    ),
-                    Input(
-                        label = "Ghi chú kèm theo",
-                        value = this.ws.draftDetail,
-                        placeholder = "Nội dung gửi đi khi đến giờ hẹn...",
-                        onChange = { next -> this.ws.setDraftDetail(next) }
-                    ),
-                    Row([
-                        Button(
-                            label = if (this.ws.editingScheduleId != "") "Lưu thay đổi" else "Đặt lịch ngay",
-                            tone = ButtonTone.PRIMARY,
-                            modifier = Modifier(fill = 1),
-                            onClick = { this.ws.saveScheduleDraft() }
-                        ),
-                        Button(label = "Hủy", tone = ButtonTone.GHOST, onClick = { this.ws.taskModalOpen = false })
-                    ], gap = 8)
-                ], gap = 8)
+            maxWidth = 580,
+            maxHeight = "85vh",
+            scrollable = true,
+            children = [modalBody],
+            footer = [
+                Button(
+                    label = "Chạy thử",
+                    tone = ButtonTone.OUTLINE,
+                    size = ButtonSize.SM,
+                    icon = "play",
+                    disabled = jsonInvalid,
+                    onClick = { this.ws.runDraftTest() }
+                ),
+                Spacer(Modifier(fill = 1)),
+                Button(
+                    label = "Hủy",
+                    tone = ButtonTone.GHOST,
+                    size = ButtonSize.SM,
+                    onClick = { this.ws.taskModalOpen = false }
+                ),
+                Button(
+                    label = "Lưu tác vụ",
+                    tone = ButtonTone.PRIMARY,
+                    size = ButtonSize.SM,
+                    disabled = jsonInvalid,
+                    onClick = { this.ws.saveScheduleDraft() }
+                )
             ]
         )
     }
@@ -2487,6 +3513,7 @@ class NoteScheduleApp extends Application {
             open = this.ws.webhookConfigOpen,
             onClose = { this.ws.webhookConfigOpen = false },
             closeId = "webhook.modal.close",
+            maxWidth = 520,
             children = [
                 Column([
                     Input(
@@ -2500,19 +3527,178 @@ class NoteScheduleApp extends Application {
                         value = this.ws.defaultTelegramChatId,
                         placeholder = "-1001234567890",
                         onChange = { next -> this.ws.defaultTelegramChatId = next }
-                    ),
-                    Row([
-                        Button(
-                            label = "Lưu cấu hình",
-                            tone = ButtonTone.PRIMARY,
-                            modifier = Modifier(fill = 1),
-                            onClick = { this.ws.saveWebhookDefaults(this.ws.defaultWebhookUrl, this.ws.defaultTelegramChatId) }
-                        ),
-                        Button(label = "Đóng", tone = ButtonTone.GHOST, onClick = { this.ws.webhookConfigOpen = false })
-                    ], gap = 8)
+                    )
                 ], gap = 10)
+            ],
+            footer = [
+                Button(label = "Đóng", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.webhookConfigOpen = false }),
+                Button(
+                    label = "Lưu cấu hình",
+                    tone = ButtonTone.PRIMARY,
+                    size = ButtonSize.SM,
+                    onClick = { this.ws.saveWebhookDefaults(this.ws.defaultWebhookUrl, this.ws.defaultTelegramChatId) }
+                )
             ]
         )
+    }
+
+    fun buildSettingsModal(): Widget {
+        return Modal(
+            title = "Cài đặt Lịch & Tự động hóa",
+            open = this.ws.settingsOpen,
+            onClose = { this.ws.settingsOpen = false },
+            closeId = "settings.modal.close",
+            maxWidth = 520,
+            children = [
+                Column([
+                    Switch(
+                        label = "Tự động đồng bộ hàng đợi mỗi 30 giây",
+                        checked = this.ws.liveRefreshEnabled,
+                        id = "settings.live",
+                        onChange = { enabled -> this.ws.setLiveRefresh(enabled) }
+                    ),
+                    Select(
+                        label = "Số mục mỗi trang",
+                        value = this.ws.pageSize.toString(),
+                        options = ["6", "10", "20", "40"],
+                        id = "settings.pagesize",
+                        onChange = { v -> this.ws.setPageSize(parseSmallInt(v, 10)) }
+                    ),
+                    KeyValue(label = "Phiên bản nút xử lý", value = "Edge Node · v1.4.2", mono = true)
+                ], gap = 10)
+            ],
+            footer = [
+                Button(
+                    label = "Cấu hình Webhook",
+                    tone = ButtonTone.OUTLINE,
+                    size = ButtonSize.SM,
+                    onClick = {
+                        this.ws.settingsOpen = false
+                        this.ws.webhookConfigOpen = true
+                    }
+                ),
+                Spacer(Modifier(fill = 1)),
+                Button(label = "Đóng", tone = ButtonTone.PRIMARY, size = ButtonSize.SM, onClick = { this.ws.settingsOpen = false })
+            ]
+        )
+    }
+
+    fun buildQuickSearchModal(): Widget {
+        val q = this.ws.quickSearchQuery.trim().toLowerCase()
+        var results: Widget[] = []
+        var nIdx: Int = 0
+        while (nIdx < this.ws.notes.size() && results.size() < 5) {
+            val n = this.ws.notes[nIdx]
+            val nId = n.id + ""
+            val nTitle = n.title + ""
+            if (q == "" || nTitle.toLowerCase().contains(q)) {
+                results.add(Button(
+                    label = "Ghi chú: " + nTitle,
+                    tone = ButtonTone.GHOST,
+                    size = ButtonSize.SM,
+                    modifier = Modifier(fillMaxWidth = true),
+                    onClick = {
+                        this.ws.selectNote(nId)
+                        this.ws.setTab("tab.notes")
+                        this.ws.quickSearchOpen = false
+                    }
+                ))
+            }
+            nIdx = nIdx + 1
+        }
+        var sIdx: Int = 0
+        while (sIdx < this.ws.schedules.size() && results.size() < 10) {
+            val s = this.ws.schedules[sIdx]
+            val sId = s.id + ""
+            val sTitle = s.title + ""
+            if (q == "" || sTitle.toLowerCase().contains(q)) {
+                results.add(Button(
+                    label = "Tác vụ: " + sTitle,
+                    tone = ButtonTone.GHOST,
+                    size = ButtonSize.SM,
+                    modifier = Modifier(fillMaxWidth = true),
+                    onClick = {
+                        this.ws.selectScheduleForInspector(sId)
+                        this.ws.setScheduleViewMode("Danh sách")
+                        this.ws.setTab("tab.schedule")
+                        this.ws.quickSearchOpen = false
+                    }
+                ))
+            }
+            sIdx = sIdx + 1
+        }
+        if (results.size() == 0) {
+            results.add(Muted("Không tìm thấy ghi chú hoặc tác vụ phù hợp."))
+        }
+
+        return Modal(
+            title = "Tìm kiếm nhanh (Ctrl+K)",
+            open = this.ws.quickSearchOpen,
+            onClose = { this.ws.quickSearchOpen = false },
+            closeId = "quick.modal.close",
+            maxWidth = 540,
+            children = [
+                Column([
+                    SearchBar(
+                        value = this.ws.quickSearchQuery,
+                        placeholder = "Gõ tên ghi chú, tác vụ hoặc quy trình...",
+                        id = "quick.search.input",
+                        onChange = { next -> this.ws.quickSearchQuery = next }
+                    ),
+                    Scroll(height = 240, children = results)
+                ], gap = 8)
+            ],
+            footer = [
+                Button(label = "Đóng", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.quickSearchOpen = false })
+            ]
+        )
+    }
+
+    fun buildConfirmDialogs(): Widget {
+        return Column([
+            ConfirmDialog(
+                title = "Xóa toàn bộ lịch sử thực thi?",
+                message = "Thao tác này không thể hoàn tác. Bạn có chắc muốn xóa tất cả bản ghi nhật ký Edge?",
+                open = this.ws.confirmClearLogsOpen,
+                confirmLabel = "Xóa lịch sử",
+                cancelLabel = "Hủy",
+                danger = true,
+                confirmId = "logs.clear.confirm",
+                cancelId = "logs.clear.cancel",
+                onConfirm = {
+                    clearExecLogs()
+                    this.ws.execLogs = []
+                    this.ws.selectedLogId = ""
+                    this.ws.confirmClearLogsOpen = false
+                    this.ws.showToast("Đã xóa lịch sử thực thi tác vụ")
+                },
+                onCancel = { this.ws.confirmClearLogsOpen = false }
+            ),
+            ConfirmDialog(
+                title = "Dọn sạch thùng rác?",
+                message = "Tất cả ghi chú trong thùng rác sẽ bị xóa vĩnh viễn.",
+                open = this.ws.confirmEmptyTrashOpen,
+                confirmLabel = "Dọn sạch",
+                cancelLabel = "Hủy",
+                danger = true,
+                confirmId = "trash.empty.confirm",
+                cancelId = "trash.empty.cancel",
+                onConfirm = { this.ws.emptyTrash() },
+                onCancel = { this.ws.confirmEmptyTrashOpen = false }
+            ),
+            ConfirmDialog(
+                title = "Xóa vĩnh viễn ghi chú?",
+                message = "Ghi chú này sẽ không thể khôi phục sau khi xóa vĩnh viễn.",
+                open = this.ws.confirmPurgeId != "",
+                confirmLabel = "Xóa vĩnh viễn",
+                cancelLabel = "Hủy",
+                danger = true,
+                confirmId = "trash.purge.confirm",
+                cancelId = "trash.purge.cancel",
+                onConfirm = { this.ws.purgeTrashedNote(this.ws.confirmPurgeId) },
+                onCancel = { this.ws.confirmPurgeId = "" }
+            )
+        ], gap = 0)
     }
 
     fun buildNavigationItems(): String[] {
@@ -2554,14 +3740,28 @@ class NoteScheduleApp extends Application {
             activeTopBar,
             activeContent,
             this.buildTaskModal(),
-            this.buildWebhookModal()
+            this.buildWebhookModal(),
+            this.buildSettingsModal(),
+            this.buildQuickSearchModal(),
+            this.buildConfirmDialogs(),
+            Snackbar(
+                open = this.ws.snackbarOpen,
+                message = this.ws.snackbarMessage,
+                tone = this.ws.snackbarTone,
+                id = "note.snackbar",
+                onDismiss = { this.ws.snackbarOpen = false }
+            )
         ], gap = 10)
 
-        val bottomBar = StatusBar([
-            "Edge Function sẵn sàng",
-            this.ws.notes.size().toString() + " ghi chú  ·  " + this.ws.schedules.size().toString() + " tác vụ",
-            "Đồng bộ lúc " + extractTimePart(OsTime.local())
-        ])
+        val syncClock = if (this.ws.lastSyncAt != "") this.ws.lastSyncAt else extractTimePart(OsTime.local())
+        val bottomBar = StatusBarEx(
+            items = ["Edge Function sẵn sàng"],
+            right = [
+                this.ws.notes.size().toString() + " ghi chú  ·  " + this.ws.schedules.size().toString() + " tác vụ",
+                "Đồng bộ lúc " + syncClock
+            ],
+            dotColor = "#10B981"
+        )
 
         return AdaptiveScaffold(
             id = "note.nav",
@@ -2569,6 +3769,18 @@ class NoteScheduleApp extends Application {
             subtitle = "Workspace",
             navigation = this.buildNavigationItems(),
             selected = tabToKey(this.ws.activeTab),
+            activeBar = true,
+            sidebarFooter = [
+                Button(
+                    label = "Cài đặt",
+                    icon = "settings",
+                    tone = ButtonTone.GHOST,
+                    size = ButtonSize.SM,
+                    id = "note.sidebar.settings",
+                    modifier = Modifier(fillMaxWidth = true, textAlign = "left"),
+                    onClick = { this.ws.settingsOpen = true }
+                )
+            ],
             onSelect = { id -> this.ws.setTab(id) },
             body = mainPanel,
             bottomBar = bottomBar
@@ -2581,17 +3793,18 @@ export const NOTE_STUDIO_TEMPLATE: ProjectTemplate = {
   id: "note",
   name: "Lịch & Tự động hóa",
   author: "WebOS Admin",
+  version: "2.0.0",
   engine: "autolang",
   entry: "main.atl",
-  description: "Ứng dụng Lịch & Tự động hóa kèm ghi chú nhiều mục và hàng đợi tác vụ Edge Function (Thông báo, Webhook, Telegram), viết 100% bằng Autolang.",
+  description: "Ứng dụng Lịch & Tự động hóa kèm ghi chú nhiều mục và hàng đợi tác vụ Edge Function (Thông báo, Webhook, Telegram), viết 100% bằng Autolang Design System.",
   fsPaths: ["Documents/**"],
   multiInstance: true,
   supportsMobile: true,
   ui: {
-    width: 1080,
-    height: 700,
-    minWidth: 640,
-    minHeight: 480,
+    width: 1180,
+    height: 760,
+    minWidth: 680,
+    minHeight: 500,
   },
   fileAssociations: [
     {

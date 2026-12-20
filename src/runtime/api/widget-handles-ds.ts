@@ -108,6 +108,11 @@ export function createDesignSystemUiMethods(
       fillMaxHeight = false,
       height = -1,
       width = -1,
+      fontSize = 0,
+      fontWeight = "",
+      textAlign = "",
+      fontFamily = "",
+      noWrap = 0,
     ) => {
       const mod: Record<string, unknown> = {};
       const putPos = (k: string, v: unknown, max: number) => {
@@ -126,6 +131,15 @@ export function createDesignSystemUiMethods(
       putPos("fill", fill, 4);
       putPos("height", height, 2000);
       putPos("width", width, 2000);
+      const fs = Math.trunc(asNumber(fontSize));
+      if (fs >= 8 && fs <= 120) mod.fontSize = fs;
+      const fw = asString(fontWeight);
+      if (fw) mod.fontWeight = fw;
+      const ta = asString(textAlign);
+      if (ta) mod.textAlign = ta;
+      const ff = asString(fontFamily);
+      if (ff === "sans" || ff === "mono" || ff === "serif") mod.fontFamily = ff;
+      if (asNumber(noWrap) === 1) mod.noWrap = true;
       const ov = asString(overflow);
       if (ov) mod.overflow = ov;
       const cu = asString(cursor);
@@ -348,7 +362,104 @@ export function createDesignSystemUiMethods(
       if (m) node.mobile = pool.resolveNode(m);
       return alloc(node, asString(modifier));
     },
-    ui_adaptive_scaffold: (id, title, subtitle, navigation, selected, body, topBar = "", bottomBar = "", actions = [], modifier = "") => {
+    ui_modal_ext: (title, closeId, open = 0, children = [], footer = [], maxWidth = 0, maxHeight = "", scrollable = 1, modifier = "") => {
+      const node: Record<string, unknown> = {
+        type: "modal",
+        title: asString(title),
+        closeId: asString(closeId),
+        open: asNumber(open) === 1,
+        children: pool.resolveChildren(asStringList(children)),
+      };
+      const foot = asStringList(footer);
+      if (foot.length > 0) node.footer = pool.resolveChildren(foot);
+      const mw = Math.trunc(asNumber(maxWidth));
+      if (mw >= 200 && mw <= 1400) node.maxWidth = mw;
+      const mh = asString(maxHeight).trim();
+      if (/^\d{1,4}(?:px|vh|%|rem)$/.test(mh)) node.maxHeight = mh;
+      if (asNumber(scrollable) === 0) node.scrollable = false;
+      return alloc(node, asString(modifier));
+    },
+    ui_textarea_ext: (id, label, value, rows = 8, placeholder = "", error = "", helperText = "", disabled = 0, readOnly = 0, monospace = 0, dark = 0, modifier = "") => {
+      const node: Record<string, unknown> = {
+        type: "textarea",
+        id: asString(id),
+        value: asString(value),
+        rows: Math.max(2, Math.min(40, Math.trunc(asNumber(rows)))),
+      };
+      if (asString(label)) node.label = asString(label);
+      if (asString(placeholder)) node.placeholder = asString(placeholder);
+      if (asString(error)) node.error = asString(error);
+      if (asString(helperText)) node.helperText = asString(helperText);
+      if (asNumber(disabled) === 1) node.disabled = true;
+      if (asNumber(readOnly) === 1) node.readOnly = true;
+      if (asNumber(monospace) === 1) node.monospace = true;
+      if (asNumber(dark) === 1) node.dark = true;
+      return alloc(node, asString(modifier));
+    },
+    ui_statusbar_ext: (items = [], rightItems = [], dotColor = "", modifier = "") => {
+      const node: Record<string, unknown> = {
+        type: "statusbar",
+        items: asStringList(items),
+      };
+      const ri = asStringList(rightItems);
+      if (ri.length > 0) node.rightItems = ri;
+      const dc = asString(dotColor);
+      if (dc) node.dotColor = dc;
+      return alloc(node, asString(modifier));
+    },
+    ui_row_ext: (id = "", gap = 8, noWrap = 0, clickable = 0, children = [], modifier = "") => {
+      const node: Record<string, unknown> = {
+        type: "row",
+        gap: Math.max(0, Math.min(32, Math.trunc(asNumber(gap)))),
+        children: pool.resolveChildren(asStringList(children)),
+      };
+      if (asString(id)) node.id = asString(id);
+      if (asNumber(noWrap) === 1) node.noWrap = true;
+      if (asNumber(clickable) === 1) node.clickable = true;
+      return alloc(node, asString(modifier));
+    },
+    ui_column_ext: (id = "", gap = 10, clickable = 0, children = [], modifier = "") => {
+      const node: Record<string, unknown> = {
+        type: "column",
+        gap: Math.max(0, Math.min(32, Math.trunc(asNumber(gap)))),
+        children: pool.resolveChildren(asStringList(children)),
+      };
+      if (asString(id)) node.id = asString(id);
+      if (asNumber(clickable) === 1) node.clickable = true;
+      return alloc(node, asString(modifier));
+    },
+    ui_card_ext: (id = "", title = "", subtitle = "", clickable = 0, children = [], modifier = "") => {
+      const node: Record<string, unknown> = {
+        type: "card",
+        children: pool.resolveChildren(asStringList(children)),
+      };
+      if (asString(id)) node.id = asString(id);
+      if (asString(title)) node.title = asString(title);
+      if (asString(subtitle)) node.subtitle = asString(subtitle);
+      if (asNumber(clickable) === 1) node.clickable = true;
+      return alloc(node, asString(modifier));
+    },
+    ui_toolbar_ext: (gap = 8, noWrap = 0, children = [], modifier = "") => {
+      const node: Record<string, unknown> = {
+        type: "toolbar",
+        gap: Math.max(0, Math.min(24, Math.trunc(asNumber(gap)))),
+        children: pool.resolveChildren(asStringList(children)),
+      };
+      if (asNumber(noWrap) === 1) node.noWrap = true;
+      return alloc(node, asString(modifier));
+    },
+    ui_editor_action: (label, snippet, icon = "", tooltip = "") => {
+      if (pool.isSkipAlloc()) return NOOP_WIDGET_HANDLE;
+      const out: Record<string, unknown> = {
+        label: asString(label),
+        snippet: asString(snippet),
+      };
+      if (asString(icon)) out.icon = asString(icon);
+      if (asString(tooltip)) out.tooltip = asString(tooltip);
+      return pool.alloc(out);
+    },
+
+    ui_adaptive_scaffold: (id, title, subtitle, navigation, selected, body, topBar = "", bottomBar = "", actions = [], sidebarFooter = [], activeBar = 0, modifier = "") => {
       const node: Record<string, unknown> = {
         type: "adaptivescaffold",
         id: asString(id),
@@ -365,21 +476,27 @@ export function createDesignSystemUiMethods(
       if (bb) node.bottomBar = pool.resolveNode(bb);
       const acts = asStringList(actions);
       if (acts.length > 0) node.actions = pool.resolveChildren(acts);
+      const sf = asStringList(sidebarFooter);
+      if (sf.length > 0) node.sidebarFooter = pool.resolveChildren(sf);
+      if (asNumber(activeBar) === 1) node.activeBar = true;
       return alloc(node, asString(modifier));
     },
-    ui_resizable_split: (first, second, ratio = 30, direction = "horizontal", height = 460, gap = 8, modifier = "") =>
-      alloc(
-        {
-          type: "resizablesplit",
-          direction: asString(direction) === "vertical" ? "vertical" : "horizontal",
-          ratio: Math.max(10, Math.min(90, Math.trunc(asNumber(ratio)))),
-          height: Math.max(120, Math.min(1200, Math.trunc(asNumber(height)))),
-          gap: Math.max(0, Math.min(32, Math.trunc(asNumber(gap)))),
-          first: pool.resolveNode(asString(first)),
-          second: pool.resolveNode(asString(second)),
-        },
-        asString(modifier),
-      ),
+    ui_resizable_split: (first, second, ratio = 30, direction = "horizontal", height = 460, gap = 8, minFirstWidth = 0, maxFirstWidth = 0, modifier = "") => {
+      const node: Record<string, unknown> = {
+        type: "resizablesplit",
+        direction: asString(direction) === "vertical" ? "vertical" : "horizontal",
+        ratio: Math.max(10, Math.min(90, Math.trunc(asNumber(ratio)))),
+        height: Math.max(120, Math.min(1200, Math.trunc(asNumber(height)))),
+        gap: Math.max(0, Math.min(32, Math.trunc(asNumber(gap)))),
+        first: pool.resolveNode(asString(first)),
+        second: pool.resolveNode(asString(second)),
+      };
+      const minW = Math.trunc(asNumber(minFirstWidth));
+      const maxW = Math.trunc(asNumber(maxFirstWidth));
+      if (minW >= 80 && minW <= 1200) node.minFirstWidth = minW;
+      if (maxW >= 120 && maxW <= 1600) node.maxFirstWidth = maxW;
+      return alloc(node, asString(modifier));
+    },
     ui_section: (title, subtitle, children, actions = [], modifier = "") => {
       const node: Record<string, unknown> = {
         type: "section",
@@ -556,7 +673,7 @@ export function createDesignSystemUiMethods(
         },
         asString(modifier),
       ),
-    ui_search_bar: (id, value, placeholder = "", debounceMs = 150, clearable = 1, modifier = "") =>
+    ui_search_bar: (id, value, placeholder = "", debounceMs = 150, clearable = 1, shortcut = "", modifier = "") =>
       alloc(
         {
           type: "searchbar",
@@ -565,6 +682,7 @@ export function createDesignSystemUiMethods(
           ...(asString(placeholder) ? { placeholder: asString(placeholder) } : {}),
           debounceMs: Math.max(0, Math.min(2000, Math.trunc(asNumber(debounceMs)))),
           clearable: asNumber(clearable) === 1,
+          ...(asString(shortcut) ? { shortcut: asString(shortcut) } : {}),
         },
         asString(modifier),
       ),
@@ -668,18 +786,21 @@ export function createDesignSystemUiMethods(
         },
         asString(modifier),
       ),
-    ui_rich_text_editor: (id, label, value, placeholder = "", height = 220, modifier = "") =>
-      alloc(
-        {
-          type: "richtexteditor",
-          id: asString(id),
-          label: asString(label),
-          value: asString(value),
-          ...(asString(placeholder) ? { placeholder: asString(placeholder) } : {}),
-          height: Math.max(120, Math.min(900, Math.trunc(asNumber(height)))),
-        },
-        asString(modifier),
-      ),
+    ui_rich_text_editor: (id, label, value, placeholder = "", height = 220, extraActions = [], trailingActions = [], modifier = "") => {
+      const node: Record<string, unknown> = {
+        type: "richtexteditor",
+        id: asString(id),
+        label: asString(label),
+        value: asString(value),
+        ...(asString(placeholder) ? { placeholder: asString(placeholder) } : {}),
+        height: Math.max(120, Math.min(900, Math.trunc(asNumber(height)))),
+      };
+      const ea = asStringList(extraActions);
+      if (ea.length > 0) node.extraActions = resolveJsonArray(pool, ea);
+      const ta = asStringList(trailingActions);
+      if (ta.length > 0) node.trailingActions = pool.resolveChildren(ta);
+      return alloc(node, asString(modifier));
+    },
 
     // 5. Data Display
     ui_datagrid: (id, caption, columnsJson, rows, sortable = 1, filterable = 1, editable = 0, pageSize = 25, height = 380, modifier = "") =>
@@ -711,7 +832,7 @@ export function createDesignSystemUiMethods(
       if (asString(description)) ev.description = asString(description);
       return pool.alloc(ev);
     },
-    ui_calendar: (id, month, selectedDate = "", events = [], modifier = "") =>
+    ui_calendar: (id, month, selectedDate = "", events = [], showNavigation = 1, modifier = "") =>
       alloc(
         {
           type: "calendar",
@@ -719,6 +840,7 @@ export function createDesignSystemUiMethods(
           month: asString(month),
           ...(asString(selectedDate) ? { selectedDate: asString(selectedDate) } : {}),
           events: resolveJsonArray(pool, asStringList(events)),
+          ...(asNumber(showNavigation) === 0 ? { showNavigation: false } : {}),
         },
         asString(modifier),
       ),

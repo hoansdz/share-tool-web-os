@@ -14,6 +14,7 @@ interface StudioCommandPaletteProps {
   onOpenFolder(): void;
   onQuickOpen(): void;
   onSearch(): void;
+  onCheckErrors(): void;
   onRun(): void;
   onToggleAutoSave(): void;
   onToggleAutoCompile(): void;
@@ -44,6 +45,7 @@ export function StudioCommandPalette({
   onOpenFolder,
   onQuickOpen,
   onSearch,
+  onCheckErrors,
   onRun,
   onToggleAutoSave,
   onToggleAutoCompile,
@@ -99,6 +101,13 @@ export function StudioCommandPalette({
         hint: "Ctrl+Shift+F",
         keywords: "search find grep tim kiem du an",
         run: onSearch,
+      },
+      {
+        id: "check-errors",
+        label: "Kiểm tra lỗi dự án",
+        hint: "Xác định trạng thái dự án và đánh dấu tệp lỗi",
+        keywords: "check error diagnostics kiem tra loi du an",
+        run: onCheckErrors,
       },
       {
         id: "save-all",
@@ -190,6 +199,7 @@ export function StudioCommandPalette({
     onRun,
     onSaveAll,
     onSearch,
+    onCheckErrors,
     onToggleAutoCompile,
     onToggleAutoSave,
   ]);

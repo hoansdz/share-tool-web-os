@@ -33,6 +33,7 @@ interface StudioBottomPanelProps {
   activeAppId: string | null;
   activeAppDir?: string | null;
   activeAppEntry?: string | null;
+  hasActiveProject?: boolean;
   diagnostics: readonly ProjectDiagnostic[];
   buildNotes: readonly string[];
   lastCompileMetrics?: AutolangCompileMetrics | null;
@@ -51,6 +52,7 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
   activeAppId,
   activeAppDir,
   activeAppEntry,
+  hasActiveProject = true,
   diagnostics,
   buildNotes,
   lastCompileMetrics,
@@ -199,7 +201,13 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
               <StudioWidgetInspector schema={runningInstance?.schema ?? null} appName={activeAppId} />
             ) : tab === "problems" ? (
               allProblems.length === 0 ? (
-                <p className="px-1 py-2 text-[11px] text-[#0f9d63]">Không phát hiện lỗi nào.</p>
+                hasActiveProject ? (
+                  <p className="px-1 py-2 text-[11px] text-[#0f9d63]">Không phát hiện lỗi nào.</p>
+                ) : (
+                  <p className="px-1 py-2 text-[11px] text-[#92400e]">
+                    Không đang ở trong dự án nào. Hãy mở thư mục có chứa manifest.json hoặc tạo ứng dụng mới để kiểm tra toàn bộ dự án.
+                  </p>
+                )
               ) : (
                 <div className="space-y-1">
                   {allProblems.map((issue) => (

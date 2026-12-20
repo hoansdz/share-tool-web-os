@@ -172,10 +172,9 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
   };
 
   const mainArea = (
-    <div className="flex min-w-0 flex-1 flex-col gap-2.5">
+    <div className="os-adaptive-main flex min-h-0 min-w-0 flex-1 flex-col gap-2.5">
       {node.topBar ? renderChild(node.topBar, "adaptive-topbar") : null}
-      <div className="min-w-0 flex-1">{renderChild(node.body, "adaptive-body")}</div>
-      {node.bottomBar ? renderChild(node.bottomBar, "adaptive-bottombar") : null}
+      <div className="min-h-0 min-w-0 flex-1">{renderChild(node.body, "adaptive-body")}</div>
     </div>
   );
 
@@ -183,11 +182,11 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
 
   return (
     <div
-      className="min-w-0"
+      className="os-adaptive-root flex min-h-0 min-w-0 flex-1 flex-col"
       style={node.modifier ? modifierStyle(node.modifier) : undefined}
     >
       {/* Desktop: full Sidebar + body */}
-      <div className="os-adaptive-desktop min-w-0 items-stretch gap-3">
+      <div className="os-adaptive-desktop min-h-0 min-w-0 flex-1 items-stretch gap-3">
         <nav aria-label={node.title} className="os-nav-sidebar">
           <div className="px-2 pb-1.5 pt-0.5">
             <div className="truncate text-[14px] font-bold tracking-tight text-[var(--os-theme-text)]">
@@ -207,10 +206,14 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
                 <button
                   key={item.id}
                   type="button"
+                  data-nav-id={item.id}
                   disabled={item.disabled}
                   aria-current={active ? "page" : undefined}
                   onClick={() => selectNav(item.id)}
-                  className={cn("os-nav-item", active && "os-nav-item-active")}
+                  className={cn(
+                    "os-nav-item",
+                    active && (node.activeBar ? "os-nav-item-active os-nav-item-bar" : "os-nav-item-active"),
+                  )}
                 >
                   <RenderIcon name={item.icon} size={15} className="shrink-0" />
                   <span className="min-w-0 flex-1 truncate">{item.label}</span>
@@ -219,12 +222,17 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
               );
             })}
           </div>
+          {node.sidebarFooter && node.sidebarFooter.length > 0 ? (
+            <div className="os-nav-sidebar-footer mt-auto flex flex-col gap-1 border-t border-[var(--os-theme-border-soft)] pt-2">
+              {node.sidebarFooter.map((foot, i) => renderChild(foot, foot.id ?? `sb-foot-${i}`))}
+            </div>
+          ) : null}
         </nav>
         {mainArea}
       </div>
 
       {/* Tablet: NavigationRail + body */}
-      <div className="os-adaptive-tablet min-w-0 items-stretch gap-2.5">
+      <div className="os-adaptive-tablet min-h-0 min-w-0 flex-1 items-stretch gap-2.5">
         <nav aria-label={node.title} className="os-nav-rail">
           {node.navigation.map((item) => {
             const active = item.id === node.selected;
@@ -232,6 +240,7 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
               <button
                 key={item.id}
                 type="button"
+                data-nav-id={item.id}
                 disabled={item.disabled}
                 aria-label={item.label}
                 aria-current={active ? "page" : undefined}
@@ -259,7 +268,7 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
       </div>
 
       {/* Mobile: AppBar (with drawer button) + body + BottomNavigation */}
-      <div className="os-adaptive-mobile min-w-0 flex-col gap-2.5">
+      <div className="os-adaptive-mobile min-h-0 min-w-0 flex-1 flex-col gap-2.5">
         <header className="flex items-center gap-2 rounded-xl border border-[var(--os-theme-border-soft)] bg-[var(--os-theme-surface)] px-2.5 py-2">
           <button
             type="button"
@@ -286,6 +295,7 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
               <button
                 key={item.id}
                 type="button"
+                data-nav-id={item.id}
                 disabled={item.disabled}
                 aria-current={active ? "page" : undefined}
                 onClick={() => selectNav(item.id)}
@@ -298,6 +308,12 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
           })}
         </nav>
       </div>
+
+      {node.bottomBar ? (
+        <div className="os-adaptive-bottombar shrink-0">
+          {renderChild(node.bottomBar, "adaptive-bottombar")}
+        </div>
+      ) : null}
 
       {drawerOpen ? (
         <div
@@ -327,6 +343,7 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
                   <button
                     key={item.id}
                     type="button"
+                    data-nav-id={item.id}
                     disabled={item.disabled}
                     onClick={() => selectNav(item.id)}
                     className={cn("os-nav-item", active && "os-nav-item-active")}
@@ -411,8 +428,20 @@ export const ResizableSplitNodeView = memo(function ResizableSplitNodeView({
       }}
     >
       <div
-        className="min-w-0"
-        style={vertical ? { flexBasis: `${ratio}%` } : { flex: `0 0 ${ratio}%` }}
+        className="os-rsplit-first min-w-0"
+        style={
+          vertical
+            ? { flexBasis: `${ratio}%` }
+            : {
+                flex: `0 0 ${ratio}%`,
+                ...(node.minFirstWidth ?? node.first.modifier?.minWidth !== undefined
+                  ? { minWidth: node.minFirstWidth ?? node.first.modifier?.minWidth }
+                  : {}),
+                ...(node.maxFirstWidth ?? node.first.modifier?.maxWidth !== undefined
+                  ? { maxWidth: node.maxFirstWidth ?? node.first.modifier?.maxWidth }
+                  : {}),
+              }
+        }
       >
         {renderChild(node.first, "rsplit-first")}
       </div>

@@ -32,6 +32,19 @@ describe("autolang-language-service", () => {
     const toneCode = "Tone.";
     const toneItems = getCompletions(toneCode, toneCode.length).items;
     expect(toneItems.map((i) => i.label)).toEqual(expect.arrayContaining(["INFO", "WARN", "ERROR"]));
+
+    const customCode = "enum TaskState {\n  TODO, // dang cho\n  DONE\n}\nval s = TaskState.";
+    const customItems = getCompletions(customCode, customCode.length).items;
+    expect(customItems.map((i) => i.label)).toEqual(["TODO", "DONE"]);
+
+    const otherFileCode = "val role = Role.";
+    const otherFileItems = getCompletions(
+      otherFileCode,
+      otherFileCode.length,
+      { "shared/types.atl": 'enum Role(val label: String) {\n  ADMIN("Admin"),\n  USER("User")\n}' },
+      "main.atl",
+    ).items;
+    expect(otherFileItems.map((i) => i.label)).toEqual(["ADMIN", "USER"]);
   });
 
   it("provides signature help with active parameter tracking inside calls", () => {

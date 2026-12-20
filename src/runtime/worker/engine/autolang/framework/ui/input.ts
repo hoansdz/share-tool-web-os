@@ -7,6 +7,7 @@ export const UI_INPUT_SOURCE = joinParts(
   sdkNative("__ui_select"),
   sdkNative("__ui_checkbox"),
   uiNative("__ui_input_ext"),
+  uiNative("__ui_textarea_ext"),
   uiNative("__ui_switch"),
   `fun Input(
     label: String,
@@ -43,7 +44,13 @@ export const UI_INPUT_SOURCE = joinParts(
     rows: Int = 8,
     placeholder: String = "",
     modifier: String = "",
-    id: String = ""
+    id: String = "",
+    error: String = "",
+    helperText: String = "",
+    disabled: Bool = false,
+    readOnly: Bool = false,
+    monospace: Bool = false,
+    dark: Bool = false
 ): Widget {
     val wid = __os_next_id(id)
     if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
@@ -51,7 +58,14 @@ export const UI_INPUT_SOURCE = joinParts(
         onChange(OsUi.value())
         OsUi.__setSkipAlloc(1)
     }
-    return __ui_textarea(wid, label, value, rows, placeholder, modifier)
+    if (error == "" && helperText == "" && !disabled && !readOnly && !monospace && !dark) {
+        return __ui_textarea(wid, label, value, rows, placeholder, modifier)
+    }
+    val disFlag = if (disabled) 1 else 0
+    val roFlag = if (readOnly) 1 else 0
+    val monoFlag = if (monospace) 1 else 0
+    val darkFlag = if (dark) 1 else 0
+    return __ui_textarea_ext(wid, label, value, rows, placeholder, error, helperText, disFlag, roFlag, monoFlag, darkFlag, modifier)
 }`,
   `fun Select(
     label: String,

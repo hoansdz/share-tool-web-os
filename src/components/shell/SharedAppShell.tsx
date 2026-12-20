@@ -4,7 +4,6 @@ import { editorAppId } from "@/lib/editor-links";
 import { useEffect, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { loadManifest } from "@/apps/registry";
-import { seedStarterApp } from "@/apps/native/studio/templates";
 import { Toaster } from "@/components/notifications/Toaster";
 import { installErrorCapture } from "@/store/error-store";
 import { useAuthStore } from "@/store/auth-store";
@@ -12,7 +11,6 @@ import { useShellStore } from "@/store/shell-store";
 import { useSettingsStore, accentHex } from "@/store/settings-store";
 import { checkMobileSupport } from "@/lib/mobile-support";
 import type { UserRole } from "@/lib/permissions";
-import type { ToolManifest } from "@/runtime/contracts/manifest";
 import { takeMobileFile } from "@/runtime/shell/shared-app";
 import { canAppReadVirtualPath } from "@/runtime/shell/file-associations";
 import { bootstrapShell, openApp, shutdownAll } from "@/runtime/shell/app-host-manager";
@@ -159,22 +157,7 @@ export function SharedAppShell({ appId: requestedId, initialUser = null }: Share
         await bootstrapShell({ autoOpen: false });
         if (cancelled) return;
 
-        let manifest: ToolManifest;
-        try {
-          manifest = await loadManifest(appId);
-        } catch (cause) {
-          // Liên kết chia sẻ tới ứng dụng mẫu chưa cài: thử khởi tạo từ template
-          // để người nhận vẫn mở được app và dữ liệu của mình.
-          let seeded: ToolManifest | null = null;
-          if (useAuthStore.getState().can("fs.write")) {
-            seeded = await seedStarterApp(appId, { force: true }).catch(() => null);
-          }
-          if (seeded) {
-            manifest = seeded;
-          } else {
-            throw cause;
-          }
-        }
+        const manifest = await loadManifest(appId);
         if (cancelled) return;
 
         useShellStore.getState().registerApp(manifest);

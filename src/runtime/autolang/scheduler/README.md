@@ -1,0 +1,28 @@
+# `src/runtime/autolang/scheduler/` — WebOS Autolang Scheduler
+
+Module cung cấp nền tảng biên dịch, sinh mã tự động và thực thi tách biệt cho các chương trình nền (`schedule/*.atl`) của ứng dụng Autolang.
+
+## Thành phần
+
+| Thư mục / Tệp | Vai trò |
+| --- | --- |
+| `contracts/types.ts` | Kiểu dữ liệu chung cho manifest, cấu hình thực thi, trạng thái lượt chạy, nhật ký và chẩn đoán |
+| `schema/parser.ts` | Bộ phân tích JSON Schema sang mô hình kiểu nội bộ, kiểm tra từ khóa chưa hỗ trợ và giá trị mặc định |
+| `schema/validator.ts` | Xác thực JSON lúc chạy, phân biệt trường bị thiếu và giá trị `null`, tự áp dụng `default` |
+| `manifest/json-ast.ts` | Bộ phân tích JSON AST đệ quy giữ vị trí offset/line/column và phát hiện thuộc tính trùng (`SCH010`) |
+| `manifest/shorthand.ts` | Chuẩn hóa cú pháp manifest rút gọn Autolang về cùng mô hình nội bộ với JSON Schema tiêu chuẩn |
+| `manifest/parser.ts` | Phân tích và xác thực `<name>.manifest.json` kèm mã chẩn đoán `SCH001`–`SCH012` |
+| `manifest/discovery.ts` | Phát hiện `schedule/*.atl`, `schedule/*.manifest.json`, `shared/*.atl`; kiểm tra tên hợp lệ, trùng tên và manifest mồ côi (`SCH011`) |
+| `manifest/boundaries.ts` | Kiểm tra ranh giới import trực tiếp và gián tiếp giữa `client`, `schedule` và `shared` |
+| `codegen/` | Sinh mã trong bộ nhớ cho Client Builder SDK (`Scheduler.<script>(...).start/last/lastOrStart`, `Scheduler.get<Script>()`) và Server SDK (`getInput()`, `setOutput()`) |
+| `sdk/client/os-scheduler.ts` | Dịch vụ tĩnh `OsScheduler` (`list`, `get`, `cancel`, `restart`, `delete`, `enable`, `disable`, `getLogs`, `getHistory`, `getOutput`) và `ScheduleTrigger` (chỉ có trên target `client`) |
+| `sdk/server/os-task.ts` | Dịch vụ tĩnh `OsTask` (chỉ có trên target `schedule`) |
+| `compiler/target-compiler.ts` | Pipeline biên dịch tách biệt theo target (`compileScheduleEntry`, `buildProjectSchedules`) |
+| `transport/local-executor.ts` | Thực thi Schedule cục bộ kèm tiến độ, nhật ký, checkpoint, timeout, hủy và xác thực output |
+| `transport/http-transport.ts` | Lớp giao tiếp HTTP với backend Go (`/v1/execute`, `/v1/storage/usage`, `/v1/deployments`, `/v1/tasks`, `/v1/runs`) |
+
+## Ranh giới SDK
+
+- Target `client`: có `Scheduler`, `OsScheduler`, `ScheduleTrigger` cùng bộ UI SDK hiện có; không có `OsTask`, `getInput()`, `setOutput()`.
+- Target `schedule`: có `OsTask`, `getInput()`, `setOutput()` cùng module trong `shared/`; không có widget UI, `Modifier`, `Render`, `OsUi`, `OsWindow`, `Scheduler`, `OsScheduler`.
+- Target `shared`: không được phụ thuộc module riêng của client hoặc schedule.

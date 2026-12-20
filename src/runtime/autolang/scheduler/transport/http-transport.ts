@@ -1,0 +1,188 @@
+import type {
+  ScheduleLogEntry,
+  ScheduleTaskSummary,
+  ScheduleTriggerConfig,
+} from "../contracts/types";
+
+export interface SchedulerHttpTransportConfig {
+  baseUrl: string;
+  accessToken?: string;
+  fetchImpl?: typeof fetch;
+}
+
+export interface DeployProjectPayload {
+  projectId: string;
+  compilerVersion: string;
+  sdkVersion: string;
+  schedules: Array<{
+    name: string;
+    source: string;
+    manifest?: unknown;
+  }>;
+  sharedModules: Record<string, string>;
+}
+
+export interface CreateTaskPayload {
+  projectId: string;
+  deploymentId?: string;
+  script: string;
+  taskName: string;
+  input: Record<string, unknown>;
+  trigger?: ScheduleTriggerConfig;
+}
+
+export interface ExecuteSchedulePayload {
+  projectId: string;
+  deploymentId?: string;
+  script: string;
+  operation: "start" | "last" | "lastOrStart";
+  taskName?: string;
+  autoDelete?: boolean;
+  maxAgeSeconds?: number;
+  input?: Record<string, unknown>;
+  trigger?: ScheduleTriggerConfig;
+}
+
+export interface ExecuteScheduleResponse {
+  taskId: string;
+  runId?: string;
+  projectId: string;
+  scriptName: string;
+  taskName: string;
+  deploymentId: string;
+  operation: "start" | "last" | "lastOrStart";
+  autoDelete: boolean;
+  isAutoNamed: boolean;
+  reused: boolean;
+  cached: boolean;
+  status: string;
+  progress: number;
+  message: string;
+  output?: unknown;
+  error?: string;
+  resultExpiresAt?: string;
+  storagePath?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StorageUsageResponse {
+  ownerId: string;
+  usedBytes: number;
+  quotaBytes: number;
+}
+
+/**
+ * Phase 7 — HTTP Transport client communicating with the Render Scheduler API (`/v1/*`).
+ */
+export class SchedulerHttpTransport {
+  private readonly baseUrl: string;
+  private readonly accessToken?: string;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(config: SchedulerHttpTransportConfig) {
+    this.baseUrl = config.baseUrl.replace(/\/+$/, "");
+    this.accessToken = config.accessToken;
+    this.fetchImpl = config.fetchImpl ?? fetch;
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...(init.headers as Record<string, string> | undefined),
+    };
+    if (this.accessToken) {
+      headers.Authorization = `Bearer ${this.accessToken}`;
+    }
+
+    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      ...init,
+      headers,
+    });
+    const text = await res.text();
+    const data = text ? JSON.parse(text) : null;
+    if (!res.ok) {
+      const msg = (data && typeof data.error === "string" && data.error) || `HTTP ${res.status}`;
+      throw new Error(msg);
+    }
+    return data as T;
+  }
+
+  deploy(payload: DeployProjectPayload) {
+    return this.request<{ id: string; version: number; status: string }>("/v1/deployments", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  listDeployments(projectId: string) {
+    return this.request<Array<{ id: string; projectId: string; version: number; status: string; createdAt: string }>>(
+      `/v1/deployments?projectId=${encodeURIComponent(projectId)}`,
+    );
+  }
+
+  createTask(payload: CreateTaskPayload) {
+    return this.request<ScheduleTaskSummary>("/v1/tasks", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  listTasks(params?: { projectId?: string; script?: string; status?: string }) {
+    const qs = new URLSearchParams();
+    if (params?.projectId) qs.set("projectId", params.projectId);
+    if (params?.script) qs.set("script", params.script);
+    if (params?.status) qs.set("status", params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request<ScheduleTaskSummary[]>(`/v1/tasks${suffix}`);
+  }
+
+  getTask(taskId: string) {
+    return this.request<ScheduleTaskSummary>(`/v1/tasks/${encodeURIComponent(taskId)}`);
+  }
+
+  cancelTask(taskId: string) {
+    return this.request<ScheduleTaskSummary>(`/v1/tasks/${encodeURIComponent(taskId)}/cancel`, { method: "POST" });
+  }
+
+  restartTask(taskId: string) {
+    return this.request<ScheduleTaskSummary>(`/v1/tasks/${encodeURIComponent(taskId)}/restart`, { method: "POST" });
+  }
+
+  enableTask(taskId: string) {
+    return this.request<ScheduleTaskSummary>(`/v1/tasks/${encodeURIComponent(taskId)}/enable`, { method: "POST" });
+  }
+
+  disableTask(taskId: string) {
+    return this.request<ScheduleTaskSummary>(`/v1/tasks/${encodeURIComponent(taskId)}/disable`, { method: "POST" });
+  }
+
+  deleteTask(taskId: string) {
+    return this.request<{ ok: boolean }>(`/v1/tasks/${encodeURIComponent(taskId)}`, { method: "DELETE" });
+  }
+
+  getTaskRuns(taskId: string) {
+    return this.request<Array<{ id: string; status: string; progress: number; message: string; createdAt: string }>>(
+      `/v1/tasks/${encodeURIComponent(taskId)}/runs`,
+    );
+  }
+
+  getRunLogs(runId: string) {
+    return this.request<ScheduleLogEntry[]>(`/v1/runs/${encodeURIComponent(runId)}/logs`);
+  }
+
+  getRunOutput(runId: string) {
+    return this.request<{ output: unknown }>(`/v1/runs/${encodeURIComponent(runId)}/output`);
+  }
+
+  execute(payload: ExecuteSchedulePayload) {
+    return this.request<ExecuteScheduleResponse>("/v1/execute", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  getStorageUsage() {
+    return this.request<StorageUsageResponse>("/v1/storage/usage");
+  }
+}

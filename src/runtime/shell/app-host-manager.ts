@@ -1,10 +1,11 @@
 "use client";
 
+import { watchUserApps } from '@/apps/user-snapshot';
 import { editorAppId } from "@/lib/editor-links";
 import { editorChanges } from "./editor-changes";
 import { startTransition } from "react";
-import { listCustomApps, removeCustomApp } from "@/apps/custom-apps";
-import { markStarterAppRemoved, seedDefaultStudioAppsIfMissing } from "@/apps/native/studio/templates";
+import { CUSTOM_APPS_DIR, listCustomApps, removeCustomApp } from "@/apps/custom-apps";
+import { markStarterAppRemoved } from "@/apps/native/studio/templates";
 import { getDescriptor, isBuiltInDefaultApp, listBuiltInApps, loadApp, loadManifest, nativeManifest } from "@/apps/registry";
 import { notifyFromApp, notifySystem } from "@/components/notifications/notify";
 import { cancelAppSchedule, clearAppSchedulesForApp, startAppScheduler, upsertAppSchedule } from "@/lib/app-scheduler";
@@ -114,7 +115,17 @@ async function postTaskQueueAction(body: Record<string, unknown>): Promise<Recor
 function ensureFsWatch(): void {
   if (fsWatchStarted) return;
   fsWatchStarted = true;
+  if (typeof window !== "undefined") {
+    window.addEventListener("focus", () => scheduleRefresh());
+    window.setInterval(() => {
+      if (document.visibilityState === "visible") scheduleRefresh();
+    }, 10_000);
+  }
   osFs.subscribe((change) => {
+    if (change.path === HOME || change.path === CUSTOM_APPS_DIR) scheduleRefresh();
+    else if (change.path.startsWith(CUSTOM_APPS_DIR + "/")) {
+      scheduleRefresh(change.path.slice(CUSTOM_APPS_DIR.length + 1).split("/")[0]);
+    }
     const rel = change.path === HOME ? "" : relativeHomePath(change.path);
     const paths = rel ? [rel] : undefined;
     if (change.source?.startsWith("sandbox:")) {
@@ -166,6 +177,8 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
 
     onWindowMeta(meta) {
       useShellStore.getState().setWindowMeta(instanceId, meta);
+      const host = hosts.get(instanceId);
+      if (meta.dirty === false && host && deferred.has(host)) scheduleRefresh(manifest.id);
     },
 
     onDialogOpen(request) {
@@ -428,7 +441,7 @@ export async function openApp(appId: string, options: OpenAppOptions = {}): Prom
 
   // Phải nạp manifest trước khi tạo cửa sổ để kiểm tra quyền chạy sandbox và
   // khai báo hỗ trợ điện thoại (không tạo cửa sổ lỗi trên thiết bị không hỗ trợ).
-  if (!manifest) {
+  if (!manifest || descriptor?.kind !== "native") {
     try {
       manifest = await loadManifest(appId);
       useShellStore.getState().registerApp(manifest);
@@ -476,6 +489,7 @@ export async function openApp(appId: string, options: OpenAppOptions = {}): Prom
   if (existing.length > 0 && (!allowsMulti || (!options.newWindow && !launchPath))) {
     const target = existing[0];
     state.focusWindow(target.instanceId);
+    scheduleRefresh(appId);
     state.setLauncherOpen(false);
     if (launchPath) {
       deliverFileToWindow(appId, target.instanceId, launchPath);
@@ -492,7 +506,8 @@ export async function openApp(appId: string, options: OpenAppOptions = {}): Prom
   });
 
   try {
-    const { manifest: loadedManifest, source, modules } = await loadApp(appId);
+    const pkg = await loadApp(appId);
+    const loadedManifest = pkg.manifest;
     useShellStore.getState().registerApp(loadedManifest);
 
     if (!useShellStore.getState().windows[instanceId]) return;
@@ -527,29 +542,7 @@ export async function openApp(appId: string, options: OpenAppOptions = {}): Prom
     }
 
     ensureFsWatch();
-    const userId = sanitizeUserScopeId(useAuthStore.getState().user.id);
-    const currentPermissions = useAuthStore.getState().permissions;
-    const effectiveManifest: ToolManifest = auth.can("fs.write")
-      ? loadedManifest
-      : {
-          ...loadedManifest,
-          permissions: {
-            ...loadedManifest.permissions,
-            fs: loadedManifest.permissions.fs
-              ? { ...loadedManifest.permissions.fs, write: false }
-              : undefined,
-          },
-        };
-    const host = new AppHost(
-      instanceId,
-      effectiveManifest,
-      source,
-      createCallbacks(instanceId, effectiveManifest),
-      modules,
-    );
-    hosts.set(instanceId, host);
-    const permissionMap: Record<string, boolean> = { ...currentPermissions };
-    host.start(userId, launchPath ? relativeHomePath(launchPath) : undefined, permissionMap);
+    startSandbox(instanceId, pkg, launchPath);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     useShellStore.getState().setStatus(instanceId, "error", message);
@@ -560,6 +553,115 @@ export async function openApp(appId: string, options: OpenAppOptions = {}): Prom
     });
     notifySystem("error", `Không mở được ${appId}: ${message}`);
   }
+}
+
+type SandboxPackage = Awaited<ReturnType<typeof loadApp>>;
+const runningPackages = new WeakMap<AppHost, SandboxPackage>();
+const refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const refreshing = new Set<string>();
+const deferred = new WeakSet<AppHost>();
+
+function scheduleRefresh(only?: string) {
+  const ids = new Set<string>();
+  for (const host of hosts.values()) {
+    const id = runningPackages.get(host)?.manifest.id;
+    if (id && (!only || id === only)) ids.add(id);
+  }
+  for (const id of ids) {
+    clearTimeout(refreshTimers.get(id));
+    refreshTimers.set(id, setTimeout(() => {
+      refreshTimers.delete(id);
+      void refreshRunningApp(id);
+    }, 500));
+  }
+}
+
+export async function refreshRunningApp(appId: string) {
+  if (refreshing.has(appId)) {
+    scheduleRefresh(appId);
+    return;
+  }
+  const targets = [...hosts].filter(([, host]) => runningPackages.get(host)?.manifest.id === appId);
+  if (!targets.length) return;
+  refreshing.add(appId);
+  const owner = useAuthStore.getState().user.id;
+  try {
+    const next = await loadApp(appId);
+    if (refreshTimers.has(appId) || next.manifest.engine === "native" ||
+        next.manifest.mode === "cli" || checkMobileSupport(next.manifest)) return;
+    for (const [id, host] of targets) {
+      const auth = useAuthStore.getState();
+      if (auth.user.id !== owner || !auth.can("apps.runSandbox")) return;
+      const win = useShellStore.getState().windows[id];
+      if (!win || hosts.get(id) !== host) continue;
+      const previous = runningPackages.get(host)!;
+      if (previous.source === next.source &&
+          JSON.stringify(previous.manifest) === JSON.stringify(next.manifest) &&
+          JSON.stringify(previous.modules) === JSON.stringify(next.modules)) continue;
+      editorChanges.flush(id);
+      if (useShellStore.getState().windows[id]?.dirty ||
+          useSystemDialogStore.getState().queue.some(dialog => dialog.instanceId === id)) {
+        if (!deferred.has(host)) {
+          deferred.add(host);
+          notifySystem("info", `${win.title || next.manifest.name} có bản mới. Sẽ tải lại khi đã lưu và đóng hộp thoại.`);
+        }
+        continue;
+      }
+      if (host.busy) {
+        scheduleRefresh(appId);
+        continue;
+      }
+      useShellStore.getState().setStatus(id, "booting");
+      await host.shutdown();
+      const shell = useShellStore.getState();
+      if (!shell.windows[id] || hosts.get(id) !== host || useAuthStore.getState().user.id !== owner) continue;
+      if (!useAuthStore.getState().can("apps.runSandbox")) {
+        closeApp(id);
+        continue;
+      }
+      shell.registerApp(next.manifest);
+      sequences.delete(id);
+      try {
+        startSandbox(id, next, shell.windows[id].launchPath);
+      } catch (cause) {
+        shell.setStatus(id, "error", String(cause));
+      }
+    }
+  } catch (cause) {
+    // A partially written package or a transient network failure must not close the running app.
+    console.warn("Cannot refresh " + appId, cause);
+  } finally {
+    refreshing.delete(appId);
+  }
+}
+
+function startSandbox(instanceId: string, pkg: SandboxPackage, launchPath?: string) {
+  const { manifest: loadedManifest, source, modules } = pkg;
+  const auth = useAuthStore.getState();
+  const userId = sanitizeUserScopeId(useAuthStore.getState().user.id);
+  const currentPermissions = useAuthStore.getState().permissions;
+  const effectiveManifest: ToolManifest = auth.can("fs.write")
+    ? loadedManifest
+    : {
+        ...loadedManifest,
+        permissions: {
+          ...loadedManifest.permissions,
+          fs: loadedManifest.permissions.fs
+            ? { ...loadedManifest.permissions.fs, write: false }
+            : undefined,
+        },
+      };
+  const host = new AppHost(
+    instanceId,
+    effectiveManifest,
+    source,
+    createCallbacks(instanceId, effectiveManifest),
+    modules,
+  );
+  hosts.set(instanceId, host);
+  runningPackages.set(host, pkg);
+  const permissionMap: Record<string, boolean> = { ...currentPermissions };
+  host.start(userId, launchPath ? relativeHomePath(launchPath) : undefined, permissionMap);
 }
 
 export async function openFileWithApp(
@@ -837,18 +939,10 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
       }
     }
 
-    // Chờ nạp phạm vi người dùng và seed app mặc định để chế độ chia sẻ mở
-    // đúng ứng dụng ngay khi bootstrap hoàn tất.
     const activeUser = useAuthStore.getState().user;
     try {
       await osFs.setUserScope(activeUser.id);
-      if (useAuthStore.getState().can("fs.write")) {
-        const seededList = await seedDefaultStudioAppsIfMissing().catch(() => []);
-        for (const seeded of seededList) {
-          installed.add(seeded.id);
-          useShellStore.getState().registerApp(seeded);
-        }
-      }
+      watchUserApps();
       const customs = await listCustomApps().catch(() => []);
       for (const manifest of customs) {
         if (editorAppId(manifest.id) !== manifest.id) continue;

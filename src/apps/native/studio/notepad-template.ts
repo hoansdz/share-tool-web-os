@@ -111,6 +111,41 @@ class NotepadWorkspace {
     var grepQuery: String = ""
     var grepHits: Array<SavedGrepHit> = []
     var saveAsPath: String = ""
+    var lastWindowDirty: Bool = false
+    var lastWindowTitle: String = ""
+
+    fun syncWindow() {
+        val list = this.tabs
+        var anyDirty: Bool = false
+        var i: Int = 0
+        while (i < list.size()) {
+            val t = list[i]
+            val tText = t.text
+            val tSaved = t.saved
+            if (tText != tSaved) {
+                anyDirty = true
+            }
+            i = i + 1
+        }
+        if (anyDirty != this.lastWindowDirty) {
+            this.lastWindowDirty = anyDirty
+            OsWindow.setDirty(anyDirty)
+        }
+        val idx = this.activeTabIndex()
+        var nextTitle = "Notepad++"
+        if (idx >= 0) {
+            val active = list[idx]
+            val activeTitle = active.title
+            val activeText = active.text
+            val activeSaved = active.saved
+            val prefix = if (activeText != activeSaved) "* " else ""
+            nextTitle = prefix + activeTitle + " — Notepad++"
+        }
+        if (nextTitle != this.lastWindowTitle) {
+            this.lastWindowTitle = nextTitle
+            OsWindow.setTitle(nextTitle)
+        }
+    }
 
     fun init() {
         this.tabs = loadStoredTabs()
@@ -132,6 +167,7 @@ class NotepadWorkspace {
         this.replaceQuery = OsState.get("npp.replaceQuery")
         this.grepQuery = OsState.get("npp.grepQuery")
         this.saveAsPath = OsState.get("npp.saveAsPath")
+        this.syncWindow()
     }
 
     fun persist() {
@@ -150,6 +186,7 @@ class NotepadWorkspace {
         OsState.set("npp.replaceQuery", this.replaceQuery)
         OsState.set("npp.grepQuery", this.grepQuery)
         OsState.set("npp.saveAsPath", this.saveAsPath)
+        this.syncWindow()
     }
 
     fun activeTabIndex(): Int {
@@ -501,7 +538,7 @@ class NotepadApp extends Application {
             Spacer()
         }
 
-        val toolbar = Toolbar([
+        val toolbar = ToolbarEx([
             Button(label = if (this.ws.showTree) "Ẩn cây" else "Thư mục", tone = ButtonTone.GHOST, onClick = { this.ws.toggleTree() }),
             Button(label = "Mới", tone = ButtonTone.GHOST, onClick = { this.ws.addUntitled() }),
             Button(label = "Lưu", tone = if (dirty) ButtonTone.PRIMARY else ButtonTone.GHOST, onClick = { this.ws.saveActiveTab() }),
@@ -538,7 +575,7 @@ class NotepadApp extends Application {
                 Card("Xem trước mã nguồn", [Code(activeText)])
             }
             val contentArea: Widget = if (this.ws.showPreview) {
-                Split(editorNode, previewNode, 55, SplitDirection.HORIZONTAL, 400, 8)
+                ResizableSplit(editorNode, previewNode, 55, SplitDirection.HORIZONTAL, 400, 8, "", 240, 680)
             } else {
                 editorNode
             }
@@ -567,7 +604,7 @@ class NotepadApp extends Application {
         }
 
         val body: Widget = if (this.ws.showTree) {
-            Split(
+            ResizableSplit(
                 Tree(
                     nodes = this.ws.buildFolderTree("", 0),
                     selected = activePath,
@@ -583,7 +620,10 @@ class NotepadApp extends Application {
                 24,
                 SplitDirection.HORIZONTAL,
                 460,
-                10
+                10,
+                "",
+                180,
+                360
             )
         } else {
             mainArea
@@ -611,31 +651,38 @@ class NotepadApp extends Application {
         return Column([
             toolbar,
             body,
-            StatusBar([
-                if (hasActive) activePath else "Không có tệp",
-                "Ngôn ngữ: " + resolvedLang.toUpperCase(),
-                stats.lines.toString() + " dòng · " + stats.words.toString() + " từ · " + stats.chars.toString() + " ký tự",
-                if (dirty) "Chưa lưu" else "Đã lưu",
-                "Cỡ chữ " + this.ws.fontSize.toString()
-            ]),
+            StatusBarEx(
+                items = [
+                    if (hasActive) activePath else "Không có tệp",
+                    "Ngôn ngữ: " + resolvedLang.toUpperCase(),
+                    stats.lines.toString() + " dòng · " + stats.words.toString() + " từ · " + stats.chars.toString() + " ký tự"
+                ],
+                right = [
+                    if (dirty) "Chưa lưu" else "Đã lưu",
+                    "Cỡ chữ " + this.ws.fontSize.toString()
+                ],
+                dotColor = if (dirty) Theme.WARNING else Theme.SUCCESS
+            ),
             Modal(
                 title = "Tìm & Thay thế trong tệp",
                 open = this.ws.modal == ModalKind.FIND,
                 onClose = { this.ws.setModal(ModalKind.NONE) },
+                maxWidth = 520,
                 children = [
                     Input(label = "Từ khóa tìm", value = this.ws.findQuery, placeholder = "Nhập nội dung cần tìm...", onChange = { v -> this.ws.setFindQuery(v) }),
                     Input(label = "Thay thế bằng", value = this.ws.replaceQuery, placeholder = "Nhập nội dung thay thế...", onChange = { v -> this.ws.setReplaceQuery(v) }),
-                    Muted("Tìm thấy " + findMatches.toString() + " kết quả khớp trong tệp hiện tại."),
-                    Row([
-                        Button(label = "Thay thế tất cả", tone = ButtonTone.PRIMARY, onClick = { this.ws.replaceAllInActive() }),
-                        Button(label = "Đóng", tone = ButtonTone.GHOST, onClick = { this.ws.setModal(ModalKind.NONE) })
-                    ])
+                    Muted("Tìm thấy " + findMatches.toString() + " kết quả khớp trong tệp hiện tại.")
+                ],
+                footer = [
+                    Button(label = "Đóng", tone = ButtonTone.GHOST, onClick = { this.ws.setModal(ModalKind.NONE) }),
+                    Button(label = "Thay thế tất cả", tone = ButtonTone.PRIMARY, onClick = { this.ws.replaceAllInActive() })
                 ]
             ),
             Modal(
                 title = "Tìm nội dung trong toàn thư mục ~/",
                 open = this.ws.modal == ModalKind.GREP,
                 onClose = { this.ws.setModal(ModalKind.NONE) },
+                maxWidth = 560,
                 children = [
                     Row([
                         Input(label = "Từ khóa", value = this.ws.grepQuery, placeholder = "Nhập chuỗi cần quét...", modifier = Modifier(fill = 1), onChange = { v -> this.ws.setGrepQuery(v) }),
@@ -651,18 +698,22 @@ class NotepadApp extends Application {
                             this.ws.setModal(ModalKind.NONE)
                         }
                     )
+                ],
+                footer = [
+                    Button(label = "Đóng", tone = ButtonTone.GHOST, onClick = { this.ws.setModal(ModalKind.NONE) })
                 ]
             ),
             Modal(
                 title = "Lưu thành đường dẫn mới",
                 open = this.ws.modal == ModalKind.SAVE_AS,
                 onClose = { this.ws.setModal(ModalKind.NONE) },
+                maxWidth = 480,
                 children = [
-                    Input(label = "Đường dẫn trong ~/", value = this.ws.saveAsPath, placeholder = "Documents/ten-moi.atl", onChange = { v -> this.ws.setSaveAsPath(v) }),
-                    Row([
-                        Button(label = "Lưu tệp", tone = ButtonTone.PRIMARY, onClick = { this.ws.commitSaveAs() }),
-                        Button(label = "Huỷ", tone = ButtonTone.GHOST, onClick = { this.ws.setModal(ModalKind.NONE) })
-                    ])
+                    Input(label = "Đường dẫn trong ~/", value = this.ws.saveAsPath, placeholder = "Documents/ten-moi.atl", onChange = { v -> this.ws.setSaveAsPath(v) })
+                ],
+                footer = [
+                    Button(label = "Huỷ", tone = ButtonTone.GHOST, onClick = { this.ws.setModal(ModalKind.NONE) }),
+                    Button(label = "Lưu tệp", tone = ButtonTone.PRIMARY, onClick = { this.ws.commitSaveAs() })
                 ]
             )
         ])

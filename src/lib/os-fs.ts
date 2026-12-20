@@ -67,10 +67,12 @@ class HelloApp extends Application {
             TextArea(label = "Nội dung", value = this.text, rows = 10, onChange = { next ->
                 this.text = next
                 OsState.set("hello.text", next)
+                OsWindow.setDirty(true)
             }),
             Row([
                 Button(label = "Lưu", modifier = Modifier(fill = 1), onClick = {
                     OsFs.writeText(this.path, this.text)
+                    OsWindow.setDirty(false)
                     Os.notify("Đã lưu ~/" + this.path)
                 })
             ])
@@ -705,6 +707,13 @@ export class OsFileSystem {
   }
 
   private async seed(force = false): Promise<void> {
+    if (this.enforcePermissions && !useAuthStore.getState().user.isMock) {
+      for (const dir of ["Documents", "Projects", "Downloads", "Desktop", "Apps"]) {
+        const path = HOME + "/" + dir;
+        if (!(await this.backend.stat(path))) await this.backend.mkdir(path);
+      }
+      return;
+    }
     if (!force) {
       const marker = await this.backend.stat(SEED_MARKER).catch(() => null);
       if (marker) {

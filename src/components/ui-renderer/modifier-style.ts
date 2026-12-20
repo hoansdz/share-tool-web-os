@@ -47,6 +47,14 @@ export function modifierStyle(modifier: UIModifier): CSSProperties {
   if (fg) style.color = fg;
   if (modifier.fontSize) style.fontSize = modifier.fontSize;
   if (modifier.fontWeight) style.fontWeight = modifier.fontWeight;
+  if (modifier.fontFamily === "mono") {
+    style.fontFamily = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+  } else if (modifier.fontFamily === "sans") {
+    style.fontFamily = "var(--font-sans)";
+  } else if (modifier.fontFamily === "serif") {
+    style.fontFamily = "Georgia, Cambria, 'Times New Roman', Times, serif";
+  }
+  if (modifier.noWrap) style.whiteSpace = "nowrap";
   if (modifier.textAlign) style.textAlign = modifier.textAlign;
   if (modifier.overflow) style.overflow = modifier.overflow;
   if (modifier.cursor) style.cursor = modifier.cursor;

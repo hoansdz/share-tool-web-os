@@ -130,12 +130,29 @@ class DesignSystemDemo extends Application {
                 prefixIcon = "edit",
                 onChange = { v -> this.title = v }
             ),
-            SearchBar(value = "", placeholder = "Tìm nhanh"),
+            SearchBar(value = "", placeholder = "Tìm nhanh", shortcut = "Ctrl+K", id = "demo.search"),
             Calendar(
                 month = "2026-12",
                 selectedDate = "2026-12-19",
+                showNavigation = false,
                 events = [CalendarEvent("e1", "Họp nhóm", "2026-12-19", "09:00", "10:00", Tone.INFO)]
             ),
+            RichTextEditor(
+                label = "",
+                value = "Xin chào",
+                extraActions = [EditorAction("Mã nguồn", "\\n\`\`\`\\n\`\`\`", "code", "Chèn mã")],
+                trailingActions = [Button("Xem trước", tone = ButtonTone.OUTLINE, size = ButtonSize.SM)]
+            ),
+            TextArea(
+                label = "Payload JSON",
+                value = "{}",
+                rows = 4,
+                monospace = true,
+                dark = true,
+                helperText = "Định dạng JSON"
+            ),
+            StatusBarEx(items = ["Sẵn sàng"], right = ["2 mục"], dotColor = "#10B981"),
+            ColumnEx([Text("Thẻ chọn được")], modifier = ModifierEx(fontSize = 13, fontWeight = "600", fontFamily = "mono", noWrap = true), clickable = true, id = "demo.card"),
             Kanban(
                 columnsJson = "[{\\"id\\":\\"todo\\",\\"title\\":\\"Cần làm\\",\\"cards\\":[{\\"id\\":\\"c1\\",\\"title\\":\\"Thiết kế UI\\"}]}]"
             ),
@@ -200,6 +217,12 @@ class DesignSystemDemo extends Application {
       expect(html).toContain("Thiết kế UI");
       expect(html).toContain("Thống kê tuần");
       expect(html).toContain("var(--os-theme-surface)");
+      expect(html).toContain("Ctrl+K");
+      expect(html).toContain("os-textarea-dark");
+      expect(html).toContain("os-textarea-mono");
+      expect(html).toContain("os-statusbar-dot");
+      expect(html).toContain("os-clickable-container");
+      expect(html).not.toContain("os-calendar-nav");
 
       // Test interactive callback on AdaptiveScaffold
       h.setEvent({ type: "click", node: "main.nav", value: "calendar" });

@@ -54,6 +54,7 @@ export class AppHost {
   private runTimer: ReturnType<typeof setTimeout> | null = null;
   private shutdownTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
+  private finishShutdown?: () => void;
   private ready = false;
   private inFlight = false;
   private pendingEvents: ToolEvent[] = [];
@@ -121,8 +122,13 @@ export class AppHost {
     this.post({ kind: "schedule.sync", tasksJson });
   }
 
-  shutdown(): void {
-    if (this.closed) return;
+  get busy(): boolean {
+    return this.inFlight || (!this.ready && !this.closed);
+  }
+
+  shutdown(): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    const finished = new Promise<void>(resolve => { this.finishShutdown = resolve; });
     this.closed = true;
     this.pendingEvents = [];
     this.inFlight = false;
@@ -130,6 +136,7 @@ export class AppHost {
     this.clearTimer("run");
     this.post({ kind: "shutdown" });
     this.shutdownTimer = setTimeout(() => this.terminate(), SHUTDOWN_GRACE_MS);
+    return finished;
   }
 
   private post(message: ShellToWorker): void {
@@ -152,6 +159,7 @@ export class AppHost {
 
   private handleMessage(raw: unknown): void {
     if (!isWorkerToShell(raw)) return;
+    if (this.closed && raw.kind !== "shutdown.ack" && raw.kind !== "fs.sync") return;
 
     switch (raw.kind) {
       case "terminal":
@@ -276,6 +284,8 @@ export class AppHost {
     this.worker?.terminate();
     this.worker = null;
     this.closed = true;
+    this.finishShutdown?.();
+    this.finishShutdown = undefined;
   }
 
   private clearTimer(which: "boot" | "run"): void {

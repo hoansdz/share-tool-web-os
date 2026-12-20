@@ -14,6 +14,7 @@ export interface ProjectTemplate {
   id: string;
   name: string;
   author?: string;
+  version?: string;
   engine: EngineChoice;
   description: string;
   entry: string;
@@ -1519,7 +1520,7 @@ class CalculatorApp extends Application {
 @import("ui/editor")
 @import("ui/data")
 
-fun listContains(arr: String[], target: String): Boolean {
+fun listContains(arr: String[], target: String): Bool {
     for (item in arr) {
         if (item == target) { return true }
     }
@@ -1581,6 +1582,7 @@ class MarkdownPreviewApp extends Application {
         }
         this.selectedFile = chosen
         OsState.set("file", chosen)
+        OsWindow.setTitle("Đọc Markdown — " + chosen)
     }
 
     @override
@@ -1618,6 +1620,7 @@ class MarkdownPreviewApp extends Application {
                     onChange = { next ->
                         this.selectedFile = next
                         OsState.set("file", next)
+                        OsWindow.setTitle("Đọc Markdown — " + next)
                     }
                 ),
                 Button(label = "Làm mới", tone = ButtonTone.GHOST, onClick = {})
@@ -3298,6 +3301,7 @@ export async function seedStarterApp(
     id: starter.id,
     name: starter.name,
     authorName: starter.author,
+    version: starter.version,
     engine: starter.engine,
     entry: starter.entry,
     description: starter.description,

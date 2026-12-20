@@ -37,6 +37,7 @@ class NoteApp extends Application {
         this.tone = Tone.INFO
         OsState.set("note.status", this.status)
         OsState.set("note.hint", this.hint)
+        OsWindow.setDirty(false)
     }
 
     @override
@@ -48,7 +49,7 @@ class NoteApp extends Application {
 
         return Column([
             header,
-            Muted("Ghi chú nằm trong RAM rồi tự flush xuống OPFS. Trạng thái lưu bền vững trong AppData riêng."),
+            Muted("Ghi chú nằm trong RAM rồi tự flush xuống OPFS. Trạng thái tạm giữ qua OsState."),
             TextArea(
                 label = "Nội dung ghi chú",
                 value = this.text,
@@ -63,6 +64,7 @@ class NoteApp extends Application {
                     this.tone = Tone.WARN
                     OsState.set("note.status", this.status)
                     OsState.set("note.hint", this.hint)
+                    OsWindow.setDirty(true)
                 }
             ),
             Row([
@@ -74,6 +76,7 @@ class NoteApp extends Application {
                     this.tone = Tone.INFO
                     OsState.set("note.status", this.status)
                     OsState.set("note.hint", this.hint)
+                    OsWindow.setDirty(false)
                     Os.notify("Đã lưu ghi chú")
                 }),
                 Button(label = "Xem env ảo", tone = ButtonTone.GHOST, modifier = Modifier(fill = 1), onClick = {
@@ -85,7 +88,7 @@ class NoteApp extends Application {
             Divider(),
             Row([
                 Stat(label = "Buffer", value = this.status, hint = this.hint, tone = this.tone),
-                Stat(label = "Đích lưu", value = "AppData + OPFS", hint = "lưu tự động", tone = Tone.INFO)
+                Stat(label = "Đích lưu", value = "OsState + OPFS", hint = "lưu tự động", tone = Tone.INFO)
             ])
         ])
     }

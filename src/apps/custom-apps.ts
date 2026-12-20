@@ -146,7 +146,10 @@ export async function listCustomApps(): Promise<ToolManifest[]> {
   }
 }
 
-export async function loadCustomApp(appId: string): Promise<CustomAppPackage | null> {
+export async function loadCustomApp(
+  appId: string,
+  options?: { strict?: boolean },
+): Promise<CustomAppPackage | null> {
   const dir = joinPath(CUSTOM_APPS_DIR, appId);
   try {
     const rawManifest = await osFs.readText(joinPath(dir, "manifest.json"));
@@ -160,7 +163,10 @@ export async function loadCustomApp(appId: string): Promise<CustomAppPackage | n
       source,
       ...(Object.keys(modules).length > 0 ? { modules } : {}),
     };
-  } catch {
+  } catch (cause) {
+    if (options?.strict && await osFs.exists(dir)) {
+      throw new Error(`Không đọc được dự án ~/Apps/${appId}: ${String(cause)}`, { cause });
+    }
     return null;
   }
 }

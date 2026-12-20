@@ -115,11 +115,37 @@
 /* Lịch & Tự động hóa ([data-app="note"]): bảng studio thoáng, tông indigo hiện đại. */
 [data-app="note"] .os-schema {
   background: #f5f6fa;
-  padding: 12px 14px;
+  padding: 0;
+  overflow: hidden;
   --os-accent: #4f46e5;
   --os-line: #e2e8f0;
   --os-line-soft: #eef2f6;
   --os-muted: #64748b;
+}
+
+[data-app="note"] .os-adaptive-root {
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+[data-app="note"] .os-adaptive-desktop,
+[data-app="note"] .os-adaptive-tablet {
+  padding: 12px 14px;
+  overflow: hidden;
+}
+
+[data-app="note"] .os-adaptive-mobile {
+  padding: 10px 12px;
+  overflow: auto;
+}
+
+[data-app="note"] .os-adaptive-main {
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+[data-app="note"] .os-adaptive-bottombar {
+  flex-shrink: 0;
 }
 
 [data-app="note"] .os-schema .os-widget-toolbar {
@@ -165,8 +191,8 @@
 
 [data-app="note"] .os-schema > .os-split-horizontal > div:first-child .os-button-primary {
   background: #eef2ff;
-  color: #4338ca;
-  border-color: #c7d2fe;
+  color: #4f46e5;
+  border-color: transparent;
   box-shadow: inset 3px 0 0 #4f46e5;
   font-weight: 650;
 }
@@ -192,7 +218,7 @@
   margin-bottom: 6px;
 }
 
-[data-app="note"] .os-schema textarea.os-field {
+[data-app="note"] .os-schema textarea.os-field:not(.os-textarea-dark) {
   border-color: #e2e8f0;
   background: #ffffff;
   font-size: 14px;
@@ -201,11 +227,17 @@
   color: #1e293b;
 }
 
+[data-app="note"] .os-calendar-cell {
+  min-height: 54px;
+  padding: 3px 4px;
+}
+
 [data-app="note"] .os-schema .os-widget-status {
+  border: 0;
   border-top: 1px solid #e2e8f0;
   background: #ffffff;
-  border-radius: 10px;
-  padding: 6px 12px;
+  border-radius: 0;
+  padding: 6px 14px;
   color: #64748b;
 }
 
