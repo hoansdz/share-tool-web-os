@@ -442,6 +442,13 @@ func (s *MemoryStore) CreateDeployment(in CreateDeploymentInput) (*Deployment, [
 	}
 	sourceHash := ComputeDeploymentSourceHash(in)
 
+	// Demote previous active deployments for the same owner+project so exactly one is ACTIVE.
+	for _, d := range s.deployments {
+		if d.OwnerID == in.OwnerID && d.ProjectID == in.ProjectID && d.Status == "ACTIVE" {
+			d.Status = "INACTIVE"
+		}
+	}
+
 	dep := &Deployment{
 		ID:              newID("dep"),
 		ProjectID:       in.ProjectID,
@@ -502,6 +509,66 @@ func (s *MemoryStore) listDeploymentsLocked(ownerID, projectID string) []*Deploy
 	return out
 }
 
+func (s *MemoryStore) GetDeployment(ownerID, deploymentID string) (*Deployment, []*Script, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dep, ok := s.deployments[deploymentID]
+	if !ok || dep.OwnerID != ownerID {
+		return nil, nil, false
+	}
+	scripts := make([]*Script, 0)
+	for _, scr := range s.scripts {
+		if scr.DeploymentID == dep.ID {
+			scripts = append(scripts, scr)
+		}
+	}
+	sort.Slice(scripts, func(i, j int) bool { return scripts[i].Name < scripts[j].Name })
+	return dep, scripts, true
+}
+
+func (s *MemoryStore) ActivateDeployment(ownerID, deploymentID string) (*Deployment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	target, ok := s.deployments[deploymentID]
+	if !ok || target.OwnerID != ownerID {
+		return nil, ErrNotFound
+	}
+	for _, d := range s.deployments {
+		if d.OwnerID == ownerID && d.ProjectID == target.ProjectID {
+			if d.ID == target.ID {
+				d.Status = "ACTIVE"
+			} else if d.Status == "ACTIVE" {
+				d.Status = "INACTIVE"
+			}
+		}
+	}
+	return target, nil
+}
+
+func (s *MemoryStore) DeleteDeployment(ownerID, deploymentID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	target, ok := s.deployments[deploymentID]
+	if !ok || target.OwnerID != ownerID {
+		return ErrNotFound
+	}
+	if target.Status == "ACTIVE" {
+		return fmt.Errorf("%w: không thể xóa deployment đang hoạt động", ErrConflict)
+	}
+	for _, t := range s.tasks {
+		if t.OwnerID == ownerID && t.DeploymentID == deploymentID {
+			return fmt.Errorf("%w: deployment đang được tham chiếu bởi task %q", ErrConflict, t.TaskName)
+		}
+	}
+	for id, scr := range s.scripts {
+		if scr.DeploymentID == deploymentID {
+			delete(s.scripts, id)
+		}
+	}
+	delete(s.deployments, deploymentID)
+	return nil
+}
+
 func (s *MemoryStore) findScriptLocked(ownerID, projectID, scriptName, deploymentID string) *Script {
 	deps := s.listDeploymentsLocked(ownerID, projectID)
 	var target *Deployment
@@ -512,8 +579,16 @@ func (s *MemoryStore) findScriptLocked(ownerID, projectID, scriptName, deploymen
 				break
 			}
 		}
-	} else if len(deps) > 0 {
-		target = deps[0]
+	} else {
+		for _, d := range deps {
+			if d.Status == "ACTIVE" {
+				target = d
+				break
+			}
+		}
+		if target == nil && len(deps) > 0 {
+			target = deps[0]
+		}
 	}
 	if target == nil {
 		return nil

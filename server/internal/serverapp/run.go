@@ -92,15 +92,19 @@ func Run() {
 
 	tokens := parseTokens()
 	storeKind := strings.ToLower(strings.TrimSpace(os.Getenv("SCHEDULER_STORE")))
+	dsn := strings.TrimSpace(os.Getenv("DATABASE_URL"))
 	if storeKind == "" {
-		storeKind = "memory"
+		if dsn != "" {
+			storeKind = "postgres"
+		} else {
+			storeKind = "memory"
+		}
 	}
 
 	var st store.Store
 	var closeStore func()
 	switch storeKind {
 	case "postgres", "postgresql":
-		dsn := strings.TrimSpace(os.Getenv("DATABASE_URL"))
 		if dsn == "" {
 			log.Fatalf("[scheduler-server] SCHEDULER_STORE=postgres yêu cầu biến DATABASE_URL")
 		}
@@ -205,6 +209,9 @@ func Run() {
 	apiSrv.Cache = cacheStore
 	apiSrv.Dispatcher = disp
 	apiSrv.AllowedOrigins = parseCORSOrigins()
+	apiSrv.StoreKind = storeKind
+	apiSrv.WorkerCount = workerCount
+	apiSrv.TempRoot = tempCfg.RootDir
 
 	srv := &http.Server{
 		Addr:              ":" + port,

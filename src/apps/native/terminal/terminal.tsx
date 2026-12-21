@@ -1,155 +1,32 @@
 "use client";
 
-import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronRight, SquareTerminal, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { cn } from "@/lib/cn";
 import { HOME, displayPath } from "@/lib/path";
 import { useAuthStore } from "@/store/auth-store";
 import { useSettingsStore } from "@/store/settings-store";
-import { useShellStore } from "@/store/shell-store";
-import { cn } from "@/lib/cn";
-import { completeCommand, runCommand, type TermLine } from "./commands";
-import { createTerminalCommandContext } from "./context";
+import {
+  buildTerminalWsUrl,
+  createRemoteSession,
+  deleteRemoteSession,
+  requestTerminalAuth,
+  type TerminalAuthResponse,
+  type TerminalControlMessage,
+} from "./client";
 
-import { useCli } from "./use-cli";
+type ConnectionState = "idle" | "connecting" | "connected" | "disconnected" | "error";
 
-const WELCOME: TermLine[] = [
-  { text: "WebOS Terminal", tone: "accent" },
-  { text: "Gõ help để xem lệnh hệ thống hoặc commands để xem lệnh ứng dụng.", tone: "muted" },
-  { text: "" },
-];
-
-const TONE_CLASS: Record<NonNullable<TermLine["tone"]>, string> = {
-  out: "text-[var(--os-fg)]",
-  err: "text-[#c2410c]",
-  muted: "text-[var(--os-muted)]",
-  accent: "text-[var(--os-accent)]",
-  warn: "text-[#b45309]",
-};
-
-/** Memoized history list: typing in the prompt never re-renders terminal output DOM. */
-const TerminalLog = memo(function TerminalLog({
-  lines,
-  busy,
-}: {
-  lines: readonly TermLine[];
-  busy: boolean;
-}) {
-  return (
-    <>
-      {lines.map((line, index) => (
-        <div
-          key={index}
-          style={{ color: line.color, backgroundColor: line.background }}
-          className={cn("whitespace-pre-wrap [overflow-wrap:anywhere] leading-[1.65]", TONE_CLASS[line.tone ?? "out"])}
-        >
-          {line.text || "\u00a0"}
-        </div>
-      ))}
-      {busy ? <div className="text-[var(--os-muted)]">…</div> : null}
-    </>
-  );
-});
-
-const TerminalPrompt = memo(function TerminalPrompt({
-  prompt, historyStore, interactive, password, waiting,
-  fontSize,
-  inputRef,
-  onExecute,
-  onClear,
-  onInterrupt,
-  onComplete,
-}: {
-  prompt: string;
-  historyStore: string[];
-  interactive: boolean;
-  password: boolean;
-  waiting: boolean;
-  fontSize: number;
-  inputRef: React.RefObject<HTMLInputElement | null>;
-  onExecute(command: string): void;
-  onClear(): void;
-  onInterrupt(currentInput: string): void;
-  onComplete(currentInput: string): Promise<string | null>;
-}) {
-  const [input, setInput] = useState("");
-  const [historyIndex, setHistoryIndex] = useState(-1);
-
-  const submit = () => {
-    if (!waiting) return;
-    const value = input;
-    setInput("");
-    setHistoryIndex(-1);
-    onExecute(value);
-  };
-
-  return (
-    <div className="flex shrink-0 items-center gap-2 border-t border-slate-200 bg-slate-50 px-3 py-2 font-mono focus-within:border-[var(--os-accent)]">
-      {!interactive && <ChevronRight className="size-4 shrink-0 text-[var(--os-accent)]" aria-hidden />}
-      <span className={cn("os-scroll max-h-16 max-w-[45%] overflow-y-auto break-words whitespace-pre-wrap font-medium text-[var(--os-accent)]", !interactive && "hidden truncate @md:inline")} style={{ fontSize }}>
-        {prompt}
-      </span>
-      <input
-        ref={inputRef}
-        enterKeyHint="send"
-        type={password ? "password" : "text"}
-        readOnly={!waiting}
-        maxLength={16384}
-        value={input}
-        onChange={(event) => setInput(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === "Enter" && waiting) {
-            event.preventDefault();
-            submit();
-          } else if (interactive && ["ArrowUp", "ArrowDown", "Tab"].includes(event.key)) {
-            return;
-          } else if (event.key === "ArrowUp") {
-            event.preventDefault();
-            if (historyStore.length === 0) return;
-            const next = historyIndex < 0 ? historyStore.length - 1 : Math.max(0, historyIndex - 1);
-            setHistoryIndex(next);
-            setInput(historyStore[next] ?? "");
-          } else if (event.key === "ArrowDown") {
-            event.preventDefault();
-            if (historyIndex < 0) return;
-            const next = historyIndex + 1;
-            if (next >= historyStore.length) {
-              setHistoryIndex(-1);
-              setInput("");
-            } else {
-              setHistoryIndex(next);
-              setInput(historyStore[next] ?? "");
-            }
-          } else if (event.key === "Tab") {
-            event.preventDefault();
-            void onComplete(input).then((completed) => {
-              if (completed) setInput(completed);
-            });
-          } else if (event.key === "l" && event.ctrlKey) {
-            event.preventDefault();
-            onClear();
-          } else if (event.key === "c" && event.ctrlKey) {
-            event.preventDefault();
-            onInterrupt(input);
-            setInput("");
-          }
-        }}
-        placeholder={interactive ? "" : "Nhập lệnh hoặc gõ 'help'..."}
-        className="min-w-0 flex-1 bg-transparent font-mono text-[var(--os-fg)] outline-none placeholder:text-[var(--os-muted)]"
-        style={{ fontSize }}
-        aria-label={interactive ? prompt : "Lệnh terminal"}
-        autoComplete={password ? "new-password" : "off"}
-        autoCapitalize="off"
-        spellCheck={false}
-      />
-      <button type="button" aria-label={interactive ? "Gửi câu trả lời" : "Chạy lệnh"} disabled={!waiting}
-        className="grid size-8 shrink-0 place-items-center rounded-lg bg-[var(--os-accent)] text-white disabled:opacity-40 hover:brightness-95"
-        onMouseDown={(event) => event.preventDefault()} onClick={() => { submit(); inputRef.current?.focus(); }}>
-        <ArrowUp className="size-4" aria-hidden />
-      </button>
-    </div>
-  );
-});
+interface TerminalTab {
+  id: string;
+  title: string;
+  remoteId?: string;
+  cwd: string;
+  status: ConnectionState;
+  error?: string;
+  cols: number;
+  rows: number;
+}
 
 interface TerminalProps {
   instanceId?: string;
@@ -159,159 +36,512 @@ interface TerminalProps {
   onOpenFile?(path: string): void;
 }
 
-export function TerminalApp(props: TerminalProps) {
-  const user = useAuthStore((state) => state.user.id);
-  return <TerminalSession key={user} {...props} />;
+const MOBILE_KEYS: ReadonlyArray<{ label: string; data: string; isMod?: "ctrl" | "alt" }> = [
+  { label: "ESC", data: "\x1b" },
+  { label: "CTRL", data: "", isMod: "ctrl" },
+  { label: "ALT", data: "", isMod: "alt" },
+  { label: "TAB", data: "\t" },
+  { label: "↑", data: "\x1b[A" },
+  { label: "↓", data: "\x1b[B" },
+  { label: "←", data: "\x1b[D" },
+  { label: "→", data: "\x1b[C" },
+  { label: "|", data: "|" },
+  { label: "/", data: "/" },
+  { label: "~", data: "~" },
+];
+
+function mapWebosPathToLinux(path?: string): string {
+  if (!path || path === HOME || path === "~") return "/home/webos";
+  if (path.startsWith(`${HOME}/`)) return `/home/webos${path.slice(HOME.length)}`;
+  if (path.startsWith("~/")) return `/home/webos${path.slice(1)}`;
+  if (path.startsWith("/home/webos")) return path;
+  return "/home/webos";
 }
 
-function TerminalSession({ cliAppId, directory, onDirectory, onOpenFile }: TerminalProps) {
-  const [historyStore] = useState<string[]>([]);
-  const [lines, setLines] = useState<TermLine[]>(cliAppId ? [] : directory ? [WELCOME[1]] : WELCOME);
-  const [localCwd, setCwd] = useState(HOME);
-  const cwd = directory ?? localCwd;
-  const [busy, setBusy] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+function makeLocalTab(index: number, cwd: string): TerminalTab {
+  return {
+    id: `local-${Date.now()}-${index}`,
+    title: "Bash",
+    cwd,
+    status: "connecting",
+    cols: 120,
+    rows: 32,
+  };
+}
+
+interface XtermHandle {
+  write(data: string | Uint8Array): void;
+  clear(): void;
+  focus(): void;
+  dispose(): void;
+  fit(): { cols: number; rows: number };
+  findNext(term: string): void;
+}
+
+export function TerminalApp(props: TerminalProps) {
+  const userId = useAuthStore((state) => state.user.id);
+  return <TerminalWorkspace key={userId} {...props} />;
+}
+
+function TerminalWorkspace({ directory }: TerminalProps) {
+  const initialCwd = mapWebosPathToLinux(directory);
+  const authUser = useAuthStore((state) => state.user);
+  const role = useAuthStore((state) => state.role);
   const fontSize = useSettingsStore((state) => state.terminalFontSize);
   const setFontSize = useSettingsStore((state) => state.setTerminalFontSize);
-  const activeUser = useAuthStore((state) => state.user);
-  const activeAppId = useShellStore((state) =>
-    state.activeId ? (state.windows[state.activeId]?.appId ?? null) : null,
-  );
-  const { prompt: cli, send, start } = useCli(setLines, activeUser.id);
-  const cliName = useShellStore((state) => cliAppId ? state.apps[cliAppId]?.terminal?.commands[0] : undefined);
-  useEffect(() => {
-    if (cliAppId && cliName) start({ appId: cliAppId, name: cliName, args: [] });
-  }, [cliAppId, cliName, start]);
-  useEffect(() => {
-    if (!cli || cli.waiting) inputRef.current?.focus({ preventScroll: true });
-  }, [cli]);
-  const prompt = cli ? cli.text : directory ? displayPath(cwd) + "$" : `${activeUser.name}@webos:${displayPath(cwd)}$`;
+
+  const [tabs, setTabs] = useState<TerminalTab[]>(() => [makeLocalTab(1, initialCwd)]);
+  const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0]?.id ?? "");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [ctrlArmed, setCtrlArmed] = useState(false);
+  const [altArmed, setAltArmed] = useState(false);
+  const [reconnectNonce, setReconnectNonce] = useState(0);
+
+  const tabCounterRef = useRef(1);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const xtermRef = useRef<XtermHandle | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const authRef = useRef<TerminalAuthResponse | null>(null);
+  const encoderRef = useRef(new TextEncoder());
+  const modRef = useRef({ ctrl: false, alt: false });
 
   useEffect(() => {
-    const element = scrollRef.current;
-    if (element) element.scrollTop = element.scrollHeight;
-  }, [lines, busy]);
+    modRef.current = { ctrl: ctrlArmed, alt: altArmed };
+  }, [ctrlArmed, altArmed]);
 
-  useEffect(() => {
-    if (!directory && activeAppId === "terminal") {
-      requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
-    }
-  }, [activeAppId, directory]);
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
 
-  const append = useCallback((next: TermLine[]) => {
-    setLines((current) => [...current.slice(-400), ...next]);
+  const updateTab = useCallback((tabId: string, patch: Partial<TerminalTab>) => {
+    setTabs((prev) => prev.map((t) => (t.id === tabId ? { ...t, ...patch } : t)));
   }, []);
 
-  const context = useCallback(
-    () => createTerminalCommandContext({ cwd, history: historyStore, onOpenFile }),
-    [cwd, historyStore, onOpenFile],
+  const sendBytes = useCallback((data: string) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    let payload = data;
+    if (modRef.current.ctrl && payload.length === 1) {
+      const code = payload.toUpperCase().charCodeAt(0);
+      if (code >= 64 && code <= 95) {
+        payload = String.fromCharCode(code - 64);
+      }
+      setCtrlArmed(false);
+    }
+    if (modRef.current.alt) {
+      payload = `\x1b${payload}`;
+      setAltArmed(false);
+    }
+    ws.send(encoderRef.current.encode(payload));
+  }, []);
+
+  const createTab = useCallback(() => {
+    tabCounterRef.current += 1;
+    const next = makeLocalTab(tabCounterRef.current, activeTab?.cwd ?? initialCwd);
+    setTabs((prev) => [...prev, next]);
+    setActiveTabId(next.id);
+  }, [activeTab?.cwd, initialCwd]);
+
+  const closeTab = useCallback(
+    (tabId: string) => {
+      const target = tabs.find((t) => t.id === tabId);
+      if (target?.remoteId && authRef.current) {
+        void deleteRemoteSession(authRef.current, target.remoteId);
+      }
+      setTabs((prev) => {
+        const remaining = prev.filter((t) => t.id !== tabId);
+        if (remaining.length === 0) {
+          tabCounterRef.current += 1;
+          const fresh = makeLocalTab(tabCounterRef.current, initialCwd);
+          setActiveTabId(fresh.id);
+          return [fresh];
+        }
+        if (activeTabId === tabId) {
+          setActiveTabId(remaining[remaining.length - 1].id);
+        }
+        return remaining;
+      });
+    },
+    [activeTabId, initialCwd, tabs],
   );
 
-  const execute = useCallback(
-    async (raw: string) => {
-      if (send(raw)) {
-        if (cli?.waiting) append([{ text: prompt + (cli.password ? "" : " " + raw), tone: "muted" }]);
+  // Keyboard shortcuts for tab management and search only; all other keys pass straight to PTY.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || !event.shiftKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "t") {
+        event.preventDefault();
+        createTab();
+      } else if (key === "w" && activeTab) {
+        event.preventDefault();
+        closeTab(activeTab.id);
+      } else if (key === "f") {
+        event.preventDefault();
+        setSearchOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeTab, closeTab, createTab]);
+
+  // Connect active tab to the real Go Terminal Service over WebSocket using xterm.js.
+  useEffect(() => {
+    if (!activeTab) return;
+    const hostEl = containerRef.current;
+    if (!hostEl) return;
+
+    let disposed = false;
+    let resizeObserver: ResizeObserver | null = null;
+    const tabId = activeTab.id;
+
+    updateTab(tabId, { status: "connecting", error: undefined });
+    hostEl.innerHTML = "";
+
+    const connect = async () => {
+      // Load xterm.js addons dynamically so missing packages fail with a clear message instead of crashing WebOS.
+      let xtermMod: { Terminal: new (opts: Record<string, unknown>) => any };
+      let fitMod: { FitAddon: new () => any };
+      let searchMod: { SearchAddon: new () => any };
+
+      try {
+        // @ts-expect-error Optional runtime dependency installed via npm install @xterm/xterm @xterm/addon-fit @xterm/addon-search
+        xtermMod = await import("@xterm/xterm");
+        // @ts-expect-error Optional runtime dependency
+        fitMod = await import("@xterm/addon-fit");
+        // @ts-expect-error Optional runtime dependency
+        searchMod = await import("@xterm/addon-search");
+      } catch {
+        if (!disposed) {
+          updateTab(tabId, {
+            status: "error",
+            error: "Chưa cài đặt @xterm/xterm, @xterm/addon-fit, @xterm/addon-search. Chạy npm install để kích hoạt Terminal Linux.",
+          });
+        }
         return;
       }
-      if (busy) return;
-      const command = raw.trim();
-      append([{ text: `${prompt} ${raw}`, tone: "accent" }]);
-      if (!command) return;
-      historyStore.push(command);
-      if (historyStore.length > 200) historyStore.shift();
-      setBusy(true);
+
+      if (disposed) return;
+
+      const term = new xtermMod.Terminal({
+        fontSize,
+        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+        cursorBlink: true,
+        convertEol: false,
+        scrollback: 5000,
+        theme: {
+          background: "#0f172a",
+          foreground: "#e2e8f0",
+          cursor: "#38bdf8",
+        },
+      });
+      const fitAddon = new fitMod.FitAddon();
+      const searchAddon = new searchMod.SearchAddon();
+      term.loadAddon(fitAddon);
+      term.loadAddon(searchAddon);
+      term.open(hostEl);
+      fitAddon.fit();
+
+      const handle: XtermHandle = {
+        write: (data) => term.write(data),
+        clear: () => term.clear(),
+        focus: () => term.focus(),
+        dispose: () => term.dispose(),
+        fit: () => {
+          fitAddon.fit();
+          return { cols: term.cols, rows: term.rows };
+        },
+        findNext: (q) => searchAddon.findNext(q),
+      };
+      xtermRef.current = handle;
+
+      const dims = { cols: term.cols || 120, rows: term.rows || 32 };
+      updateTab(tabId, dims);
+
+      term.onData((data: string) => {
+        sendBytes(data);
+      });
+
+      resizeObserver = new ResizeObserver(() => {
+        if (disposed) return;
+        const nextDims = handle.fit();
+        updateTab(tabId, nextDims);
+        const ws = wsRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          const msg: TerminalControlMessage = { type: "resize", cols: nextDims.cols, rows: nextDims.rows };
+          ws.send(JSON.stringify(msg));
+        }
+      });
+      resizeObserver.observe(hostEl);
+
       try {
-        const result = await runCommand(raw, context());
-        if (result.cli) return start(result.cli);
-        if (result.clear) setLines([]);
-        else append(result.lines.length > 0 ? result.lines : [{ text: "" }]);
-        if (result.cwd) (onDirectory ?? setCwd)(result.cwd);
+        const auth = await requestTerminalAuth({
+          userId: authUser.id,
+          displayName: authUser.name,
+          role,
+        });
+        if (disposed) return;
+        authRef.current = auth;
+
+        const sessionId =
+          activeTab.remoteId ??
+          (await createRemoteSession(auth, {
+            title: activeTab.title,
+            cwd: activeTab.cwd,
+            cols: dims.cols,
+            rows: dims.rows,
+          })).id;
+
+        if (disposed) return;
+        updateTab(tabId, { remoteId: sessionId });
+
+        const ws = new WebSocket(buildTerminalWsUrl(auth, sessionId));
+        ws.binaryType = "arraybuffer";
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          if (disposed) return;
+          updateTab(tabId, { status: "connected", error: undefined });
+          const msg: TerminalControlMessage = { type: "resize", cols: dims.cols, rows: dims.rows };
+          ws.send(JSON.stringify(msg));
+          term.focus();
+        };
+
+        ws.onmessage = (event) => {
+          if (disposed) return;
+          if (event.data instanceof ArrayBuffer) {
+            term.write(new Uint8Array(event.data));
+            return;
+          }
+          if (typeof event.data === "string") {
+            try {
+              const ctrl = JSON.parse(event.data) as TerminalControlMessage;
+              if (ctrl.type === "error" && ctrl.message) {
+                updateTab(tabId, { status: "error", error: ctrl.message });
+              } else if (ctrl.type === "exit") {
+                updateTab(tabId, { status: "disconnected" });
+              } else if (ctrl.type === "status" && ctrl.status === "connected") {
+                updateTab(tabId, { status: "connected" });
+              }
+            } catch {
+              term.write(event.data);
+            }
+          }
+        };
+
+        ws.onerror = () => {
+          if (!disposed) {
+            updateTab(tabId, {
+              status: "error",
+              error: "Không thể kết nối tới Go Terminal Service qua WebSocket.",
+            });
+          }
+        };
+
+        ws.onclose = () => {
+          if (!disposed) {
+            setTabs((prev) =>
+              prev.map((t) => (t.id === tabId && t.status === "connected" ? { ...t, status: "disconnected" } : t)),
+            );
+          }
+        };
       } catch (cause) {
-        append([{ text: cause instanceof Error ? cause.message : String(cause), tone: "err" }]);
-      } finally {
-        setBusy(false);
+        if (!disposed) {
+          updateTab(tabId, {
+            status: "error",
+            error: cause instanceof Error ? cause.message : String(cause),
+          });
+        }
       }
-    },
-    [append, context, prompt, busy, send, start, cli, historyStore, onDirectory],
-  );
+    };
 
-  const handleComplete = useCallback(
-    (currentInput: string) => completeCommand(currentInput, context()),
-    [context],
-  );
+    void connect();
 
-  const handleClear = useCallback(() => setLines([]), []);
+    return () => {
+      disposed = true;
+      resizeObserver?.disconnect();
+      wsRef.current?.close();
+      wsRef.current = null;
+      xtermRef.current?.dispose();
+      xtermRef.current = null;
+    };
+  }, [activeTab?.id, authUser.id, authUser.name, fontSize, reconnectNonce, role, sendBytes, updateTab]);
 
-  const handleInterrupt = (currentInput: string) => {
-    send("", true);
-    append([{ text: cli ? "^C" : prompt + " " + currentInput + "^C", tone: "muted" }]);
-  };
-
-  const focusPromptIfNotSelecting = (target: HTMLElement) => {
-    if (target.closest("button, input, textarea, select")) return;
-    const selection = typeof window === "undefined" ? "" : window.getSelection()?.toString() ?? "";
-    if (selection) return;
-    inputRef.current?.focus({ preventScroll: true });
+  const statusText: Record<ConnectionState, string> = {
+    idle: "Sẵn sàng",
+    connecting: "Đang kết nối",
+    connected: "Đã kết nối",
+    disconnected: "Đã ngắt kết nối",
+    error: "Lỗi kết nối",
   };
 
   return (
-    <div
-      className="@container flex h-full min-h-0 flex-col bg-white text-slate-800"
-      onClick={(event) => focusPromptIfNotSelecting(event.target as HTMLElement)}
-    >
-      <div className={cn("flex shrink-0 items-center gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1", directory && !cli && "hidden")}>
-        <SquareTerminal className="size-4 shrink-0 text-[var(--os-accent)]" aria-hidden />
-        <span className="max-w-[38%] truncate font-mono text-xs font-semibold">{cli ? "CLI · " + cli.owner : "atlsh"}</span>
-        <span className="min-w-0 truncate font-mono text-xs text-slate-500" title={displayPath(cwd)}>{displayPath(cwd)}</span>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          {cli && <button type="button" className="rounded-md bg-red-50 px-2 py-1 text-xs text-red-700" onClick={() => handleInterrupt("")}>Dừng ^C</button>}
+    <div className="flex h-full min-h-0 flex-col bg-[#0f172a] text-slate-200">
+      <div className="flex shrink-0 items-center gap-1 border-b border-slate-700 bg-slate-900 px-2 py-1">
+        <div className="os-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {tabs.map((tab) => (
+            <div
+              key={tab.id}
+              onClick={() => setActiveTabId(tab.id)}
+              className={cn(
+                "flex shrink-0 cursor-pointer items-center gap-1.5 rounded px-2.5 py-1 text-xs",
+                tab.id === activeTab?.id
+                  ? "bg-slate-800 text-white"
+                  : "text-slate-400 hover:bg-slate-800/60 hover:text-slate-200",
+              )}
+            >
+              <span className="max-w-32 truncate font-mono">{tab.title}</span>
+              <button
+                type="button"
+                aria-label={`Đóng tab ${tab.title}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  closeTab(tab.id);
+                }}
+                className="rounded p-0.5 hover:bg-slate-700"
+              >
+                <X className="size-3" aria-hidden />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          aria-label="Mở tab mới"
+          title="Tab mới (Ctrl+Shift+T)"
+          onClick={createTab}
+          className="grid size-7 shrink-0 place-items-center rounded text-slate-300 hover:bg-slate-800"
+        >
+          <Plus className="size-3.5" aria-hidden />
+        </button>
+        <button
+          type="button"
+          aria-label="Tìm kiếm"
+          title="Tìm kiếm (Ctrl+Shift+F)"
+          onClick={() => setSearchOpen((open) => !open)}
+          className="grid size-7 shrink-0 place-items-center rounded text-slate-300 hover:bg-slate-800"
+        >
+          <Search className="size-3.5" aria-hidden />
+        </button>
+        <button
+          type="button"
+          aria-label="Giảm cỡ chữ"
+          onClick={() => setFontSize(fontSize - 1)}
+          className="grid size-7 shrink-0 place-items-center rounded text-xs text-slate-300 hover:bg-slate-800"
+        >
+          A-
+        </button>
+        <button
+          type="button"
+          aria-label="Tăng cỡ chữ"
+          onClick={() => setFontSize(fontSize + 1)}
+          className="grid size-7 shrink-0 place-items-center rounded text-xs text-slate-300 hover:bg-slate-800"
+        >
+          A+
+        </button>
+        <button
+          type="button"
+          aria-label="Xóa màn hình"
+          onClick={() => xtermRef.current?.clear()}
+          className="grid size-7 shrink-0 place-items-center rounded text-slate-300 hover:bg-slate-800"
+        >
+          <Trash2 className="size-3.5" aria-hidden />
+        </button>
+        <button
+          type="button"
+          aria-label="Kết nối lại"
+          title="Kết nối lại"
+          onClick={() => setReconnectNonce((n) => n + 1)}
+          className="grid size-7 shrink-0 place-items-center rounded text-slate-300 hover:bg-slate-800"
+        >
+          <RefreshCw className="size-3.5" aria-hidden />
+        </button>
+      </div>
+
+      {searchOpen ? (
+        <div className="flex shrink-0 items-center gap-2 border-b border-slate-700 bg-slate-900 px-3 py-1.5">
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && searchQuery) {
+                xtermRef.current?.findNext(searchQuery);
+              }
+            }}
+            placeholder="Tìm trong terminal..."
+            className="min-w-0 flex-1 rounded bg-slate-800 px-2 py-1 font-mono text-xs text-white outline-none"
+          />
           <button
             type="button"
-            onClick={() => setFontSize(fontSize - 1)}
-            className="grid size-7 place-items-center rounded-md text-xs text-slate-600 hover:bg-slate-200 max-md:size-8"
-            aria-label="Giảm cỡ chữ"
+            onClick={() => searchQuery && xtermRef.current?.findNext(searchQuery)}
+            className="rounded bg-slate-700 px-2 py-1 text-xs text-white hover:bg-slate-600"
           >
-            A-
+            Tìm
           </button>
           <button
             type="button"
-            onClick={() => setFontSize(fontSize + 1)}
-            className="grid size-7 place-items-center rounded-md text-xs text-slate-600 hover:bg-slate-200 max-md:size-8"
-            aria-label="Tăng cỡ chữ"
+            aria-label="Đóng tìm kiếm"
+            onClick={() => setSearchOpen(false)}
+            className="rounded p-1 text-slate-400 hover:text-white"
           >
-            A+
-          </button>
-          <button
-            type="button"
-            onClick={() => setLines([])}
-            title="Xóa màn hình (Ctrl+L)"
-            aria-label="Xóa màn hình"
-            className="grid size-7 place-items-center rounded-md text-slate-600 hover:bg-slate-200 max-md:size-8"
-          >
-            <Trash2 className="size-3.5" aria-hidden />
+            <X className="size-3.5" aria-hidden />
           </button>
         </div>
+      ) : null}
+
+      <div className="relative min-h-0 flex-1">
+        <div ref={containerRef} className="h-full w-full" />
+        {activeTab?.status === "error" || activeTab?.status === "disconnected" ? (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#0f172a]/95 p-6 text-center">
+            <p className="max-w-lg text-sm font-medium text-white">
+              {activeTab.status === "error" ? "Không thể kết nối Linux Terminal" : "Phiên Terminal đã ngắt kết nối"}
+            </p>
+            {activeTab.error ? <p className="max-w-lg font-mono text-xs text-slate-300">{activeTab.error}</p> : null}
+            <button
+              type="button"
+              onClick={() => setReconnectNonce((n) => n + 1)}
+              className="rounded bg-sky-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
+            >
+              Kết nối lại
+            </button>
+          </div>
+        ) : null}
       </div>
 
-      <div ref={scrollRef} role="log" aria-label="Kết quả lệnh" className="os-scroll min-h-0 flex-1 overflow-auto px-4 py-3 font-mono" style={{ fontSize }}>
-        <TerminalLog lines={lines} busy={busy} />
+      {/* Mobile virtual helper key bar */}
+      <div className="os-scroll flex shrink-0 items-center gap-1 overflow-x-auto border-t border-slate-700 bg-slate-900 px-2 py-1 md:hidden">
+        {MOBILE_KEYS.map((item) => {
+          const active = (item.isMod === "ctrl" && ctrlArmed) || (item.isMod === "alt" && altArmed);
+          return (
+            <button
+              key={item.label}
+              type="button"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                if (item.isMod === "ctrl") setCtrlArmed((v) => !v);
+                else if (item.isMod === "alt") setAltArmed((v) => !v);
+                else sendBytes(item.data);
+                xtermRef.current?.focus();
+              }}
+              className={cn(
+                "shrink-0 rounded px-2 py-1 font-mono text-xs",
+                active ? "bg-sky-600 text-white" : "bg-slate-800 text-slate-200",
+              )}
+            >
+              {item.label}
+            </button>
+          );
+        })}
       </div>
 
-      <TerminalPrompt
-        key={cli ? (cli.waiting ? "answer" : "running") : "shell"}
-        prompt={prompt}
-        historyStore={historyStore}
-        interactive={!!cli}
-        password={!!cli?.password}
-        waiting={cli ? cli.waiting : !busy}
-        fontSize={fontSize}
-        inputRef={inputRef}
-        onExecute={(cmd) => void execute(cmd)}
-        onClear={handleClear}
-        onInterrupt={handleInterrupt}
-        onComplete={handleComplete}
-      />
+      <div className="flex shrink-0 items-center justify-between border-t border-slate-700 bg-slate-900 px-3 py-1 font-mono text-[11px] text-slate-400">
+        <span>{activeTab ? statusText[activeTab.status] : "Sẵn sàng"}</span>
+        <span className="truncate px-2">{displayPath(directory ?? HOME)}</span>
+        <span>
+          {activeTab ? `${activeTab.cols} × ${activeTab.rows}` : "120 × 32"} · UTF-8
+        </span>
+      </div>
     </div>
   );
 }

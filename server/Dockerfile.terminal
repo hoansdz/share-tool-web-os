@@ -1,0 +1,30 @@
+# Multi-stage Dockerfile for the standalone WebOS Terminal Service
+FROM golang:1.23-bookworm AS builder
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags netgo -ldflags "-s -w" -o /out/terminal-service ./cmd/terminal
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags netgo -ldflags "-s -w" -o /out/webos ./cmd/webos
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags netgo -ldflags "-s -w" -o /out/atl ./cmd/atl
+
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    docker.io \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY --from=builder /out/terminal-service /app/terminal-service
+COPY --from=builder /out/webos /usr/local/bin/webos
+COPY --from=builder /out/atl /usr/local/bin/atl
+
+ENV TERMINAL_PORT=8788
+EXPOSE 8788
+
+CMD ["/app/terminal-service"]

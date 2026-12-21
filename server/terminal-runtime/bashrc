@@ -1,0 +1,48 @@
+# WebOS Linux Terminal default ~/.bashrc
+case $- in
+  *i*) ;;
+    *) return;;
+esac
+
+export HOME="${WEBOS_HOME:-/home/webos}"
+export SHELL=/bin/bash
+export TERM="${TERM:-xterm-256color}"
+export COLORTERM="${COLORTERM:-truecolor}"
+export LANG="${LANG:-C.UTF-8}"
+export NPM_CONFIG_PREFIX="${HOME}/.local"
+export PATH="${HOME}/.local/bin:/usr/local/bin:${PATH}"
+
+# History settings
+HISTCONTROL=ignoreboth:erasedups
+HISTSIZE=5000
+HISTFILESIZE=10000
+shopt -s histappend
+shopt -s checkwinsize
+
+# Safe prompt username derived from WebOS display name
+_webos_user="${WEBOS_DISPLAY_USER:-webos}"
+_webos_user="$(printf '%s' "${_webos_user}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9._-')"
+if [[ -z "${_webos_user}" ]]; then
+  _webos_user="webos"
+fi
+export PS1="\[\033[01;32m\]${_webos_user}@webos\[\033[00m\]:\[\033[01;34m\]\w\[\033[00m\]\$ "
+
+# Enable bash completion if available
+if ! shopt -oq posix; then
+  if [ -f /usr/share/bash-completion/bash_completion ]; then
+    . /usr/share/bash-completion/bash_completion
+  elif [ -f /etc/bash_completion ]; then
+    . /etc/bash_completion
+  fi
+fi
+
+# Helpful colors without overriding core semantics
+if [ -x /usr/bin/dircolors ]; then
+  eval "$(dircolors -b)"
+  alias ls='ls --color=auto'
+  alias grep='grep --color=auto'
+fi
+
+# WebOS convenience aliases (never override ls, cat, cd, rm, mv, cp, top, kill)
+alias studio='webos studio'
+alias open='webos open'

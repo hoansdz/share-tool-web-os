@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import { startTerminalApp } from "@/runtime/shell/app-host-manager";
 import type { AppHost } from "@/runtime/shell/app-host";
 import type { TerminalOutput } from "@/runtime/contracts/messages";
-import type { CliRequest, TermLine } from "./commands";
+import type { CliRequest, TermLine } from "./types";
 
 type Prompt = { owner: string; text: string; password: boolean; waiting: boolean };
 type Process = { stop: AbortController; host?: AppHost; seq: number; interrupt: boolean; waiting: boolean };

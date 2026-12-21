@@ -13,6 +13,7 @@ import (
 	"webos-autolang-scheduler/internal/cron"
 	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
+	"webos-autolang-scheduler/internal/tempfs"
 )
 
 type Server struct {
@@ -21,6 +22,10 @@ type Server struct {
 	AuthTokens     map[string]string // bearer token -> ownerId
 	Dispatcher     *scheduler.Dispatcher
 	AllowedOrigins []string
+	StoreKind      string
+	WorkerCount    int
+	TempRoot       string
+	StartedAt      time.Time
 	mux            *http.ServeMux
 }
 
@@ -35,6 +40,7 @@ func NewServer(st store.Store, authTokens map[string]string) *Server {
 		Store:          st,
 		AuthTokens:     authTokens,
 		AllowedOrigins: []string{"*"},
+		StartedAt:      time.Now().UTC(),
 		mux:            http.NewServeMux(),
 	}
 	s.registerRoutes()
@@ -108,14 +114,19 @@ func (s *Server) registerRoutes() {
 		})
 	})
 
-	// Execute (Builder API: start / last / lastOrStart)
+	// Execute (Builder API: start / last / lastOrStart) & synchronous request/response call
 	s.mux.HandleFunc("POST /v1/execute", s.withAuth(s.handleExecute))
+	s.mux.HandleFunc("POST /v1/call", s.withAuth(s.handleCall))
 	s.mux.HandleFunc("GET /v1/storage/usage", s.withAuth(s.handleStorageUsage))
+	s.mux.HandleFunc("GET /v1/metrics", s.withAuth(s.handleMetrics))
 
-	// Deployments
+	// Deployments & versioning
 	s.mux.HandleFunc("POST /v1/deployments", s.withAuth(s.handleCreateDeployment))
 	s.mux.HandleFunc("GET /v1/deployments", s.withAuth(s.handleListDeployments))
+	s.mux.HandleFunc("GET /v1/deployments/compare", s.withAuth(s.handleCompareDeployments))
 	s.mux.HandleFunc("GET /v1/deployments/{id}", s.withAuth(s.handleGetDeployment))
+	s.mux.HandleFunc("POST /v1/deployments/{id}/activate", s.withAuth(s.handleActivateDeployment))
+	s.mux.HandleFunc("DELETE /v1/deployments/{id}", s.withAuth(s.handleDeleteDeployment))
 
 	// Cache inspection (owner + project scoped)
 	s.mux.HandleFunc("GET /v1/cache", s.withAuth(s.handleListCache))
@@ -252,14 +263,246 @@ func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request, o
 }
 
 func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request, ownerID string) {
-	targetID := r.PathValue("id")
-	for _, d := range s.Store.ListDeployments(ownerID, "") {
-		if d.ID == targetID {
-			writeJSON(w, http.StatusOK, d)
+	dep, scripts, ok := s.Store.GetDeployment(ownerID, r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, "Không tìm thấy deployment")
+		return
+	}
+	scriptNames := make([]string, 0, len(scripts))
+	for _, scr := range scripts {
+		scriptNames = append(scriptNames, scr.Name)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":              dep.ID,
+		"projectId":       dep.ProjectID,
+		"ownerId":         dep.OwnerID,
+		"version":         dep.Version,
+		"sourceHash":      dep.SourceHash,
+		"compilerVersion": dep.CompilerVersion,
+		"sdkVersion":      dep.SDKVersion,
+		"status":          dep.Status,
+		"createdAt":       dep.CreatedAt,
+		"scripts":         scriptNames,
+	})
+}
+
+func (s *Server) handleActivateDeployment(w http.ResponseWriter, r *http.Request, ownerID string) {
+	dep, err := s.Store.ActivateDeployment(ownerID, r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "Không tìm thấy deployment")
 			return
 		}
+		writeErr(w, http.StatusConflict, err.Error())
+		return
 	}
-	writeErr(w, http.StatusNotFound, "Không tìm thấy deployment")
+	writeJSON(w, http.StatusOK, dep)
+}
+
+func (s *Server) handleDeleteDeployment(w http.ResponseWriter, r *http.Request, ownerID string) {
+	err := s.Store.DeleteDeployment(ownerID, r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "Không tìm thấy deployment")
+			return
+		}
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleCompareDeployments(w http.ResponseWriter, r *http.Request, ownerID string) {
+	fromID := strings.TrimSpace(r.URL.Query().Get("from"))
+	toID := strings.TrimSpace(r.URL.Query().Get("to"))
+	if fromID == "" || toID == "" {
+		writeErr(w, http.StatusBadRequest, "Thiếu tham số from hoặc to")
+		return
+	}
+	fromDep, fromScripts, ok1 := s.Store.GetDeployment(ownerID, fromID)
+	toDep, toScripts, ok2 := s.Store.GetDeployment(ownerID, toID)
+	if !ok1 || !ok2 {
+		writeErr(w, http.StatusNotFound, "Không tìm thấy một hoặc cả hai deployment cần so sánh")
+		return
+	}
+	fromMap := make(map[string]string, len(fromScripts))
+	for _, sc := range fromScripts {
+		fromMap[sc.Name] = sc.Source
+	}
+	toMap := make(map[string]string, len(toScripts))
+	for _, sc := range toScripts {
+		toMap[sc.Name] = sc.Source
+	}
+	added := []string{}
+	removed := []string{}
+	changed := []string{}
+	unchanged := []string{}
+	for name, src := range toMap {
+		prev, existed := fromMap[name]
+		if !existed {
+			added = append(added, name)
+		} else if prev != src {
+			changed = append(changed, name)
+		} else {
+			unchanged = append(unchanged, name)
+		}
+	}
+	for name := range fromMap {
+		if _, exists := toMap[name]; !exists {
+			removed = append(removed, name)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"from":      fromDep,
+		"to":        toDep,
+		"added":     added,
+		"removed":   removed,
+		"changed":   changed,
+		"unchanged": unchanged,
+	})
+}
+
+func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, ownerID string) {
+	var body struct {
+		ProjectID      string         `json:"projectId"`
+		DeploymentID   string         `json:"deploymentId"`
+		Script         string         `json:"script"`
+		Input          map[string]any `json:"input"`
+		TimeoutSeconds int            `json:"timeoutSeconds"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "Nội dung JSON không hợp lệ")
+		return
+	}
+	if strings.TrimSpace(body.ProjectID) == "" || strings.TrimSpace(body.Script) == "" {
+		writeErr(w, http.StatusBadRequest, "Thiếu projectId hoặc script")
+		return
+	}
+	timeoutSec := body.TimeoutSeconds
+	if timeoutSec <= 0 {
+		timeoutSec = 30
+	}
+	if timeoutSec > 60 {
+		timeoutSec = 60
+	}
+	autoDel := true
+	execRes, err := s.Store.Execute(store.ExecuteInput{
+		OwnerID:      ownerID,
+		ProjectID:    body.ProjectID,
+		DeploymentID: body.DeploymentID,
+		ScriptName:   body.Script,
+		Operation:    "start",
+		TaskName:     "none",
+		AutoDelete:   &autoDel,
+		Input:        body.Input,
+		Trigger:      &cron.TriggerSpec{Type: "immediate"},
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			writeErr(w, http.StatusNotFound, err.Error())
+		case errors.Is(err, store.ErrConflict):
+			writeErr(w, http.StatusConflict, err.Error())
+		default:
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+	deadline := time.Now().Add(time.Duration(timeoutSec) * time.Second)
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		run, ok := s.Store.GetRun(ownerID, execRes.RunID)
+		if ok {
+			switch run.Status {
+			case store.StatusCompleted:
+				out, _, _ := s.Store.GetRunValidOutput(ownerID, run.ID, time.Now().UTC())
+				writeJSON(w, http.StatusOK, map[string]any{
+					"taskId":       execRes.TaskID,
+					"runId":        run.ID,
+					"deploymentId": execRes.DeploymentID,
+					"status":       run.Status,
+					"output":       out,
+				})
+				return
+			case store.StatusFailed, store.StatusCancelled, store.StatusTimeout:
+				writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+					"taskId":       execRes.TaskID,
+					"runId":        run.ID,
+					"deploymentId": execRes.DeploymentID,
+					"status":       run.Status,
+					"error":        run.Error,
+				})
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			_, _ = s.Store.CancelTask(ownerID, execRes.TaskID)
+			writeJSON(w, http.StatusGatewayTimeout, map[string]any{
+				"taskId": execRes.TaskID,
+				"runId":  execRes.RunID,
+				"status": store.StatusTimeout,
+				"error":  fmt.Sprintf("Yêu cầu .call() vượt quá thời gian chờ (%ds)", timeoutSec),
+			})
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			_, _ = s.Store.CancelTask(ownerID, execRes.TaskID)
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request, ownerID string) {
+	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
+	tasks := s.Store.ListTasks(ownerID, projectID, "", "")
+	var pending, running, completed, failed int
+	for _, t := range tasks {
+		switch t.Status {
+		case store.StatusQueued:
+			pending++
+		case store.StatusRunning, store.StatusCancelling:
+			running++
+		case store.StatusCompleted:
+			completed++
+		case store.StatusFailed, store.StatusTimeout, store.StatusCancelled:
+			failed++
+		}
+	}
+	var cacheUsed, cacheQuota int64
+	if s.Cache != nil {
+		if projectID != "" {
+			cacheUsed = s.Cache.GetUsage(ownerID, projectID)
+		} else {
+			cacheUsed = s.Cache.TotalUsageBytes()
+		}
+		cacheQuota = s.Cache.GetQuota()
+	}
+	var tempUsed int64
+	if s.TempRoot != "" {
+		tempUsed = tempfs.TotalUsageBytes(s.TempRoot)
+	}
+	uptime := int64(time.Since(s.StartedAt).Seconds())
+	if uptime < 0 {
+		uptime = 0
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"storeKind":       s.StoreKind,
+		"activeWorkers":   s.WorkerCount,
+		"uptimeSeconds":   uptime,
+		"totalTasks":      len(tasks),
+		"pendingTasks":    pending,
+		"runningTasks":    running,
+		"completedTasks":  completed,
+		"failedTasks":     failed,
+		"cacheUsedBytes":  cacheUsed,
+		"cacheQuotaBytes": cacheQuota,
+		"tempUsedBytes":   tempUsed,
+		"storageUsage":    s.Store.GetStorageUsage(ownerID),
+	})
 }
 
 func (s *Server) handleListCache(w http.ResponseWriter, r *http.Request, ownerID string) {

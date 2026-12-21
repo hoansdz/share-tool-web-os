@@ -9,6 +9,9 @@ type Store interface {
 
 	CreateDeployment(in CreateDeploymentInput) (*Deployment, []*Script)
 	ListDeployments(ownerID, projectID string) []*Deployment
+	GetDeployment(ownerID, deploymentID string) (*Deployment, []*Script, bool)
+	ActivateDeployment(ownerID, deploymentID string) (*Deployment, error)
+	DeleteDeployment(ownerID, deploymentID string) error
 
 	CreateTask(in CreateTaskInput) (*TaskSummary, bool, error)
 	ListTasks(ownerID, projectID, scriptName string, status RunStatus) []*TaskSummary

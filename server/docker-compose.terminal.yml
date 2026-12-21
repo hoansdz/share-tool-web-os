@@ -1,0 +1,30 @@
+services:
+  terminal-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.terminal
+    ports:
+      - "8788:8788"
+    environment:
+      TERMINAL_ENABLED: "true"
+      TERMINAL_PORT: "8788"
+      TERMINAL_MAX_SESSIONS_PER_USER: "5"
+      TERMINAL_MEMORY_LIMIT_MB: "2048"
+      TERMINAL_CPU_LIMIT: "1.0"
+      TERMINAL_PIDS_LIMIT: "256"
+      TERMINAL_DISK_LIMIT_MB: "5120"
+      TERMINAL_IDLE_TIMEOUT_SECONDS: "1800"
+      TERMINAL_RECONNECT_TIMEOUT_SECONDS: "300"
+      TERMINAL_RUNTIME_IMAGE: "webos-terminal-runtime:latest"
+      TERMINAL_WORKSPACE_ROOT: "/var/lib/webos/workspaces"
+      TERMINAL_CONTAINER_DRIVER: "docker"
+      TERMINAL_AUTH_SECRET: "${TERMINAL_AUTH_SECRET:-change-me-in-production}"
+      TERMINAL_ALLOWED_ORIGINS: "${TERMINAL_ALLOWED_ORIGINS:-http://localhost:3000}"
+    volumes:
+      - terminal-workspaces:/var/lib/webos/workspaces
+      # Note: Only the control-plane Terminal Service mounts docker socket;
+      # user containers NEVER mount the docker socket.
+      - /var/run/docker.sock:/var/run/docker.sock
+
+volumes:
+  terminal-workspaces:

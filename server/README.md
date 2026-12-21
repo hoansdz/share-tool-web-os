@@ -93,7 +93,7 @@ CGO_ENABLED=1 go build -o bin/autolang-executor ./cmd/executor
 
 1. Chạy lần lượt `migrations/001_scheduler_schema.sql` và `migrations/002_scheduler_engine.sql` trên Supabase SQL Editor.
 2. Driver PostgreSQL `pgx` đã được đăng ký trong `internal/serverapp`. Dùng Go 1.23 trở lên.
-3. Cấu hình biến môi trường `SCHEDULER_STORE=postgres`, `DATABASE_URL=<connection string>`, `SCHEDULER_PG_DRIVER=pgx`.
+3. Cấu hình biến môi trường `DATABASE_URL=<connection string>` (máy chủ tự chuyển sang PostgreSQL khi có `DATABASE_URL`; chỉ cần đặt `SCHEDULER_STORE=memory` nếu muốn ép dùng RAM). `SCHEDULER_PG_DRIVER` mặc định là `pgx`.
 
 ## Triển khai trên Render
 
@@ -126,3 +126,25 @@ CGO_ENABLED=1 go build -o bin/autolang-executor ./cmd/executor
 - `internal/tempfs`: Vùng lưu trữ tạm cô lập `{TEMP_ROOT}/{ownerId}/{appId}/{taskId}/{runId}/`, chặn path traversal và symlink escape, kiểm tra quota và dọn thư mục cũ.
 - `internal/cache`: Interface `Store` (sẵn sàng thay bằng Redis) và `MemoryCache` thread-safe theo `(ownerId, appId)` kèm TTL, eviction và cleanup.
 - `internal/cloud`: Bộ kết nối `SupabaseBridge` triển khai `executor.CloudBridge` cho `OsCloud` qua Supabase Storage và PostgREST, đọc `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `WEBOS_CLOUD_BUCKET`, `WEBOS_CLOUD_QUOTA_MB`, `WEBOS_CLOUD_MAX_FILE_MB` chỉ ở tiến trình máy chủ Go (không truyền xuống tiến trình chạy kịch bản).
+
+## WebOS Native Linux Terminal Service
+
+Tách biệt hoàn toàn khỏi Scheduler Executor nhưng dùng chung Go module `webos-autolang-scheduler`.
+
+- `cmd/terminal/main.go`: Service HTTP + WebSocket độc lập (`GET /health`, `POST|GET /v1/terminal/sessions`, `GET|DELETE /v1/terminal/sessions/{id}`, `POST /v1/terminal/sessions/{id}/attach|detach`, `POST /v1/terminal/sessions/revoke-all`, `GET /v1/terminal/sessions/{id}/ws`).
+- `cmd/webos/main.go` và `internal/weboscli/`: Executable Linux `/usr/local/bin/webos` hỗ trợ `--json`, `--help`, `version`, `whoami`, `system`, `project`, `compile`, `app`, `schedule`, `sdk`, `open`, `studio`, `run`, `install`, `notify`, `clipboard`, `window`, `settings`, `cloud`, `logs`, `completion bash`.
+- `cmd/atl/main.go`: Executable cầu nối `/usr/local/bin/atl` cho Autolang (`compile`, `check`, `run`, `version`).
+- `internal/container/`: `DockerManager` quản lý vòng đời container cô lập theo từng user (non-root `1000:1000`, `--cap-drop ALL`, `no-new-privileges:true`, không mount docker socket, không truyền host secret, giới hạn CPU/RAM/PIDs).
+- `internal/terminal/`: Xác thực HMAC-SHA256 ngắn hạn, kiểm tra Origin, RFC 6455 WebSocket thuần Go (binary frame cho PTY + JSON control frame), ring buffer 64 KiB cho reconnect, giới hạn số session mỗi user và thu hồi session khi logout.
+- `internal/workspace/`: Cầu nối đồng bộ workspace có kiểm tra path traversal, loại trừ thư mục runtime (`.cache`, `.config`, `.local`, `node_modules`, `.venv`), hash SHA-256 và ghi nguyên tử (`WriteAtomic`).
+- `terminal-runtime/`: `Dockerfile` Ubuntu 24.04 LTS, `entrypoint.sh`, `bashrc`, `profile` và `scripts/install-agy.sh`.
+- `Dockerfile.terminal` và `docker-compose.terminal.yml`: Build và chạy Terminal Service cục bộ.
+
+### Kiểm thử Terminal packages
+
+```bash
+cd server
+go test -tags netgo -count=1 ./internal/container ./internal/terminal ./internal/workspace ./internal/weboscli
+go vet -tags netgo ./internal/container ./internal/terminal ./internal/workspace ./internal/weboscli ./cmd/terminal ./cmd/webos ./cmd/atl
+go build -tags netgo ./cmd/terminal ./cmd/webos ./cmd/atl
+```

@@ -182,6 +182,68 @@ export class SchedulerHttpTransport {
     });
   }
 
+  call(payload: {
+    projectId: string;
+    deploymentId?: string;
+    script: string;
+    input?: Record<string, unknown>;
+    timeoutSeconds?: number;
+  }) {
+    return this.request<{
+      taskId: string;
+      runId: string;
+      deploymentId: string;
+      status: string;
+      output?: unknown;
+      error?: string;
+    }>("/v1/call", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  activateDeployment(deploymentId: string) {
+    return this.request<ScheduleDeployment>(`/v1/deployments/${encodeURIComponent(deploymentId)}/activate`, {
+      method: "POST",
+    });
+  }
+
+  deleteDeployment(deploymentId: string) {
+    return this.request<{ ok: boolean }>(`/v1/deployments/${encodeURIComponent(deploymentId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  compareDeployments(fromId: string, toId: string) {
+    const qs = new URLSearchParams({ from: fromId, to: toId });
+    return this.request<{
+      from: ScheduleDeployment;
+      to: ScheduleDeployment;
+      added: string[];
+      removed: string[];
+      changed: string[];
+      unchanged: string[];
+    }>(`/v1/deployments/compare?${qs.toString()}`);
+  }
+
+  getMetrics(projectId?: string) {
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+    return this.request<{
+      storeKind: string;
+      activeWorkers: number;
+      uptimeSeconds: number;
+      totalTasks: number;
+      pendingTasks: number;
+      runningTasks: number;
+      completedTasks: number;
+      failedTasks: number;
+      cacheUsedBytes: number;
+      cacheQuotaBytes: number;
+      tempUsedBytes: number;
+      storageUsage: StorageUsageResponse;
+    }>(`/v1/metrics${qs}`);
+  }
+
   getStorageUsage() {
     return this.request<StorageUsageResponse>("/v1/storage/usage");
   }

@@ -19,7 +19,7 @@ Module cung cấp nền tảng biên dịch, sinh mã tự động và thực th
 | `sdk/server/os-task.ts` | Dịch vụ tĩnh `OsTask` (chỉ có trên target `schedule`) |
 | `compiler/target-compiler.ts` | Pipeline biên dịch tách biệt theo target (`compileScheduleEntry`, `buildProjectSchedules`) |
 | `transport/local-executor.ts` | Thực thi Schedule cục bộ kèm tiến độ, nhật ký, checkpoint, timeout, hủy và xác thực output |
-| `transport/http-transport.ts` | Lớp giao tiếp HTTP với backend Go (`/v1/execute`, `/v1/storage/usage`, `/v1/deployments`, `/v1/tasks`, `/v1/runs`) |
+| `transport/http-transport.ts` | Lớp giao tiếp HTTP với backend Go (`/v1/execute`, `/v1/call`, `/v1/metrics`, `/v1/cache`, `/v1/storage/usage`, `/v1/deployments`, `/v1/deployments/compare`, `/v1/deployments/{id}/activate`, `/v1/tasks`, `/v1/runs`) |
 | `transport/native-bindings.ts` | Đăng ký 13 native binding `__sched_*` kết nối `HostAPI.scheduler` vào `AutolangEngineAdapter` |
 | `transport/sse-client.ts` | Kết nối luồng sự kiện realtime SSE (`/api/scheduler/v1/events`) kèm fallback polling tự động |
 
@@ -43,6 +43,11 @@ Module cung cấp nền tảng biên dịch, sinh mã tự động và thực th
 - `ENV005`: Module không tồn tại.
 - `ENV006`: Đường dẫn import không hợp lệ.
 - `ENV007`: Shared module phụ thuộc môi trường cụ thể.
+
+## Phân biệt Reminders và Server Scheduler
+
+- **Reminders (`src/lib/app-scheduler.ts`)**: Dành cho nhắc nhở, thông báo và mở ứng dụng phía người dùng trên WebOS.
+- **Server Tasks (`src/runtime/autolang/scheduler/`)**: Dành cho chạy nền Autolang, cron, xử lý dữ liệu, đồng bộ đám mây và gọi hàm máy chủ qua `/v1/call`. Hai hệ thống giữ nguyên tên và API công khai, không làm mất tương thích.
 
 ## SDK bổ sung
 
