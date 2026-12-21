@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Ellipsis, Files, BookOpen, Download, FolderOpen, PanelBottom, PanelLeft, Play, Plus, Save, Search, Settings2, ShieldCheck, Upload } from "lucide-react";
+import { Clock, CloudUpload, Ellipsis, Files, BookOpen, Download, FolderOpen, PanelBottom, PanelLeft, Play, Plus, Save, Search, Settings2, ShieldCheck, Upload } from "lucide-react";
 import { displayPath } from "@/lib/path";
 import { ToolButton } from "../../ui";
 import type { ActiveAppContext } from "../hooks/use-studio-compiler";
@@ -19,6 +19,8 @@ interface StudioHeaderProps {
   checking: boolean;
   activeAppContext: ActiveAppContext | null;
   busy: boolean;
+  deploying?: boolean;
+  deployVersion?: number | null;
   onToggleExplorer(): void;
   onToggleSearch(): void;
   onTogglePanel(): void;
@@ -29,6 +31,8 @@ interface StudioHeaderProps {
   onNewApp(): void;
   onSaveAll(): void;
   onCheckErrors(): void;
+  onDeploySchedule?(): void;
+  onRunSchedule?(): void;
   onRun(): void;
   onExportProject(): void;
   onImportProject(): void;
@@ -46,6 +50,8 @@ export function StudioHeader({
   checking,
   activeAppContext,
   busy,
+  deploying = false,
+  deployVersion = null,
   onToggleExplorer,
   onToggleSearch,
   onTogglePanel,
@@ -56,6 +62,8 @@ export function StudioHeader({
   onNewApp,
   onSaveAll,
   onCheckErrors,
+  onDeploySchedule,
+  onRunSchedule,
   onRun,
   onExportProject,
   onImportProject,
@@ -133,6 +141,32 @@ export function StudioHeader({
             </span>
           ) : null}
         </ToolButton>
+        {activeAppContext && onDeploySchedule ? (
+          <ToolButton
+            title={
+              deployVersion
+                ? `Triển khai Schedule (phiên bản hiện tại v${deployVersion})`
+                : "Triển khai Schedule lên máy chủ"
+            }
+            disabled={busy || deploying}
+            onClick={onDeploySchedule}
+          >
+            <CloudUpload className="size-3.5" aria-hidden />
+            <span className="hidden @xl:inline">
+              {deploying ? "Đang triển khai" : deployVersion ? `Triển khai v${deployVersion}` : "Triển khai"}
+            </span>
+          </ToolButton>
+        ) : null}
+        {activeAppContext && onRunSchedule ? (
+          <ToolButton
+            title="Chạy tác vụ Schedule"
+            disabled={busy}
+            onClick={onRunSchedule}
+          >
+            <Clock className="size-3.5" aria-hidden />
+            <span className="hidden @2xl:inline">Chạy lịch</span>
+          </ToolButton>
+        ) : null}
         {activeAppContext ? (
           <ToolButton tone="primary" title={`Chạy ${activeAppContext.appId}`} disabled={busy} onClick={onRun}>
             <Play className="size-3 fill-current" aria-hidden /> Chạy

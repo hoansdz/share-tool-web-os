@@ -14,9 +14,12 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"webos-autolang-scheduler/internal/api"
+	"webos-autolang-scheduler/internal/cache"
+	"webos-autolang-scheduler/internal/cloud"
 	"webos-autolang-scheduler/internal/executor"
 	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
+	"webos-autolang-scheduler/internal/tempfs"
 	"webos-autolang-scheduler/internal/worker"
 )
 
@@ -130,8 +133,36 @@ func Run() {
 		executorPath = "./bin/autolang-executor"
 	}
 
+	cacheQuota := envInt64("SCHEDULER_CACHE_QUOTA_BYTES", cache.DefaultQuotaBytes)
+	cacheMaxTTL := envInt("SCHEDULER_CACHE_MAX_TTL_SECONDS", cache.DefaultMaxTTLSecond)
+	cacheStore := cache.NewMemoryCache(cacheQuota, cacheMaxTTL)
+
+	tempCfg := tempfs.Config{
+		RootDir:    tempfs.DefaultRoot(),
+		QuotaBytes: envInt64("SCHEDULER_TEMP_QUOTA_BYTES", tempfs.DefaultQuotaMB*1024*1024),
+		MaxFiles:   envInt("SCHEDULER_TEMP_MAX_FILES", tempfs.DefaultMaxFiles),
+		MaxRead:    tempfs.DefaultMaxRead,
+	}
+	if cleaned := tempfs.CleanupStale(tempCfg.RootDir, 10*time.Minute); cleaned > 0 {
+		log.Printf("[scheduler-server] cleaned %d stale temp directories on startup", cleaned)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	go func() {
+		ticker := time.NewTicker(time.Duration(cleanupSec) * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				cacheStore.CleanupExpired()
+				tempfs.CleanupStale(tempCfg.RootDir, 15*time.Minute)
+			}
+		}
+	}()
 
 	engine := scheduler.NewEngine(st, disp, scheduler.Config{
 		PollInterval:    time.Duration(pollMs) * time.Millisecond,
@@ -140,9 +171,26 @@ func Run() {
 	})
 	engine.Start(ctx)
 
+	var cloudBridge executor.CloudBridge
+	if sb, err := cloud.NewSupabaseBridgeFromEnv(); err != nil {
+		log.Printf("[scheduler-server] OsCloud disabled: %v", err)
+	} else if sb != nil {
+		cloudBridge = sb
+		log.Printf("[scheduler-server] OsCloud connected to Supabase Storage & KV")
+	} else {
+		log.Printf("[scheduler-server] OsCloud disabled (SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not set)")
+	}
+
+	procExec := executor.NewProcessExecutor(executorPath)
+	procExec.Services = &executor.RuntimeServices{
+		Cache:      cacheStore,
+		TempConfig: tempCfg,
+		Cloud:      cloudBridge,
+	}
+
 	pool := worker.NewPool(
 		st,
-		executor.NewProcessExecutor(executorPath),
+		procExec,
 		disp,
 		worker.PoolConfig{
 			Workers:           workerCount,
@@ -154,6 +202,7 @@ func Run() {
 	pool.Start(ctx)
 
 	apiSrv := api.NewServer(st, tokens)
+	apiSrv.Cache = cacheStore
 	apiSrv.Dispatcher = disp
 	apiSrv.AllowedOrigins = parseCORSOrigins()
 

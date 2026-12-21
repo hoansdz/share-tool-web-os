@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"webos-autolang-scheduler/internal/boundaries"
+	"webos-autolang-scheduler/internal/cache"
 	"webos-autolang-scheduler/internal/cron"
 	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
@@ -15,6 +17,7 @@ import (
 
 type Server struct {
 	Store          store.Store
+	Cache          cache.Store
 	AuthTokens     map[string]string // bearer token -> ownerId
 	Dispatcher     *scheduler.Dispatcher
 	AllowedOrigins []string
@@ -112,6 +115,12 @@ func (s *Server) registerRoutes() {
 	// Deployments
 	s.mux.HandleFunc("POST /v1/deployments", s.withAuth(s.handleCreateDeployment))
 	s.mux.HandleFunc("GET /v1/deployments", s.withAuth(s.handleListDeployments))
+	s.mux.HandleFunc("GET /v1/deployments/{id}", s.withAuth(s.handleGetDeployment))
+
+	// Cache inspection (owner + project scoped)
+	s.mux.HandleFunc("GET /v1/cache", s.withAuth(s.handleListCache))
+	s.mux.HandleFunc("GET /v1/cache/usage", s.withAuth(s.handleCacheUsage))
+	s.mux.HandleFunc("DELETE /v1/cache", s.withAuth(s.handleDeleteCache))
 
 	// Tasks
 	s.mux.HandleFunc("POST /v1/tasks", s.withAuth(s.handleCreateTask))
@@ -180,6 +189,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, ownerID st
 func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request, ownerID string) {
 	var body struct {
 		ProjectID       string `json:"projectId"`
+		SourceHash      string `json:"sourceHash"`
 		CompilerVersion string `json:"compilerVersion"`
 		SDKVersion      string `json:"sdkVersion"`
 		Schedules       []struct {
@@ -188,6 +198,7 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request, 
 			Manifest *store.ScriptManifest `json:"manifest,omitempty"`
 		} `json:"schedules"`
 		SharedModules map[string]string `json:"sharedModules"`
+		ServerModules map[string]string `json:"serverModules"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "Nội dung JSON không hợp lệ")
@@ -197,19 +208,36 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request, 
 		writeErr(w, http.StatusBadRequest, "Thiếu projectId hoặc danh sách schedules")
 		return
 	}
+	scheduleSources := make(map[string]string, len(body.Schedules))
 	for _, item := range body.Schedules {
 		if strings.TrimSpace(item.Name) == "" {
 			writeErr(w, http.StatusBadRequest, "Tên schedule không được để trống")
 			return
 		}
+		if item.Manifest != nil && item.Manifest.Result != nil && item.Manifest.Result.RetentionDays > store.DefaultRetentionDays {
+			writeErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("Schedule %q có retentionDays vượt quá giới hạn %d ngày", item.Name, store.DefaultRetentionDays))
+			return
+		}
+		scheduleSources[item.Name] = item.Source
 	}
+
+	if diags := boundaries.ValidateServerDeployment(scheduleSources, body.SharedModules, body.ServerModules); len(diags) > 0 {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":       "Triển khai vi phạm ranh giới module hoặc SDK",
+			"diagnostics": diags,
+		})
+		return
+	}
+
 	dep, _ := s.Store.CreateDeployment(store.CreateDeploymentInput{
 		OwnerID:         ownerID,
 		ProjectID:       body.ProjectID,
+		SourceHash:      body.SourceHash,
 		CompilerVersion: body.CompilerVersion,
 		SDKVersion:      body.SDKVersion,
 		Schedules:       body.Schedules,
 		SharedModules:   body.SharedModules,
+		ServerModules:   body.ServerModules,
 	})
 	if dep == nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "deployment could not be saved"})
@@ -221,6 +249,67 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request, 
 func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request, ownerID string) {
 	projectID := r.URL.Query().Get("projectId")
 	writeJSON(w, http.StatusOK, s.Store.ListDeployments(ownerID, projectID))
+}
+
+func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request, ownerID string) {
+	targetID := r.PathValue("id")
+	for _, d := range s.Store.ListDeployments(ownerID, "") {
+		if d.ID == targetID {
+			writeJSON(w, http.StatusOK, d)
+			return
+		}
+	}
+	writeErr(w, http.StatusNotFound, "Không tìm thấy deployment")
+}
+
+func (s *Server) handleListCache(w http.ResponseWriter, r *http.Request, ownerID string) {
+	if s.Cache == nil {
+		writeErr(w, http.StatusServiceUnavailable, "Dịch vụ cache chưa sẵn sàng")
+		return
+	}
+	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
+	if projectID == "" {
+		writeErr(w, http.StatusBadRequest, "Thiếu projectId")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.Cache.List(ownerID, projectID))
+}
+
+func (s *Server) handleCacheUsage(w http.ResponseWriter, r *http.Request, ownerID string) {
+	if s.Cache == nil {
+		writeErr(w, http.StatusServiceUnavailable, "Dịch vụ cache chưa sẵn sàng")
+		return
+	}
+	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
+	if projectID == "" {
+		writeErr(w, http.StatusBadRequest, "Thiếu projectId")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"projectId":  projectID,
+		"usedBytes":  s.Cache.GetUsage(ownerID, projectID),
+		"quotaBytes": s.Cache.GetQuota(),
+	})
+}
+
+func (s *Server) handleDeleteCache(w http.ResponseWriter, r *http.Request, ownerID string) {
+	if s.Cache == nil {
+		writeErr(w, http.StatusServiceUnavailable, "Dịch vụ cache chưa sẵn sàng")
+		return
+	}
+	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
+	if projectID == "" {
+		writeErr(w, http.StatusBadRequest, "Thiếu projectId")
+		return
+	}
+	key := strings.TrimSpace(r.URL.Query().Get("key"))
+	if key != "" {
+		removed := s.Cache.Remove(ownerID, projectID, key)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "removed": removed})
+		return
+	}
+	count := s.Cache.Clear(ownerID, projectID)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cleared": count})
 }
 
 func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request, ownerID string) {

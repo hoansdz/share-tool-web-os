@@ -10,11 +10,12 @@ import { TerminalApp } from "../terminal/terminal";
 import { ToolButton } from "../ui";
 import type { AutolangCompileMetrics } from "./autolang-check";
 import { StudioWidgetInspector } from "./components/StudioWidgetInspector";
+import { StudioResourcesPanel } from "./scheduler/StudioResourcesPanel";
 import { StudioScheduleDashboard } from "./scheduler/StudioScheduleDashboard";
 import { parseRuntimeErrorDiagnostic } from "./runtime-error-parser";
 import type { ProjectDiagnostic } from "./templates";
 
-export type BottomTab = "terminal" | "problems" | "schedule" | "output" | "inspector";
+export type BottomTab = "terminal" | "problems" | "schedule" | "resources" | "output" | "inspector";
 
 function formatCompileSummary(metrics: AutolangCompileMetrics): string {
   const parts = [`Kiểm tra: ${metrics.durationMs.toFixed(1)} ms`];
@@ -144,6 +145,21 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
         <button
           type="button"
           onClick={() => {
+            onChangeTab("resources");
+            if (!open) onToggleOpen();
+          }}
+          className={cn(
+            "h-full shrink-0 border-b-2 border-transparent px-2 text-xs font-medium",
+            open && tab === "resources"
+              ? "border-[var(--os-accent)] text-[var(--os-accent)]"
+              : "text-[var(--os-muted)] hover:text-[var(--os-fg)]",
+          )}
+        >
+          Tài nguyên
+        </button>
+        <button
+          type="button"
+          onClick={() => {
             onChangeTab("output");
             if (!open) onToggleOpen();
           }}
@@ -217,6 +233,14 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
               <StudioWidgetInspector schema={runningInstance?.schema ?? null} appName={activeAppId} />
             ) : tab === "schedule" ? (
               <StudioScheduleDashboard projectId={activeAppId} />
+            ) : tab === "resources" ? (
+              activeAppId ? (
+                <StudioResourcesPanel projectId={activeAppId} />
+              ) : (
+                <p className="px-1 py-2 text-[11px] text-[var(--os-muted)]">
+                  Mở một dự án để xem Cloud Storage, Cloud Variables và Cache.
+                </p>
+              )
             ) : tab === "problems" ? (
               allProblems.length === 0 ? (
                 hasActiveProject ? (

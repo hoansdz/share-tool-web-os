@@ -73,6 +73,7 @@ export async function deployProjectSchedules(options: {
       manifest: s.manifest,
     })),
     sharedModules: discovery.sharedModules,
+    serverModules: discovery.serverModules,
   };
 
   const sourceHash = await sha256Hex(JSON.stringify(payload));

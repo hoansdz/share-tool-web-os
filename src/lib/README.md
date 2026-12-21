@@ -7,6 +7,7 @@
 | `sanitize.ts` | `sanitizeToolMessage`, `sanitizeLogLine`, `normalizeNotifyLevel` (chống giả mạo nhãn nguồn) |
 | `format.ts` | `formatClock`, `formatBytes`, `formatDuration` |
 | `install-repository.ts` | IndexedDB (`idb`) store `installs` — placeholder cho `user_installed_apps` phase 2 |
+| `app-scheduler.ts` | Quản lý lịch nhắc với bộ đệm `localStorage` và đồng bộ lên Supabase (`app_records`) để giữ nguyên giữa máy tính và điện thoại |
 
 Quy ước: file ở đây không import React (trừ hook), không import runtime Worker, không có side effect khi import.
 

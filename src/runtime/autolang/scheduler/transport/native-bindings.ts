@@ -30,25 +30,29 @@ export interface HostSchedulerBridge {
 
 /**
  * Builds the complete set of Autolang native bindings for the client scheduler SDK.
- * Safely falls back to empty/false responses when no scheduler bridge is attached.
+ * Throws explicit errors when no scheduler bridge is attached so connectivity gaps
+ * are never silently disguised as empty task lists or successful executions.
  */
 export function createSchedulerNativeBindings(
   bridge?: HostSchedulerBridge,
 ): Record<string, AutolangNativeFunc> {
   if (!bridge) {
+    const unavailable = () => {
+      throw new Error("SCHEDULER_BRIDGE_UNAVAILABLE: Chưa kết nối Scheduler Host Bridge cho ứng dụng này.");
+    };
     return {
-      __sched_invoke: () => "",
-      __sched_execute: () => "",
-      __sched_list: () => "[]",
-      __sched_get: () => "",
-      __sched_cancel: () => false,
-      __sched_restart: () => false,
-      __sched_delete: () => false,
-      __sched_enable: () => false,
-      __sched_disable: () => false,
-      __sched_get_logs: () => "[]",
-      __sched_get_history: () => "[]",
-      __sched_get_output: () => "",
+      __sched_invoke: unavailable,
+      __sched_execute: unavailable,
+      __sched_list: unavailable,
+      __sched_get: unavailable,
+      __sched_cancel: unavailable,
+      __sched_restart: unavailable,
+      __sched_delete: unavailable,
+      __sched_enable: unavailable,
+      __sched_disable: unavailable,
+      __sched_get_logs: unavailable,
+      __sched_get_history: unavailable,
+      __sched_get_output: unavailable,
       __sched_json_quote: (v) => JSON.stringify(String(v ?? "")),
     };
   }

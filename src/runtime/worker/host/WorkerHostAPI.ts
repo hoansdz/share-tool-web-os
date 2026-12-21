@@ -9,6 +9,8 @@ import { AppDataStorage } from "./AppDataStorage";
 import { createProviders, type Providers, type VirtualRequest } from "./providers";
 import { isPathAllowed } from "./PathSandbox";
 import { VirtualFileSystem } from "./VirtualFileSystem";
+import { createSchedulerHostBridge } from "./SchedulerHostBridge";
+import { createCloudHostBridge } from "./CloudHostBridge";
 
 interface WorkerHostOptions {
   instanceId: string;
@@ -49,6 +51,8 @@ export class WorkerHostAPI implements HostAPI {
   readonly net: HostAPI["net"];
   readonly json: HostAPI["json"];
   readonly schedule: NonNullable<HostAPI["schedule"]>;
+  readonly scheduler: NonNullable<HostAPI["scheduler"]>;
+  readonly cloud: NonNullable<HostAPI["cloud"]>;
   readonly auth: NonNullable<HostAPI["auth"]>;
 
   private readonly manifest: ToolManifest;
@@ -90,6 +94,16 @@ export class WorkerHostAPI implements HostAPI {
     const fsPermission = options.manifest.permissions.fs;
     const canRead = (path: string) => Boolean(fsPermission?.read) && isPathAllowed(path, fsPermission?.paths ?? []);
     const canWrite = (path: string) => Boolean(fsPermission?.write) && isPathAllowed(path, fsPermission?.paths ?? []);
+
+    this.scheduler = createSchedulerHostBridge({
+      projectId: options.manifest.id,
+    });
+    const cloudPermission = options.manifest.permissions.cloud;
+    this.cloud = createCloudHostBridge({
+      appId: options.manifest.id,
+      canRead: Boolean(cloudPermission?.read),
+      canWrite: Boolean(cloudPermission?.write),
+    });
 
     this.vfs = new VirtualFileSystem({
       userId: options.userId,

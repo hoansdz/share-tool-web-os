@@ -14,6 +14,11 @@ import { useOpenWithStore } from "@/store/open-with-store";
 import { useSettingsStore } from "@/store/settings-store";
 import { useShellStore } from "@/store/shell-store";
 import type { NativeAppProps } from "../index";
+import { deployProjectSchedules } from "./scheduler/deploy-service";
+import { RunScheduleDialog } from "./scheduler/RunScheduleDialog";
+import { discoverScheduleProject } from "@/runtime/autolang/scheduler/manifest/discovery";
+import { SchedulerHttpTransport } from "@/runtime/autolang/scheduler/transport/http-transport";
+import type { JsonSchemaObject, ScheduleTriggerConfig } from "@/runtime/autolang/scheduler/contracts/types";
 import { StudioBottomPanel } from "./StudioBottomPanel";
 import { StudioCommandPalette } from "./components/StudioCommandPalette";
 import { StudioDialogs } from "./components/StudioDialogs";
@@ -71,6 +76,13 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
   const [searchFocusSeq, setSearchFocusSeq] = useState(0);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [deploying, setDeploying] = useState(false);
+  const [deployVersion, setDeployVersion] = useState<number | null>(null);
+  const [runScheduleState, setRunScheduleState] = useState<{
+    open: boolean;
+    scriptName: string;
+    inputSchema?: JsonSchemaObject;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<ExternalFileConflict | null>(null);
   const [historyPath, setHistoryPath] = useState<string | null>(null);
@@ -678,6 +690,126 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     setSidebarTab,
   ]);
 
+  const readProjectFilesWithDrafts = useCallback(async (appDir: string): Promise<Record<string, string>> => {
+    const raw = await readProjectFiles(appDir);
+    const merged: Record<string, string> = { ...raw };
+    const prefix = appDir.endsWith("/") ? appDir : `${appDir}/`;
+    for (const [fullPath, text] of Object.entries(draftFilesRef.current)) {
+      if (fullPath.startsWith(prefix)) {
+        merged[fullPath.slice(prefix.length)] = text;
+      }
+    }
+    return merged;
+  }, []);
+
+  const handleDeploySchedule = useCallback(async () => {
+    if (!activeAppContext) return;
+    setDeploying(true);
+    setError(null);
+    setPanelOpen(true);
+    try {
+      const appDir = activeAppContext.appDir;
+      const files = await readProjectFilesWithDrafts(appDir);
+      appendOutput(`Đang kiểm tra và triển khai Schedule cho ${activeAppContext.appId}...`);
+      const res = await deployProjectSchedules({
+        projectId: activeAppContext.appId,
+        files,
+      });
+      if (!res.ok) {
+        setError(res.error ?? "Triển khai Schedule thất bại.");
+        appendOutput(`Triển khai thất bại: ${res.error ?? "Có lỗi cấu hình."}`);
+        for (const d of res.diagnostics) {
+          appendOutput(`[${d.severity}] ${d.code} ${d.file}:${d.line}:${d.column} — ${d.message}`);
+        }
+        setBottomTab("problems");
+        return;
+      }
+      setDeployVersion(res.version ?? null);
+      appendOutput(
+        `Triển khai thành công ${activeAppContext.appId} (v${res.version ?? "?"}, ${res.scheduleCount} lịch chạy).`,
+      );
+      notifySystem("App Studio", `Đã triển khai Schedule v${res.version ?? "?"}`);
+      setBottomTab("schedule");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Không thể triển khai Schedule.";
+      setError(msg);
+      appendOutput(`Triển khai thất bại: ${msg}`);
+    } finally {
+      setDeploying(false);
+    }
+  }, [activeAppContext, readProjectFilesWithDrafts, appendOutput, setPanelOpen, setBottomTab]);
+
+  const handleOpenRunSchedule = useCallback(async () => {
+    if (!activeAppContext) return;
+    setError(null);
+    try {
+      const files = await readProjectFilesWithDrafts(activeAppContext.appDir);
+      const discovery = discoverScheduleProject(files);
+      if (discovery.schedules.length === 0) {
+        setError("Dự án chưa có tệp lịch chạy nào trong thư mục schedule/.");
+        return;
+      }
+      const prefix = activeAppContext.appDir.endsWith("/")
+        ? `${activeAppContext.appDir}schedule/`
+        : `${activeAppContext.appDir}/schedule/`;
+      let target = discovery.schedules[0];
+      if (activeTab && activeTab.startsWith(prefix) && activeTab.endsWith(".atl")) {
+        const activeName = activeTab.slice(prefix.length).replace(/\.atl$/i, "");
+        const matched = discovery.schedules.find((s) => s.name === activeName);
+        if (matched) target = matched;
+      }
+      setRunScheduleState({
+        open: true,
+        scriptName: target.name,
+        inputSchema: target.manifest?.input,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Không thể đọc danh sách lịch chạy.");
+    }
+  }, [activeAppContext, activeTab, readProjectFilesWithDrafts]);
+
+  const handleSubmitRunSchedule = useCallback(
+    async (payload: {
+      environment: "local" | "server";
+      taskName: string;
+      input: Record<string, unknown>;
+      trigger: ScheduleTriggerConfig;
+      autoDelete: boolean;
+    }) => {
+      if (!activeAppContext || !runScheduleState) return;
+      setError(null);
+      setPanelOpen(true);
+      try {
+        if (payload.environment === "server") {
+          const transport = new SchedulerHttpTransport({ baseUrl: "/api/scheduler" });
+          const res = await transport.execute({
+            projectId: activeAppContext.appId,
+            script: runScheduleState.scriptName,
+            operation: "start",
+            taskName: payload.taskName,
+            input: payload.input,
+            trigger: payload.trigger,
+            autoDelete: payload.autoDelete,
+          });
+          appendOutput(
+            `Đã gửi tác vụ ${runScheduleState.scriptName}/${res.taskName} (trạng thái: ${res.status}).`,
+          );
+          setBottomTab("schedule");
+        } else {
+          appendOutput(
+            `Đã nhận yêu cầu chạy cục bộ ${runScheduleState.scriptName} (chuyển sang môi trường máy chủ để chạy Go executor).`,
+          );
+          setBottomTab("output");
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Không thể chạy lịch chạy.";
+        setError(msg);
+        appendOutput(`Lỗi chạy lịch chạy: ${msg}`);
+      }
+    },
+    [activeAppContext, runScheduleState, appendOutput, setPanelOpen, setBottomTab],
+  );
+
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-[var(--os-surface-strong)]">
       <StudioHeader
@@ -692,6 +824,8 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
         checking={checking}
         activeAppContext={activeAppContext}
         busy={busy}
+        deploying={deploying}
+        deployVersion={deployVersion}
         onToggleExplorer={() => setExplorerOpen((v) => !v)}
         onToggleSearch={() => {
           if (explorerOpen && sidebarTab === "search") {
@@ -718,6 +852,8 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
         }
         onSaveAll={() => void saveAllFiles()}
         onCheckErrors={() => void checkProjectErrors()}
+        onDeploySchedule={() => void handleDeploySchedule()}
+        onRunSchedule={() => void handleOpenRunSchedule()}
         onRun={() => void runCurrentApp()}
         onExportProject={() => void exportProjectBundle()}
         onImportProject={() => importInputRef.current?.click()}
@@ -1008,6 +1144,16 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
           matchCount={renameState.matchCount}
           onConfirm={(newName) => void confirmRenameSymbol(newName)}
           onClose={() => setRenameState(null)}
+        />
+      ) : null}
+
+      {runScheduleState ? (
+        <RunScheduleDialog
+          open={runScheduleState.open}
+          scriptName={runScheduleState.scriptName}
+          inputSchema={runScheduleState.inputSchema}
+          onClose={() => setRunScheduleState(null)}
+          onSubmit={handleSubmitRunSchedule}
         />
       ) : null}
     </div>

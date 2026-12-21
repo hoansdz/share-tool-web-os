@@ -6,6 +6,7 @@ export interface SchedulerCompletionItem {
   documentation?: string;
   insertText: string;
   kind: "method" | "field" | "class" | "parameter";
+  permission?: string;
 }
 
 const OS_TASK_COMPLETIONS: SchedulerCompletionItem[] = [
@@ -19,6 +20,64 @@ const OS_TASK_COMPLETIONS: SchedulerCompletionItem[] = [
   { label: "fail", detail: "(message: String): Void", insertText: "fail(", kind: "method", documentation: "Đánh dấu task thất bại kèm lý do." },
   { label: "getCheckpoint", detail: "(): String", insertText: "getCheckpoint()", kind: "method", documentation: "Đọc dữ liệu checkpoint đã lưu." },
   { label: "setCheckpoint", detail: "(data: String): Void", insertText: "setCheckpoint(", kind: "method", documentation: "Lưu dữ liệu checkpoint để khôi phục." },
+];
+
+const OS_TEMP_COMPLETIONS: SchedulerCompletionItem[] = [
+  { label: "writeText", detail: "(path: String, content: String): Bool", insertText: "writeText(", kind: "method", permission: "temp", documentation: "Ghi tệp văn bản tạm thời trong run hiện tại." },
+  { label: "readText", detail: "(path: String): String", insertText: "readText(", kind: "method", permission: "temp", documentation: "Đọc tệp văn bản từ vùng tạm." },
+  { label: "appendText", detail: "(path: String, content: String): Bool", insertText: "appendText(", kind: "method", permission: "temp", documentation: "Ghi nối vào tệp tạm." },
+  { label: "writeBase64", detail: "(path: String, content: String): Bool", insertText: "writeBase64(", kind: "method", permission: "temp", documentation: "Ghi dữ liệu nhị phân dạng Base64." },
+  { label: "readBase64", detail: "(path: String): String", insertText: "readBase64(", kind: "method", permission: "temp", documentation: "Đọc dữ liệu nhị phân dạng Base64." },
+  { label: "exists", detail: "(path: String): Bool", insertText: "exists(", kind: "method", permission: "temp" },
+  { label: "delete", detail: "(path: String): Bool", insertText: "delete(", kind: "method", permission: "temp" },
+  { label: "list", detail: "(path: String = \"\"): String", insertText: "list(", kind: "method", permission: "temp" },
+  { label: "size", detail: "(path: String): Int", insertText: "size(", kind: "method", permission: "temp" },
+  { label: "mkdir", detail: "(path: String): Bool", insertText: "mkdir(", kind: "method", permission: "temp" },
+  { label: "copy", detail: "(source: String, destination: String): Bool", insertText: "copy(", kind: "method", permission: "temp" },
+  { label: "move", detail: "(source: String, destination: String): Bool", insertText: "move(", kind: "method", permission: "temp" },
+  { label: "clear", detail: "(): Bool", insertText: "clear()", kind: "method", permission: "temp" },
+  { label: "getUsage", detail: "(): Int", insertText: "getUsage()", kind: "method", permission: "temp" },
+  { label: "getQuota", detail: "(): Int", insertText: "getQuota()", kind: "method", permission: "temp" },
+  { label: "downloadFromCloud", detail: "(cloudPath: String, tempPath: String): Bool", insertText: "downloadFromCloud(", kind: "method", permission: "temp, cloud.read" },
+  { label: "uploadToCloud", detail: "(tempPath: String, cloudPath: String): Bool", insertText: "uploadToCloud(", kind: "method", permission: "temp, cloud.write" },
+];
+
+const OS_CACHE_COMPLETIONS: SchedulerCompletionItem[] = [
+  { label: "set", detail: "(key: String, value: String, ttlSeconds: Int = 300): Bool", insertText: "set(", kind: "method", permission: "cache", documentation: "Lưu giá trị vào cache kèm thời gian sống TTL (giây)." },
+  { label: "get", detail: "(key: String, defaultValue: String = \"\"): String", insertText: "get(", kind: "method", permission: "cache", documentation: "Đọc giá trị từ cache, trả defaultValue nếu hết hạn." },
+  { label: "has", detail: "(key: String): Bool", insertText: "has(", kind: "method", permission: "cache" },
+  { label: "remove", detail: "(key: String): Bool", insertText: "remove(", kind: "method", permission: "cache" },
+  { label: "clear", detail: "(): Bool", insertText: "clear()", kind: "method", permission: "cache" },
+  { label: "keys", detail: "(): String", insertText: "keys()", kind: "method", permission: "cache" },
+  { label: "ttl", detail: "(key: String): Int", insertText: "ttl(", kind: "method", permission: "cache", documentation: "Số giây TTL còn lại (-1 nếu không tồn tại)." },
+  { label: "getUsage", detail: "(): Int", insertText: "getUsage()", kind: "method", permission: "cache" },
+  { label: "getQuota", detail: "(): Int", insertText: "getQuota()", kind: "method", permission: "cache" },
+];
+
+const OS_CLOUD_COMPLETIONS: SchedulerCompletionItem[] = [
+  { label: "writeText", detail: "(path: String, content: String): Bool", insertText: "writeText(", kind: "method", permission: "cloud.write" },
+  { label: "readText", detail: "(path: String): String", insertText: "readText(", kind: "method", permission: "cloud.read" },
+  { label: "writeBase64", detail: "(path: String, content: String): Bool", insertText: "writeBase64(", kind: "method", permission: "cloud.write" },
+  { label: "readBase64", detail: "(path: String): String", insertText: "readBase64(", kind: "method", permission: "cloud.read" },
+  { label: "exists", detail: "(path: String): Bool", insertText: "exists(", kind: "method", permission: "cloud.read", documentation: "Kiểm tra tệp tồn tại trên Cloud Storage." },
+  { label: "delete", detail: "(path: String): Bool", insertText: "delete(", kind: "method", permission: "cloud.write" },
+  { label: "list", detail: "(path: String = \"\"): String", insertText: "list(", kind: "method", permission: "cloud.read" },
+  { label: "size", detail: "(path: String): Int", insertText: "size(", kind: "method", permission: "cloud.read" },
+  { label: "copy", detail: "(source: String, destination: String): Bool", insertText: "copy(", kind: "method", permission: "cloud.read, cloud.write" },
+  { label: "move", detail: "(source: String, destination: String): Bool", insertText: "move(", kind: "method", permission: "cloud.read, cloud.write" },
+  { label: "getUsage", detail: "(): Int", insertText: "getUsage()", kind: "method", permission: "cloud.read" },
+  { label: "getQuota", detail: "(): Int", insertText: "getQuota()", kind: "method", permission: "cloud.read" },
+  { label: "set", detail: "(key: String, value: String): Bool", insertText: "set(", kind: "method", permission: "cloud.write" },
+  { label: "get", detail: "(key: String, defaultValue: String = \"\"): String", insertText: "get(", kind: "method", permission: "cloud.read" },
+  { label: "setInt", detail: "(key: String, value: Int): Bool", insertText: "setInt(", kind: "method", permission: "cloud.write" },
+  { label: "getInt", detail: "(key: String, defaultValue: Int = 0): Int", insertText: "getInt(", kind: "method", permission: "cloud.read" },
+  { label: "setDouble", detail: "(key: String, value: Double): Bool", insertText: "setDouble(", kind: "method", permission: "cloud.write" },
+  { label: "getDouble", detail: "(key: String, defaultValue: Double = 0.0): Double", insertText: "getDouble(", kind: "method", permission: "cloud.read" },
+  { label: "setBool", detail: "(key: String, value: Bool): Bool", insertText: "setBool(", kind: "method", permission: "cloud.write" },
+  { label: "getBool", detail: "(key: String, defaultValue: Bool = false): Bool", insertText: "getBool(", kind: "method", permission: "cloud.read" },
+  { label: "has", detail: "(key: String): Bool", insertText: "has(", kind: "method", permission: "cloud.read", documentation: "Kiểm tra biến key-value tồn tại." },
+  { label: "remove", detail: "(key: String): Bool", insertText: "remove(", kind: "method", permission: "cloud.write" },
+  { label: "keys", detail: "(): String", insertText: "keys()", kind: "method", permission: "cloud.read" },
 ];
 
 const OS_SCHEDULER_COMPLETIONS: SchedulerCompletionItem[] = [
@@ -60,10 +119,10 @@ function formatScheduleParamSignature(s: GeneratedScheduleMetadata): string {
 
 /**
  * Provide target-aware autocomplete suggestions for Studio editors:
- * - Inside `schedule/<name>.atl`: suggests `getInput().<field>`, `input.<field>`, and `OsTask.<method>`.
- * - Inside UI files: suggests `Scheduler.<script>(...)`, `Scheduler.<script>(`, builder chaining methods,
- *   typed callback `result.<field>`, `Scheduler.get<Script>(...)`, and `OsScheduler.<method>`.
- * - Never leaks internal `__Scheduler_*` class names.
+ * - `shared/`: only standard library and valid shared modules (no env SDKs).
+ * - `schedule/libs/`: `OsTask`, `OsTemp`, `OsCache`, `OsCloud` (no `getInput()`).
+ * - `schedule/<name>.atl`: `OsTask`, `OsTemp`, `OsCache`, `OsCloud`, `getInput().<field>`.
+ * - Client files: `Scheduler`, `OsScheduler`, `OsCloud`.
  */
 export function getSchedulerCompletions(
   files: Record<string, string>,
@@ -74,29 +133,41 @@ export function getSchedulerCompletions(
   const discovery = discoverScheduleProject(files);
   const clientSdk = generateClientSdk(discovery.schedules);
 
-  if (normFile.startsWith("schedule/")) {
-    const scriptName = normFile.slice("schedule/".length).replace(/\.atl$/i, "");
-    if (/\bOsTask\.\s*$/.test(prefixBeforeCursor)) {
-      return OS_TASK_COMPLETIONS;
-    }
-    if (/\bgetInput\(\)\.\s*$/.test(prefixBeforeCursor) || /\binput\.\s*$/.test(prefixBeforeCursor)) {
-      const meta = clientSdk.schedules.find((s) => s.name === scriptName);
-      if (!meta) return [];
-      return meta.params.map((p) => ({
-        label: p.name,
-        detail: `${p.autolangType}${p.hasDefault && p.defaultLiteral !== undefined ? ` = ${p.defaultLiteral}` : ""}`,
-        documentation: p.description ?? (p.required ? "Bắt buộc" : "Tùy chọn"),
-        insertText: p.name,
-        kind: "field",
-      }));
+  // Shared modules cannot use any environment-specific SDKs
+  if (normFile.startsWith("shared/")) {
+    return [];
+  }
+
+  // Server libs (`schedule/libs/**`) and Schedule entries (`schedule/*.atl`)
+  const isServerLib = normFile.startsWith("schedule/libs/");
+  const isScheduleEntry = normFile.startsWith("schedule/") && !isServerLib;
+
+  if (isServerLib || isScheduleEntry) {
+    if (/\bOsTask\.\s*$/.test(prefixBeforeCursor)) return OS_TASK_COMPLETIONS;
+    if (/\bOsTemp\.\s*$/.test(prefixBeforeCursor)) return OS_TEMP_COMPLETIONS;
+    if (/\bOsCache\.\s*$/.test(prefixBeforeCursor)) return OS_CACHE_COMPLETIONS;
+    if (/\bOsCloud\.\s*$/.test(prefixBeforeCursor)) return OS_CLOUD_COMPLETIONS;
+
+    if (isScheduleEntry) {
+      const scriptName = normFile.slice("schedule/".length).replace(/\.atl$/i, "");
+      if (/\bgetInput\(\)\.\s*$/.test(prefixBeforeCursor) || /\binput\.\s*$/.test(prefixBeforeCursor)) {
+        const meta = clientSdk.schedules.find((s) => s.name === scriptName);
+        if (!meta) return [];
+        return meta.params.map((p) => ({
+          label: p.name,
+          detail: `${p.autolangType}${p.hasDefault && p.defaultLiteral !== undefined ? ` = ${p.defaultLiteral}` : ""}`,
+          documentation: p.description ?? (p.required ? "Bắt buộc" : "Tùy chọn"),
+          insertText: p.name,
+          kind: "field",
+        }));
+      }
     }
     return [];
   }
 
   // Client target
-  if (/\bOsScheduler\.\s*$/.test(prefixBeforeCursor)) {
-    return OS_SCHEDULER_COMPLETIONS;
-  }
+  if (/\bOsScheduler\.\s*$/.test(prefixBeforeCursor)) return OS_SCHEDULER_COMPLETIONS;
+  if (/\bOsCloud\.\s*$/.test(prefixBeforeCursor)) return OS_CLOUD_COMPLETIONS;
 
   // Callback result member completion: Scheduler.abc(...).start { result -> result.
   const callbackMatch = /Scheduler\.([A-Za-z_][A-Za-z0-9_]*)\([^)]*\)[\s\S]*?\.(?:start|last|lastOrStart)\s*\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*->[\s\S]*?\b([A-Za-z_][A-Za-z0-9_]*)\.\s*$/.exec(

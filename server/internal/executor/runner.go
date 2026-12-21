@@ -98,6 +98,12 @@ fun setOutput(data: String): Void {
 // ExecuteScript runs a single Autolang Schedule script directly via the CGO binding.
 // Intended to be invoked inside the isolated `autolang-executor` subprocess.
 func ExecuteScript(req ExecutionRequest, emit EventEmitter) ExecutionResult {
+	return ExecuteScriptWithRPC(req, emit, nil)
+}
+
+// ExecuteScriptWithRPC runs a Schedule script with an optional bidirectional RPC caller
+// for host-managed OsCache, OsTemp, and OsCloud services.
+func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPCCaller) ExecutionResult {
 	started := time.Now()
 	res := ExecutionResult{
 		TaskID:     req.TaskID,
@@ -229,6 +235,52 @@ func ExecuteScript(req ExecutionRequest, emit EventEmitter) ExecutionResult {
 		return res
 	}
 
+	onSDKFail := func(msg string) {
+		if explicitFail == "" {
+			explicitFail = msg
+		}
+		pushLog("error", msg)
+	}
+
+	if err := compiler.RegisterBuiltInLibrary(
+		"os_cache_sdk",
+		OsCacheServerSDKSource,
+		autolang.LibraryConfig{AutoImport: true},
+		buildCacheNatives(rpcCaller, onSDKFail),
+	); err != nil {
+		res.Status = "FAILED"
+		res.Error = "Không thể đăng ký OsCache SDK: " + err.Error()
+		res.Message = res.Error
+		res.DurationMs = time.Since(started).Milliseconds()
+		return res
+	}
+
+	if err := compiler.RegisterBuiltInLibrary(
+		"os_temp_sdk",
+		OsTempServerSDKSource,
+		autolang.LibraryConfig{AutoImport: true},
+		buildTempNatives(rpcCaller, onSDKFail),
+	); err != nil {
+		res.Status = "FAILED"
+		res.Error = "Không thể đăng ký OsTemp SDK: " + err.Error()
+		res.Message = res.Error
+		res.DurationMs = time.Since(started).Milliseconds()
+		return res
+	}
+
+	if err := compiler.RegisterBuiltInLibrary(
+		"os_cloud_sdk",
+		OsCloudServerSDKSource,
+		autolang.LibraryConfig{AutoImport: true},
+		buildCloudNatives(rpcCaller, onSDKFail),
+	); err != nil {
+		res.Status = "FAILED"
+		res.Error = "Không thể đăng ký OsCloud SDK: " + err.Error()
+		res.Message = res.Error
+		res.DurationMs = time.Since(started).Milliseconds()
+		return res
+	}
+
 	serverSDK := strings.TrimSpace(req.ServerSDK)
 	if serverSDK == "" {
 		serverSDK = defaultUntypedServerSDK
@@ -247,6 +299,15 @@ func ExecuteScript(req ExecutionRequest, emit EventEmitter) ExecutionResult {
 	}
 
 	for modID, modSrc := range req.SharedModules {
+		_ = compiler.RegisterBuiltInLibrary(
+			modID,
+			modSrc,
+			autolang.LibraryConfig{AutoImport: false},
+			nil,
+		)
+	}
+
+	for modID, modSrc := range req.ServerModules {
 		_ = compiler.RegisterBuiltInLibrary(
 			modID,
 			modSrc,

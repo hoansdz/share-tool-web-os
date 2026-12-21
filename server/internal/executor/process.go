@@ -7,8 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"runtime"
 	"time"
+
+	"webos-autolang-scheduler/internal/tempfs"
 )
 
 // ProcessExecutor runs each Autolang Schedule script in a separate OS subprocess
@@ -16,6 +20,7 @@ import (
 // parent Go Scheduler HTTP server.
 type ProcessExecutor struct {
 	BinaryPath string
+	Services   *RuntimeServices
 }
 
 // NewProcessExecutor creates a ProcessExecutor targeting the given compiled
@@ -68,10 +73,32 @@ func (p *ProcessExecutor) Execute(ctx context.Context, req ExecutionRequest, emi
 		"LC_ALL=C.UTF-8",
 		"TZ=UTC",
 	}
-	cmd.Stdin = bytes.NewReader(payload)
+	if runtime.GOOS == "windows" {
+		// The embedded compiler DLL needs a writable extraction directory.
+		temp := os.TempDir()
+		cmd.Env = append(cmd.Env, "TMP="+temp, "TEMP="+temp)
+	}
+	// Create isolated per-run temp workspace when temp permission is granted; always cleanup on exit.
+	var runSpace *tempfs.RunSpace
+	if p.Services != nil && hasPermission(req.Permissions, "temp") {
+		rs, rsErr := tempfs.NewRunSpace(p.Services.TempConfig, req.OwnerID, req.ProjectID, req.TaskID, req.RunID)
+		if rsErr == nil {
+			runSpace = rs
+			defer func() { _ = runSpace.Destroy() }()
+		}
+	}
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		fallback.Error = "Không thể mở stdin pipe của executor: " + err.Error()
+		fallback.Message = fallback.Error
+		fallback.DurationMs = time.Since(started).Milliseconds()
+		return fallback
+	}
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		_ = stdin.Close()
 		fallback.Error = "Không thể mở stdout pipe của executor: " + err.Error()
 		fallback.Message = fallback.Error
 		fallback.DurationMs = time.Since(started).Milliseconds()
@@ -82,22 +109,33 @@ func (p *ProcessExecutor) Execute(ctx context.Context, req ExecutionRequest, emi
 	cmd.Stderr = &stderrBuf
 
 	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
 		fallback.Error = "Không thể khởi chạy tiến trình autolang-executor: " + err.Error()
 		fallback.Message = fallback.Error
 		fallback.DurationMs = time.Since(started).Milliseconds()
 		return fallback
 	}
 
+	// Send ExecutionRequest as the first JSONL line; keep stdin open for bidirectional RPC replies.
+	_, _ = stdin.Write(append(payload, '\n'))
+
 	var finalResult *ExecutionResult
 	var collectedLogs []LogEntry
 
 	scanner := bufio.NewScanner(stdout)
-	// Allow up to 4 MB per JSONL line (e.g. large setOutput payload).
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	// Allow up to 8 MB per JSONL line (e.g. large setOutput or base64 RPC payload).
+	scanner.Buffer(make([]byte, 64*1024), 8*1024*1024)
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		var ev StreamEvent
 		if err := json.Unmarshal(line, &ev); err != nil {
+			continue
+		}
+		if ev.Type == "rpc" && ev.RPC != nil {
+			resp := p.Services.handleRPC(req, runSpace, ev.RPC)
+			if rawResp, marshalErr := json.Marshal(resp); marshalErr == nil {
+				_, _ = stdin.Write(append(rawResp, '\n'))
+			}
 			continue
 		}
 		if ev.Type == "log" && ev.Log != nil {
@@ -111,6 +149,7 @@ func (p *ProcessExecutor) Execute(ctx context.Context, req ExecutionRequest, emi
 		}
 	}
 
+	_ = stdin.Close()
 	waitErr := cmd.Wait()
 
 	if errors.Is(ctx.Err(), context.Canceled) {

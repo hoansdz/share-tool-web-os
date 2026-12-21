@@ -9,9 +9,33 @@ export type ScheduleRunStatus =
 
 export type ScheduleOnDuplicate = "reject" | "returnExisting";
 export type ScheduleOnBusy = "queue" | "reject";
-export type SchedulePermission = "network" | "storage";
+export type SchedulePermission =
+  | "network"
+  | "storage"
+  | "cloud.read"
+  | "cloud.write"
+  | "temp"
+  | "cache";
 
-export type CompilerTarget = "client" | "schedule" | "shared";
+export type CompilerTarget = "client" | "schedule" | "shared" | "server";
+
+export type BoundaryErrorCode =
+  | "ENV001"
+  | "ENV002"
+  | "ENV003"
+  | "ENV004"
+  | "ENV005"
+  | "ENV006"
+  | "ENV007";
+
+export type StorageErrorCode =
+  | "PERMISSION_DENIED"
+  | "QUOTA_EXCEEDED"
+  | "INVALID_PATH"
+  | "FILE_NOT_FOUND"
+  | "STORAGE_UNAVAILABLE"
+  | "REQUEST_TIMEOUT"
+  | "CACHE_EXPIRED";
 
 export interface ScheduleResultConfig {
   enabled: boolean;
@@ -86,8 +110,10 @@ export interface ScheduleEntry {
 export interface ScheduleProjectDiscovery {
   /** All discovered schedule entries sorted by name. */
   schedules: ScheduleEntry[];
-  /** Shared modules in `shared/*.atl` (key = module id without `.atl`, value = source). */
+  /** Shared modules under `shared/` (key = module id without `.atl`, value = source). */
   sharedModules: Record<string, string>;
+  /** Server-only library modules under `schedule/libs/` (key = module id without `.atl`, value = source). */
+  serverModules: Record<string, string>;
   /** All non-schedule, non-shared `.atl` files (UI / client app files). */
   clientFiles: Record<string, string>;
   /** Discovery/validation errors with file path and message. */

@@ -74,6 +74,7 @@ type Deployment struct {
 	ProjectID       string `json:"projectId"`
 	OwnerID         string `json:"ownerId"`
 	Version         int    `json:"version"`
+	SourceHash      string `json:"sourceHash,omitempty"`
 	CompilerVersion string `json:"compilerVersion"`
 	SDKVersion      string `json:"sdkVersion"`
 	Status          string `json:"status"`
@@ -87,6 +88,7 @@ type Script struct {
 	Source        string            `json:"source"`
 	Manifest      *ScriptManifest   `json:"manifest,omitempty"`
 	SharedModules map[string]string `json:"sharedModules,omitempty"`
+	ServerModules map[string]string `json:"serverModules,omitempty"`
 	CreatedAt     string            `json:"createdAt"`
 }
 
@@ -225,6 +227,7 @@ type TaskSummary struct {
 type CreateDeploymentInput struct {
 	OwnerID         string
 	ProjectID       string
+	SourceHash      string
 	CompilerVersion string
 	SDKVersion      string
 	Schedules       []struct {
@@ -233,6 +236,7 @@ type CreateDeploymentInput struct {
 		Manifest *ScriptManifest `json:"manifest,omitempty"`
 	}
 	SharedModules map[string]string
+	ServerModules map[string]string
 }
 
 type CreateTaskInput struct {
@@ -361,6 +365,61 @@ func resultStorageEnabledForScript(script *Script) bool {
 	return true
 }
 
+// ComputeDeploymentSourceHash returns a deterministic SHA-256 hex digest covering
+// all schedule sources, manifests, shared modules, server modules, and SDK/compiler versions.
+func ComputeDeploymentSourceHash(in CreateDeploymentInput) string {
+	type schedHashEntry struct {
+		Name     string          `json:"name"`
+		Source   string          `json:"source"`
+		Manifest *ScriptManifest `json:"manifest,omitempty"`
+	}
+	schedules := make([]schedHashEntry, 0, len(in.Schedules))
+	for _, s := range in.Schedules {
+		schedules = append(schedules, schedHashEntry{
+			Name:     s.Name,
+			Source:   s.Source,
+			Manifest: s.Manifest,
+		})
+	}
+	sort.Slice(schedules, func(i, j int) bool { return schedules[i].Name < schedules[j].Name })
+
+	compilerVer := in.CompilerVersion
+	if compilerVer == "" {
+		compilerVer = "0.0.34"
+	}
+	sdkVer := in.SDKVersion
+	if sdkVer == "" {
+		sdkVer = "1"
+	}
+	shared := in.SharedModules
+	if shared == nil {
+		shared = map[string]string{}
+	}
+	server := in.ServerModules
+	if server == nil {
+		server = map[string]string{}
+	}
+
+	canonical := struct {
+		ProjectID       string            `json:"projectId"`
+		CompilerVersion string            `json:"compilerVersion"`
+		SDKVersion      string            `json:"sdkVersion"`
+		Schedules       []schedHashEntry  `json:"schedules"`
+		SharedModules   map[string]string `json:"sharedModules"`
+		ServerModules   map[string]string `json:"serverModules"`
+	}{
+		ProjectID:       in.ProjectID,
+		CompilerVersion: compilerVer,
+		SDKVersion:      sdkVer,
+		Schedules:       schedules,
+		SharedModules:   shared,
+		ServerModules:   server,
+	}
+	raw, _ := json.Marshal(canonical)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 func (s *MemoryStore) CreateDeployment(in CreateDeploymentInput) (*Deployment, []*Script) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -381,12 +440,14 @@ func (s *MemoryStore) CreateDeployment(in CreateDeploymentInput) (*Deployment, [
 	if sdkVer == "" {
 		sdkVer = "1"
 	}
+	sourceHash := ComputeDeploymentSourceHash(in)
 
 	dep := &Deployment{
 		ID:              newID("dep"),
 		ProjectID:       in.ProjectID,
 		OwnerID:         in.OwnerID,
 		Version:         version,
+		SourceHash:      sourceHash,
 		CompilerVersion: compilerVer,
 		SDKVersion:      sdkVer,
 		Status:          "ACTIVE",
@@ -400,6 +461,10 @@ func (s *MemoryStore) CreateDeployment(in CreateDeploymentInput) (*Deployment, [
 		for k, v := range in.SharedModules {
 			sharedCopy[k] = v
 		}
+		serverCopy := make(map[string]string, len(in.ServerModules))
+		for k, v := range in.ServerModules {
+			serverCopy[k] = v
+		}
 		scr := &Script{
 			ID:            newID("scr"),
 			DeploymentID:  dep.ID,
@@ -407,6 +472,7 @@ func (s *MemoryStore) CreateDeployment(in CreateDeploymentInput) (*Deployment, [
 			Source:        item.Source,
 			Manifest:      item.Manifest,
 			SharedModules: sharedCopy,
+			ServerModules: serverCopy,
 			CreatedAt:     now,
 		}
 		s.scripts[scr.ID] = scr

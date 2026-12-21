@@ -16,6 +16,7 @@ function isAllowedPath(segments: string[]): boolean {
   return (
     section === "execute" ||
     section === "storage" ||
+    section === "cache" ||
     section === "deployments" ||
     section === "tasks" ||
     section === "runs" ||

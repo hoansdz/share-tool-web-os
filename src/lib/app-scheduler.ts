@@ -1,5 +1,10 @@
 import { sanitizeUserScopeId } from "@/lib/permissions";
+import { deleteAppRecord, upsertAppRecord } from "@/lib/supabase-tables";
+import { createClient } from "@/utils/supabase/client";
 import type { TaskActionType } from "@/runtime/contracts/host-api";
+
+const CLOUD_APP_ID = "webos-scheduler";
+const CLOUD_TABLE_NAME = "app_schedules";
 
 export interface AppScheduleEntry {
   id: string;
@@ -110,19 +115,80 @@ export function upsertAppSchedule(input: {
   if (idx >= 0) current[idx] = nextItem;
   else current.push(nextItem);
   saveUserSchedules(input.userId, current);
+  void upsertAppRecord({
+    userId: input.userId,
+    appId: CLOUD_APP_ID,
+    tableName: CLOUD_TABLE_NAME,
+    recordKey: `${nextItem.appId}::${nextItem.id}`,
+    category: "schedule",
+    content: nextItem,
+  }).catch(() => undefined);
 }
 
 export function cancelAppSchedule(userId: string, appId: string, id: string): void {
   const cleanId = id.trim();
   const current = loadUserSchedules(userId);
   const next = current.filter((item) => !(item.appId === appId && item.id === cleanId));
-  if (next.length !== current.length) saveUserSchedules(userId, next);
+  if (next.length !== current.length) {
+    saveUserSchedules(userId, next);
+    void deleteAppRecord({
+      userId,
+      appId: CLOUD_APP_ID,
+      tableName: CLOUD_TABLE_NAME,
+      recordKey: `${appId}::${cleanId}`,
+    }).catch(() => undefined);
+  }
 }
 
 export function clearAppSchedulesForApp(userId: string, appId: string): void {
   const current = loadUserSchedules(userId);
+  const removed = current.filter((item) => item.appId === appId);
   const next = current.filter((item) => item.appId !== appId);
-  if (next.length !== current.length) saveUserSchedules(userId, next);
+  if (next.length !== current.length) {
+    saveUserSchedules(userId, next);
+    for (const item of removed) {
+      void deleteAppRecord({
+        userId,
+        appId: CLOUD_APP_ID,
+        tableName: CLOUD_TABLE_NAME,
+        recordKey: `${item.appId}::${item.id}`,
+      }).catch(() => undefined);
+    }
+  }
+}
+
+/**
+ * Pulls schedule entries saved on Supabase for this user so data persists across
+ * devices (desktop/mobile). Local storage stays as a fast cache.
+ */
+export async function syncAppSchedulesFromCloud(userId: string): Promise<void> {
+  const supabase = createClient();
+  if (!supabase) return;
+  const scope = sanitizeUserScopeId(userId);
+  try {
+    const { data, error } = await supabase
+      .from("app_records")
+      .select("content")
+      .eq("user_id", scope)
+      .eq("app_id", CLOUD_APP_ID)
+      .eq("table_name", CLOUD_TABLE_NAME);
+    if (error || !Array.isArray(data)) return;
+
+    const remoteEntries = data
+      .map((row) => row.content as AppScheduleEntry | null)
+      .filter((entry): entry is AppScheduleEntry => Boolean(entry && entry.id && entry.appId));
+
+    const merged = new Map<string, AppScheduleEntry>();
+    for (const local of loadUserSchedules(userId)) {
+      merged.set(`${local.appId}::${local.id}`, local);
+    }
+    for (const remote of remoteEntries) {
+      merged.set(`${remote.appId}::${remote.id}`, remote);
+    }
+    saveUserSchedules(userId, [...merged.values()]);
+  } catch {
+    /* keep fast local cache if offline */
+  }
 }
 
 export function processDueAppSchedules(
@@ -162,6 +228,7 @@ export function startAppScheduler(
   const check = () => {
     processDueAppSchedules(getUserId(), Date.now(), onDue);
   };
+  void syncAppSchedulesFromCloud(getUserId());
   check();
   tickTimer = setInterval(check, 10_000);
 }

@@ -1,10 +1,10 @@
 "use client";
 
 import { memo, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { Bell, LogOut, Check, Maximize2, Minimize2, Search, Settings2, Trash2, UserRound } from "lucide-react";
+import { Bell, LogOut, Maximize2, Minimize2, Search, Settings2, Trash2, UserRound } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import { ROLE_LABELS } from "@/lib/permissions";
-import { openApp, switchActiveUser } from "@/runtime/shell/app-host-manager";
+import { openApp } from "@/runtime/shell/app-host-manager";
 import { useAuthStore } from "@/store/auth-store";
 import { useNotificationStore } from "@/store/notification-store";
 import { useShellStore } from "@/store/shell-store";
@@ -15,7 +15,6 @@ export const MenuBar = memo(function MenuBar() {
   const launcherOpen = useShellStore((state) => state.launcherOpen);
 
   const user = useAuthStore((state) => state.user);
-  const users = useAuthStore((state) => state.users);
   const notifications = useNotificationStore((state) => state.items);
   const unreadCount = notifications.filter((item) => !item.read).length;
 
@@ -55,17 +54,10 @@ export const MenuBar = memo(function MenuBar() {
     event.preventDefault();
     event.stopPropagation();
     const items: ContextMenuItem[] = [
-      ...users.map((candidate) => ({
-        id: `user-${candidate.id}`,
-        label: `${candidate.name} (${ROLE_LABELS[candidate.role]})`,
-        icon: candidate.id === user.id ? Check : UserRound,
-        onSelect: () => void switchActiveUser(candidate.id),
-      })),
       {
         id: "open-account-settings",
         label: "Quản lý phân quyền & lưu trữ",
         icon: Settings2,
-        separatorBefore: true,
         onSelect: () => void openApp("settings"),
       },
     ];

@@ -4,11 +4,15 @@ package executor
 type ExecutionRequest struct {
 	TaskID         string            `json:"taskId"`
 	RunID          string            `json:"runId"`
+	OwnerID        string            `json:"ownerId,omitempty"`
+	ProjectID      string            `json:"projectId,omitempty"`
 	ScriptName     string            `json:"scriptName"`
 	SourcePath     string            `json:"sourcePath"`
 	Source         string            `json:"source"`
 	ServerSDK      string            `json:"serverSdk,omitempty"`
 	SharedModules  map[string]string `json:"sharedModules,omitempty"`
+	ServerModules  map[string]string `json:"serverModules,omitempty"`
+	Permissions    []string          `json:"permissions,omitempty"`
 	TaskName       string            `json:"taskName"`
 	InputJSON      string            `json:"inputJson"`
 	Checkpoint     string            `json:"checkpoint,omitempty"`
@@ -16,6 +20,25 @@ type ExecutionRequest struct {
 	MaxOpcodeCount uint32            `json:"maxOpcodeCount,omitempty"`
 	MaxMemoryBytes uint64            `json:"maxMemoryBytes,omitempty"`
 }
+
+// RPCRequest is sent from the executor subprocess to the parent server over stdout JSONL.
+type RPCRequest struct {
+	ID      string   `json:"id"`
+	Service string   `json:"service"` // "cache" | "temp" | "cloud" | "task"
+	Method  string   `json:"method"`
+	Args    []string `json:"args,omitempty"`
+}
+
+// RPCResponse is sent from the parent server back to the executor subprocess over stdin JSONL.
+type RPCResponse struct {
+	ID    string `json:"id"`
+	OK    bool   `json:"ok"`
+	Value string `json:"value,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// RPCCaller invokes a server-side capability (OsCache, OsTemp, OsCloud) from the executor.
+type RPCCaller func(service, method string, args ...string) (string, error)
 
 // LogEntry represents a log line emitted during script execution.
 type LogEntry struct {
@@ -26,11 +49,12 @@ type LogEntry struct {
 
 // StreamEvent is emitted as JSON lines on stdout by the subprocess.
 type StreamEvent struct {
-	Type       string           `json:"type"` // "log" | "progress" | "checkpoint" | "result"
+	Type       string           `json:"type"` // "log" | "progress" | "checkpoint" | "rpc" | "result"
 	Log        *LogEntry        `json:"log,omitempty"`
 	Progress   int              `json:"progress,omitempty"`
 	Message    string           `json:"message,omitempty"`
 	Checkpoint string           `json:"checkpoint,omitempty"`
+	RPC        *RPCRequest      `json:"rpc,omitempty"`
 	Result     *ExecutionResult `json:"result,omitempty"`
 }
 

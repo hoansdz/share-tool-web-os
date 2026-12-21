@@ -1,0 +1,506 @@
+package executor
+
+import (
+	"fmt"
+	"strconv"
+)
+
+const OsCacheServerSDKSource = `
+@native("__cache_set")
+fun __cache_set(key: String, value: String, ttlSeconds: Int): Bool
+
+@native("__cache_get")
+fun __cache_get(key: String, defaultValue: String): String
+
+@native("__cache_has")
+fun __cache_has(key: String): Bool
+
+@native("__cache_remove")
+fun __cache_remove(key: String): Bool
+
+@native("__cache_clear")
+fun __cache_clear(): Bool
+
+@native("__cache_keys")
+fun __cache_keys(): String
+
+@native("__cache_ttl")
+fun __cache_ttl(key: String): Int
+
+@native("__cache_get_usage")
+fun __cache_get_usage(): Int
+
+@native("__cache_get_quota")
+fun __cache_get_quota(): Int
+
+@no_constructor
+class OsCache {
+    static fun set(key: String, value: String, ttlSeconds: Int = 300): Bool {
+        return __cache_set(key, value, ttlSeconds)
+    }
+    static fun get(key: String, defaultValue: String = ""): String {
+        return __cache_get(key, defaultValue)
+    }
+    static fun has(key: String): Bool {
+        return __cache_has(key)
+    }
+    static fun remove(key: String): Bool {
+        return __cache_remove(key)
+    }
+    static fun clear(): Bool {
+        return __cache_clear()
+    }
+    static fun keys(): String {
+        return __cache_keys()
+    }
+    static fun ttl(key: String): Int {
+        return __cache_ttl(key)
+    }
+    static fun getUsage(): Int {
+        return __cache_get_usage()
+    }
+    static fun getQuota(): Int {
+        return __cache_get_quota()
+    }
+}
+`
+
+const OsTempServerSDKSource = `
+@native("__temp_write_text")
+fun __temp_write_text(path: String, content: String): Bool
+
+@native("__temp_read_text")
+fun __temp_read_text(path: String): String
+
+@native("__temp_append_text")
+fun __temp_append_text(path: String, content: String): Bool
+
+@native("__temp_write_base64")
+fun __temp_write_base64(path: String, content: String): Bool
+
+@native("__temp_read_base64")
+fun __temp_read_base64(path: String): String
+
+@native("__temp_exists")
+fun __temp_exists(path: String): Bool
+
+@native("__temp_delete")
+fun __temp_delete(path: String): Bool
+
+@native("__temp_list")
+fun __temp_list(path: String): String
+
+@native("__temp_size")
+fun __temp_size(path: String): Int
+
+@native("__temp_mkdir")
+fun __temp_mkdir(path: String): Bool
+
+@native("__temp_copy")
+fun __temp_copy(source: String, destination: String): Bool
+
+@native("__temp_move")
+fun __temp_move(source: String, destination: String): Bool
+
+@native("__temp_clear")
+fun __temp_clear(): Bool
+
+@native("__temp_get_usage")
+fun __temp_get_usage(): Int
+
+@native("__temp_get_quota")
+fun __temp_get_quota(): Int
+
+@native("__temp_download_from_cloud")
+fun __temp_download_from_cloud(cloudPath: String, tempPath: String): Bool
+
+@native("__temp_upload_to_cloud")
+fun __temp_upload_to_cloud(tempPath: String, cloudPath: String): Bool
+
+@no_constructor
+class OsTemp {
+    static fun writeText(path: String, content: String): Bool {
+        return __temp_write_text(path, content)
+    }
+    static fun readText(path: String): String {
+        return __temp_read_text(path)
+    }
+    static fun appendText(path: String, content: String): Bool {
+        return __temp_append_text(path, content)
+    }
+    static fun writeBase64(path: String, content: String): Bool {
+        return __temp_write_base64(path, content)
+    }
+    static fun readBase64(path: String): String {
+        return __temp_read_base64(path)
+    }
+    static fun exists(path: String): Bool {
+        return __temp_exists(path)
+    }
+    static fun delete(path: String): Bool {
+        return __temp_delete(path)
+    }
+    static fun list(path: String = ""): String {
+        return __temp_list(path)
+    }
+    static fun size(path: String): Int {
+        return __temp_size(path)
+    }
+    static fun mkdir(path: String): Bool {
+        return __temp_mkdir(path)
+    }
+    static fun copy(source: String, destination: String): Bool {
+        return __temp_copy(source, destination)
+    }
+    static fun move(source: String, destination: String): Bool {
+        return __temp_move(source, destination)
+    }
+    static fun clear(): Bool {
+        return __temp_clear()
+    }
+    static fun getUsage(): Int {
+        return __temp_get_usage()
+    }
+    static fun getQuota(): Int {
+        return __temp_get_quota()
+    }
+    static fun downloadFromCloud(cloudPath: String, tempPath: String): Bool {
+        return __temp_download_from_cloud(cloudPath, tempPath)
+    }
+    static fun uploadToCloud(tempPath: String, cloudPath: String): Bool {
+        return __temp_upload_to_cloud(tempPath, cloudPath)
+    }
+}
+`
+
+const OsCloudServerSDKSource = `
+@native("__cloud_write_text")
+fun __cloud_write_text(path: String, content: String): Bool
+
+@native("__cloud_read_text")
+fun __cloud_read_text(path: String): String
+
+@native("__cloud_write_base64")
+fun __cloud_write_base64(path: String, content: String): Bool
+
+@native("__cloud_read_base64")
+fun __cloud_read_base64(path: String): String
+
+@native("__cloud_exists")
+fun __cloud_exists(path: String): Bool
+
+@native("__cloud_delete")
+fun __cloud_delete(path: String): Bool
+
+@native("__cloud_list")
+fun __cloud_list(path: String): String
+
+@native("__cloud_size")
+fun __cloud_size(path: String): Int
+
+@native("__cloud_copy")
+fun __cloud_copy(source: String, destination: String): Bool
+
+@native("__cloud_move")
+fun __cloud_move(source: String, destination: String): Bool
+
+@native("__cloud_get_usage")
+fun __cloud_get_usage(): Int
+
+@native("__cloud_get_quota")
+fun __cloud_get_quota(): Int
+
+@native("__cloud_set")
+fun __cloud_set(key: String, value: String): Bool
+
+@native("__cloud_get")
+fun __cloud_get(key: String, defaultValue: String): String
+
+@native("__cloud_set_int")
+fun __cloud_set_int(key: String, value: Int): Bool
+
+@native("__cloud_get_int")
+fun __cloud_get_int(key: String, defaultValue: Int): Int
+
+@native("__cloud_set_double")
+fun __cloud_set_double(key: String, value: Double): Bool
+
+@native("__cloud_get_double")
+fun __cloud_get_double(key: String, defaultValue: Double): Double
+
+@native("__cloud_set_bool")
+fun __cloud_set_bool(key: String, value: Bool): Bool
+
+@native("__cloud_get_bool")
+fun __cloud_get_bool(key: String, defaultValue: Bool): Bool
+
+@native("__cloud_has")
+fun __cloud_has(key: String): Bool
+
+@native("__cloud_remove")
+fun __cloud_remove(key: String): Bool
+
+@native("__cloud_keys")
+fun __cloud_keys(): String
+
+@no_constructor
+class OsCloud {
+    static fun writeText(path: String, content: String): Bool {
+        return __cloud_write_text(path, content)
+    }
+    static fun readText(path: String): String {
+        return __cloud_read_text(path)
+    }
+    static fun writeBase64(path: String, content: String): Bool {
+        return __cloud_write_base64(path, content)
+    }
+    static fun readBase64(path: String): String {
+        return __cloud_read_base64(path)
+    }
+    static fun exists(path: String): Bool {
+        return __cloud_exists(path)
+    }
+    static fun delete(path: String): Bool {
+        return __cloud_delete(path)
+    }
+    static fun list(path: String = ""): String {
+        return __cloud_list(path)
+    }
+    static fun size(path: String): Int {
+        return __cloud_size(path)
+    }
+    static fun copy(source: String, destination: String): Bool {
+        return __cloud_copy(source, destination)
+    }
+    static fun move(source: String, destination: String): Bool {
+        return __cloud_move(source, destination)
+    }
+    static fun getUsage(): Int {
+        return __cloud_get_usage()
+    }
+    static fun getQuota(): Int {
+        return __cloud_get_quota()
+    }
+    static fun set(key: String, value: String): Bool {
+        return __cloud_set(key, value)
+    }
+    static fun get(key: String, defaultValue: String = ""): String {
+        return __cloud_get(key, defaultValue)
+    }
+    static fun setInt(key: String, value: Int): Bool {
+        return __cloud_set_int(key, value)
+    }
+    static fun getInt(key: String, defaultValue: Int = 0): Int {
+        return __cloud_get_int(key, defaultValue)
+    }
+    static fun setDouble(key: String, value: Double): Bool {
+        return __cloud_set_double(key, value)
+    }
+    static fun getDouble(key: String, defaultValue: Double = 0.0): Double {
+        return __cloud_get_double(key, defaultValue)
+    }
+    static fun setBool(key: String, value: Bool): Bool {
+        return __cloud_set_bool(key, value)
+    }
+    static fun getBool(key: String, defaultValue: Bool = false): Bool {
+        return __cloud_get_bool(key, defaultValue)
+    }
+    static fun has(key: String): Bool {
+        return __cloud_has(key)
+    }
+    static fun remove(key: String): Bool {
+        return __cloud_remove(key)
+    }
+    static fun keys(): String {
+        return __cloud_keys()
+    }
+}
+`
+
+func buildCacheNatives(call RPCCaller, onFail func(string)) map[string]any {
+	invoke := func(method string, args ...string) string {
+		if call == nil {
+			onFail("STORAGE_UNAVAILABLE: Dịch vụ OsCache chưa được kết nối")
+			return ""
+		}
+		val, err := call("cache", method, args...)
+		if err != nil {
+			onFail(err.Error())
+			return ""
+		}
+		return val
+	}
+	return map[string]any{
+		"__cache_set": func(k, v string, ttl int64) bool {
+			return invoke("set", k, v, strconv.FormatInt(ttl, 10)) == "true"
+		},
+		"__cache_get": func(k, def string) string {
+			return invoke("get", k, def)
+		},
+		"__cache_has": func(k string) bool {
+			return invoke("has", k) == "true"
+		},
+		"__cache_remove": func(k string) bool {
+			return invoke("remove", k) == "true"
+		},
+		"__cache_clear": func() bool {
+			return invoke("clear") == "true"
+		},
+		"__cache_keys": func() string {
+			val := invoke("keys")
+			if val == "" {
+				return "[]"
+			}
+			return val
+		},
+		"__cache_ttl": func(k string) int64 {
+			raw := invoke("ttl", k)
+			v, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil {
+				return -1
+			}
+			return v
+		},
+		"__cache_get_usage": func() int64 {
+			v, _ := strconv.ParseInt(invoke("getUsage"), 10, 64)
+			return v
+		},
+		"__cache_get_quota": func() int64 {
+			v, _ := strconv.ParseInt(invoke("getQuota"), 10, 64)
+			return v
+		},
+	}
+}
+
+func buildTempNatives(call RPCCaller, onFail func(string)) map[string]any {
+	invoke := func(method string, args ...string) string {
+		if call == nil {
+			onFail("STORAGE_UNAVAILABLE: Dịch vụ OsTemp chưa được kết nối")
+			return ""
+		}
+		val, err := call("temp", method, args...)
+		if err != nil {
+			onFail(err.Error())
+			return ""
+		}
+		return val
+	}
+	return map[string]any{
+		"__temp_write_text":   func(p, c string) bool { return invoke("writeText", p, c) == "true" },
+		"__temp_read_text":    func(p string) string { return invoke("readText", p) },
+		"__temp_append_text":  func(p, c string) bool { return invoke("appendText", p, c) == "true" },
+		"__temp_write_base64": func(p, c string) bool { return invoke("writeBase64", p, c) == "true" },
+		"__temp_read_base64":  func(p string) string { return invoke("readBase64", p) },
+		"__temp_exists":       func(p string) bool { return invoke("exists", p) == "true" },
+		"__temp_delete":       func(p string) bool { return invoke("delete", p) == "true" },
+		"__temp_list": func(p string) string {
+			val := invoke("list", p)
+			if val == "" {
+				return "[]"
+			}
+			return val
+		},
+		"__temp_size": func(p string) int64 {
+			v, _ := strconv.ParseInt(invoke("size", p), 10, 64)
+			return v
+		},
+		"__temp_mkdir": func(p string) bool { return invoke("mkdir", p) == "true" },
+		"__temp_copy":  func(src, dst string) bool { return invoke("copy", src, dst) == "true" },
+		"__temp_move":  func(src, dst string) bool { return invoke("move", src, dst) == "true" },
+		"__temp_clear": func() bool { return invoke("clear") == "true" },
+		"__temp_get_usage": func() int64 {
+			v, _ := strconv.ParseInt(invoke("getUsage"), 10, 64)
+			return v
+		},
+		"__temp_get_quota": func() int64 {
+			v, _ := strconv.ParseInt(invoke("getQuota"), 10, 64)
+			return v
+		},
+		"__temp_download_from_cloud": func(cp, tp string) bool { return invoke("downloadFromCloud", cp, tp) == "true" },
+		"__temp_upload_to_cloud":     func(tp, cp string) bool { return invoke("uploadToCloud", tp, cp) == "true" },
+	}
+}
+
+func buildCloudNatives(call RPCCaller, onFail func(string)) map[string]any {
+	invoke := func(method string, args ...string) string {
+		if call == nil {
+			onFail("STORAGE_UNAVAILABLE: Dịch vụ OsCloud chưa được kết nối")
+			return ""
+		}
+		val, err := call("cloud", method, args...)
+		if err != nil {
+			onFail(err.Error())
+			return ""
+		}
+		return val
+	}
+	return map[string]any{
+		"__cloud_write_text":   func(p, c string) bool { return invoke("writeText", p, c) == "true" },
+		"__cloud_read_text":    func(p string) string { return invoke("readText", p) },
+		"__cloud_write_base64": func(p, c string) bool { return invoke("writeBase64", p, c) == "true" },
+		"__cloud_read_base64":  func(p string) string { return invoke("readBase64", p) },
+		"__cloud_exists":       func(p string) bool { return invoke("exists", p) == "true" },
+		"__cloud_delete":       func(p string) bool { return invoke("delete", p) == "true" },
+		"__cloud_list": func(p string) string {
+			val := invoke("list", p)
+			if val == "" {
+				return "[]"
+			}
+			return val
+		},
+		"__cloud_size": func(p string) int64 {
+			v, _ := strconv.ParseInt(invoke("size", p), 10, 64)
+			return v
+		},
+		"__cloud_copy": func(src, dst string) bool { return invoke("copy", src, dst) == "true" },
+		"__cloud_move": func(src, dst string) bool { return invoke("move", src, dst) == "true" },
+		"__cloud_get_usage": func() int64 {
+			v, _ := strconv.ParseInt(invoke("getUsage"), 10, 64)
+			return v
+		},
+		"__cloud_get_quota": func() int64 {
+			v, _ := strconv.ParseInt(invoke("getQuota"), 10, 64)
+			return v
+		},
+		"__cloud_set": func(k, v string) bool { return invoke("set", k, v, "string") == "true" },
+		"__cloud_get": func(k, def string) string { return invoke("get", k, def) },
+		"__cloud_set_int": func(k string, v int64) bool {
+			return invoke("set", k, strconv.FormatInt(v, 10), "int") == "true"
+		},
+		"__cloud_get_int": func(k string, def int64) int64 {
+			raw := invoke("get", k, strconv.FormatInt(def, 10))
+			v, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil {
+				return def
+			}
+			return v
+		},
+		"__cloud_set_double": func(k string, v float64) bool {
+			return invoke("set", k, fmt.Sprintf("%g", v), "double") == "true"
+		},
+		"__cloud_get_double": func(k string, def float64) float64 {
+			raw := invoke("get", k, fmt.Sprintf("%g", def))
+			v, err := strconv.ParseFloat(raw, 64)
+			if err != nil {
+				return def
+			}
+			return v
+		},
+		"__cloud_set_bool": func(k string, v bool) bool {
+			return invoke("set", k, strconv.FormatBool(v), "bool") == "true"
+		},
+		"__cloud_get_bool": func(k string, def bool) bool {
+			raw := invoke("get", k, strconv.FormatBool(def))
+			return raw == "true"
+		},
+		"__cloud_has":    func(k string) bool { return invoke("has", k) == "true" },
+		"__cloud_remove": func(k string) bool { return invoke("remove", k) == "true" },
+		"__cloud_keys": func() string {
+			val := invoke("keys")
+			if val == "" {
+				return "[]"
+			}
+			return val
+		},
+	}
+}

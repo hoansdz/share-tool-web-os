@@ -34,6 +34,13 @@ export const permissionsSchema = z
       })
       .strict()
       .optional(),
+    cloud: z
+      .object({
+        read: z.boolean().optional(),
+        write: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

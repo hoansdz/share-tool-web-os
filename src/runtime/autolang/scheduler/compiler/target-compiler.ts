@@ -1,6 +1,9 @@
 import type { ACompiler } from "autolang-compiler";
 import { createClientSchedulerStubs, OS_SCHEDULER_CLIENT_SDK_SOURCE } from "../sdk/client/os-scheduler";
 import { createServerTaskStubs, OS_TASK_SERVER_SDK_SOURCE } from "../sdk/server/os-task";
+import { createServerTempStubs, OS_TEMP_SERVER_SDK_SOURCE } from "../sdk/server/os-temp";
+import { createServerCacheStubs, OS_CACHE_SERVER_SDK_SOURCE } from "../sdk/server/os-cache";
+import { createCloudStubs, OS_CLOUD_SDK_SOURCE } from "../sdk/shared/os-cloud";
 import { generateClientSdk, generateServerSdkForSchedule, type GeneratedClientSdk } from "../codegen";
 import type {
   ScheduleDiagnostic,
@@ -64,6 +67,7 @@ function parseDiagnosticLine(
 export async function compileScheduleEntry(
   entry: ScheduleEntry,
   sharedModules: Record<string, string>,
+  serverModules: Record<string, string> = {},
 ): Promise<{
   ok: boolean;
   diagnostics: ScheduleDiagnostic[];
@@ -74,6 +78,7 @@ export async function compileScheduleEntry(
   const knownFiles = new Set<string>([
     entry.sourcePath,
     ...Object.keys(sharedModules).map((k) => `${k}.atl`),
+    ...Object.keys(serverModules).map((k) => `${k}.atl`),
   ]);
 
   let compiler: ACompiler | null = null;
@@ -92,13 +97,31 @@ export async function compileScheduleEntry(
     compiler.setOnError((msg: string) => collected.push({ severity: "error", text: msg }));
     compiler.setOnWarning((msg: string) => collected.push({ severity: "warn", text: msg }));
 
-    // Register ONLY server-safe Scheduler SDK (`OsTask` + per-script `getInput`/`setOutput`).
+    // Register ONLY server-safe Scheduler SDK (`OsTask`, `OsTemp`, `OsCache`, `OsCloud` + per-script `getInput`/`setOutput`).
     // Notice: NO UI modules, NO client Scheduler/OsScheduler!
     compiler.registerBuiltInLibrary(
       "os_task_sdk",
       OS_TASK_SERVER_SDK_SOURCE,
       { autoImport: true },
       createServerTaskStubs(),
+    );
+    compiler.registerBuiltInLibrary(
+      "os_temp_sdk",
+      OS_TEMP_SERVER_SDK_SOURCE,
+      { autoImport: true },
+      createServerTempStubs(),
+    );
+    compiler.registerBuiltInLibrary(
+      "os_cache_sdk",
+      OS_CACHE_SERVER_SDK_SOURCE,
+      { autoImport: true },
+      createServerCacheStubs(),
+    );
+    compiler.registerBuiltInLibrary(
+      "os_cloud_sdk",
+      OS_CLOUD_SDK_SOURCE,
+      { autoImport: true },
+      createCloudStubs(),
     );
     compiler.registerBuiltInLibrary(
       `__scheduler_server_${entry.name}`,
@@ -108,6 +131,10 @@ export async function compileScheduleEntry(
 
     // Register shared modules
     for (const [modId, source] of Object.entries(sharedModules).sort(([a], [b]) => a.localeCompare(b))) {
+      compiler.registerBuiltInLibrary(modId, source, { autoImport: false });
+    }
+    // Register server-only lib modules (`schedule/libs/**/*.atl`)
+    for (const [modId, source] of Object.entries(serverModules).sort(([a], [b]) => a.localeCompare(b))) {
       compiler.registerBuiltInLibrary(modId, source, { autoImport: false });
     }
 
@@ -171,7 +198,7 @@ export async function buildProjectSchedules(
 
   const scheduleResults: ProjectScheduleBuildResult["scheduleResults"] = [];
   for (const entry of discovery.schedules) {
-    const res = await compileScheduleEntry(entry, discovery.sharedModules);
+    const res = await compileScheduleEntry(entry, discovery.sharedModules, discovery.serverModules);
     scheduleResults.push({
       name: entry.name,
       sourcePath: entry.sourcePath,

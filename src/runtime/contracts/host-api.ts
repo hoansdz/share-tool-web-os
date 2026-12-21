@@ -156,6 +156,31 @@ export interface HostAPI {
     getHistory(script: string, taskName: string): string;
     getOutput(script: string, taskName: string): string;
   };
+  cloud?: {
+    writeText(path: string, content: string): boolean;
+    readText(path: string): string;
+    writeBase64(path: string, content: string): boolean;
+    readBase64(path: string): string;
+    exists(path: string): boolean;
+    delete(path: string): boolean;
+    list(path: string): string;
+    size(path: string): number;
+    copy(source: string, destination: string): boolean;
+    move(source: string, destination: string): boolean;
+    getUsage(): number;
+    getQuota(): number;
+    set(key: string, value: string): boolean;
+    get(key: string, defaultValue: string): string;
+    setInt(key: string, value: number): boolean;
+    getInt(key: string, defaultValue: number): number;
+    setDouble(key: string, value: number): boolean;
+    getDouble(key: string, defaultValue: number): number;
+    setBool(key: string, value: boolean): boolean;
+    getBool(key: string, defaultValue: boolean): boolean;
+    has(key: string): boolean;
+    remove(key: string): boolean;
+    keys(): string;
+  };
 }
 
 export interface HostRuntimeState {

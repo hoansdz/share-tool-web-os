@@ -50,11 +50,20 @@ export function discoverScheduleProject(files: Record<string, string>): Schedule
   const schedulesMap = new Map<string, { sourcePath: string; source: string }>();
   const manifestsMap = new Map<string, { manifestPath: string; raw: string }>();
   const sharedModules: Record<string, string> = {};
+  const serverModules: Record<string, string> = {};
   const clientFiles: Record<string, string> = {};
   const errors: ScheduleDiagnostic[] = [];
 
   for (const [rawPath, content] of Object.entries(files)) {
     const path = normalizePath(rawPath);
+
+    if (path.startsWith("schedule/libs/")) {
+      if (path.toLowerCase().endsWith(".atl")) {
+        const moduleId = path.replace(/\.atl$/i, "");
+        serverModules[moduleId] = content;
+      }
+      continue;
+    }
 
     if (path.startsWith("schedule/")) {
       const rest = path.slice("schedule/".length);
@@ -64,7 +73,7 @@ export function discoverScheduleProject(files: Record<string, string>): Schedule
             id: `sched-nested-${path}`,
             severity: "error",
             file: path,
-            message: "File Schedule phải đặt trực tiếp trong thư mục schedule/, không lồng thư mục con.",
+            message: "File Schedule phải đặt trực tiếp trong thư mục schedule/, hoặc đặt thư viện server trong schedule/libs/.",
             target: "schedule",
           });
         }
@@ -192,6 +201,7 @@ export function discoverScheduleProject(files: Record<string, string>): Schedule
   return {
     schedules,
     sharedModules,
+    serverModules,
     clientFiles,
     errors,
   };

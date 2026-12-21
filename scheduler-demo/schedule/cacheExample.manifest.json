@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "description": "Minh họa OsCache TTL giữa các lần thực thi.",
+  "input": {
+    "key": "string",
+    "value": "string",
+    "ttlSeconds": "int = 300"
+  },
+  "output": {
+    "key": "string",
+    "value": "string",
+    "ttl": "int"
+  },
+  "execution": {
+    "timeoutSeconds": 30,
+    "maxConcurrent": 2
+  },
+  "permissions": ["cache"]
+}

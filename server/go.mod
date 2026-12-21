@@ -3,7 +3,7 @@ module webos-autolang-scheduler
 go 1.23.0
 
 require (
-	github.com/hoansdz/autolang-compiler v0.0.0-20261220105952-f66db4bb2e7a
+	github.com/hoansdz/autolang-compiler v0.0.2
 	github.com/jackc/pgx/v5 v5.7.6
 )
 

@@ -101,13 +101,22 @@ func (w *Worker) executeJob(parentCtx context.Context, job *store.ClaimedJob) {
 		timeoutSec = job.Script.Manifest.Execution.TimeoutSeconds
 	}
 
+	var permissions []string
+	if job.Script.Manifest != nil {
+		permissions = job.Script.Manifest.Permissions
+	}
+
 	req := executor.ExecutionRequest{
 		TaskID:         taskID,
 		RunID:          runID,
+		OwnerID:        ownerID,
+		ProjectID:      job.Task.ProjectID,
 		ScriptName:     job.Script.Name,
 		SourcePath:     "schedule/" + job.Script.Name + ".atl",
 		Source:         job.Script.Source,
 		SharedModules:  job.Script.SharedModules,
+		ServerModules:  job.Script.ServerModules,
+		Permissions:    permissions,
 		TaskName:       job.Task.TaskName,
 		InputJSON:      string(inputBytes),
 		Checkpoint:     job.Run.Checkpoint,

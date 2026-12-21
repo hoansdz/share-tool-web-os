@@ -29,6 +29,23 @@ Module cung cấp nền tảng biên dịch, sinh mã tự động và thực th
 
 ## Ranh giới SDK
 
-- Target `client`: có `Scheduler`, `OsScheduler`, `ScheduleTrigger` cùng bộ UI SDK hiện có; không có `OsTask`, `getInput()`, `setOutput()`.
-- Target `schedule`: có `OsTask`, `getInput()`, `setOutput()` cùng module trong `shared/`; không có widget UI, `Modifier`, `Render`, `OsUi`, `OsWindow`, `Scheduler`, `OsScheduler`.
-- Target `shared`: không được phụ thuộc module riêng của client hoặc schedule.
+- Target `client`: có `Scheduler`, `OsScheduler`, `ScheduleTrigger`, `OsCloud` cùng bộ UI SDK hiện có; không có `OsTask`, `OsTemp`, `OsCache`, `getInput()`, `setOutput()`.
+- Target `schedule`: có `OsTask`, `OsTemp`, `OsCache`, `OsCloud`, `getInput()`, `setOutput()` cùng module trong `shared/` và `schedule/libs/`; không có widget UI, `Modifier`, `Render`, `OsUi`, `OsState`, `OsData`, `OsWindow`, `Scheduler`, `OsScheduler`.
+- Target `server` (`schedule/libs/**/*.atl`): có `OsTask`, `OsTemp`, `OsCache`, `OsCloud`, module trong `shared/` và `schedule/libs/`; không có `getInput()`, `setOutput()`.
+- Target `shared`: không được phụ thuộc module riêng của client, schedule hoặc server.
+
+## Mã chẩn đoán ranh giới môi trường (`ENV001`–`ENV007`)
+
+- `ENV001`: Import sai môi trường.
+- `ENV002`: Import trực tiếp entry point.
+- `ENV003`: Sử dụng SDK sai môi trường.
+- `ENV004`: Phát hiện circular dependency.
+- `ENV005`: Module không tồn tại.
+- `ENV006`: Đường dẫn import không hợp lệ.
+- `ENV007`: Shared module phụ thuộc môi trường cụ thể.
+
+## SDK bổ sung
+
+- `sdk/server/os-temp.ts`: Dịch vụ tĩnh `OsTemp` (hỗ trợ text, Base64, quota, transfer với Cloud).
+- `sdk/server/os-cache.ts`: Dịch vụ tĩnh `OsCache` (TTL cache dùng chung giữa các lần chạy).
+- `sdk/shared/os-cloud.ts`: Dịch vụ tĩnh `OsCloud` (Supabase Storage và PostgreSQL KV).

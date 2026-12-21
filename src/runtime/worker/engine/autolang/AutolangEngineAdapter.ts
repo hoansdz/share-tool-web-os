@@ -6,6 +6,7 @@ import { WidgetHandlePool } from "../../../api/widget-handles";
 import { registerAutolangModules, validateModuleImports } from "./framework/resolver";
 import { OS_SCHEDULER_CLIENT_SDK_SOURCE } from "../../../autolang/scheduler/sdk/client/os-scheduler";
 import { createSchedulerNativeBindings } from "../../../autolang/scheduler/transport/native-bindings";
+import { createCloudStubs, OS_CLOUD_SDK_SOURCE } from "../../../autolang/scheduler/sdk/shared/os-cloud";
 
 /**
  * One ACompiler instance per tool worker. WASM is bundled inside
@@ -63,6 +64,38 @@ export class AutolangEngineAdapter implements RuntimeEngine {
       compiler.registerBuiltInLibrary("os/scheduler", OS_SCHEDULER_CLIENT_SDK_SOURCE, {
         autoImport: false,
       }, schedBindings);
+
+      const cloudBridge = this.ctx.host.cloud;
+      const cloudBindings = cloudBridge
+        ? {
+            __cloud_write_text: (path: unknown, content: unknown) => cloudBridge.writeText(String(path ?? ""), String(content ?? "")),
+            __cloud_read_text: (path: unknown) => cloudBridge.readText(String(path ?? "")),
+            __cloud_write_base64: (path: unknown, content: unknown) => cloudBridge.writeBase64(String(path ?? ""), String(content ?? "")),
+            __cloud_read_base64: (path: unknown) => cloudBridge.readBase64(String(path ?? "")),
+            __cloud_exists: (path: unknown) => cloudBridge.exists(String(path ?? "")),
+            __cloud_delete: (path: unknown) => cloudBridge.delete(String(path ?? "")),
+            __cloud_list: (path: unknown) => cloudBridge.list(String(path ?? "")),
+            __cloud_size: (path: unknown) => cloudBridge.size(String(path ?? "")),
+            __cloud_copy: (src: unknown, dst: unknown) => cloudBridge.copy(String(src ?? ""), String(dst ?? "")),
+            __cloud_move: (src: unknown, dst: unknown) => cloudBridge.move(String(src ?? ""), String(dst ?? "")),
+            __cloud_get_usage: () => cloudBridge.getUsage(),
+            __cloud_get_quota: () => cloudBridge.getQuota(),
+            __cloud_set: (k: unknown, v: unknown) => cloudBridge.set(String(k ?? ""), String(v ?? "")),
+            __cloud_get: (k: unknown, def: unknown) => cloudBridge.get(String(k ?? ""), String(def ?? "")),
+            __cloud_set_int: (k: unknown, v: unknown) => cloudBridge.setInt(String(k ?? ""), Number(v ?? 0)),
+            __cloud_get_int: (k: unknown, def: unknown) => cloudBridge.getInt(String(k ?? ""), Number(def ?? 0)),
+            __cloud_set_double: (k: unknown, v: unknown) => cloudBridge.setDouble(String(k ?? ""), Number(v ?? 0)),
+            __cloud_get_double: (k: unknown, def: unknown) => cloudBridge.getDouble(String(k ?? ""), Number(def ?? 0)),
+            __cloud_set_bool: (k: unknown, v: unknown) => cloudBridge.setBool(String(k ?? ""), Boolean(v)),
+            __cloud_get_bool: (k: unknown, def: unknown) => cloudBridge.getBool(String(k ?? ""), Boolean(def)),
+            __cloud_has: (k: unknown) => cloudBridge.has(String(k ?? "")),
+            __cloud_remove: (k: unknown) => cloudBridge.remove(String(k ?? "")),
+            __cloud_keys: () => cloudBridge.keys(),
+          }
+        : createCloudStubs();
+      compiler.registerBuiltInLibrary("os/cloud", OS_CLOUD_SDK_SOURCE, {
+        autoImport: false,
+      }, cloudBindings);
 
       for (const { name, source } of sortAutolangModules(this.ctx.modules ?? {}, this.ctx.manifest.entry)) {
         compiler.registerBuiltInLibrary(name, source, { autoImport: false });

@@ -15,7 +15,14 @@ import { astToValue, getObjectProperty, parseJsonAst, type JsonObjectNode, type 
 import { normalizeManifestSchema } from "./shorthand";
 
 export const RESERVED_INPUT_FIELDS = ["taskName", "trigger", "autoDelete", "maxAgeSeconds"] as const;
-export const ALLOWED_PERMISSIONS = new Set<SchedulePermission>(["network", "storage"]);
+export const ALLOWED_PERMISSIONS = new Set<SchedulePermission>([
+  "network",
+  "storage",
+  "cloud.read",
+  "cloud.write",
+  "temp",
+  "cache",
+]);
 
 export interface ManifestParseResult {
   manifest?: ScheduleManifest;

@@ -1,0 +1,7 @@
+fun normalizeLabel(raw: String): String {
+    return raw.trim()
+}
+
+fun formatSummary(label: String, count: Int): String {
+    return normalizeLabel(label) + ": " + count.toString()
+}

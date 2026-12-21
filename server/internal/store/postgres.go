@@ -85,28 +85,34 @@ func (p *PostgresStore) CreateDeployment(in CreateDeploymentInput) (*Deployment,
 		sdkVer = "1"
 	}
 	now := time.Now().UTC()
+	sourceHash := ComputeDeploymentSourceHash(in)
 	dep := &Deployment{
 		ID:              newID("dep"),
 		ProjectID:       in.ProjectID,
 		OwnerID:         in.OwnerID,
 		Version:         maxVer + 1,
+		SourceHash:      sourceHash,
 		CompilerVersion: compilerVer,
 		SDKVersion:      sdkVer,
 		Status:          "ACTIVE",
 		CreatedAt:       now.Format(time.RFC3339),
 	}
 	_, err = tx.Exec(
-		`INSERT INTO scheduler_deployments (id, project_id, owner_id, version, compiler_version, sdk_version, status, created_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		dep.ID, dep.ProjectID, dep.OwnerID, dep.Version, dep.CompilerVersion, dep.SDKVersion, dep.Status, now,
+		`INSERT INTO scheduler_deployments (id, project_id, owner_id, version, source_hash, compiler_version, sdk_version, status, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		dep.ID, dep.ProjectID, dep.OwnerID, dep.Version, dep.SourceHash, dep.CompilerVersion, dep.SDKVersion, dep.Status, now,
 	)
 	if err != nil {
 		return nil, nil
 	}
 
 	sharedJSON, _ := json.Marshal(in.SharedModules)
-	if len(sharedJSON) == 0 {
+	if len(sharedJSON) == 0 || string(sharedJSON) == "null" {
 		sharedJSON = []byte("{}")
+	}
+	serverJSON, _ := json.Marshal(in.ServerModules)
+	if len(serverJSON) == 0 || string(serverJSON) == "null" {
+		serverJSON = []byte("{}")
 	}
 	created := make([]*Script, 0, len(in.Schedules))
 	for _, item := range in.Schedules {
@@ -122,12 +128,13 @@ func (p *PostgresStore) CreateDeployment(in CreateDeploymentInput) (*Deployment,
 			Source:        item.Source,
 			Manifest:      item.Manifest,
 			SharedModules: in.SharedModules,
+			ServerModules: in.ServerModules,
 			CreatedAt:     dep.CreatedAt,
 		}
 		_, err = tx.Exec(
-			`INSERT INTO scheduler_scripts (id, deployment_id, name, source, manifest, shared_modules, created_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			scr.ID, scr.DeploymentID, scr.Name, scr.Source, manifestJSON, string(sharedJSON), now,
+			`INSERT INTO scheduler_scripts (id, deployment_id, name, source, manifest, shared_modules, server_modules, created_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			scr.ID, scr.DeploymentID, scr.Name, scr.Source, manifestJSON, string(sharedJSON), string(serverJSON), now,
 		)
 		if err != nil {
 			return nil, nil
@@ -145,7 +152,7 @@ func (p *PostgresStore) ListDeployments(ownerID, projectID string) []*Deployment
 	var err error
 	if projectID != "" {
 		rows, err = p.db.Query(
-			`SELECT id, project_id, owner_id, version, compiler_version, sdk_version, status, created_at
+			`SELECT id, project_id, owner_id, version, COALESCE(source_hash,''), compiler_version, sdk_version, status, created_at
 			 FROM scheduler_deployments
 			 WHERE owner_id = $1 AND project_id = $2
 			 ORDER BY version DESC`,
@@ -153,7 +160,7 @@ func (p *PostgresStore) ListDeployments(ownerID, projectID string) []*Deployment
 		)
 	} else {
 		rows, err = p.db.Query(
-			`SELECT id, project_id, owner_id, version, compiler_version, sdk_version, status, created_at
+			`SELECT id, project_id, owner_id, version, COALESCE(source_hash,''), compiler_version, sdk_version, status, created_at
 			 FROM scheduler_deployments
 			 WHERE owner_id = $1
 			 ORDER BY version DESC`,
@@ -169,7 +176,7 @@ func (p *PostgresStore) ListDeployments(ownerID, projectID string) []*Deployment
 	for rows.Next() {
 		var d Deployment
 		var createdAt time.Time
-		if err := rows.Scan(&d.ID, &d.ProjectID, &d.OwnerID, &d.Version, &d.CompilerVersion, &d.SDKVersion, &d.Status, &createdAt); err == nil {
+		if err := rows.Scan(&d.ID, &d.ProjectID, &d.OwnerID, &d.Version, &d.SourceHash, &d.CompilerVersion, &d.SDKVersion, &d.Status, &createdAt); err == nil {
 			d.CreatedAt = createdAt.UTC().Format(time.RFC3339)
 			out = append(out, &d)
 		}
@@ -181,7 +188,7 @@ func (p *PostgresStore) findScriptTx(tx *sql.Tx, ownerID, projectID, scriptName,
 	var row *sql.Row
 	if deploymentID != "" {
 		row = tx.QueryRow(
-			`SELECT s.id, s.deployment_id, s.name, s.source, s.manifest, s.shared_modules, s.created_at
+			`SELECT s.id, s.deployment_id, s.name, s.source, s.manifest, s.shared_modules, s.server_modules, s.created_at
 			 FROM scheduler_scripts s
 			 JOIN scheduler_deployments d ON d.id = s.deployment_id
 			 WHERE d.owner_id = $1 AND d.project_id = $2 AND d.id = $3 AND s.name = $4`,
@@ -189,7 +196,7 @@ func (p *PostgresStore) findScriptTx(tx *sql.Tx, ownerID, projectID, scriptName,
 		)
 	} else {
 		row = tx.QueryRow(
-			`SELECT s.id, s.deployment_id, s.name, s.source, s.manifest, s.shared_modules, s.created_at
+			`SELECT s.id, s.deployment_id, s.name, s.source, s.manifest, s.shared_modules, s.server_modules, s.created_at
 			 FROM scheduler_scripts s
 			 JOIN scheduler_deployments d ON d.id = s.deployment_id
 			 WHERE d.owner_id = $1 AND d.project_id = $2 AND s.name = $3
@@ -202,9 +209,9 @@ func (p *PostgresStore) findScriptTx(tx *sql.Tx, ownerID, projectID, scriptName,
 
 func scanScript(scanner interface{ Scan(dest ...any) error }) (*Script, error) {
 	var scr Script
-	var manifestRaw, sharedRaw sql.NullString
+	var manifestRaw, sharedRaw, serverRaw sql.NullString
 	var createdAt time.Time
-	if err := scanner.Scan(&scr.ID, &scr.DeploymentID, &scr.Name, &scr.Source, &manifestRaw, &sharedRaw, &createdAt); err != nil {
+	if err := scanner.Scan(&scr.ID, &scr.DeploymentID, &scr.Name, &scr.Source, &manifestRaw, &sharedRaw, &serverRaw, &createdAt); err != nil {
 		return nil, err
 	}
 	scr.CreatedAt = createdAt.UTC().Format(time.RFC3339)
@@ -218,6 +225,12 @@ func scanScript(scanner interface{ Scan(dest ...any) error }) (*Script, error) {
 		var sm map[string]string
 		if json.Unmarshal([]byte(sharedRaw.String), &sm) == nil {
 			scr.SharedModules = sm
+		}
+	}
+	if serverRaw.Valid && serverRaw.String != "" {
+		var srv map[string]string
+		if json.Unmarshal([]byte(serverRaw.String), &srv) == nil {
+			scr.ServerModules = srv
 		}
 	}
 	return &scr, nil
@@ -875,7 +888,7 @@ func (p *PostgresStore) ClaimNextQueuedRunAt(workerID string, lease time.Duratio
 		return nil
 	}
 	scr, err := scanScript(tx.QueryRow(
-		`SELECT id, deployment_id, name, source, manifest, shared_modules, created_at FROM scheduler_scripts WHERE id=$1`,
+		`SELECT id, deployment_id, name, source, manifest, shared_modules, server_modules, created_at FROM scheduler_scripts WHERE id=$1`,
 		scriptID,
 	))
 	if err != nil {

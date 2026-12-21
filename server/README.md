@@ -32,10 +32,7 @@ Backend Go độc lập triển khai trên Render để quản lý và cung cấ
 
 ### Yêu cầu toolchain native
 
-- **Windows AMD64**: Module `github.com/hoansdz/autolang-compiler` (`v0.0.0-20261220105952-f66db4bb2e7a`) đóng gói sẵn `libs/windows_amd64/*.a` biên dịch bằng **MinGW-Builds UCRT `x86_64-posix-seh-rev1` GCC 15.2.0** (sử dụng `emutls`).
-  - Toolchain MSVCRT (`D:\mingw64\bin\gcc.exe` 12.1.0, `D:\msys64\mingw64\bin\gcc.exe` 15.2.0) lỗi undefined reference (`std::codecvt<wchar_t, char, _Mbstatet>`, `std::basic_streambuf::seekpos`).
-  - Toolchain MSYS2 UCRT64 **GCC 16.2.0** chuyển `libstdc++` `std::call_once` sang native Windows TLS (`.tls$$_ZSt11__once_call`), lệch ABI với `emutls` trong `.a` (thiếu `__emutls_v._ZSt11__once_call` và `__emutls_v._ZSt15__once_callable`).
-  - Để link và chạy ổn định trên Windows local, cần đúng **MinGW-Builds UCRT `x86_64-posix-seh-rev1` GCC 15.2.0** hoặc biên dịch lại thư viện tĩnh C++ trong repo `autolang-compiler` bằng toolchain cục bộ.
+- **Windows AMD64**: `github.com/hoansdz/autolang-compiler v0.0.2` nhúng `autolang_cabi.dll` vào executor. Build với `CGO_ENABLED=1` và MinGW-w64. Khi chạy, tài khoản dịch vụ cần quyền ghi vào thư mục tạm để giải nén DLL. Không cần sao chép DLL thủ công.
 - **Linux AMD64**: Module đóng gói sẵn `libs/linux_amd64/*.a` (`libautolang_cabi.a`, `libautolang_lib.a`, `libcurl.a`). Cờ liên kết trong `cgo_bridge.go`: `-lautolang_cabi -lautolang_lib -lcurl -lstdc++ -lpthread -lm -ldl`. Khi build và chạy trên Linux AMD64 cần `CGO_ENABLED=1`, `gcc`/`g++`, `libstdc++6`, `libc6` (`lpthread`, `lm`, `ldl`) và `ca-certificates` nếu dùng HTTPS qua `libcurl`.
 
 ## Khoảng trống tích hợp executor còn lại
@@ -67,12 +64,19 @@ go build -o bin/scheduler-server ./cmd/server
 - `internal/scheduler/dispatcher.go`: Fan-out sự kiện realtime SSE theo từng `ownerId` (`GET /v1/events`).
 - `internal/worker/worker.go` và `internal/worker/pool.go`: Worker pool cấu hình bằng `SCHEDULER_WORKERS`, claim nguyên tử, gọi `ProcessExecutor` (môi trường con cô lập không truyền secret của server), heartbeat gia hạn lease, hủy theo yêu cầu, lease fencing và graceful shutdown.
 - `migrations/002_scheduler_engine.sql`: Migration bổ sung cột `shared_modules`, `delete_after_at`, `source_hash` và index `idx_scheduler_tasks_due`.
+- `migrations/003_scheduler_server_modules.sql`: Migration bổ sung cột `server_modules JSONB NOT NULL DEFAULT '{}'::jsonb` trên bảng `scheduler_scripts` (an toàn cho các deployment cũ).
+
+## Đồng bộ Deployment, Server SDK và App Studio
+
+- `internal/executor/rpc.go` và `internal/executor/sdk_sources.go`: Giao thức RPC JSONL hai chiều qua stdin/stdout giữa `ProcessExecutor` và tiến trình `autolang-executor` cho `OsCache`, `OsTemp`, `OsCloud`, kiểm tra quyền (`cache`, `temp`, `cloud.read`, `cloud.write`) và cách ly `(ownerId, projectId)` ngay tại tiến trình cha.
+- `internal/serverapp/run.go`: Khởi tạo `cache.MemoryCache` dùng chung giữa worker và API `/v1/cache`, cấu hình `tempfs`, dọn thư mục tạm tồn đọng khi khởi động và định kỳ.
+- Kiểm thử tích hợp mới: `internal/api/deployment_validation_test.go` và `internal/executor/services_integration_test.go`.
 
 ## Sửa lỗi đã thực hiện
 
 - Sửa `store/execute.go` và `store/store.go`: các trigger `delay`, `at`, `interval`, `cron` không còn bị enqueue chạy ngay khi tạo; chỉ enqueue khi `EnqueueDueTasks` xác nhận `NextRunAt <= now` và `Enabled == true`.
 - Thêm regression test `internal/store/execute_regression_test.go` và test worker pool `internal/worker/pool_test.go`.
-- Tách build tag `//go:build cgo && !netgo` cho `internal/executor/runner.go` để `scheduler-server` build thuần Go trên mọi nền tảng (bao gồm Windows không có GCC 15.2.0), trong khi `cmd/executor` vẫn link đầy đủ CGO `autolang-compiler`.
+- Tách build tag `//go:build cgo && !netgo` cho `internal/executor/runner.go` để `scheduler-server` build thuần Go trên mọi nền tảng (bao gồm Windows), trong khi `cmd/executor` vẫn link đầy đủ CGO `autolang-compiler`.
 
 ## Chạy và kiểm thử
 
@@ -110,3 +114,15 @@ CGO_ENABLED=1 go build -o bin/autolang-executor ./cmd/executor
   - `SCHEDULER_EXECUTOR_PATH` (mặc định `./bin/autolang-executor`)
   - `SCHEDULER_CORS_ORIGINS` (mặc định `*`)
   - `SCHEDULER_QUOTA_BYTES` (mặc định `104857600`, tức 100 MB)
+  - `SCHEDULER_TEMP_ROOT` (tùy chọn, mặc định thư mục tạm hệ điều hành)
+  - `SCHEDULER_TEMP_QUOTA_MB` (mặc định `50`)
+  - `SCHEDULER_TEMP_MAX_FILES` (mặc định `500`)
+  - `SCHEDULER_CACHE_QUOTA_MB` (mặc định `10`)
+  - `SCHEDULER_CACHE_MAX_TTL_SECONDS` (mặc định `86400`)
+
+## Các package nội bộ mới
+
+- `internal/boundaries`: Kiểm tra độc lập ranh giới import và SDK isolation (`ENV001`–`ENV007`) trên server.
+- `internal/tempfs`: Vùng lưu trữ tạm cô lập `{TEMP_ROOT}/{ownerId}/{appId}/{taskId}/{runId}/`, chặn path traversal và symlink escape, kiểm tra quota và dọn thư mục cũ.
+- `internal/cache`: Interface `Store` (sẵn sàng thay bằng Redis) và `MemoryCache` thread-safe theo `(ownerId, appId)` kèm TTL, eviction và cleanup.
+- `internal/cloud`: Bộ kết nối `SupabaseBridge` triển khai `executor.CloudBridge` cho `OsCloud` qua Supabase Storage và PostgREST, đọc `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `WEBOS_CLOUD_BUCKET`, `WEBOS_CLOUD_QUOTA_MB`, `WEBOS_CLOUD_MAX_FILE_MB` chỉ ở tiến trình máy chủ Go (không truyền xuống tiến trình chạy kịch bản).

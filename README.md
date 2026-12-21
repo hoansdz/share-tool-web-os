@@ -1,5 +1,7 @@
 # WebOS Tool Hub
 
+Trên Windows AMD64, [executor của Scheduler](server/README.md) dùng Autolang Go v0.0.2 với DLL nhúng. Cần MinGW-w64 khi build và thư mục tạm có quyền ghi khi chạy.
+
 Tab Schedule của Studio dùng [Scheduler API](server/README.md). Build Docker Linux AMD64 từ thư mục server. Đặt SCHEDULER_OWNER_ID là UUID Supabase của chủ tài khoản trên Next.js và Render, dùng chung SCHEDULER_API_TOKEN ở phía máy chủ.
 
 [Triển khai Scheduler API trên Render](server/README.md) với Root Directory là server, lệnh build go build -o app . và lệnh chạy ./app.
