@@ -9,4 +9,13 @@ public/swe-worker-*.js
 public/fallback-*.js
 .tmp/
 .webos-data/
+.env
+.env.*
+!.env.example
+!.env*.example
 .env*.local
+server/bin/
+server/app
+server/*.exe
+server/*.test
+server/*.out
