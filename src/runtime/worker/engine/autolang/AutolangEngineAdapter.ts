@@ -4,6 +4,8 @@ import type { ToolEvent } from "../../../contracts/ui";
 import { createOsSdkMethods } from "./os_sdk.auto";
 import { WidgetHandlePool } from "../../../api/widget-handles";
 import { registerAutolangModules, validateModuleImports } from "./framework/resolver";
+import { OS_SCHEDULER_CLIENT_SDK_SOURCE } from "../../../autolang/scheduler/sdk/client/os-scheduler";
+import { createSchedulerNativeBindings } from "../../../autolang/scheduler/transport/native-bindings";
 
 /**
  * One ACompiler instance per tool worker. WASM is bundled inside
@@ -56,6 +58,11 @@ export class AutolangEngineAdapter implements RuntimeEngine {
       }
 
       registerAutolangModules(compiler, createOsSdkMethods(this.ctx.host, this.widgetPool));
+
+      const schedBindings = createSchedulerNativeBindings(this.ctx.host.scheduler);
+      compiler.registerBuiltInLibrary("os/scheduler", OS_SCHEDULER_CLIENT_SDK_SOURCE, {
+        autoImport: false,
+      }, schedBindings);
 
       for (const { name, source } of sortAutolangModules(this.ctx.modules ?? {}, this.ctx.manifest.entry)) {
         compiler.registerBuiltInLibrary(name, source, { autoImport: false });

@@ -240,7 +240,7 @@ func TestQuotaExpirationCleanupAndPeriodicAutoDelete(t *testing.T) {
 	setupTestDeployment(s, "u1", "p1", "abc", 50)
 	baseTime := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 
-	// Periodic task with autoDelete=true must NOT be deleted after run finishes
+	// Periodic task with autoDelete=true must NOT enqueue early and must NOT delete after run finishes
 	autoDel := true
 	periodic, err := s.ExecuteAt(ExecuteInput{
 		OwnerID:    "u1",
@@ -254,7 +254,18 @@ func TestQuotaExpirationCleanupAndPeriodicAutoDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("periodic execute failed: %v", err)
 	}
-	if _, err := s.CompleteRun(periodic.RunID, map[string]any{"v": "1234567890"}, baseTime); err != nil {
+	if periodic.RunID != "" {
+		t.Fatalf("periodic interval task must not enqueue immediately, got runId=%s", periodic.RunID)
+	}
+	if n := s.EnqueueDueTasks(baseTime.Add(3600 * time.Second)); n != 1 {
+		t.Fatalf("expected 1 due periodic task at +3600s, got %d", n)
+	}
+	runs, ok := s.GetTaskRuns("u1", periodic.TaskID)
+	if !ok || len(runs) != 1 {
+		t.Fatalf("expected 1 queued run for periodic task, got %+v", runs)
+	}
+	periodicRunID := runs[0].ID
+	if _, err := s.CompleteRun(periodicRunID, map[string]any{"v": "1234567890"}, baseTime); err != nil {
 		t.Fatalf("CompleteRun failed: %v", err)
 	}
 	removedTasks := s.CleanupExpiredAutoDeleteTasks(baseTime.Add(24 * time.Hour))
@@ -279,12 +290,12 @@ func TestQuotaExpirationCleanupAndPeriodicAutoDelete(t *testing.T) {
 	}
 
 	// Cross-account isolation
-	if _, exists, _ := s.GetRunValidOutput("u2", periodic.RunID, baseTime); exists {
+	if _, exists, _ := s.GetRunValidOutput("u2", periodicRunID, baseTime); exists {
 		t.Fatal("other account must not access result")
 	}
 
 	// Result expiration after 7 days: never returned even before cleanup
-	_, exists, expired := s.GetRunValidOutput("u1", periodic.RunID, baseTime.Add(8*24*time.Hour))
+	_, exists, expired := s.GetRunValidOutput("u1", periodicRunID, baseTime.Add(8*24*time.Hour))
 	if !exists || !expired {
 		t.Fatalf("expected expired=true after 8 days, got exists=%v expired=%v", exists, expired)
 	}

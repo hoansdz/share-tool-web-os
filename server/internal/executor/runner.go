@@ -1,3 +1,5 @@
+//go:build cgo && !netgo
+
 package executor
 
 import (
@@ -92,9 +94,6 @@ fun setOutput(data: String): Void {
     __task_set_output_json(data)
 }
 `
-
-// EventEmitter receives streaming log/progress/checkpoint notifications.
-type EventEmitter func(ev StreamEvent)
 
 // ExecuteScript runs a single Autolang Schedule script directly via the CGO binding.
 // Intended to be invoked inside the isolated `autolang-executor` subprocess.

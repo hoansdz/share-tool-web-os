@@ -1,0 +1,10 @@
+@import("shared/utils")
+
+val input = getInput()
+val title = input.title
+
+OsTask.log("Đang tạo báo cáo: " + title)
+OsTask.setProgress(50)
+val report = formatSummary(title, sumRange(10))
+OsTask.setProgress(100)
+setOutput(report = report)

@@ -86,6 +86,7 @@ func TestOpenAPIContractMatchesRoutes(t *testing.T) {
 		"/v1/runs/{id}":          {"get"},
 		"/v1/runs/{id}/logs":     {"get"},
 		"/v1/runs/{id}/output":   {"get"},
+		"/v1/events":             {"get"},
 	}
 
 	if len(doc.Paths) != len(expected) {

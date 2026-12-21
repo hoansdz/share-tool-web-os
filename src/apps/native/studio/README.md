@@ -18,7 +18,9 @@ Studio đọc lại file đang mở khi cửa sổ lấy lại tiêu điểm ho�
 
 - `autolang-check.ts` tự động nhận diện thư mục `schedule/` và `shared/` trong dự án: xác thực manifest và JSON Schema, kiểm tra ranh giới import trực tiếp và gián tiếp, biên dịch riêng từng file `schedule/*.atl` theo target `schedule` (không có UI SDK) và sinh Client SDK (`Scheduler`, `OsScheduler`, `ScheduleTrigger`) trong bộ nhớ khi kiểm tra ứng dụng UI.
 - Dự án không có `schedule/` và `shared/` tiếp tục biên dịch như trước.
-- Module `src/apps/native/studio/scheduler/` cung cấp mẫu script/manifest mặc định, gợi ý mã theo target (`Scheduler.*`, `getInput().*`, `OsTask.*`) và tra cứu định nghĩa.
+- Module `src/apps/native/studio/scheduler/` cung cấp mẫu script/manifest mặc định, gợi ý mã theo target (`Scheduler.*`, `getInput().*`, `OsTask.*`), dịch vụ triển khai (`deploy-service.ts`), hộp thoại chạy Schedule sinh form từ schema (`RunScheduleDialog.tsx`) và bảng quản lý tác vụ realtime SSE (`StudioScheduleDashboard.tsx`).
+- Thanh bảng dưới (`StudioBottomPanel.tsx`) bổ sung tab **Schedule** hiển thị danh sách tác vụ, trạng thái, tiến độ, dung lượng lưu trữ, nhật ký, lịch sử, kết quả và các thao tác hủy/chạy lại/xóa.
+- Ứng dụng mẫu đầy đủ đặt tại `scheduler-demo/` (gồm `main.atl`, `schedule/calculate.atl`, `schedule/dailyReport.atl`, `shared/utils.atl` và các manifest).
 - Explorer tự động nhận diện thư mục đang thao tác chuột phải (`schedule`, `shared`, `components`) chỉ khi thư mục nằm trong dự án (có `manifest.json`) để hiển thị thao tác tạo phù hợp; riêng thư mục `schedule` có thao tác tạo nhanh cả 2 tệp mẫu (`<ten>.atl` và `<ten>.manifest.json`).
 
 ### Kiểm tra lỗi dự án trong Studio
@@ -26,3 +28,8 @@ Studio đọc lại file đang mở khi cửa sổ lấy lại tiêu điểm ho�
 - Thanh công cụ trên cùng và bảng lệnh (`Ctrl+Shift+P`) có nút/lệnh **Kiểm tra lỗi** để kiểm tra xem thư mục hiện tại có nằm trong dự án (có `manifest.json`) hay không và chạy biên dịch kiểm tra toàn bộ dự án.
 - Cây thư mục Explorer hiển thị trạng thái dự án hiện tại (**Dự án: `<id>`** hoặc **Ngoài dự án**), đồng thời đánh dấu đỏ các tệp và thư mục chứa lỗi (màu vàng cho cảnh báo) kèm số lượng lỗi.
 - Khi không ở trong dự án nào, mục **Vấn đề** và thông báo kiểm tra sẽ nêu rõ cần mở thư mục có `manifest.json` hoặc tạo ứng dụng mới.
+
+
+## Scheduler
+
+Tab Schedule lưu lựa chọn giữa các phiên. Nâng cấp Notepad++ chỉ thay workspace khớp bản mẫu đã biết.

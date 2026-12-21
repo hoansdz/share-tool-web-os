@@ -1,0 +1,22 @@
+{
+  "id": "scheduler-demo",
+  "name": "Scheduler Demo",
+  "version": "1.0.0",
+  "author": { "name": "WebOS Studio" },
+  "engine": "autolang",
+  "entry": "main.atl",
+  "description": "Ứng dụng mẫu minh họa toàn bộ luồng Schedule (chạy ngay, trì hoãn, định kỳ, cron, hủy, chạy lại, lấy kết quả gần nhất).",
+  "icon": "clock",
+  "multiInstance": true,
+  "supportsMobile": true,
+  "permissions": {
+    "ui": true,
+    "notifications": true
+  },
+  "limits": {
+    "maxMemoryBytes": 16777216,
+    "maxOpcodeCount": 2000000,
+    "timeoutMs": 3000
+  },
+  "ui": { "width": 720, "height": 540, "minWidth": 360, "minHeight": 320 }
+}

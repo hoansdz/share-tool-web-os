@@ -1,7 +1,7 @@
 import { HOME } from "@/lib/path";
 import { isInsideStudioHome } from "./studio-limits";
 
-export type StudioBottomTab = "terminal" | "problems" | "output" | "inspector";
+export type StudioBottomTab = "terminal" | "problems" | "output" | "inspector" | "schedule";
 export type StudioSidebarTab = "explorer" | "search" | "git";
 
 export interface StudioPersistedState {
@@ -34,7 +34,7 @@ function sanitizePath(raw: unknown, fallback: string): string {
 }
 
 function sanitizeTab(raw: unknown): StudioBottomTab {
-  return raw === "problems" || raw === "output" || raw === "inspector" ? raw : "terminal";
+  return raw === "problems" || raw === "output" || raw === "inspector" || raw === "schedule" ? raw : "terminal";
 }
 
 function sanitizeSidebarTab(raw: unknown): StudioSidebarTab {

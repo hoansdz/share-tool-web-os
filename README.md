@@ -1,5 +1,7 @@
 # WebOS Tool Hub
 
+Tab Schedule của Studio dùng [Scheduler API](server/README.md). Build Docker Linux AMD64 từ thư mục server. Đặt SCHEDULER_OWNER_ID là UUID Supabase của chủ tài khoản trên Next.js và Render, dùng chung SCHEDULER_API_TOKEN ở phía máy chủ.
+
 [Triển khai Scheduler API trên Render](server/README.md) với Root Directory là server, lệnh build go build -o app . và lệnh chạy ./app.
 
 Một "hệ điều hành web": desktop kéo/thả được trên máy tính, workspace dạng card toàn màn hình trên điện thoại (chỉ mở app khai báo `supportsMobile: true`). Giao diện nền sáng với các app hệ thống Native (Files, Editor kiểu Notepad++, Terminal Linux, App Store, Cài đặt, Chẩn đoán) và các app sandbox chạy trong **Web Worker riêng** bằng engine Autolang WASM hoặc QuickJS WASM. App không thấy DOM, `fetch` thật, `localStorage` — mọi năng lực đều đi qua SDK `os_*` / `ui_*` do OS kiểm soát. App Studio là trung tâm phát triển: soạn dự án, chạy thử, xuất/nhập gói và đọc tài liệu Autolang ngay trong app.

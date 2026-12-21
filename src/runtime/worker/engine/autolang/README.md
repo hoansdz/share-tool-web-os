@@ -84,3 +84,8 @@ Danh sách đầy đủ ở `public/apps/README.md`. Khi thêm helper: thêm hà
 ### Lưu trạng thái tự động
 
 Khai báo trường trên một dòng trong lớp Application tự khởi chạy ở main.atl, ví dụ `var count = rememberSaveable("count", 0)`. Trình chạy đọc lại giá trị khi tạo đối tượng và lưu sau mỗi lần dựng giao diện. Hỗ trợ Int, Boolean, Double và String. Khóa riêng của từng trường dài tối đa 59 ký tự ASCII gồm chữ, số, dấu chấm, gạch dưới, gạch ngang hoặc dấu hai chấm. Tiền tố `save:` được dành cho các giá trị JSON này trong AppData. Khi trình duyệt không cung cấp OPFS, trạng thái chỉ tồn tại trong bộ nhớ tạm.
+
+
+## Scheduler
+
+Adapter đăng ký binding của os/scheduler bằng tham số methods của registerBuiltInLibrary.

@@ -1,51 +1,180 @@
 package serverapp
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
+
 	"webos-autolang-scheduler/internal/api"
+	"webos-autolang-scheduler/internal/executor"
+	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
+	"webos-autolang-scheduler/internal/worker"
 )
 
-func Run() {
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8787"
-	}
-
+func parseTokens() map[string]string {
 	tokens := map[string]string{}
-	if tok := os.Getenv("SCHEDULER_API_TOKEN"); tok != "" {
-		owner := os.Getenv("SCHEDULER_OWNER_ID")
+	if tok := strings.TrimSpace(os.Getenv("SCHEDULER_API_TOKEN")); tok != "" {
+		owner := strings.TrimSpace(os.Getenv("SCHEDULER_OWNER_ID"))
 		if owner == "" {
 			owner = "default-owner"
 		}
 		tokens[tok] = owner
 	}
-
-	st := store.NewMemoryStore()
-
-	// Background lease recovery loop
-	go func() {
-		ticker := time.NewTicker(15 * time.Second)
-		defer ticker.Stop()
-		for now := range ticker.C {
-			if n := st.RecoverExpiredLeases(now); n > 0 {
-				log.Printf("[scheduler-server] recovered %d expired run leases", n)
+	if raw := strings.TrimSpace(os.Getenv("SCHEDULER_API_TOKENS")); raw != "" {
+		for _, pair := range strings.Split(raw, ",") {
+			parts := strings.SplitN(strings.TrimSpace(pair), ":", 2)
+			if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+				tokens[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
 			}
 		}
-	}()
+	}
+	return tokens
+}
+
+func envInt(key string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return fallback
+	}
+	return v
+}
+
+func envInt64(key string, fallback int64) int64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v <= 0 {
+		return fallback
+	}
+	return v
+}
+
+func parseCORSOrigins() []string {
+	raw := strings.TrimSpace(os.Getenv("SCHEDULER_CORS_ORIGINS"))
+	if raw == "" || raw == "*" {
+		return []string{"*"}
+	}
+	out := make([]string, 0)
+	for _, part := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return []string{"*"}
+	}
+	return out
+}
+
+func Run() {
+	port := strings.TrimSpace(os.Getenv("PORT"))
+	if port == "" {
+		port = "8787"
+	}
+
+	tokens := parseTokens()
+	storeKind := strings.ToLower(strings.TrimSpace(os.Getenv("SCHEDULER_STORE")))
+	if storeKind == "" {
+		storeKind = "memory"
+	}
+
+	var st store.Store
+	var closeStore func()
+	switch storeKind {
+	case "postgres", "postgresql":
+		dsn := strings.TrimSpace(os.Getenv("DATABASE_URL"))
+		if dsn == "" {
+			log.Fatalf("[scheduler-server] SCHEDULER_STORE=postgres yêu cầu biến DATABASE_URL")
+		}
+		driver := strings.TrimSpace(os.Getenv("SCHEDULER_PG_DRIVER"))
+		pg, err := store.NewPostgresStore(driver, dsn)
+		if err != nil {
+			log.Fatalf("[scheduler-server] lỗi khởi tạo PostgresStore: %v", err)
+		}
+		st = pg
+		closeStore = func() { _ = pg.Close() }
+		log.Printf("[scheduler-server] using PostgreSQL store")
+	default:
+		st = store.NewMemoryStore()
+		log.Printf("[scheduler-server] using in-memory store")
+	}
+	if closeStore != nil {
+		defer closeStore()
+	}
+
+	st.SetQuotaBytes(envInt64("SCHEDULER_QUOTA_BYTES", store.DefaultQuotaBytes))
+
+	disp := scheduler.NewDispatcher()
+	pollMs := envInt("SCHEDULER_POLL_INTERVAL_MS", 1000)
+	leaseSec := envInt("SCHEDULER_LEASE_SECONDS", 60)
+	heartbeatSec := envInt("SCHEDULER_HEARTBEAT_SECONDS", 15)
+	cleanupSec := envInt("SCHEDULER_CLEANUP_INTERVAL_SECONDS", 60)
+	workerCount := envInt("SCHEDULER_WORKERS", 2)
+	executorPath := strings.TrimSpace(os.Getenv("SCHEDULER_EXECUTOR_PATH"))
+	if executorPath == "" {
+		executorPath = "./bin/autolang-executor"
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	engine := scheduler.NewEngine(st, disp, scheduler.Config{
+		PollInterval:    time.Duration(pollMs) * time.Millisecond,
+		LeaseInterval:   15 * time.Second,
+		CleanupInterval: time.Duration(cleanupSec) * time.Second,
+	})
+	engine.Start(ctx)
+
+	pool := worker.NewPool(
+		st,
+		executor.NewProcessExecutor(executorPath),
+		disp,
+		worker.PoolConfig{
+			Workers:           workerCount,
+			PollInterval:      time.Duration(pollMs) * time.Millisecond,
+			LeaseDuration:     time.Duration(leaseSec) * time.Second,
+			HeartbeatInterval: time.Duration(heartbeatSec) * time.Second,
+		},
+	)
+	pool.Start(ctx)
+
+	apiSrv := api.NewServer(st, tokens)
+	apiSrv.Dispatcher = disp
+	apiSrv.AllowedOrigins = parseCORSOrigins()
 
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           api.NewServer(st, tokens),
+		Handler:           apiSrv,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	log.Printf("[scheduler-server] Go API listening on :%s", port)
+	go func() {
+		<-ctx.Done()
+		log.Printf("[scheduler-server] shutting down gracefully...")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
+
+	log.Printf("[scheduler-server] Go API listening on :%s (workers=%d, executor=%s)", port, workerCount, executorPath)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("server failed: %v", err)
 	}
+	pool.Wait()
+	log.Printf("[scheduler-server] stopped")
 }

@@ -1,5 +1,5 @@
 # Stage 1: Build Go Scheduler Server & Native Autolang CGO Executor on Linux AMD64
-FROM golang:1.22-bookworm AS builder
+FROM golang:1.25-trixie AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
@@ -23,7 +23,7 @@ RUN CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
     go build -ldflags="-s -w" -o /out/autolang-executor ./cmd/executor
 
 # Stage 2: Minimal runtime image
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \

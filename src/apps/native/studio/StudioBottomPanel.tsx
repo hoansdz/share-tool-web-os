@@ -10,10 +10,11 @@ import { TerminalApp } from "../terminal/terminal";
 import { ToolButton } from "../ui";
 import type { AutolangCompileMetrics } from "./autolang-check";
 import { StudioWidgetInspector } from "./components/StudioWidgetInspector";
+import { StudioScheduleDashboard } from "./scheduler/StudioScheduleDashboard";
 import { parseRuntimeErrorDiagnostic } from "./runtime-error-parser";
 import type { ProjectDiagnostic } from "./templates";
 
-export type BottomTab = "terminal" | "problems" | "output" | "inspector";
+export type BottomTab = "terminal" | "problems" | "schedule" | "output" | "inspector";
 
 function formatCompileSummary(metrics: AutolangCompileMetrics): string {
   const parts = [`Kiểm tra: ${metrics.durationMs.toFixed(1)} ms`];
@@ -128,6 +129,21 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
         <button
           type="button"
           onClick={() => {
+            onChangeTab("schedule");
+            if (!open) onToggleOpen();
+          }}
+          className={cn(
+            "h-full shrink-0 border-b-2 border-transparent px-2 text-xs font-medium",
+            open && tab === "schedule"
+              ? "border-[var(--os-accent)] text-[var(--os-accent)]"
+              : "text-[var(--os-muted)] hover:text-[var(--os-fg)]",
+          )}
+        >
+          Schedule
+        </button>
+        <button
+          type="button"
+          onClick={() => {
             onChangeTab("output");
             if (!open) onToggleOpen();
           }}
@@ -199,6 +215,8 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
           <div className="os-scroll min-h-0 flex-1 overflow-auto p-2">
             {tab === "inspector" ? (
               <StudioWidgetInspector schema={runningInstance?.schema ?? null} appName={activeAppId} />
+            ) : tab === "schedule" ? (
+              <StudioScheduleDashboard projectId={activeAppId} />
             ) : tab === "problems" ? (
               allProblems.length === 0 ? (
                 hasActiveProject ? (

@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "description": "Tạo báo cáo định kỳ theo múi giờ cấu hình.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "title": { "type": "string", "default": "Báo cáo ngày" }
+    },
+    "required": ["title"]
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "report": { "type": "string" }
+    },
+    "required": ["report"]
+  },
+  "execution": {
+    "maxTasks": 5,
+    "maxConcurrent": 1,
+    "timeoutSeconds": 60,
+    "onDuplicate": "returnExisting",
+    "onBusy": "queue",
+    "retry": 1
+  },
+  "result": {
+    "enabled": true,
+    "retentionDays": 7
+  },
+  "permissions": []
+}

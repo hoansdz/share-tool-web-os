@@ -1,0 +1,20 @@
+@import("shared/utils")
+
+val input = getInput()
+val label = input.label
+val limit = input.limit
+
+OsTask.log("Bắt đầu tính tổng cho " + label)
+OsTask.setProgress(25)
+
+if (OsTask.isCancelled()) {
+    OsTask.fail("Đã dừng theo yêu cầu")
+}
+
+val total = sumRange(limit)
+val summary = formatSummary(label, total)
+
+OsTask.setCheckpoint("limit=" + limit.toString())
+OsTask.setProgress(100)
+OsTask.log("Hoàn tất: " + summary)
+setOutput(summary = summary, total = total)

@@ -3165,9 +3165,13 @@ export function validateProjectFiles(files: Record<string, string>): ProjectDiag
 
 const REMOVED_STARTER_PREFIX = "webos:removed:";
 const LEGACY_NOTEPAD_REMOVED_KEY = "webos:removed:notepad-pro";
-const BUNDLED_MODULE_UPGRADES: Record<string,{path:string;hash:string}> = {
+const BUNDLED_MODULE_UPGRADES: Record<string,{path:string;hash:string;previousHash?:string}> = {
   note: {path:"lib/state.atl",hash:"637297bd823451a577a4a941bef4dc1b70282d87f0b067f73c66f2c1dd3b846b"},
-  "notepad-pro": {path:"lib/workspace.atl",hash:"ee1904aaae615077c4fed7030065be26878db45b51ad91d42dc34e4b735f9550"},
+  "notepad-pro": {
+    path: "lib/workspace.atl",
+    hash: "c1fafade1ae69640fe3081be425c13707eed4347ab1f1d93eaa02fab2ceb8277",
+    previousHash: "ee1904aaae615077c4fed7030065be26878db45b51ad91d42dc34e4b735f9550",
+  },
 };
 
 const DEFAULT_SEEDED_APPS = [
@@ -3279,7 +3283,7 @@ export async function seedStarterApp(
       const bytes = new TextEncoder().encode(prior.replace(/\r\n/g, "\n"));
       const digest = await crypto.subtle.digest("SHA-256", bytes);
       const hash = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
-      if (hash === upgrade.hash) {
+      if (hash === upgrade.hash || hash === upgrade.previousHash) {
         const path = joinPath(joinPath(CUSTOM_APPS_DIR,appId),upgrade.path);
         if (await osFs.readText(path) === prior) await osFs.writeText(path,next);
       }

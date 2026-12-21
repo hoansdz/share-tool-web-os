@@ -1,0 +1,87 @@
+class SchedulerDemoApp extends Application {
+    var limitText: String = "100"
+    var statusText: String = "Sẵn sàng"
+    var taskName: String = "calc-demo"
+    var outputText: String = ""
+
+    constructor() {
+        super()
+        val saved = OsState.get("taskName")
+        if (saved != "") {
+            this.taskName = saved
+        }
+        val savedOut = OsState.get("outputText")
+        if (savedOut != "") {
+            this.outputText = savedOut
+        }
+    }
+
+    fun saveState() {
+        OsState.set("taskName", this.taskName)
+        OsState.set("outputText", this.outputText)
+    }
+
+    @override
+    fun onBuild(): Widget {
+        return Column([
+            Title("Scheduler Demo"),
+            Input(label = "Tên tác vụ", value = this.taskName, onChange = { v ->
+                this.taskName = v
+                this.saveState()
+            }),
+            Input(label = "Giới hạn tính tổng", value = this.limitText, onChange = { v ->
+                this.limitText = v
+            }),
+            Row([
+                Button(label = "Chạy ngay", tone = ButtonTone.PRIMARY, modifier = Modifier(fill = 1), onClick = {
+                    val n = this.limitText.toInt()
+                    val t = Scheduler.calculate(limit = n, label = "Tổng 1.." + n.toString(), taskName = this.taskName).start { res ->
+                        this.outputText = res.summary
+                    }
+                    this.statusText = "Đã gửi tác vụ: " + t.name
+                    this.saveState()
+                }),
+                Button(label = "Trễ 10 giây", tone = ButtonTone.SECONDARY, modifier = Modifier(fill = 1), onClick = {
+                    val n = this.limitText.toInt()
+                    val t = Scheduler.calculate(limit = n, label = "Trễ 10s", taskName = this.taskName).delay(10).start()
+                    this.statusText = "Đã hẹn chạy sau 10s: " + t.name
+                }),
+                Button(label = "Lặp 5 phút", tone = ButtonTone.SECONDARY, modifier = Modifier(fill = 1), onClick = {
+                    val n = this.limitText.toInt()
+                    val t = Scheduler.calculate(limit = n, label = "Chu kỳ", taskName = this.taskName).every(300).start()
+                    this.statusText = "Đã bật lặp 300s: " + t.name
+                })
+            ], gap = 8),
+            Row([
+                Button(label = "Cron 8h sáng", tone = ButtonTone.OUTLINE, modifier = Modifier(fill = 1), onClick = {
+                    val t = Scheduler.dailyReport(title = "Báo cáo sáng", taskName = "daily-report").cron("0 8 * * *", "Asia/Ho_Chi_Minh").start()
+                    this.statusText = "Đã đặt cron 08:00 ICT: " + t.name
+                }),
+                Button(label = "Kết quả gần nhất", tone = ButtonTone.OUTLINE, modifier = Modifier(fill = 1), onClick = {
+                    val raw = OsScheduler.getOutput("calculate", this.taskName)
+                    if (raw != "") {
+                        this.outputText = raw
+                        this.statusText = "Đã lấy kết quả gần nhất"
+                    } else {
+                        this.statusText = "Chưa có kết quả"
+                    }
+                    this.saveState()
+                })
+            ], gap = 8),
+            Row([
+                Button(label = "Hủy", tone = ButtonTone.DANGER, modifier = Modifier(fill = 1), onClick = {
+                    val ok = OsScheduler.cancel("calculate", this.taskName)
+                    this.statusText = if (ok) "Đã hủy tác vụ" else "Không thể hủy tác vụ"
+                }),
+                Button(label = "Chạy lại", tone = ButtonTone.SECONDARY, modifier = Modifier(fill = 1), onClick = {
+                    val ok = OsScheduler.restart("calculate", this.taskName)
+                    this.statusText = if (ok) "Đã yêu cầu chạy lại" else "Không thể chạy lại"
+                })
+            ], gap = 8),
+            Card(title = "Trạng thái", children = [
+                Text(this.statusText),
+                if (this.outputText != "") Code(this.outputText) else Muted("Chưa có dữ liệu đầu ra.")
+            ])
+        ], gap = 10)
+    }
+}

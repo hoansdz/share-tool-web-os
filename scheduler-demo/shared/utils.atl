@@ -1,0 +1,13 @@
+fun formatSummary(label: String, value: Int): String {
+    return label + ": " + value.toString()
+}
+
+fun sumRange(limit: Int): Int {
+    var total: Int = 0
+    var i: Int = 1
+    while (i <= limit) {
+        total = total + i
+        i = i + 1
+    }
+    return total
+}

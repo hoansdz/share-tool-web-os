@@ -20,6 +20,12 @@ Module cung cấp nền tảng biên dịch, sinh mã tự động và thực th
 | `compiler/target-compiler.ts` | Pipeline biên dịch tách biệt theo target (`compileScheduleEntry`, `buildProjectSchedules`) |
 | `transport/local-executor.ts` | Thực thi Schedule cục bộ kèm tiến độ, nhật ký, checkpoint, timeout, hủy và xác thực output |
 | `transport/http-transport.ts` | Lớp giao tiếp HTTP với backend Go (`/v1/execute`, `/v1/storage/usage`, `/v1/deployments`, `/v1/tasks`, `/v1/runs`) |
+| `transport/native-bindings.ts` | Đăng ký 13 native binding `__sched_*` kết nối `HostAPI.scheduler` vào `AutolangEngineAdapter` |
+| `transport/sse-client.ts` | Kết nối luồng sự kiện realtime SSE (`/api/scheduler/v1/events`) kèm fallback polling tự động |
+
+## Gateway Next.js
+
+- `src/app/api/scheduler/[...path]/route.ts`: Proxy bảo mật từ trình duyệt tới Go Scheduler Server (`SCHEDULER_BASE_URL` + `SCHEDULER_API_TOKEN` chỉ ở server), kiểm tra allowlist đường dẫn và hỗ trợ streaming SSE cho `/v1/events`.
 
 ## Ranh giới SDK
 

@@ -34,6 +34,9 @@ type StreamEvent struct {
 	Result     *ExecutionResult `json:"result,omitempty"`
 }
 
+// EventEmitter receives streaming events during execution.
+type EventEmitter func(ev StreamEvent)
+
 // ExecutionResult is the final outcome of a Schedule script run.
 type ExecutionResult struct {
 	TaskID     string     `json:"taskId"`

@@ -1,3 +1,5 @@
+//go:build cgo && !netgo
+
 package main
 
 import (

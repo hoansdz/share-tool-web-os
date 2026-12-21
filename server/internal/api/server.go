@@ -3,21 +3,25 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"webos-autolang-scheduler/internal/cron"
+	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
 )
 
 type Server struct {
-	Store      *store.MemoryStore
-	AuthTokens map[string]string // bearer token -> ownerId
-	mux        *http.ServeMux
+	Store          store.Store
+	AuthTokens     map[string]string // bearer token -> ownerId
+	Dispatcher     *scheduler.Dispatcher
+	AllowedOrigins []string
+	mux            *http.ServeMux
 }
 
-func NewServer(st *store.MemoryStore, authTokens map[string]string) *Server {
+func NewServer(st store.Store, authTokens map[string]string) *Server {
 	if st == nil {
 		st = store.NewMemoryStore()
 	}
@@ -25,16 +29,30 @@ func NewServer(st *store.MemoryStore, authTokens map[string]string) *Server {
 		authTokens = map[string]string{}
 	}
 	s := &Server{
-		Store:      st,
-		AuthTokens: authTokens,
-		mux:        http.NewServeMux(),
+		Store:          st,
+		AuthTokens:     authTokens,
+		AllowedOrigins: []string{"*"},
+		mux:            http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
+	origin := r.Header.Get("Origin")
+	allowOrigin := "*"
+	if len(s.AllowedOrigins) > 0 && s.AllowedOrigins[0] != "*" {
+		allowOrigin = ""
+		for _, allowed := range s.AllowedOrigins {
+			if strings.TrimSpace(allowed) == origin {
+				allowOrigin = origin
+				break
+			}
+		}
+	}
+	if allowOrigin != "" {
+		w.Header().Set("Access-Control-Allow-Origin", allowOrigin)
+	}
 	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
 	if r.Method == http.MethodOptions {
@@ -110,6 +128,53 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/runs/{id}", s.withAuth(s.handleGetRun))
 	s.mux.HandleFunc("GET /v1/runs/{id}/logs", s.withAuth(s.handleRunLogs))
 	s.mux.HandleFunc("GET /v1/runs/{id}/output", s.withAuth(s.handleRunOutput))
+
+	// Realtime SSE stream
+	s.mux.HandleFunc("GET /v1/events", s.withAuth(s.handleEvents))
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, ownerID string) {
+	if s.Dispatcher == nil {
+		writeErr(w, http.StatusServiceUnavailable, "Kênh sự kiện realtime chưa sẵn sàng")
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, "Server không hỗ trợ streaming")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprintf(w, ": connected\n\n")
+	flusher.Flush()
+
+	ch, unsub := s.Dispatcher.Subscribe(ownerID)
+	defer unsub()
+
+	keepAlive := time.NewTicker(20 * time.Second)
+	defer keepAlive.Stop()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-keepAlive.C:
+			fmt.Fprintf(w, ": ping\n\n")
+			flusher.Flush()
+		case ev, open := <-ch:
+			if !open {
+				return
+			}
+			raw, err := json.Marshal(ev)
+			if err != nil {
+				continue
+			}
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Type, raw)
+			flusher.Flush()
+		}
+	}
 }
 
 func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request, ownerID string) {
@@ -146,6 +211,10 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request, 
 		Schedules:       body.Schedules,
 		SharedModules:   body.SharedModules,
 	})
+	if dep == nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "deployment could not be saved"})
+		return
+	}
 	writeJSON(w, http.StatusCreated, dep)
 }
 

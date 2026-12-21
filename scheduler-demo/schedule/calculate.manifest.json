@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "description": "Tính tổng dãy số từ 1 đến limit kèm log tiến độ và lưu kết quả.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "label": { "type": "string", "default": "Tổng dãy số" },
+      "limit": { "type": "integer", "minimum": 1, "default": 100 }
+    },
+    "required": ["limit"]
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "summary": { "type": "string" },
+      "total": { "type": "integer" }
+    },
+    "required": ["summary", "total"]
+  },
+  "execution": {
+    "maxTasks": 10,
+    "maxConcurrent": 2,
+    "timeoutSeconds": 30,
+    "onDuplicate": "returnExisting",
+    "onBusy": "queue",
+    "retry": 1
+  },
+  "result": {
+    "enabled": true,
+    "retentionDays": 7
+  },
+  "permissions": []
+}

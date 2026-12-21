@@ -40,8 +40,6 @@ Backend Go độc lập triển khai trên Render để quản lý và cung cấ
 
 ## Khoảng trống tích hợp executor còn lại
 
-- Chưa nối `ProcessExecutor` vào vòng lặp worker gọi `ClaimNextQueuedRun` và chưa có vòng lặp lập lịch tự động đưa tác vụ `delay`, `at`, `interval`, `cron` tới hạn vào hàng đợi.
-- Chưa kết nối lưu trữ PostgreSQL / Supabase theo `migrations/001_scheduler_schema.sql` (hiện chỉ dùng bộ nhớ trong `MemoryStore`).
 - Chưa có cơ chế áp dụng kiểm tra `permissions` hoặc xác thực JSON Schema `input`/`output` ở phía Go.
 
 ## Chạy và kiểm thử
@@ -52,14 +50,63 @@ go test ./...
 go build -o bin/scheduler-server ./cmd/server
 ```
 
+## Triển khai Docker & Render
+
+- `Dockerfile`: Multi-stage Linux AMD64 build cả `scheduler-server` (`CGO_ENABLED=0`) và `autolang-executor` (`CGO_ENABLED=1` với `gcc`, `g++`, `libstdc++6`, `ca-certificates`, `tzdata`).
+- `.dockerignore`: Loại trừ binary local (`bin/`, `*.exe`, `.env`, `tmp/`).
+- `.env.example`: Danh sách đầy đủ biến môi trường cần thiết.
+- `../render.yaml`: Cấu hình deploy Render (Docker runtime, `rootDir: server`, health check `/health`).
+- **Lưu ý gói Render Free**: Render đưa service vào trạng thái ngủ (sleep) khi không có lưu lượng HTTP. Khi service đang sleep, các lịch chạy nền (`interval`/`cron`) sẽ không kích hoạt cho tới khi có request đánh thức lại. Để chạy lịch nền liên tục 24/7, cần gói hosting luôn bật hoặc bộ đánh thức định kỳ.
+
+## Kiến trúc Engine & Worker Pool mới
+
+- `internal/store/interface.go`: Interface `Store` dùng chung cho `MemoryStore` và `PostgresStore`.
+- `internal/store/validate.go`: Xác thực `input`/`output` cơ bản theo JSON Schema (`required`, kiểu nguyên thủy) trong manifest.
+- `internal/store/postgres.go`: Adapter PostgreSQL / Supabase sử dụng `database/sql` (`FOR UPDATE SKIP LOCKED`, transaction cho bộ đếm `none<N>`, lease fencing, `EnqueueDueTasks`).
+- `internal/scheduler/scheduler.go`: Vòng lặp kiểm tra lịch đến hạn (`EnqueueDueTasks`), khôi phục lease hết hạn (`RecoverExpiredLeases`) và dọn dẹp tự động (`cleanup.go`).
+- `internal/scheduler/dispatcher.go`: Fan-out sự kiện realtime SSE theo từng `ownerId` (`GET /v1/events`).
+- `internal/worker/worker.go` và `internal/worker/pool.go`: Worker pool cấu hình bằng `SCHEDULER_WORKERS`, claim nguyên tử, gọi `ProcessExecutor` (môi trường con cô lập không truyền secret của server), heartbeat gia hạn lease, hủy theo yêu cầu, lease fencing và graceful shutdown.
+- `migrations/002_scheduler_engine.sql`: Migration bổ sung cột `shared_modules`, `delete_after_at`, `source_hash` và index `idx_scheduler_tasks_due`.
+
+## Sửa lỗi đã thực hiện
+
+- Sửa `store/execute.go` và `store/store.go`: các trigger `delay`, `at`, `interval`, `cron` không còn bị enqueue chạy ngay khi tạo; chỉ enqueue khi `EnqueueDueTasks` xác nhận `NextRunAt <= now` và `Enabled == true`.
+- Thêm regression test `internal/store/execute_regression_test.go` và test worker pool `internal/worker/pool_test.go`.
+- Tách build tag `//go:build cgo && !netgo` cho `internal/executor/runner.go` để `scheduler-server` build thuần Go trên mọi nền tảng (bao gồm Windows không có GCC 15.2.0), trong khi `cmd/executor` vẫn link đầy đủ CGO `autolang-compiler`.
+
+## Chạy và kiểm thử
+
+```bash
+cd server
+go test -tags netgo ./...
+go build -tags netgo -ldflags "-s -w" -o bin/scheduler-server ./cmd/server
+go build -tags netgo -ldflags "-s -w" -o app .
+# Build native executor trên Linux AMD64 (hoặc Windows với GCC UCRT 15.2.0):
+CGO_ENABLED=1 go build -o bin/autolang-executor ./cmd/executor
+```
+
+## Cấu hình PostgreSQL / Supabase
+
+1. Chạy lần lượt `migrations/001_scheduler_schema.sql` và `migrations/002_scheduler_engine.sql` trên Supabase SQL Editor.
+2. Driver PostgreSQL `pgx` đã được đăng ký trong `internal/serverapp`. Dùng Go 1.23 trở lên.
+3. Cấu hình biến môi trường `SCHEDULER_STORE=postgres`, `DATABASE_URL=<connection string>`, `SCHEDULER_PG_DRIVER=pgx`.
+
 ## Triển khai trên Render
 
-- Root Directory: `server`
-- Build Command: `go build -tags netgo -ldflags '-s -w' -o app .` (có thể bỏ dấu chấm cuối)
-- Start Command: `./app`
-- Với commit cũ chưa có `server/main.go`, thêm `./cmd/server` vào cuối lệnh build thay cho `.`.
-- Health check path: `/health`
-- Biến môi trường:
-  - `PORT` (mặc định `8787`)
-  - `SCHEDULER_API_TOKEN`
-  - `SCHEDULER_OWNER_ID`
+- Cách 1 (khuyến nghị): Dùng `render.yaml` với `runtime: docker`, `rootDir: server`, `dockerfilePath: ./Dockerfile`.
+- Cách 2 (Go native):
+  - Root Directory: `server`
+  - Build Command: `go build -tags netgo -ldflags '-s -w' -o app .`
+  - Start Command: `./app`
+  - Health check path: `/health`
+- Biến môi trường chính:
+  - `PORT` (mặc định `8787`, Render tự cấp)
+  - `SCHEDULER_API_TOKEN` (bắt buộc)
+  - `SCHEDULER_OWNER_ID` (mặc định `default-owner`)
+  - `SCHEDULER_API_TOKENS` (tùy chọn nhiều tenant dạng `tok1:owner1,tok2:owner2`)
+  - `SCHEDULER_STORE` (`memory` | `postgres`)
+  - `DATABASE_URL`
+  - `SCHEDULER_WORKERS` (mặc định `2`)
+  - `SCHEDULER_EXECUTOR_PATH` (mặc định `./bin/autolang-executor`)
+  - `SCHEDULER_CORS_ORIGINS` (mặc định `*`)
+  - `SCHEDULER_QUOTA_BYTES` (mặc định `104857600`, tức 100 MB)

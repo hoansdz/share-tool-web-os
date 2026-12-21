@@ -927,6 +927,34 @@
           }
         }
       }
+    },
+    "/v1/events": {
+      "get": {
+        "operationId": "streamEvents",
+        "summary": "Nhận sự kiện cập nhật realtime qua Server-Sent Events (SSE)",
+        "responses": {
+          "200": {
+            "description": "Luồng text/event-stream gồm các sự kiện run, log, progress, output, error",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Chưa xác thực hoặc token không hợp lệ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

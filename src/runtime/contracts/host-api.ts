@@ -134,6 +134,28 @@ export interface HostAPI {
     runNow?(id: string): void;
     listJson?(): string;
   };
+  scheduler?: {
+    invoke(script: string, taskName: string, inputJson: string, triggerJson: string): string;
+    execute(
+      script: string,
+      operation: string,
+      taskName: string,
+      inputJson: string,
+      triggerJson: string,
+      autoDeleteMode: string,
+      maxAgeSeconds: number,
+    ): string;
+    list(script: string): string;
+    get(script: string, taskName: string): string;
+    cancel(script: string, taskName: string): boolean;
+    restart(script: string, taskName: string): boolean;
+    delete(script: string, taskName: string): boolean;
+    enable(script: string, taskName: string): boolean;
+    disable(script: string, taskName: string): boolean;
+    getLogs(script: string, taskName: string): string;
+    getHistory(script: string, taskName: string): string;
+    getOutput(script: string, taskName: string): string;
+  };
 }
 
 export interface HostRuntimeState {

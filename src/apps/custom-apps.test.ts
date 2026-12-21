@@ -722,8 +722,9 @@ describe("shipped Autolang / QuickJS apps and custom app storage", () => {
       const findNode = (node: ReturnType<typeof validateUiJson> extends infer T ? (T extends { ok: true; schema: infer S } ? S extends { root: infer N } ? N : never : never) : never, pred: (n: Record<string, unknown>) => boolean): Record<string, unknown> | null => {
         const rec = node as unknown as Record<string, unknown>;
         if (pred(rec)) return rec;
-        if (Array.isArray(rec.children)) {
-          for (const ch of rec.children) {
+        for (const group of [rec.children, rec.footer]) {
+          if (!Array.isArray(group)) continue;
+          for (const ch of group) {
             const hit = findNode(ch as never, pred);
             if (hit) return hit;
           }

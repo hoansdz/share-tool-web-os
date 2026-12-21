@@ -20,3 +20,8 @@
 - `supportsMobile` được `checkMobileSupport()` (`src/lib/mobile-support.ts`) kiểm tra trước khi mở cửa sổ/chạy app trên màn hình ≤ 767px; manifest thiếu trường này bị chặn trên điện thoại. Kiểm tra quyền `apps.runSandbox` dựa trên `manifest.engine !== "native"` sau khi đã nạp manifest.
 
 Sửa contract = sửa cả hai phía; luôn chạy `npm run typecheck` + `npm test`.
+
+
+## Scheduler
+
+Host API có trường scheduler tùy chọn để quản lý lịch và lấy kết quả.

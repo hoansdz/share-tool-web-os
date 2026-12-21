@@ -62,6 +62,12 @@ func (p *ProcessExecutor) Execute(ctx context.Context, req ExecutionRequest, emi
 	}
 
 	cmd := exec.CommandContext(runCtx, p.BinaryPath)
+	// Do not pass server secrets (tokens, DATABASE_URL, etc.) into untrusted script subprocesses.
+	cmd.Env = []string{
+		"LANG=C.UTF-8",
+		"LC_ALL=C.UTF-8",
+		"TZ=UTC",
+	}
 	cmd.Stdin = bytes.NewReader(payload)
 
 	stdout, err := cmd.StdoutPipe()

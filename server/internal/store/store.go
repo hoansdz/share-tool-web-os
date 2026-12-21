@@ -472,6 +472,11 @@ func (s *MemoryStore) CreateTask(in CreateTaskInput) (*TaskSummary, bool, error)
 	if script == nil {
 		return nil, false, fmt.Errorf("%w: không tìm thấy Schedule %q trong project %q", ErrNotFound, in.ScriptName, in.ProjectID)
 	}
+	if script.Manifest != nil && len(script.Manifest.Input) > 0 {
+		if err := ValidateSchemaPayload(script.Manifest.Input, in.Input, "input"); err != nil {
+			return nil, false, err
+		}
+	}
 
 	maxTasks := 10
 	maxConcurrent := 2
@@ -576,6 +581,7 @@ func (s *MemoryStore) CreateTask(in CreateTaskInput) (*TaskSummary, bool, error)
 
 	if triggerType == "immediate" {
 		s.enqueueRunLocked(task, script, 1)
+		task.NextRunAt = nil
 	}
 	return s.toSummaryLocked(task), false, nil
 }
@@ -838,8 +844,73 @@ func (s *MemoryStore) AppendLog(runID, level, message string) {
 	s.logs[runID] = list
 }
 
+// EnqueueDueTasks scans enabled tasks whose NextRunAt <= now, prevents duplicate
+// active runs, enqueues due runs, and advances NextRunAt for periodic triggers.
+func (s *MemoryStore) EnqueueDueTasks(now time.Time) int {
+	now = now.UTC()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	enqueued := 0
+	for _, t := range s.tasks {
+		if !t.Enabled || t.NextRunAt == nil || *t.NextRunAt == "" {
+			continue
+		}
+		dueAt, err := time.Parse(time.RFC3339, *t.NextRunAt)
+		if err != nil || dueAt.After(now) {
+			continue
+		}
+
+		// Prevent duplicate enqueue if a queued or running run already exists for this task
+		hasActive := false
+		for _, r := range s.runs {
+			if r.TaskID == t.ID && (r.Status == StatusQueued || r.Status == StatusRunning || r.Status == StatusCancelling) {
+				hasActive = true
+				break
+			}
+		}
+		if hasActive {
+			continue
+		}
+
+		var targetScript *Script
+		for _, scr := range s.scripts {
+			if scr.DeploymentID == t.DeploymentID && scr.Name == t.ScriptName {
+				targetScript = scr
+				break
+			}
+		}
+		if targetScript == nil {
+			continue
+		}
+
+		s.enqueueRunLocked(t, targetScript, 1)
+		enqueued++
+		t.UpdatedAt = now.Format(time.RFC3339)
+
+		if isPeriodicTrigger(t.TriggerType) && t.TriggerConfig != nil {
+			next := cron.ComputeNextRunAt(t.TriggerConfig, now)
+			if next != nil {
+				v := next.Format(time.RFC3339)
+				t.NextRunAt = &v
+			} else {
+				t.NextRunAt = nil
+			}
+		} else {
+			t.NextRunAt = nil
+		}
+	}
+	return enqueued
+}
+
 // ClaimNextQueuedRun atomically claims the next eligible queued run enforcing maxConcurrent.
 func (s *MemoryStore) ClaimNextQueuedRun(workerID string, lease time.Duration) *ClaimedJob {
+	return s.ClaimNextQueuedRunAt(workerID, lease, time.Now().UTC())
+}
+
+// ClaimNextQueuedRunAt is identical to ClaimNextQueuedRun with an explicit clock.
+func (s *MemoryStore) ClaimNextQueuedRunAt(workerID string, lease time.Duration, now time.Time) *ClaimedJob {
+	now = now.UTC()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -851,11 +922,10 @@ func (s *MemoryStore) ClaimNextQueuedRun(workerID string, lease time.Duration) *
 	}
 	sort.Slice(queued, func(i, j int) bool { return queued[i].seq < queued[j].seq })
 
-	now := time.Now().UTC()
 	for _, r := range queued {
 		t := s.tasks[r.TaskID]
 		scr := s.scripts[r.ScriptID]
-		if t == nil || scr == nil {
+		if t == nil || scr == nil || !t.Enabled {
 			continue
 		}
 		maxConcurrent := 2
@@ -882,6 +952,106 @@ func (s *MemoryStore) ClaimNextQueuedRun(workerID string, lease time.Duration) *
 		return &ClaimedJob{Run: r, Task: t, Script: scr}
 	}
 	return nil
+}
+
+// RenewLease extends a worker's lease only if workerID still owns the run.
+func (s *MemoryStore) RenewLease(runID, workerID string, lease time.Duration, now time.Time) bool {
+	now = now.UTC()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.runs[runID]
+	if !ok || r.WorkerID != workerID || (r.Status != StatusRunning && r.Status != StatusCancelling) {
+		return false
+	}
+	hb := now
+	exp := now.Add(lease)
+	r.HeartbeatAt = &hb
+	r.LeaseExpiresAt = &exp
+	return true
+}
+
+// IsRunCancelling reports whether a run has been flagged for cancellation.
+func (s *MemoryStore) IsRunCancelling(runID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.runs[runID]
+	if !ok {
+		return true
+	}
+	return r.Status == StatusCancelling || r.Status == StatusCancelled
+}
+
+// UpdateRunProgress updates progress and message with worker lease fencing.
+func (s *MemoryStore) UpdateRunProgress(runID, workerID string, progress int, message string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.runs[runID]
+	if !ok || r.WorkerID != workerID || r.Status != StatusRunning {
+		return false
+	}
+	if progress < 0 {
+		progress = 0
+	}
+	if progress > 100 {
+		progress = 100
+	}
+	if len(message) > 1024 {
+		message = message[:1024]
+	}
+	r.Progress = progress
+	if message != "" {
+		r.Message = message
+	}
+	return true
+}
+
+const maxCheckpointBytes = 64 * 1024
+
+// UpdateRunCheckpoint persists a bounded checkpoint string with worker lease fencing.
+func (s *MemoryStore) UpdateRunCheckpoint(runID, workerID string, checkpoint string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.runs[runID]
+	if !ok || r.WorkerID != workerID || r.Status != StatusRunning {
+		return false
+	}
+	if len(checkpoint) > maxCheckpointBytes {
+		return false
+	}
+	r.Checkpoint = checkpoint
+	return true
+}
+
+// CompleteRunByWorker finalizes a run only if workerID still holds the lease.
+func (s *MemoryStore) CompleteRunByWorker(runID, workerID string, output any, now time.Time) (*ResultRecord, error) {
+	s.mu.Lock()
+	r, ok := s.runs[runID]
+	if !ok {
+		s.mu.Unlock()
+		return nil, ErrNotFound
+	}
+	if r.WorkerID != workerID {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("%w: worker %q đã mất quyền sở hữu lượt chạy %q", ErrConflict, workerID, runID)
+	}
+	s.mu.Unlock()
+	return s.CompleteRun(runID, output, now)
+}
+
+// FailRunByWorker marks a run failed/cancelled/timeout only if workerID still holds the lease.
+func (s *MemoryStore) FailRunByWorker(runID, workerID string, status RunStatus, errMsg string, now time.Time) error {
+	s.mu.Lock()
+	r, ok := s.runs[runID]
+	if !ok {
+		s.mu.Unlock()
+		return ErrNotFound
+	}
+	if r.WorkerID != workerID {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: worker %q đã mất quyền sở hữu lượt chạy %q", ErrConflict, workerID, runID)
+	}
+	s.mu.Unlock()
+	return s.FailRun(runID, status, errMsg, now)
 }
 
 // RecoverExpiredLeases requeues or fails running jobs whose worker lease has expired.
