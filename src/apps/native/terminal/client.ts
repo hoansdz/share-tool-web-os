@@ -30,15 +30,10 @@ export interface TerminalControlMessage {
   cwd?: string;
 }
 
-export async function requestTerminalAuth(params: {
-  userId: string;
-  displayName: string;
-  role: string;
-}): Promise<TerminalAuthResponse> {
+export async function requestTerminalAuth(): Promise<TerminalAuthResponse> {
   const res = await fetch("/api/terminal/session", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(params),
+    credentials: "same-origin",
     cache: "no-store",
   });
   const data = (await res.json().catch(() => null)) as (TerminalAuthResponse & { error?: string }) | null;

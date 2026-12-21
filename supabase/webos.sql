@@ -820,6 +820,11 @@ exception
     null;
 end $$;
 
+-- 0007_app_records_access.sql
+-- Data API grants and row-level security are both required for user records.
+alter table public.app_records enable row level security;
+grant select, insert, update, delete on table public.app_records to authenticated;
+
 -- seed.sql
 -- Dữ liệu mẫu cho WebOS sau khi chạy 0001 đến 0003.
 -- Core native là thành phần hệ thống; app từ App Studio được cài mặc định nhưng có thể xóa.

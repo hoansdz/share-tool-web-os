@@ -1,0 +1,58 @@
+@import("std/json")
+@import("shared/models")
+
+class CleanupOutput(
+    var deletedChecks: Int,
+    var deletedIncidents: Int,
+    var cleanedAt: String
+)
+
+val inp = getInput()
+val runId: String = OsTask.getRunId()
+OsTask.setProgress(20)
+OsTask.setMessage("Đang dọn dẹp dữ liệu theo chính sách lưu trữ")
+
+var deletedChecks: Int = 0
+var deletedIncidents: Int = 0
+
+try {
+    if (OsCloud.exists("uptime/incidents.json")) {
+        val raw = OsCloud.readText("uptime/incidents.json")
+        if (raw != "") {
+            val decoded = Json.decodeArrayFromString<IncidentRecord>(raw)
+            var kept: Array<IncidentRecord> = []
+            var maxKept: Int = 200
+            var i: Int = 0
+            while (i < decoded.size()) {
+                val r = decoded[i]
+                val st = r.status + ""
+                if (st == "OPEN" || kept.size() < maxKept) {
+                    kept.add(IncidentRecord(
+                        r.id + "",
+                        r.monitorId + "",
+                        r.monitorName + "",
+                        r.startedAt,
+                        r.resolvedAt,
+                        r.failureCount,
+                        r.reason + "",
+                        st
+                    ))
+                } else {
+                    deletedIncidents = deletedIncidents + 1
+                }
+                i = i + 1
+            }
+            if (deletedIncidents > 0) {
+                val payload: String = Json.encodeToString(kept)
+                OsCloud.writeText("uptime/incidents.json", payload)
+            }
+        }
+    }
+} catch (e) {
+    OsTask.log("Bỏ qua dọn dẹp OsCloud vì dịch vụ chưa sẵn sàng")
+}
+
+OsTask.setProgress(100)
+OsTask.setMessage("Hoàn tất dọn dẹp dữ liệu")
+
+setOutput(deletedChecks, deletedIncidents, runId)

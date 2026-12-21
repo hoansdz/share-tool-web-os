@@ -49,7 +49,7 @@ func TestSessionLifecycleAndOwnership(t *testing.T) {
 	mgr := NewSessionManager(2, 50*time.Millisecond)
 	svc := NewService(auth, mgr, nil)
 
-	tokA, _ := auth.SignToken(Claims{UserID: "user-a", DisplayUser: "Hoan"})
+	tokA, _ := auth.SignToken(Claims{UserID: OwnerID, DisplayUser: "Hoan"})
 	tokB, _ := auth.SignToken(Claims{UserID: "user-b", DisplayUser: "Bob"})
 
 	create := func(tok string, body string) *httptest.ResponseRecorder {
@@ -61,6 +61,18 @@ func TestSessionLifecycleAndOwnership(t *testing.T) {
 	}
 
 	rec1 := create(tokA, `{"title":"Tab 1","cwd":"/home/webos/Apps"}`)
+	if rec := create(tokB, `{}`); rec.Code != http.StatusForbidden {
+		t.Fatalf("non-owner create: %d", rec.Code)
+	}
+	for _, path := range []string{"/v1/terminal/workspace/scan", "/v1/terminal/sessions/test/ws"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+tokB)
+		rec := httptest.NewRecorder()
+		svc.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+	}
 	if rec1.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d: %s", rec1.Code, rec1.Body.String())
 	}
@@ -83,7 +95,7 @@ func TestSessionLifecycleAndOwnership(t *testing.T) {
 		t.Fatalf("expected 403 for cross-user access, got %d", recCross.Code)
 	}
 
-	// Revoke all for user-a
+	// Revoke all for the owner
 	reqRev := httptest.NewRequest(http.MethodPost, "/v1/terminal/sessions/revoke-all", nil)
 	reqRev.Header.Set("Authorization", "Bearer "+tokA)
 	recRev := httptest.NewRecorder()
@@ -91,7 +103,7 @@ func TestSessionLifecycleAndOwnership(t *testing.T) {
 	if recRev.Code != http.StatusOK {
 		t.Fatalf("expected 200 revoke-all, got %d", recRev.Code)
 	}
-	if got := len(mgr.ListOwned("user-a")); got != 0 {
+	if got := len(mgr.ListOwned(OwnerID)); got != 0 {
 		t.Fatalf("expected 0 sessions after revoke-all, got %d", got)
 	}
 }

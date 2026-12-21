@@ -27,6 +27,16 @@ describe("App Store catalog", () => {
     }
   });
 
+  it("lists uptime-monitor as an installable Autolang app in the dev category", () => {
+    const app = STORE_APPS.find((item) => item.id === "uptime-monitor");
+    if (!app) throw new Error("missing uptime-monitor");
+    expect(app.builtIn).toBe(false);
+    expect(app.category).toBe("dev");
+    expect(app.supportsMobile).toBe(true);
+    expect(app.badge).toBe("Autolang");
+    expect(app.available).toBe(true);
+  });
+
   it("no longer ships calculator, markdown-preview or focus-clock as public folders", async () => {
     const { existsSync } = await import("node:fs");
     for (const appId of ["calculator", "markdown-preview", "focus-clock"]) {

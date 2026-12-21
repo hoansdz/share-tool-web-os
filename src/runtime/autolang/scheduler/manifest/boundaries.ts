@@ -60,6 +60,7 @@ const SERVER_ONLY_TOKEN_SPECS: Array<{ re: RegExp; label: string }> = [
   { re: /\bOsTask\s*\./g, label: "OsTask" },
   { re: /\bOsTemp\s*\./g, label: "OsTemp" },
   { re: /\bOsCache\s*\./g, label: "OsCache" },
+  { re: /\bOsHttp\s*\./g, label: "OsHttp" },
 ];
 
 const SCHEDULE_ENTRY_ONLY_TOKEN_SPECS: Array<{ re: RegExp; label: string }> = [

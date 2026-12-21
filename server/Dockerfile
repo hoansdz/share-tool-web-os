@@ -43,8 +43,9 @@ USER scheduler
 
 ENV PORT=8787 \
     SCHEDULER_EXECUTOR_PATH=/app/bin/autolang-executor \
-    SCHEDULER_WORKERS=2 \
-    SCHEDULER_STORE=memory
+    SCHEDULER_WORKERS=3 \
+    SCHEDULER_MAX_WORKERS=4 \
+    SCHEDULER_STORE=postgres
 
 EXPOSE 8787
 

@@ -54,3 +54,5 @@ Module cung cấp nền tảng biên dịch, sinh mã tự động và thực th
 - `sdk/server/os-temp.ts`: Dịch vụ tĩnh `OsTemp` (hỗ trợ text, Base64, quota, transfer với Cloud).
 - `sdk/server/os-cache.ts`: Dịch vụ tĩnh `OsCache` (TTL cache dùng chung giữa các lần chạy).
 - `sdk/shared/os-cloud.ts`: Dịch vụ tĩnh `OsCloud` (Supabase Storage và PostgreSQL KV).
+
+Chạy `npm test -- uptime-monitor.test.ts` để kiểm tra hộp thoại Thêm Monitor vẫn mở và giữ tên sau ký tự đầu tiên, khi nhập tiếp và khi bật hoặc tắt giám sát.

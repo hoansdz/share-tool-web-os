@@ -15,7 +15,10 @@ import (
 )
 
 func main() {
-	port := strings.TrimSpace(os.Getenv("TERMINAL_PORT"))
+	port := strings.TrimSpace(os.Getenv("PORT"))
+	if port == "" {
+		port = strings.TrimSpace(os.Getenv("TERMINAL_PORT"))
+	}
 	if port == "" {
 		port = "8788"
 	}
@@ -23,13 +26,26 @@ func main() {
 	if secret == "" {
 		log.Fatal("TERMINAL_AUTH_SECRET is required")
 	}
+	cfg := container.DefaultConfig()
 	origins := os.Getenv("TERMINAL_ALLOWED_ORIGINS")
+	if cfg.Driver == "local-process" && strings.Trim(origins, " ,\t\r\n") == "" {
+		log.Fatal("TERMINAL_ALLOWED_ORIGINS is required for local-process")
+	}
 	if strings.TrimSpace(origins) == "" {
 		origins = "http://localhost:3000"
 	}
 
-	cfg := container.DefaultConfig()
-	var mgr container.Manager
+	var mgr terminal.Runtime
+	if cfg.Driver == "local-process" && cfg.Enabled {
+		if len(secret) < 32 || strings.Contains(origins, "*") {
+			log.Fatal("local-process requires a strong secret and explicit origins")
+		}
+		local, err := container.NewLocalProcess(terminal.OwnerID)
+		if err != nil {
+			log.Fatal(err)
+		}
+		mgr = local
+	}
 	if cfg.Driver == "docker" && cfg.Enabled {
 		dm, err := container.NewDockerManager(cfg)
 		if err != nil {
@@ -38,6 +54,9 @@ func main() {
 		mgr = dm
 	}
 
+	if mgr == nil {
+		log.Fatal("terminal runtime disabled or unsupported")
+	}
 	auth := terminal.NewAuthenticator(secret, origins)
 	sessions := terminal.NewSessionManager(cfg.MaxSessionsUser, cfg.ReconnectTimeout)
 	svc := terminal.NewService(auth, sessions, mgr)

@@ -50,6 +50,36 @@ fun __task_set_output_json(outputJson: String): Void
 @native("__task_json_quote")
 fun __task_json_quote(value: String): String
 
+@native("__task_parent_id")
+fun __task_parent_id(): String
+
+@native("__task_root_id")
+fun __task_root_id(): String
+
+@native("__task_spawn")
+fun __task_spawn(scriptName: String, inputJson: String, childKey: String): String
+
+@native("__task_wait")
+fun __task_wait(childId: String): String
+
+@native("__task_wait_all")
+fun __task_wait_all(): String
+
+@native("__task_wait_any")
+fun __task_wait_any(): String
+
+@native("__task_children")
+fun __task_children(): String
+
+@native("__task_result")
+fun __task_result(childId: String): String
+
+@native("__task_cancel_child")
+fun __task_cancel_child(childId: String): Bool
+
+@native("__task_retry_child")
+fun __task_retry_child(childId: String): String
+
 @no_constructor
 class OsTask {
     static fun getId(): String {
@@ -60,6 +90,12 @@ class OsTask {
     }
     static fun getRunId(): String {
         return __task_get_run_id()
+    }
+    static fun parentId(): String {
+        return __task_parent_id()
+    }
+    static fun rootId(): String {
+        return __task_root_id()
     }
     static fun log(message: String): Void {
         __task_log(message)
@@ -81,6 +117,30 @@ class OsTask {
     }
     static fun setCheckpoint(data: String): Void {
         __task_set_checkpoint(data)
+    }
+    static fun spawn(scriptName: String, inputJson: String = "{}", childKey: String = ""): String {
+        return __task_spawn(scriptName, inputJson, childKey)
+    }
+    static fun wait(childId: String): String {
+        return __task_wait(childId)
+    }
+    static fun waitAll(): String {
+        return __task_wait_all()
+    }
+    static fun waitAny(): String {
+        return __task_wait_any()
+    }
+    static fun children(): String {
+        return __task_children()
+    }
+    static fun result(childId: String): String {
+        return __task_result(childId)
+    }
+    static fun cancelChild(childId: String): Bool {
+        return __task_cancel_child(childId)
+    }
+    static fun retryChild(childId: String): String {
+        return __task_retry_child(childId)
     }
 }
 `
@@ -121,6 +181,8 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 	}
 
 	var explicitFail string
+	var waitMode string
+	var waitTargetID string
 	pushLog := func(level, msg string) {
 		entry := LogEntry{
 			Level:     level,
@@ -220,6 +282,93 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 			b, _ := json.Marshal(v)
 			return string(b)
 		},
+		"__task_parent_id": func() string { return req.ParentRunID },
+		"__task_root_id": func() string {
+			if req.RootRunID != "" {
+				return req.RootRunID
+			}
+			return req.RunID
+		},
+		"__task_spawn": func(scriptName, inputJSON, childKey string) string {
+			if rpcCaller == nil {
+				explicitFail = "TASK_UNAVAILABLE: Dịch vụ microtask chưa sẵn sàng"
+				return ""
+			}
+			id, err := rpcCaller("task", "spawn", scriptName, childKey, inputJSON)
+			if err != nil {
+				pushLog("error", err.Error())
+				explicitFail = err.Error()
+				return ""
+			}
+			return id
+		},
+		"__task_wait": func(childID string) string {
+			if rpcCaller != nil {
+				if done, err := rpcCaller("task", "checkWait", "one", childID); err == nil && done == "true" {
+					return "DONE"
+				}
+			}
+			waitMode = "one"
+			waitTargetID = childID
+			return "WAITING_CHILDREN"
+		},
+		"__task_wait_all": func() string {
+			if rpcCaller != nil {
+				if done, err := rpcCaller("task", "checkWait", "all", ""); err == nil && done == "true" {
+					return "DONE"
+				}
+			}
+			waitMode = "all"
+			waitTargetID = ""
+			return "WAITING_CHILDREN"
+		},
+		"__task_wait_any": func() string {
+			if rpcCaller != nil {
+				if done, err := rpcCaller("task", "checkWait", "any", ""); err == nil && done == "true" {
+					return "DONE"
+				}
+			}
+			waitMode = "any"
+			waitTargetID = ""
+			return "WAITING_CHILDREN"
+		},
+		"__task_children": func() string {
+			if rpcCaller == nil {
+				return "[]"
+			}
+			val, err := rpcCaller("task", "children")
+			if err != nil || val == "" {
+				return "[]"
+			}
+			return val
+		},
+		"__task_result": func(childID string) string {
+			if rpcCaller == nil {
+				return "{}"
+			}
+			val, err := rpcCaller("task", "result", childID)
+			if err != nil || val == "" {
+				return "{}"
+			}
+			return val
+		},
+		"__task_cancel_child": func(childID string) bool {
+			if rpcCaller == nil {
+				return false
+			}
+			val, err := rpcCaller("task", "cancelChild", childID)
+			return err == nil && val == "true"
+		},
+		"__task_retry_child": func(childID string) string {
+			if rpcCaller == nil {
+				return ""
+			}
+			val, err := rpcCaller("task", "retryChild", childID)
+			if err != nil {
+				return ""
+			}
+			return val
+		},
 	}
 
 	if err := compiler.RegisterBuiltInLibrary(
@@ -242,43 +391,100 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 		pushLog("error", msg)
 	}
 
-	if err := compiler.RegisterBuiltInLibrary(
-		"os_cache_sdk",
-		OsCacheServerSDKSource,
-		autolang.LibraryConfig{AutoImport: true},
-		buildCacheNatives(rpcCaller, onSDKFail),
-	); err != nil {
-		res.Status = "FAILED"
-		res.Error = "Không thể đăng ký OsCache SDK: " + err.Error()
-		res.Message = res.Error
-		res.DurationMs = time.Since(started).Milliseconds()
-		return res
+	// Lazy SDK registration: inspect @import(...) and legacy symbol references across
+	// entry script, shared modules, and server modules so unused SDKs are skipped.
+	deps := AnalyzeSDKDependencies(req.Source, req.SharedModules, req.ServerModules)
+
+	if deps.NeedCache {
+		if err := compiler.RegisterBuiltInLibrary(
+			"os_cache_sdk",
+			OsCacheServerSDKSource,
+			autolang.LibraryConfig{AutoImport: !deps.CacheExplicit},
+			buildCacheNatives(rpcCaller, onSDKFail),
+		); err != nil {
+			res.Status = "FAILED"
+			res.Error = "Không thể đăng ký OsCache SDK: " + err.Error()
+			res.Message = res.Error
+			res.DurationMs = time.Since(started).Milliseconds()
+			return res
+		}
+		if deps.CacheExplicit {
+			_ = compiler.RegisterBuiltInLibrary(
+				"os/cache",
+				OsCacheServerSDKSource,
+				autolang.LibraryConfig{AutoImport: false},
+				buildCacheNatives(rpcCaller, onSDKFail),
+			)
+		}
 	}
 
-	if err := compiler.RegisterBuiltInLibrary(
-		"os_temp_sdk",
-		OsTempServerSDKSource,
-		autolang.LibraryConfig{AutoImport: true},
-		buildTempNatives(rpcCaller, onSDKFail),
-	); err != nil {
-		res.Status = "FAILED"
-		res.Error = "Không thể đăng ký OsTemp SDK: " + err.Error()
-		res.Message = res.Error
-		res.DurationMs = time.Since(started).Milliseconds()
-		return res
+	if deps.NeedTemp {
+		if err := compiler.RegisterBuiltInLibrary(
+			"os_temp_sdk",
+			OsTempServerSDKSource,
+			autolang.LibraryConfig{AutoImport: !deps.TempExplicit},
+			buildTempNatives(rpcCaller, onSDKFail),
+		); err != nil {
+			res.Status = "FAILED"
+			res.Error = "Không thể đăng ký OsTemp SDK: " + err.Error()
+			res.Message = res.Error
+			res.DurationMs = time.Since(started).Milliseconds()
+			return res
+		}
+		if deps.TempExplicit {
+			_ = compiler.RegisterBuiltInLibrary(
+				"os/temp",
+				OsTempServerSDKSource,
+				autolang.LibraryConfig{AutoImport: false},
+				buildTempNatives(rpcCaller, onSDKFail),
+			)
+		}
 	}
 
-	if err := compiler.RegisterBuiltInLibrary(
-		"os_cloud_sdk",
-		OsCloudServerSDKSource,
-		autolang.LibraryConfig{AutoImport: true},
-		buildCloudNatives(rpcCaller, onSDKFail),
-	); err != nil {
-		res.Status = "FAILED"
-		res.Error = "Không thể đăng ký OsCloud SDK: " + err.Error()
-		res.Message = res.Error
-		res.DurationMs = time.Since(started).Milliseconds()
-		return res
+	if deps.NeedCloud {
+		if err := compiler.RegisterBuiltInLibrary(
+			"os_cloud_sdk",
+			OsCloudServerSDKSource,
+			autolang.LibraryConfig{AutoImport: !deps.CloudExplicit},
+			buildCloudNatives(rpcCaller, onSDKFail),
+		); err != nil {
+			res.Status = "FAILED"
+			res.Error = "Không thể đăng ký OsCloud SDK: " + err.Error()
+			res.Message = res.Error
+			res.DurationMs = time.Since(started).Milliseconds()
+			return res
+		}
+		if deps.CloudExplicit {
+			_ = compiler.RegisterBuiltInLibrary(
+				"os/cloud",
+				OsCloudServerSDKSource,
+				autolang.LibraryConfig{AutoImport: false},
+				buildCloudNatives(rpcCaller, onSDKFail),
+			)
+		}
+	}
+
+	if deps.NeedHttp {
+		if err := compiler.RegisterBuiltInLibrary(
+			"os_http_sdk",
+			OsHttpServerSDKSource,
+			autolang.LibraryConfig{AutoImport: !deps.HttpExplicit},
+			buildHttpNatives(rpcCaller, onSDKFail),
+		); err != nil {
+			res.Status = "FAILED"
+			res.Error = "Không thể đăng ký OsHttp SDK: " + err.Error()
+			res.Message = res.Error
+			res.DurationMs = time.Since(started).Milliseconds()
+			return res
+		}
+		if deps.HttpExplicit {
+			_ = compiler.RegisterBuiltInLibrary(
+				"os/http",
+				OsHttpServerSDKSource,
+				autolang.LibraryConfig{AutoImport: false},
+				buildHttpNatives(rpcCaller, onSDKFail),
+			)
+		}
 	}
 
 	serverSDK := strings.TrimSpace(req.ServerSDK)
@@ -321,7 +527,9 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 		sourcePath = "schedule/" + req.ScriptName + ".atl"
 	}
 
+	compileStarted := time.Now()
 	compiled := compiler.Compile(sourcePath, req.Source)
+	res.CompileMs = time.Since(compileStarted).Milliseconds()
 	if !compiled || compiler.HasCompilerError() {
 		errMsg := strings.Join(compileErrors, "\n")
 		if errMsg == "" {
@@ -367,6 +575,15 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 		res.Status = "FAILED"
 		res.Error = errMsg
 		res.Message = errMsg
+		res.DurationMs = time.Since(started).Milliseconds()
+		return res
+	}
+
+	if waitMode != "" {
+		res.Status = "WAITING_CHILDREN"
+		res.WaitMode = waitMode
+		res.WaitTargetID = waitTargetID
+		res.Message = "Đang chờ tác vụ con hoàn tất"
 		res.DurationMs = time.Since(started).Milliseconds()
 		return res
 	}

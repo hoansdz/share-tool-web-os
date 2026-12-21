@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -91,8 +92,12 @@ func Run(args []string, cfg Config, stdout, stderr io.Writer) int {
 		return handleApp(rest, cfg, stdout, stderr)
 	case "schedule":
 		return handleSchedule(rest, cfg, stdout, stderr)
-	case "sdk":
+	case "sdk", "docs":
 		return handleSDK(rest, cfg, stdout, stderr)
+	case "agent":
+		return handleAgent(rest, cfg, stdout, stderr)
+	case "preview":
+		return forwardAction("studio", rest, cfg, stdout, stderr)
 	case "open", "studio", "run", "install", "notify", "clipboard", "window", "settings", "cloud", "logs":
 		return forwardAction(cmd, rest, cfg, stdout, stderr)
 	case "completion":
@@ -115,13 +120,16 @@ Commands:
   whoami               Print current WebOS user
   system info          Show WebOS environment info
   app list|info|open|close
-  project list|create|info
+  project list|create|info|validate|tree
   compile [file|--all] Compile Autolang source via WebOS compiler
+  agent list|status|install|update|launch [id]
   run <path>           Run app in WebOS
   install <path>       Install app into ~/Apps
-  schedule list|deploy|run|status|cancel|restart|logs|output|history
+  schedule list|validate|deploy|run|status|cancel|restart|logs|output|history
   cloud ls|mkdir|upload|download|usage|kv
+  docs [query]         Search WebOS & Autolang SDK docs
   sdk list|search|show|examples|guide
+  preview [path]       Open active project preview in App Studio
   open <path>          Open file or directory in WebOS
   studio <path>        Open project/file in App Studio
   notify <message>     Send desktop notification
@@ -261,6 +269,55 @@ func handleProject(args []string, cfg Config, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stdout, string(raw))
 		return 0
+	case "validate":
+		cwd, _ := os.Getwd()
+		manifestPath := filepath.Join(cwd, "manifest.json")
+		raw, err := os.ReadFile(manifestPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "webos project validate: manifest.json not found in %s\n", cwd)
+			return 1
+		}
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			fmt.Fprintf(stderr, "webos project validate: invalid manifest.json: %v\n", err)
+			return 1
+		}
+		entry, _ := m["entry"].(string)
+		if entry == "" {
+			fmt.Fprintln(stderr, "webos project validate: missing 'entry' field in manifest.json")
+			return 1
+		}
+		if _, err := os.Stat(filepath.Join(cwd, entry)); err != nil {
+			fmt.Fprintf(stderr, "webos project validate: entry file %q not found\n", entry)
+			return 1
+		}
+		return handleCompile([]string{entry}, cfg, stdout, stderr)
+	case "tree":
+		cwd, _ := os.Getwd()
+		var paths []string
+		_ = filepath.WalkDir(cwd, func(path string, d os.DirEntry, wErr error) error {
+			if wErr != nil {
+				return nil
+			}
+			rel, rErr := filepath.Rel(cwd, path)
+			if rErr != nil || rel == "." {
+				return nil
+			}
+			relSlash := filepath.ToSlash(rel)
+			name := d.Name()
+			if d.IsDir() && (name == "node_modules" || name == ".git" || name == ".next" || name == ".cache") {
+				return filepath.SkipDir
+			}
+			paths = append(paths, relSlash)
+			return nil
+		})
+		if cfg.OutputJSON {
+			return writeJSON(stdout, map[string]any{"root": cwd, "entries": paths})
+		}
+		for _, p := range paths {
+			fmt.Fprintln(stdout, p)
+		}
+		return 0
 	default:
 		fmt.Fprintf(stderr, "webos project: unknown subcommand %q\n", args[0])
 		return 2
@@ -319,10 +376,63 @@ func handleApp(args []string, cfg Config, stdout, stderr io.Writer) int {
 
 func handleSchedule(args []string, cfg Config, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: webos schedule <list|deploy|run|status|cancel|restart|logs|output|history>")
+		fmt.Fprintln(stderr, "usage: webos schedule <list|validate|deploy|run|status|cancel|restart|logs|output|history>")
 		return 2
 	}
 	switch args[0] {
+	case "validate":
+		cwd, _ := os.Getwd()
+		schedDir := filepath.Join(cwd, "schedule")
+		entries, err := os.ReadDir(schedDir)
+		if err != nil {
+			if cfg.OutputJSON {
+				return writeJSON(stdout, map[string]any{"ok": true, "schedules": []any{}})
+			}
+			fmt.Fprintln(stdout, "No schedule/ directory found.")
+			return 0
+		}
+		var issues []string
+		var valid []string
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".manifest.json") {
+				continue
+			}
+			full := filepath.Join(schedDir, e.Name())
+			raw, rErr := os.ReadFile(full)
+			if rErr != nil {
+				issues = append(issues, fmt.Sprintf("%s: unreadable", e.Name()))
+				continue
+			}
+			var m map[string]any
+			if jErr := json.Unmarshal(raw, &m); jErr != nil {
+				issues = append(issues, fmt.Sprintf("%s: invalid JSON (%v)", e.Name(), jErr))
+				continue
+			}
+			if name, _ := m["name"].(string); strings.TrimSpace(name) == "" {
+				issues = append(issues, fmt.Sprintf("%s: missing 'name'", e.Name()))
+				continue
+			}
+			valid = append(valid, e.Name())
+		}
+		ok := len(issues) == 0
+		if cfg.OutputJSON {
+			code := 0
+			if !ok {
+				code = 1
+			}
+			writeJSON(stdout, map[string]any{"ok": ok, "valid": valid, "issues": issues})
+			return code
+		}
+		for _, v := range valid {
+			fmt.Fprintf(stdout, "OK: %s\n", v)
+		}
+		for _, iss := range issues {
+			fmt.Fprintf(stderr, "ERROR: %s\n", iss)
+		}
+		if !ok {
+			return 1
+		}
+		return 0
 	case "list":
 		return httpJSON(http.MethodGet, cfg.SchedulerURL+"/v1/tasks", nil, cfg, stdout, stderr)
 	case "status":
@@ -415,11 +525,116 @@ func httpJSON(method, url string, body any, cfg Config, stdout, stderr io.Writer
 	return 0
 }
 
+type agentSpec struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Binary  string `json:"binary"`
+	Primary bool   `json:"primary,omitempty"`
+}
+
+var supportedAgents = []agentSpec{
+	{ID: "agy", Name: "Antigravity CLI", Binary: "agy", Primary: true},
+	{ID: "codex", Name: "OpenAI Codex CLI", Binary: "codex"},
+	{ID: "claude", Name: "Claude Code", Binary: "claude"},
+	{ID: "gemini", Name: "Gemini CLI", Binary: "gemini"},
+}
+
+func findAgent(id string) (agentSpec, bool) {
+	needle := strings.ToLower(strings.TrimSpace(id))
+	for _, a := range supportedAgents {
+		if a.ID == needle {
+			return a, true
+		}
+	}
+	return agentSpec{}, false
+}
+
+func handleAgent(args []string, cfg Config, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "list" {
+		type statusItem struct {
+			agentSpec
+			Installed bool   `json:"installed"`
+			Path      string `json:"path,omitempty"`
+		}
+		var out []statusItem
+		for _, a := range supportedAgents {
+			p, err := exec.LookPath(a.Binary)
+			out = append(out, statusItem{agentSpec: a, Installed: err == nil, Path: p})
+		}
+		if cfg.OutputJSON {
+			return writeJSON(stdout, map[string]any{"agents": out})
+		}
+		for _, item := range out {
+			state := "not installed"
+			if item.Installed {
+				state = "installed (" + item.Path + ")"
+			}
+			fmt.Fprintf(stdout, "%-8s %-20s %s\n", item.ID, item.Name, state)
+		}
+		return 0
+	}
+	sub := args[0]
+	targetID := "agy"
+	if len(args) > 1 {
+		targetID = args[1]
+	}
+	agent, ok := findAgent(targetID)
+	if !ok {
+		fmt.Fprintf(stderr, "webos agent: unknown agent %q\n", targetID)
+		return 2
+	}
+	switch sub {
+	case "status":
+		p, err := exec.LookPath(agent.Binary)
+		installed := err == nil
+		if cfg.OutputJSON {
+			return writeJSON(stdout, map[string]any{"id": agent.ID, "installed": installed, "path": p})
+		}
+		if installed {
+			fmt.Fprintf(stdout, "%s is installed at %s\n", agent.ID, p)
+			return 0
+		}
+		fmt.Fprintf(stdout, "%s is not installed (run: webos agent install %s)\n", agent.ID, agent.ID)
+		return 1
+	case "install", "update":
+		script := "/usr/local/bin/install-agy.sh"
+		if _, err := os.Stat(script); err != nil {
+			fmt.Fprintf(stderr, "webos agent %s: installer script not found at %s\n", sub, script)
+			return 1
+		}
+		cmd := exec.Command(script, agent.ID, sub)
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		cmd.Stdin = os.Stdin
+		if err := cmd.Run(); err != nil {
+			return 1
+		}
+		return 0
+	case "launch":
+		p, err := exec.LookPath(agent.Binary)
+		if err != nil {
+			fmt.Fprintf(stderr, "webos agent launch: %s is not installed (run: webos agent install %s)\n", agent.ID, agent.ID)
+			return 1
+		}
+		cmd := exec.Command(p, args[2:]...)
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		cmd.Stdin = os.Stdin
+		if err := cmd.Run(); err != nil {
+			return 1
+		}
+		return 0
+	default:
+		fmt.Fprintln(stderr, "usage: webos agent <list|status|install|update|launch> [id]")
+		return 2
+	}
+}
+
 func handleCompletion(args []string, stdout io.Writer) int {
 	if len(args) > 0 && args[0] == "bash" {
 		fmt.Fprintln(stdout, `_webos_completions() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
-  local opts="help version whoami system app project compile run install schedule cloud sdk logs notify open studio clipboard window settings completion"
+  local opts="help version whoami system app project compile agent run install schedule cloud docs sdk preview logs notify open studio clipboard window settings completion"
   COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
 }
 complete -F _webos_completions webos`)

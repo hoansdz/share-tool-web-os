@@ -1,0 +1,936 @@
+@import("ui/navigation")
+@import("ui/forms")
+@import("ui/data")
+@import("ui/overlay")
+@import("ui/chart")
+@import("shared/models")
+@import("shared/formatting")
+@import("shared/statistics")
+@import("lib/store")
+@import("lib/views")
+
+class UptimeMonitorApp extends Application {
+    var activeTab: String = "overview"
+    var selectedMonitorId: String = ""
+    var monitors: Array<MonitorConfig> = []
+    var history: Array<CheckResult> = []
+    var incidents: Array<IncidentRecord> = []
+    var notifications: Array<NotificationRecord> = []
+    var settings: UptimeSettings = defaultUptimeSettings()
+    var schedulerState: String = "Disconnected"
+    var lastSyncMs: Int = 0
+    var statusNotice: String = ""
+
+    // Add/Edit modal state
+    var editorOpen: Bool = false
+    var editingId: String = ""
+    var formName: String = ""
+    var formUrl: String = ""
+    var formMethod: String = "GET"
+    var formIntervalLabel: String = "10 phút"
+    var formTimeoutLabel: String = "15 giây"
+    var formRetryLabel: String = "2 lần"
+    var formExpectedMin: String = "200"
+    var formExpectedMax: String = "299"
+    var formSlowThreshold: String = "3000"
+    var formEnabled: Bool = true
+    var formNotifyDown: Bool = true
+    var formNotifyRecovery: Bool = true
+    var formError: String = ""
+    var testResultText: String = ""
+
+    constructor() {
+        super()
+        this.monitors = loadMonitors()
+        this.history = loadHistory()
+        this.incidents = loadIncidents()
+        this.notifications = loadNotifications()
+        this.settings = loadSettings()
+        this.schedulerState = checkSchedulerConnection()
+        this.lastSyncMs = OsTime.now()
+        this.restoreUiState()
+    }
+
+    fun restoreUiState(): Void {
+        if (OsState.has("ui.activeTab")) {
+            val t = OsState.get("ui.activeTab")
+            if (t != "") {
+                this.activeTab = t
+            }
+        }
+        if (OsState.has("ui.selectedMonitorId")) {
+            this.selectedMonitorId = OsState.get("ui.selectedMonitorId")
+        }
+        if (OsState.has("ui.statusNotice")) {
+            this.statusNotice = OsState.get("ui.statusNotice")
+        }
+        if (OsState.has("ui.editorOpen")) {
+            this.editorOpen = OsState.get("ui.editorOpen") == "1"
+        }
+        if (OsState.has("ui.editingId")) {
+            this.editingId = OsState.get("ui.editingId")
+        }
+        if (OsState.has("ui.formName")) {
+            this.formName = OsState.get("ui.formName")
+        }
+        if (OsState.has("ui.formUrl")) {
+            this.formUrl = OsState.get("ui.formUrl")
+        }
+        if (OsState.has("ui.formMethod")) {
+            val v = OsState.get("ui.formMethod")
+            if (v != "") { this.formMethod = v }
+        }
+        if (OsState.has("ui.formIntervalLabel")) {
+            val v = OsState.get("ui.formIntervalLabel")
+            if (v != "") { this.formIntervalLabel = v }
+        }
+        if (OsState.has("ui.formTimeoutLabel")) {
+            val v = OsState.get("ui.formTimeoutLabel")
+            if (v != "") { this.formTimeoutLabel = v }
+        }
+        if (OsState.has("ui.formRetryLabel")) {
+            val v = OsState.get("ui.formRetryLabel")
+            if (v != "") { this.formRetryLabel = v }
+        }
+        if (OsState.has("ui.formExpectedMin")) {
+            val v = OsState.get("ui.formExpectedMin")
+            if (v != "") { this.formExpectedMin = v }
+        }
+        if (OsState.has("ui.formExpectedMax")) {
+            val v = OsState.get("ui.formExpectedMax")
+            if (v != "") { this.formExpectedMax = v }
+        }
+        if (OsState.has("ui.formSlowThreshold")) {
+            val v = OsState.get("ui.formSlowThreshold")
+            if (v != "") { this.formSlowThreshold = v }
+        }
+        if (OsState.has("ui.formEnabled")) {
+            this.formEnabled = OsState.get("ui.formEnabled") != "0"
+        }
+        if (OsState.has("ui.formNotifyDown")) {
+            this.formNotifyDown = OsState.get("ui.formNotifyDown") != "0"
+        }
+        if (OsState.has("ui.formNotifyRecovery")) {
+            this.formNotifyRecovery = OsState.get("ui.formNotifyRecovery") != "0"
+        }
+        if (OsState.has("ui.formError")) {
+            this.formError = OsState.get("ui.formError")
+        }
+        if (OsState.has("ui.testResultText")) {
+            this.testResultText = OsState.get("ui.testResultText")
+        }
+    }
+
+    fun persistUiState(): Void {
+        OsState.set("ui.activeTab", this.activeTab)
+        OsState.set("ui.selectedMonitorId", this.selectedMonitorId)
+        OsState.set("ui.statusNotice", this.statusNotice)
+        OsState.set("ui.editorOpen", if (this.editorOpen) "1" else "0")
+        OsState.set("ui.editingId", this.editingId)
+        OsState.set("ui.formName", this.formName)
+        OsState.set("ui.formUrl", this.formUrl)
+        OsState.set("ui.formMethod", this.formMethod)
+        OsState.set("ui.formIntervalLabel", this.formIntervalLabel)
+        OsState.set("ui.formTimeoutLabel", this.formTimeoutLabel)
+        OsState.set("ui.formRetryLabel", this.formRetryLabel)
+        OsState.set("ui.formExpectedMin", this.formExpectedMin)
+        OsState.set("ui.formExpectedMax", this.formExpectedMax)
+        OsState.set("ui.formSlowThreshold", this.formSlowThreshold)
+        OsState.set("ui.formEnabled", if (this.formEnabled) "1" else "0")
+        OsState.set("ui.formNotifyDown", if (this.formNotifyDown) "1" else "0")
+        OsState.set("ui.formNotifyRecovery", if (this.formNotifyRecovery) "1" else "0")
+        OsState.set("ui.formError", this.formError)
+        OsState.set("ui.testResultText", this.testResultText)
+    }
+
+    @override
+    fun onCreate() {
+        OsWindow.setTitle("Uptime Monitor")
+        OsTimer.setInterval("refresh_tick", 30000)
+    }
+
+    @override
+    fun onTimer(id: String) {
+        if (id == "refresh_tick") {
+            this.refreshState()
+        }
+    }
+
+    fun refreshState(): Void {
+        this.schedulerState = checkSchedulerConnection()
+        this.lastSyncMs = OsTime.now()
+        this.syncLatestOutputsFromScheduler()
+    }
+
+    fun syncLatestOutputsFromScheduler(): Void {
+        if (this.schedulerState != "Connected") {
+            return
+        }
+        var changed: Bool = false
+        val nowMs = OsTime.now()
+        var i: Int = 0
+        while (i < this.monitors.size()) {
+            val m = this.monitors[i]
+            val tName = m.taskName
+            try {
+                val rawOut = OsScheduler.getOutput("checkMonitor", tName)
+                if (rawOut != "") {
+                    val out = Json.decodeFromString<ScheduleCheckOutput>(rawOut)
+                    val outRunId = out.checkedAt + ""
+                    val outStatus = out.status + ""
+                    val outErr = out.errorType + ""
+                    val outErrMsg = out.error + ""
+                    if (outRunId != "" && !this.hasHistoryRun(m.id, outRunId)) {
+                        this.applyCheckResult(i, outRunId, outStatus, out.statusCode, out.durationMs, out.attempts, outErr, outErrMsg, nowMs)
+                        changed = true
+                    }
+                }
+            } catch (e) {
+                // Skip monitors whose output is not yet available
+            }
+            i = i + 1
+        }
+        if (changed) {
+            saveMonitors(this.monitors)
+            saveHistory(this.history)
+            saveIncidents(this.incidents)
+            saveNotifications(this.notifications)
+        }
+    }
+
+    fun hasHistoryRun(monitorId: String, runId: String): Bool {
+        var i: Int = this.history.size() - 1
+        var checked: Int = 0
+        while (i >= 0 && checked < 200) {
+            val h = this.history[i]
+            val hMid = h.monitorId
+            val hRun = h.runId
+            if (hMid == monitorId && hRun == runId) {
+                return true
+            }
+            checked = checked + 1
+            i = i - 1
+        }
+        return false
+    }
+
+    fun applyCheckResult(
+        monitorIndex: Int,
+        runId: String,
+        status: String,
+        httpStatus: Int,
+        durationMs: Int,
+        attempts: Int,
+        errorType: String,
+        errorMsg: String,
+        timestampMs: Int
+    ): Void {
+        val m = this.monitors[monitorIndex]
+        val prevStatus = m.lastStatus
+        m.lastStatus = status
+        m.lastHttpStatus = httpStatus
+        m.lastDurationMs = durationMs
+        m.lastCheckedAt = timestampMs
+        m.lastError = errorMsg
+        if (status == "DOWN") {
+            m.consecutiveFailures = m.consecutiveFailures + 1
+        } else if (status == "UP" || status == "DEGRADED") {
+            m.consecutiveFailures = 0
+        }
+        m.updatedAt = timestampMs
+        this.monitors[monitorIndex] = m
+
+        this.history.add(CheckResult(
+            m.id,
+            runId,
+            timestampMs,
+            status,
+            httpStatus,
+            durationMs,
+            attempts,
+            errorType,
+            errorMsg
+        ))
+
+        // Incident & notification lifecycle
+        var openIdx: Int = -1
+        var j: Int = 0
+        while (j < this.incidents.size()) {
+            val inc = this.incidents[j]
+            val incMid = inc.monitorId
+            val incSt = inc.status
+            if (incMid == m.id && incSt == "OPEN") {
+                openIdx = j
+            }
+            j = j + 1
+        }
+
+        if (status == "DOWN") {
+            if (openIdx >= 0) {
+                val existing = this.incidents[openIdx]
+                existing.failureCount = existing.failureCount + 1
+                if (errorType != "") {
+                    existing.reason = errorType
+                }
+                this.incidents[openIdx] = existing
+            } else {
+                val reason = if (errorType != "") errorType else "DOWN"
+                val incId = "inc-" + m.id + "-" + timestampMs.toString()
+                this.incidents.add(IncidentRecord(incId, m.id, m.name, timestampMs, 0, 1, reason, "OPEN"))
+                if (m.notifyDown) {
+                    val title = m.name + " ngừng hoạt động"
+                    val msg = "Lỗi: " + reason + " (" + errorMsg + ")"
+                    this.notifications.add(NotificationRecord("n-" + timestampMs.toString(), m.id, title, msg, "ERROR", timestampMs, false))
+                    Os.notify(title, Tone.ERROR)
+                }
+            }
+        } else if ((status == "UP" || status == "DEGRADED") && openIdx >= 0) {
+            val existing = this.incidents[openIdx]
+            existing.status = "RESOLVED"
+            existing.resolvedAt = timestampMs
+            this.incidents[openIdx] = existing
+            if (m.notifyRecovery) {
+                val title = m.name + " đã phục hồi"
+                val msg = "Thời gian phản hồi: " + formatDurationMs(durationMs)
+                this.notifications.add(NotificationRecord("n-" + timestampMs.toString(), m.id, title, msg, "INFO", timestampMs, false))
+                Os.notify(title, Tone.INFO)
+            }
+        } else if (status == "DEGRADED" && prevStatus != "DEGRADED" && this.settings.notifyOnDegraded) {
+            val title = m.name + " phản hồi chậm"
+            val msg = "Thời gian phản hồi: " + formatDurationMs(durationMs)
+            this.notifications.add(NotificationRecord("n-" + timestampMs.toString(), m.id, title, msg, "WARN", timestampMs, false))
+            Os.notify(title, Tone.WARN)
+        }
+    }
+
+    fun findMonitorIndex(monitorId: String): Int {
+        var i: Int = 0
+        while (i < this.monitors.size()) {
+            val m = this.monitors[i]
+            val cid = m.id
+            if (cid == monitorId) {
+                return i
+            }
+            i = i + 1
+        }
+        return -1
+    }
+
+    fun openCreateModal(): Void {
+        this.editingId = ""
+        this.formName = ""
+        this.formUrl = ""
+        this.formMethod = "GET"
+        this.formIntervalLabel = "10 phút"
+        this.formTimeoutLabel = "15 giây"
+        this.formRetryLabel = "2 lần"
+        this.formExpectedMin = "200"
+        this.formExpectedMax = "299"
+        this.formSlowThreshold = "3000"
+        this.formEnabled = true
+        this.formNotifyDown = true
+        this.formNotifyRecovery = true
+        this.formError = ""
+        this.testResultText = ""
+        this.editorOpen = true
+        this.persistUiState()
+    }
+
+    fun openEditModal(monitorId: String): Void {
+        val idx = this.findMonitorIndex(monitorId)
+        if (idx < 0) {
+            return
+        }
+        val m = this.monitors[idx]
+        this.editingId = m.id
+        this.formName = m.name
+        this.formUrl = m.url
+        this.formMethod = m.method
+        this.formIntervalLabel = intervalOptionLabel(m.intervalSeconds)
+        this.formTimeoutLabel = timeoutOptionLabel(m.timeoutSeconds)
+        this.formRetryLabel = retryOptionLabel(m.retryCount)
+        this.formExpectedMin = m.expectedStatusMin.toString()
+        this.formExpectedMax = m.expectedStatusMax.toString()
+        this.formSlowThreshold = m.slowThresholdMs.toString()
+        this.formEnabled = m.enabled
+        this.formNotifyDown = m.notifyDown
+        this.formNotifyRecovery = m.notifyRecovery
+        this.formError = ""
+        this.testResultText = ""
+        this.editorOpen = true
+        this.persistUiState()
+    }
+
+    fun parseIntSafe(raw: String, fallback: Int): Int {
+        try {
+            val parsed = raw.trim().toInt()
+            if (parsed > 0) {
+                return parsed
+            }
+            return fallback
+        } catch (e) {
+            return fallback
+        }
+    }
+
+    fun runTestConnection(): Void {
+        val urlErr = validateMonitorUrl(this.formUrl)
+        if (urlErr != "") {
+            this.formError = urlErr
+            this.testResultText = ""
+            this.persistUiState()
+            return
+        }
+        this.formError = ""
+        val timeoutSec = parseTimeoutOption(this.formTimeoutLabel)
+        val expMin = this.parseIntSafe(this.formExpectedMin, 200)
+        val expMax = this.parseIntSafe(this.formExpectedMax, 299)
+        val slowMs = this.parseIntSafe(this.formSlowThreshold, 3000)
+
+        try {
+            val testUrl = this.formUrl.trim()
+            val testMethod = this.formMethod
+            val testName = if (this.formName.trim() != "") this.formName.trim() else "Test"
+            val self = this
+            Scheduler.checkMonitor(
+                monitorId = "test-connection",
+                url = testUrl,
+                method = testMethod,
+                timeoutSeconds = timeoutSec,
+                retryCount = 0,
+                expectedStatusMin = expMin,
+                expectedStatusMax = expMax,
+                slowThresholdMs = slowMs,
+                monitorName = testName,
+                testOnly = true
+            ).start { res ->
+                val resStatus = res.status + ""
+                val resErr = res.error + ""
+                if (resStatus == "UP" || resStatus == "DEGRADED") {
+                    self.testResultText = "Kết nối thành công từ Scheduler Server · HTTP " + res.statusCode.toString() + " · " + formatDurationMs(res.durationMs)
+                } else {
+                    self.testResultText = "Kết nối thất bại (" + resStatus + "): " + resErr
+                }
+            }
+            if (this.testResultText == "") {
+                this.testResultText = "Đã gửi yêu cầu kiểm tra kết nối tới Scheduler Server. Nhấn Lưu để tạo lịch giám sát."
+            }
+        } catch (e) {
+            this.testResultText = "Không thể kết nối Scheduler Server để kiểm tra URL."
+        }
+        this.persistUiState()
+    }
+
+    fun saveMonitorFromForm(): Void {
+        val name = this.formName.trim()
+        if (name == "") {
+            this.formError = "Vui lòng nhập tên monitor."
+            this.persistUiState()
+            return
+        }
+        val urlErr = validateMonitorUrl(this.formUrl)
+        if (urlErr != "") {
+            this.formError = urlErr
+            this.persistUiState()
+            return
+        }
+        val url = this.formUrl.trim()
+        val intervalSec = parseIntervalOption(this.formIntervalLabel)
+        val timeoutSec = parseTimeoutOption(this.formTimeoutLabel)
+        val retryCnt = parseRetryOption(this.formRetryLabel)
+        val expMin = this.parseIntSafe(this.formExpectedMin, 200)
+        val expMax = this.parseIntSafe(this.formExpectedMax, 299)
+        val slowMs = this.parseIntSafe(this.formSlowThreshold, 3000)
+        val nowMs = OsTime.now()
+
+        if (this.editingId == "") {
+            val newId = "mon-" + nowMs.toString()
+            val taskName = "uptime-" + newId
+            val created = MonitorConfig(
+                newId,
+                name,
+                url,
+                this.formMethod,
+                intervalSec,
+                timeoutSec,
+                retryCnt,
+                expMin,
+                expMax,
+                slowMs,
+                this.formEnabled,
+                this.formNotifyDown,
+                this.formNotifyRecovery,
+                taskName,
+                if (this.formEnabled) "PENDING" else "PAUSED",
+                0,
+                0,
+                0,
+                "",
+                0,
+                nowMs,
+                nowMs
+            )
+            this.monitors.add(created)
+            saveMonitors(this.monitors)
+            val scheduled = scheduleMonitorTask(created)
+            if (scheduled) {
+                this.schedulerState = "Connected"
+                this.statusNotice = "Đã tạo monitor và đăng ký lịch trên Scheduler."
+            } else {
+                this.statusNotice = "Đã lưu monitor. Scheduler chưa kết nối nên lịch sẽ được đồng bộ lại sau."
+            }
+            Os.notify("Đã thêm monitor " + name, Tone.INFO)
+        } else {
+            val idx = this.findMonitorIndex(this.editingId)
+            if (idx >= 0) {
+                val m = this.monitors[idx]
+                m.name = name
+                m.url = url
+                m.method = this.formMethod
+                m.intervalSeconds = intervalSec
+                m.timeoutSeconds = timeoutSec
+                m.retryCount = retryCnt
+                m.expectedStatusMin = expMin
+                m.expectedStatusMax = expMax
+                m.slowThresholdMs = slowMs
+                m.enabled = this.formEnabled
+                m.notifyDown = this.formNotifyDown
+                m.notifyRecovery = this.formNotifyRecovery
+                m.updatedAt = nowMs
+                if (!m.enabled) {
+                    m.lastStatus = "PAUSED"
+                } else if (m.lastStatus == "PAUSED") {
+                    m.lastStatus = "PENDING"
+                }
+                this.monitors[idx] = m
+                saveMonitors(this.monitors)
+                removeMonitorTask(m.taskName)
+                val scheduled = scheduleMonitorTask(m)
+                this.statusNotice = if (scheduled) "Đã cập nhật monitor và lịch chạy trên Scheduler." else "Đã lưu thay đổi. Scheduler chưa kết nối."
+                Os.notify("Đã cập nhật " + name, Tone.INFO)
+            }
+        }
+        this.editorOpen = false
+        this.formError = ""
+        this.persistUiState()
+    }
+
+    fun triggerCheckNow(monitorId: String): Void {
+        val idx = this.findMonitorIndex(monitorId)
+        if (idx < 0) {
+            return
+        }
+        val m = this.monitors[idx]
+        val mName = m.name
+        val mUrl = m.url
+        val mMethod = m.method
+        val self = this
+        try {
+            Scheduler.checkMonitor(
+                monitorId = monitorId,
+                url = mUrl,
+                method = mMethod,
+                timeoutSeconds = m.timeoutSeconds,
+                retryCount = m.retryCount,
+                expectedStatusMin = m.expectedStatusMin,
+                expectedStatusMax = m.expectedStatusMax,
+                slowThresholdMs = m.slowThresholdMs,
+                monitorName = mName,
+                testOnly = false
+            ).start { res ->
+                val targetIdx = self.findMonitorIndex(monitorId)
+                if (targetIdx >= 0) {
+                    val runId = if (res.checkedAt != "") res.checkedAt + "" else "manual-" + OsTime.now().toString()
+                    self.applyCheckResult(
+                        targetIdx,
+                        runId,
+                        res.status + "",
+                        res.statusCode,
+                        res.durationMs,
+                        res.attempts,
+                        res.errorType + "",
+                        res.error + "",
+                        OsTime.now()
+                    )
+                    saveMonitors(self.monitors)
+                    saveHistory(self.history)
+                    saveIncidents(self.incidents)
+                    saveNotifications(self.notifications)
+                }
+            }
+            this.statusNotice = "Đã gửi lệnh kiểm tra ngay tới Scheduler cho " + mName + "."
+            Os.notify("Đang kiểm tra " + mName, Tone.INFO)
+        } catch (e) {
+            this.statusNotice = "Không thể gửi lệnh kiểm tra: Scheduler chưa kết nối."
+            Os.notify("Scheduler chưa sẵn sàng", Tone.WARN)
+        }
+    }
+
+    fun togglePauseMonitor(monitorId: String): Void {
+        val idx = this.findMonitorIndex(monitorId)
+        if (idx < 0) {
+            return
+        }
+        val m = this.monitors[idx]
+        m.enabled = !m.enabled
+        m.updatedAt = OsTime.now()
+        if (!m.enabled) {
+            m.lastStatus = "PAUSED"
+            pauseMonitorTask(m.taskName)
+            this.statusNotice = "Đã tạm dừng " + m.name + "."
+        } else {
+            m.lastStatus = "PENDING"
+            resumeMonitorTask(m.taskName)
+            this.statusNotice = "Đã tiếp tục giám sát " + m.name + "."
+        }
+        this.monitors[idx] = m
+        saveMonitors(this.monitors)
+    }
+
+    fun deleteMonitor(monitorId: String): Void {
+        val idx = this.findMonitorIndex(monitorId)
+        if (idx < 0) {
+            return
+        }
+        val removed = this.monitors[idx]
+        removeMonitorTask(removed.taskName)
+
+        var nextMonitors: Array<MonitorConfig> = []
+        var i: Int = 0
+        while (i < this.monitors.size()) {
+            val m = this.monitors[i]
+            val cid = m.id
+            if (cid != monitorId) {
+                nextMonitors.add(m)
+            }
+            i = i + 1
+        }
+        this.monitors = nextMonitors
+        saveMonitors(this.monitors)
+
+        if (this.selectedMonitorId == monitorId) {
+            this.selectedMonitorId = ""
+            this.activeTab = "overview"
+        }
+        this.statusNotice = "Đã xóa monitor " + removed.name + "."
+    }
+
+    fun reconcileScheduler(): Void {
+        this.schedulerState = checkSchedulerConnection()
+        var synced: Int = 0
+        var i: Int = 0
+        while (i < this.monitors.size()) {
+            val m = this.monitors[i]
+            if (scheduleMonitorTask(m)) {
+                synced = synced + 1
+            }
+            i = i + 1
+        }
+        this.lastSyncMs = OsTime.now()
+        this.statusNotice = "Đã đồng bộ " + synced.toString() + "/" + this.monitors.size().toString() + " monitor với Scheduler."
+        Os.notify(this.statusNotice, Tone.INFO)
+    }
+
+    fun buildMainContent(nowMs: Int): Widget {
+        val self = this
+        if (this.selectedMonitorId != "") {
+            val idx = this.findMonitorIndex(this.selectedMonitorId)
+            if (idx >= 0) {
+                return buildMonitorDetailContent(
+                    this.monitors[idx],
+                    this.history,
+                    this.incidents,
+                    nowMs,
+                    onBack = {
+                        self.selectedMonitorId = ""
+                        self.persistUiState()
+                    },
+                    onCheckNow = { mid -> self.triggerCheckNow(mid) },
+                    onEdit = { mid -> self.openEditModal(mid) },
+                    onTogglePause = { mid -> self.togglePauseMonitor(mid) }
+                )
+            }
+        }
+
+        if (this.activeTab == "incidents") {
+            return buildIncidentsContent(this.incidents, nowMs)
+        }
+        if (this.activeTab == "history") {
+            return buildHistoryContent(this.history, this.monitors, nowMs)
+        }
+        if (this.activeTab == "settings") {
+            return buildSettingsContent(
+                this.settings,
+                this.schedulerState,
+                this.notifications,
+                onToggleDegraded = { checked ->
+                    self.settings.notifyOnDegraded = checked
+                },
+                onHealthEndpointChange = { v ->
+                    self.settings.healthEndpointUrl = v
+                },
+                onSaveSettings = {
+                    saveSettings(self.settings)
+                    self.statusNotice = "Đã lưu cài đặt."
+                    Os.notify("Đã lưu cài đặt Uptime Monitor", Tone.INFO)
+                },
+                onReconcile = {
+                    self.reconcileScheduler()
+                },
+                onRunCleanup = {
+                    val ok = runCleanupSchedule(self.settings.rawRetentionDays, self.settings.incidentRetentionDays)
+                    self.statusNotice = if (ok) "Đã lên lịch dọn dẹp dữ liệu hằng ngày trên Scheduler." else "Scheduler chưa kết nối để lên lịch dọn dẹp."
+                }
+            )
+        }
+
+        return buildOverviewContent(
+            this.monitors,
+            this.history,
+            this.incidents,
+            this.schedulerState,
+            this.lastSyncMs,
+            nowMs,
+            onAddClick = { self.openCreateModal() },
+            onOpenDetail = { mid ->
+                self.selectedMonitorId = mid
+                self.persistUiState()
+            },
+            onCheckNow = { mid -> self.triggerCheckNow(mid) },
+            onEdit = { mid -> self.openEditModal(mid) },
+            onTogglePause = { mid -> self.togglePauseMonitor(mid) },
+            onDelete = { mid -> self.deleteMonitor(mid) }
+        )
+    }
+
+    @override
+    fun onBuild(): Widget {
+        val self = this
+        val nowMs = OsTime.now()
+        val modalTitle = if (this.editingId == "") "Thêm Monitor" else "Chỉnh sửa Monitor"
+
+        var openIncidentCount: Int = 0
+        var i: Int = 0
+        while (i < this.incidents.size()) {
+            val inc = this.incidents[i]
+            val st = inc.status
+            if (st == "OPEN") {
+                openIncidentCount = openIncidentCount + 1
+            }
+            i = i + 1
+        }
+        val incBadge = if (openIncidentCount > 0) openIncidentCount.toString() else ""
+
+        val navItems = [
+            NavigationItem(id = "overview", label = "Tổng quan", badge = this.monitors.size().toString()),
+            NavigationItem(id = "monitors", label = "Monitors"),
+            NavigationItem(id = "incidents", label = "Sự cố", badge = incBadge),
+            NavigationItem(id = "history", label = "Lịch sử"),
+            NavigationItem(id = "settings", label = "Cài đặt")
+        ]
+
+        val topBar = Toolbar([
+            Heading("Uptime Monitor"),
+            Spacer(modifier = Modifier(fill = 1)),
+            Button(label = "Làm mới", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = {
+                self.refreshState()
+            }),
+            Button(label = "Đồng bộ lịch", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = {
+                self.reconcileScheduler()
+            }),
+            Button(id = "btn.add.top", label = "Thêm Monitor", tone = ButtonTone.PRIMARY, size = ButtonSize.SM, onClick = {
+                self.openCreateModal()
+            })
+        ], gap = 8)
+
+        val statusRight = "Cập nhật: " + formatRelativeMs(nowMs, this.lastSyncMs)
+        val dotColor = if (this.schedulerState == "Connected") "#16a34a" else "#d97706"
+        val connLabel = if (this.schedulerState == "Connected") "Scheduler đã kết nối" else "Scheduler chưa kết nối"
+        val noticeLabel = if (this.statusNotice != "") this.statusNotice else "Giám sát qua WebOS Scheduler"
+        val bottomBar = StatusBarEx(
+            items = [connLabel, noticeLabel],
+            right = [statusRight],
+            dotColor = dotColor
+        )
+
+        val editorModal = Modal(
+            title = modalTitle,
+            open = this.editorOpen,
+            onClose = {
+                self.editorOpen = false
+                self.persistUiState()
+            },
+            closeId = "modal.editor.close",
+            maxWidth = 560,
+            children = [
+                Column([
+                    Input(
+                        id = "form.name",
+                        label = "Tên hiển thị",
+                        value = this.formName,
+                        placeholder = "Ví dụ: Backend API",
+                        required = true,
+                        onChange = { v ->
+                            self.formName = v
+                            self.persistUiState()
+                        }
+                    ),
+                    Input(
+                        id = "form.url",
+                        label = "URL",
+                        value = this.formUrl,
+                        placeholder = "https://example.com/health",
+                        required = true,
+                        onChange = { v ->
+                            self.formUrl = v
+                            self.persistUiState()
+                        }
+                    ),
+                    Row([
+                        Select(
+                            id = "form.method",
+                            label = "Phương thức",
+                            value = this.formMethod,
+                            options = ["GET", "HEAD"],
+                            modifier = Modifier(fill = 1),
+                            onChange = { v ->
+                                self.formMethod = v
+                                self.persistUiState()
+                            }
+                        ),
+                        Select(
+                            id = "form.interval",
+                            label = "Chu kỳ kiểm tra",
+                            value = this.formIntervalLabel,
+                            options = ["1 phút", "3 phút", "5 phút", "10 phút", "15 phút", "30 phút", "1 giờ"],
+                            modifier = Modifier(fill = 1),
+                            onChange = { v ->
+                                self.formIntervalLabel = v
+                                self.persistUiState()
+                            }
+                        )
+                    ], gap = 8),
+                    Row([
+                        Select(
+                            id = "form.timeout",
+                            label = "Timeout",
+                            value = this.formTimeoutLabel,
+                            options = ["5 giây", "10 giây", "15 giây", "20 giây", "30 giây"],
+                            modifier = Modifier(fill = 1),
+                            onChange = { v ->
+                                self.formTimeoutLabel = v
+                                self.persistUiState()
+                            }
+                        ),
+                        Select(
+                            id = "form.retry",
+                            label = "Số lần thử lại",
+                            value = this.formRetryLabel,
+                            options = ["0 lần", "1 lần", "2 lần", "3 lần"],
+                            modifier = Modifier(fill = 1),
+                            onChange = { v ->
+                                self.formRetryLabel = v
+                                self.persistUiState()
+                            }
+                        )
+                    ], gap = 8),
+                    Row([
+                        Input(
+                            id = "form.expectedMin",
+                            label = "HTTP mong đợi từ",
+                            value = this.formExpectedMin,
+                            modifier = Modifier(fill = 1),
+                            onChange = { v ->
+                                self.formExpectedMin = v
+                                self.persistUiState()
+                            }
+                        ),
+                        Input(
+                            id = "form.expectedMax",
+                            label = "đến",
+                            value = this.formExpectedMax,
+                            modifier = Modifier(fill = 1),
+                            onChange = { v ->
+                                self.formExpectedMax = v
+                                self.persistUiState()
+                            }
+                        ),
+                        Input(
+                            id = "form.slowThreshold",
+                            label = "Ngưỡng chậm (ms)",
+                            value = this.formSlowThreshold,
+                            modifier = Modifier(fill = 1),
+                            onChange = { v ->
+                                self.formSlowThreshold = v
+                                self.persistUiState()
+                            }
+                        )
+                    ], gap = 8),
+                    Checkbox(
+                        id = "form.enabled",
+                        label = "Bật giám sát",
+                        checked = this.formEnabled,
+                        onChange = { checked ->
+                            self.formEnabled = checked
+                            self.persistUiState()
+                        }
+                    ),
+                    Checkbox(
+                        id = "form.notifyDown",
+                        label = "Thông báo khi ngừng hoạt động",
+                        checked = this.formNotifyDown,
+                        onChange = { checked ->
+                            self.formNotifyDown = checked
+                            self.persistUiState()
+                        }
+                    ),
+                    Checkbox(
+                        id = "form.notifyRecovery",
+                        label = "Thông báo khi phục hồi",
+                        checked = this.formNotifyRecovery,
+                        onChange = { checked ->
+                            self.formNotifyRecovery = checked
+                            self.persistUiState()
+                        }
+                    ),
+                    if (this.formError != "") Alert(tone = Tone.ERROR, title = "Dữ liệu chưa hợp lệ", message = this.formError) else Muted("Kiểm tra kết nối sẽ thực hiện từ Scheduler Server (không gửi từ trình duyệt)."),
+                    if (this.testResultText != "") Alert(tone = Tone.INFO, title = "Kết quả kiểm tra kết nối", message = this.testResultText) else Divider()
+                ], gap = 8)
+            ],
+            footer = [
+                Button(id = "btn.form.test", label = "Kiểm tra kết nối", tone = ButtonTone.SECONDARY, onClick = {
+                    self.runTestConnection()
+                }),
+                Spacer(modifier = Modifier(fill = 1)),
+                Button(id = "btn.form.cancel", label = "Hủy", tone = ButtonTone.GHOST, onClick = {
+                    self.editorOpen = false
+                    self.persistUiState()
+                }),
+                Button(id = "btn.form.save", label = "Lưu", tone = ButtonTone.PRIMARY, onClick = {
+                    self.saveMonitorFromForm()
+                })
+            ]
+        )
+
+        val scaffold = AdaptiveScaffold(
+            title = "Uptime Monitor",
+            navigation = navItems,
+            selected = this.activeTab,
+            body = Column([
+                topBar,
+                this.buildMainContent(nowMs),
+                bottomBar
+            ], gap = 12),
+            onSelect = { id ->
+                self.activeTab = id
+                self.selectedMonitorId = ""
+                self.persistUiState()
+            }
+        )
+
+        return Column([
+            scaffold,
+            editorModal
+        ], gap = 0)
+    }
+}

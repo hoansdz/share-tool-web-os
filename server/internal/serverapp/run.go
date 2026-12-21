@@ -17,6 +17,8 @@ import (
 	"webos-autolang-scheduler/internal/cache"
 	"webos-autolang-scheduler/internal/cloud"
 	"webos-autolang-scheduler/internal/executor"
+	"webos-autolang-scheduler/internal/httpguard"
+	"webos-autolang-scheduler/internal/monitor"
 	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
 	"webos-autolang-scheduler/internal/tempfs"
@@ -125,13 +127,24 @@ func Run() {
 	}
 
 	st.SetQuotaBytes(envInt64("SCHEDULER_QUOTA_BYTES", store.DefaultQuotaBytes))
+	limits := store.DefaultSchedulerLimits()
+	limits.MaxUserConcurrency = envInt("SCHEDULER_MAX_USER_CONCURRENCY", limits.MaxUserConcurrency)
+	limits.MaxChildConcurrency = envInt("SCHEDULER_MAX_CHILD_CONCURRENCY", limits.MaxChildConcurrency)
+	limits.MaxCPUHeavyTasks = envInt("SCHEDULER_MAX_CPU_HEAVY_TASKS", limits.MaxCPUHeavyTasks)
+	st.SetLimits(limits)
 
 	disp := scheduler.NewDispatcher()
 	pollMs := envInt("SCHEDULER_POLL_INTERVAL_MS", 1000)
 	leaseSec := envInt("SCHEDULER_LEASE_SECONDS", 60)
 	heartbeatSec := envInt("SCHEDULER_HEARTBEAT_SECONDS", 15)
 	cleanupSec := envInt("SCHEDULER_CLEANUP_INTERVAL_SECONDS", 60)
-	workerCount := envInt("SCHEDULER_WORKERS", 2)
+	shutdownGraceSec := envInt("SCHEDULER_SHUTDOWN_GRACE_SECONDS", 10)
+	workerCount := envInt("SCHEDULER_WORKERS", 3)
+	maxWorkers := envInt("SCHEDULER_MAX_WORKERS", 4)
+	if workerCount > maxWorkers && maxWorkers > 0 {
+		workerCount = maxWorkers
+	}
+	resMonitor := monitor.New(workerCount)
 	executorPath := strings.TrimSpace(os.Getenv("SCHEDULER_EXECUTOR_PATH"))
 	if executorPath == "" {
 		executorPath = "./bin/autolang-executor"
@@ -151,16 +164,27 @@ func Run() {
 		log.Printf("[scheduler-server] cleaned %d stale temp directories on startup", cleaned)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// Signal-aware shutdown contexts:
+	// acceptCtx stops new task claims immediately on SIGTERM/SIGINT.
+	// execCtx stays alive during the grace window so active jobs can complete cleanly.
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	acceptCtx, cancelAccept := context.WithCancel(context.Background())
+	execCtx, cancelExec := context.WithCancel(context.Background())
+	defer cancelAccept()
+	defer cancelExec()
 
 	go func() {
 		ticker := time.NewTicker(time.Duration(cleanupSec) * time.Second)
+		monTicker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
+		defer monTicker.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-acceptCtx.Done():
 				return
+			case now := <-monTicker.C:
+				resMonitor.Sample(now.UTC())
 			case <-ticker.C:
 				cacheStore.CleanupExpired()
 				tempfs.CleanupStale(tempCfg.RootDir, 15*time.Minute)
@@ -173,7 +197,7 @@ func Run() {
 		LeaseInterval:   15 * time.Second,
 		CleanupInterval: time.Duration(cleanupSec) * time.Second,
 	})
-	engine.Start(ctx)
+	engine.Start(acceptCtx)
 
 	var cloudBridge executor.CloudBridge
 	if sb, err := cloud.NewSupabaseBridgeFromEnv(); err != nil {
@@ -190,6 +214,8 @@ func Run() {
 		Cache:      cacheStore,
 		TempConfig: tempCfg,
 		Cloud:      cloudBridge,
+		HTTP:       httpguard.NewClient(),
+		Tasks:      &storeTaskBridge{st: st},
 	}
 
 	pool := worker.NewPool(
@@ -201,13 +227,16 @@ func Run() {
 			PollInterval:      time.Duration(pollMs) * time.Millisecond,
 			LeaseDuration:     time.Duration(leaseSec) * time.Second,
 			HeartbeatInterval: time.Duration(heartbeatSec) * time.Second,
+			Monitor:           resMonitor,
+			AcceptCtx:         acceptCtx,
 		},
 	)
-	pool.Start(ctx)
+	pool.Start(execCtx)
 
 	apiSrv := api.NewServer(st, tokens)
 	apiSrv.Cache = cacheStore
 	apiSrv.Dispatcher = disp
+	apiSrv.Monitor = resMonitor
 	apiSrv.AllowedOrigins = parseCORSOrigins()
 	apiSrv.StoreKind = storeKind
 	apiSrv.WorkerCount = workerCount
@@ -220,11 +249,17 @@ func Run() {
 	}
 
 	go func() {
-		<-ctx.Done()
-		log.Printf("[scheduler-server] shutting down gracefully...")
+		<-sigCtx.Done()
+		log.Printf("[scheduler-server] SIGTERM/SIGINT received: stopping new claims...")
+		cancelAccept()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
+		// Allow in-flight workers a grace window before cancelling execution & requeueing.
+		timer := time.NewTimer(time.Duration(shutdownGraceSec) * time.Second)
+		defer timer.Stop()
+		<-timer.C
+		cancelExec()
 	}()
 
 	log.Printf("[scheduler-server] Go API listening on :%s (workers=%d, executor=%s)", port, workerCount, executorPath)

@@ -1,0 +1,521 @@
+// UI views for Uptime Monitor (clean, high-density monitoring dashboard, no decorative icons/emojis)
+@import("ui/navigation")
+@import("ui/forms")
+@import("ui/data")
+@import("ui/overlay")
+@import("ui/chart")
+@import("shared/models")
+@import("shared/formatting")
+@import("shared/statistics")
+
+fun statusTone(status: String): Tone {
+    return when (status) {
+        "UP" -> Tone.INFO
+        "DEGRADED" -> Tone.WARN
+        "DOWN" -> Tone.ERROR
+        else -> Tone.INFO
+    }
+}
+
+fun buildChartSeriesJson(name: String, values: Array<Double>, color: String): String {
+    var nums: String = ""
+    var i: Int = 0
+    while (i < values.size()) {
+        if (i > 0) {
+            nums = nums + ","
+        }
+        nums = nums + values[i].toString()
+        i = i + 1
+    }
+    return "[{\"name\":\"" + name + "\",\"color\":\"" + color + "\",\"data\":[" + nums + "]}]"
+}
+
+fun statusDisplayLabel(status: String): String {
+    return when (status) {
+        "UP" -> "Hoạt động"
+        "DOWN" -> "Ngừng hoạt động"
+        "DEGRADED" -> "Phản hồi chậm"
+        "PAUSED" -> "Đã tạm dừng"
+        "PENDING" -> "Đang chờ kiểm tra"
+        else -> "Chưa đủ dữ liệu"
+    }
+}
+
+fun buildSummaryGrid(
+    monitors: Array<MonitorConfig>,
+    incidents: Array<IncidentRecord>,
+    history: Array<CheckResult>,
+    nowMs: Int
+): Widget {
+    var totalCount: Int = monitors.size()
+    var upCount: Int = 0
+    var downCount: Int = 0
+    var degradedCount: Int = 0
+    var pausedCount: Int = 0
+    var latencySum: Int = 0
+    var latencyCount: Int = 0
+
+    var i: Int = 0
+    while (i < monitors.size()) {
+        val m = monitors[i]
+        val st = if (!m.enabled) "PAUSED" else m.lastStatus
+        if (st == "UP") {
+            upCount = upCount + 1
+        } else if (st == "DOWN") {
+            downCount = downCount + 1
+        } else if (st == "DEGRADED") {
+            degradedCount = degradedCount + 1
+        } else if (st == "PAUSED") {
+            pausedCount = pausedCount + 1
+        }
+        if (m.lastDurationMs > 0 && m.enabled) {
+            latencySum = latencySum + m.lastDurationMs
+            latencyCount = latencyCount + 1
+        }
+        i = i + 1
+    }
+
+    var openIncidents: Int = 0
+    var j: Int = 0
+    while (j < incidents.size()) {
+        val inc = incidents[j]
+        val incSt = inc.status
+        if (incSt == "OPEN") {
+            openIncidents = openIncidents + 1
+        }
+        j = j + 1
+    }
+
+    var knownChecks: Int = 0
+    var upChecks: Int = 0
+    val dayStart = nowMs - 86400000
+    var k: Int = 0
+    while (k < history.size()) {
+        val h = history[k]
+        val hStatus = h.status
+        if (h.timestamp >= dayStart && isMonitoredKnownStatus(hStatus)) {
+            knownChecks = knownChecks + 1
+            if (isAccessibleStatus(hStatus)) {
+                upChecks = upChecks + 1
+            }
+        }
+        k = k + 1
+    }
+
+    val uptimeStr = if (knownChecks > 0) {
+        formatPercentValue((upChecks.toDouble() / knownChecks.toDouble()) * 100.0)
+    } else {
+        "-"
+    }
+    val avgLatencyStr = if (latencyCount > 0) {
+        formatDurationMs(latencySum / latencyCount)
+    } else {
+        "-"
+    }
+
+    return Grid(4, [
+        Stat(label = "Tổng monitor", value = totalCount.toString(), hint = pausedCount.toString() + " tạm dừng", tone = Tone.INFO),
+        Stat(label = "Hoạt động", value = upCount.toString(), hint = degradedCount.toString() + " phản hồi chậm", tone = Tone.INFO),
+        Stat(label = "Ngừng hoạt động", value = downCount.toString(), hint = openIncidents.toString() + " sự cố đang mở", tone = if (downCount > 0) Tone.ERROR else Tone.INFO),
+        Stat(label = "Uptime 24 giờ", value = uptimeStr, hint = "Trung bình " + avgLatencyStr, tone = if (knownChecks == 0) Tone.INFO else if (downCount > 0) Tone.WARN else Tone.INFO)
+    ], gap = 10)
+}
+
+fun buildSchedulerStatusCard(schedulerState: String, activeCount: Int, coveragePct: Double, lastSyncMs: Int, nowMs: Int): Widget {
+    val isConnected = schedulerState == "Connected"
+    val tone = if (isConnected) Tone.INFO else Tone.WARN
+    val label = if (isConnected) "Đã kết nối Scheduler" else "Scheduler chưa kết nối hoặc chưa triển khai"
+    val covText = if (activeCount > 0) formatPercentValue(coveragePct) else "-"
+    val detail = "Monitor đang bật: " + activeCount.toString() + " | Độ phủ 24 giờ: " + covText + " | Cập nhật: " + formatRelativeMs(nowMs, lastSyncMs)
+    return Alert(tone = tone, title = label, message = detail)
+}
+
+fun buildOverviewContent(
+    monitors: Array<MonitorConfig>,
+    history: Array<CheckResult>,
+    incidents: Array<IncidentRecord>,
+    schedulerState: String,
+    lastSyncMs: Int,
+    nowMs: Int,
+    onAddClick: () -> Void,
+    onOpenDetail: (String) -> Void,
+    onCheckNow: (String) -> Void,
+    onEdit: (String) -> Void,
+    onTogglePause: (String) -> Void,
+    onDelete: (String) -> Void
+): Widget {
+    var activeCount: Int = 0
+    var coverageSum: Double = 0.0
+    var i: Int = 0
+    while (i < monitors.size()) {
+        val m = monitors[i]
+        if (m.enabled) {
+            activeCount = activeCount + 1
+            coverageSum = coverageSum + computeCoveragePercent(history, m.id, m.intervalSeconds, 86400000, nowMs)
+        }
+        i = i + 1
+    }
+    val avgCoverage = if (activeCount > 0) coverageSum / activeCount.toDouble() else 0.0
+
+    var listNodes: Array<Widget> = []
+    if (monitors.size() == 0) {
+        listNodes.add(
+            EmptyState(
+                title = "Chưa có monitor nào",
+                description = "Thêm website, API hoặc server để bắt đầu giám sát chu kỳ qua WebOS Scheduler."
+            )
+        )
+        listNodes.add(
+            Row([
+                Button(label = "Thêm monitor đầu tiên", tone = ButtonTone.PRIMARY, onClick = onAddClick)
+            ])
+        )
+    } else {
+        var j: Int = 0
+        while (j < monitors.size()) {
+            val m = monitors[j]
+            val mId = m.id
+            val mName = m.name
+            val mHost = extractHostname(m.url)
+            val mStatus = if (!m.enabled) "PAUSED" else m.lastStatus
+            val mLatency = formatDurationMs(m.lastDurationMs)
+            val mHttp = if (m.lastHttpStatus > 0) m.lastHttpStatus.toString() else "-"
+            val mChecked = formatRelativeMs(nowMs, m.lastCheckedAt)
+            val mInterval = formatIntervalLabel(m.intervalSeconds)
+            val sparkVals = buildUptimeSparkValues(history, mId, 24)
+            val uptime24 = computeUptimePercentForWindow(history, mId, nowMs - 86400000, nowMs)
+            val uptimeText = if (sparkVals.size() > 0) formatPercentValue(uptime24) else "-"
+            val pauseLabel = if (m.enabled) "Tạm dừng" else "Tiếp tục"
+            val statusColor = when (mStatus) {
+                "UP" -> "#16a34a"
+                "DEGRADED" -> "#d97706"
+                "DOWN" -> "#dc2626"
+                else -> "#64748b"
+            }
+
+            listNodes.add(
+                CardSub(
+                    title = mName,
+                    subtitle = mHost + " · Chu kỳ " + mInterval + " · HTTP " + mHttp + " · " + mChecked,
+                    children = [
+                        Row([
+                            Badge(label = statusDisplayLabel(mStatus), tone = statusTone(mStatus)),
+                            Text("Phản hồi: " + mLatency),
+                            Text("Uptime 24 giờ: " + uptimeText),
+                            Spacer(modifier = Modifier(fill = 1)),
+                            Button(label = "Kiểm tra ngay", size = ButtonSize.SM, tone = ButtonTone.SECONDARY, onClick = {
+                                onCheckNow(mId)
+                            }),
+                            Button(label = "Chi tiết", size = ButtonSize.SM, tone = ButtonTone.GHOST, onClick = {
+                                onOpenDetail(mId)
+                            }),
+                            Button(label = pauseLabel, size = ButtonSize.SM, tone = ButtonTone.GHOST, onClick = {
+                                onTogglePause(mId)
+                            }),
+                            Button(label = "Sửa", size = ButtonSize.SM, tone = ButtonTone.GHOST, onClick = {
+                                onEdit(mId)
+                            }),
+                            Button(label = "Xóa", size = ButtonSize.SM, tone = ButtonTone.DANGER, onClick = {
+                                onDelete(mId)
+                            })
+                        ], gap = 8),
+                        if (sparkVals.size() > 0) {
+                            Sparkline(seriesJson = buildChartSeriesJson("Uptime", sparkVals, statusColor), height = 28)
+                        } else {
+                            Muted("Chưa có dữ liệu kiểm tra thực tế từ Scheduler.")
+                        }
+                    ]
+                )
+            )
+            j = j + 1
+        }
+    }
+
+    return Column([
+        buildSummaryGrid(monitors, incidents, history, nowMs),
+        buildSchedulerStatusCard(schedulerState, activeCount, avgCoverage, lastSyncMs, nowMs),
+        Row([
+            Heading("Danh sách monitor"),
+            Spacer(modifier = Modifier(fill = 1)),
+            Muted("24 giờ gần nhất")
+        ]),
+        Column(listNodes, gap = 10)
+    ], gap = 12)
+}
+
+fun buildMonitorDetailContent(
+    monitor: MonitorConfig,
+    history: Array<CheckResult>,
+    incidents: Array<IncidentRecord>,
+    nowMs: Int,
+    onBack: () -> Void,
+    onCheckNow: (String) -> Void,
+    onEdit: (String) -> Void,
+    onTogglePause: (String) -> Void
+): Widget {
+    val mId = monitor.id
+    val mName = monitor.name
+    val mUrl = sanitizeUrlForDisplay(monitor.url)
+    val mStatus = if (!monitor.enabled) "PAUSED" else monitor.lastStatus
+    val stats = computeMonitorStats(history, monitor, nowMs)
+    val latencySeries = buildLatencySeriesValues(history, mId, 24)
+    val pauseLabel = if (monitor.enabled) "Tạm dừng" else "Tiếp tục"
+
+    var chartLabels: Array<String> = []
+    var cIdx: Int = 0
+    while (cIdx < latencySeries.size()) {
+        chartLabels.add((cIdx + 1).toString())
+        cIdx = cIdx + 1
+    }
+
+    var recentRows: Array<String> = []
+    var rCount: Int = 0
+    var i: Int = history.size() - 1
+    while (i >= 0 && rCount < 25) {
+        val h = history[i]
+        val hid = h.monitorId
+        if (hid == mId) {
+            val hStatus = h.status
+            val hCode = if (h.httpStatus > 0) h.httpStatus.toString() else "-"
+            val hDur = formatDurationMs(h.durationMs)
+            val hErr = if (h.errorType != "") h.errorType else "-"
+            val hRel = formatRelativeMs(nowMs, h.timestamp)
+            recentRows.add(Cells([hRel, hCode, hDur, hStatus, hErr]))
+            rCount = rCount + 1
+        }
+        i = i - 1
+    }
+
+    var incRows: Array<String> = []
+    var j: Int = incidents.size() - 1
+    while (j >= 0) {
+        val inc = incidents[j]
+        val incMid = inc.monitorId
+        if (incMid == mId) {
+            val durSec = if (inc.resolvedAt > 0 && inc.resolvedAt > inc.startedAt) {
+                (inc.resolvedAt - inc.startedAt) / 1000
+            } else if (inc.startedAt > 0 && nowMs > inc.startedAt) {
+                (nowMs - inc.startedAt) / 1000
+            } else {
+                0
+            }
+            val incStatus = inc.status
+            val incReason = inc.reason
+            incRows.add(Cells([incStatus, incReason, inc.failureCount.toString(), formatDowntimeSeconds(durSec)]))
+        }
+        j = j - 1
+    }
+
+    val u24Str = if (stats.totalChecks > 0) formatPercentValue(stats.uptime24h) else "-"
+    val u7Str = if (stats.totalChecks > 0) formatPercentValue(stats.uptime7d) else "-"
+    val u30Str = if (stats.totalChecks > 0) formatPercentValue(stats.uptime30d) else "-"
+    val covStr = formatPercentValue(stats.coveragePercent)
+
+    return Column([
+        Row([
+            Button(label = "Quay lại", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = onBack),
+            Heading(mName),
+            Badge(label = statusDisplayLabel(mStatus), tone = statusTone(mStatus)),
+            Spacer(modifier = Modifier(fill = 1)),
+            Button(label = "Kiểm tra ngay", size = ButtonSize.SM, tone = ButtonTone.PRIMARY, onClick = {
+                onCheckNow(mId)
+            }),
+            Button(label = pauseLabel, size = ButtonSize.SM, tone = ButtonTone.SECONDARY, onClick = {
+                onTogglePause(mId)
+            }),
+            Button(label = "Chỉnh sửa", size = ButtonSize.SM, tone = ButtonTone.GHOST, onClick = {
+                onEdit(mId)
+            })
+        ], gap = 8),
+        Muted(mUrl + " · Phương thức " + monitor.method + " · Chu kỳ " + formatIntervalLabel(monitor.intervalSeconds)),
+        Grid(4, [
+            Stat(label = "Uptime 24 giờ", value = u24Str, hint = "Độ phủ: " + covStr, tone = Tone.INFO),
+            Stat(label = "Uptime 7 ngày", value = u7Str, hint = "Tổng lượt: " + stats.totalChecks.toString(), tone = Tone.INFO),
+            Stat(label = "Uptime 30 ngày", value = u30Str, hint = "Lỗi: " + stats.failureCount.toString(), tone = if (stats.failureCount > 0) Tone.WARN else Tone.INFO),
+            Stat(label = "Phản hồi trung bình", value = formatDurationMs(stats.avgLatencyMs), hint = "P50 " + stats.p50LatencyMs.toString() + "ms / P95 " + stats.p95LatencyMs.toString() + "ms", tone = Tone.INFO)
+        ], gap = 10),
+        Card("Biểu đồ thời gian phản hồi (ms)", [
+            if (latencySeries.size() >= 2) {
+                AreaChart(
+                    seriesJson = buildChartSeriesJson("Phản hồi (ms)", latencySeries, "#2563eb"),
+                    labels = chartLabels,
+                    height = 220
+                )
+            } else {
+                EmptyState(
+                    title = "Chưa đủ dữ liệu biểu đồ",
+                    description = "Cần ít nhất 2 lượt kiểm tra có thời gian phản hồi để vẽ biểu đồ."
+                )
+            }
+        ]),
+        Table(
+            caption = "Lịch sử kiểm tra gần đây",
+            columns = ["Thời điểm", "HTTP", "Phản hồi", "Trạng thái", "Phân loại lỗi"],
+            rows = recentRows
+        ),
+        Table(
+            caption = "Sự cố của monitor này",
+            columns = ["Trạng thái", "Nguyên nhân", "Số lần lỗi", "Thời lượng"],
+            rows = incRows
+        )
+    ], gap = 12)
+}
+
+fun buildIncidentsContent(incidents: Array<IncidentRecord>, nowMs: Int): Widget {
+    var rows: Array<String> = []
+    var openCount: Int = 0
+    var i: Int = incidents.size() - 1
+    while (i >= 0) {
+        val inc = incidents[i]
+        val st = inc.status
+        val mName = inc.monitorName
+        val reason = inc.reason
+        if (st == "OPEN") {
+            openCount = openCount + 1
+        }
+        val durSec = if (inc.resolvedAt > 0 && inc.resolvedAt > inc.startedAt) {
+            (inc.resolvedAt - inc.startedAt) / 1000
+        } else if (inc.startedAt > 0 && nowMs > inc.startedAt) {
+            (nowMs - inc.startedAt) / 1000
+        } else {
+            0
+        }
+        val startStr = formatRelativeMs(nowMs, inc.startedAt)
+        rows.add(Cells([mName, st, reason, inc.failureCount.toString(), formatDowntimeSeconds(durSec), startStr]))
+        i = i - 1
+    }
+
+    return Column([
+        Row([
+            Heading("Quản lý sự cố"),
+            Spacer(modifier = Modifier(fill = 1)),
+            Badge(label = openCount.toString() + " sự cố đang mở", tone = if (openCount > 0) Tone.ERROR else Tone.INFO)
+        ]),
+        if (rows.size() == 0) {
+            EmptyState(
+                title = "Chưa ghi nhận sự cố nào",
+                description = "Hệ thống sẽ tự động mở sự cố khi monitor xác nhận ngừng hoạt động và đóng lại khi phục hồi."
+            )
+        } else {
+            Table(
+                caption = "Danh sách sự cố",
+                columns = ["Monitor", "Trạng thái", "Nguyên nhân", "Số lần lỗi", "Thời lượng", "Bắt đầu"],
+                rows = rows
+            )
+        }
+    ], gap = 12)
+}
+
+fun buildHistoryContent(history: Array<CheckResult>, monitors: Array<MonitorConfig>, nowMs: Int): Widget {
+    var rows: Array<String> = []
+    var i: Int = history.size() - 1
+    var shown: Int = 0
+    while (i >= 0 && shown < 100) {
+        val h = history[i]
+        val mid = h.monitorId
+        var mName = mid
+        var j: Int = 0
+        while (j < monitors.size()) {
+            val m = monitors[j]
+            val candidateId = m.id
+            if (candidateId == mid) {
+                mName = m.name
+            }
+            j = j + 1
+        }
+        val hStatus = h.status
+        val hCode = if (h.httpStatus > 0) h.httpStatus.toString() else "-"
+        val hDur = formatDurationMs(h.durationMs)
+        val hErr = if (h.errorType != "") h.errorType else "-"
+        val hTime = formatRelativeMs(nowMs, h.timestamp)
+        rows.add(Cells([mName, hTime, hCode, hDur, hStatus, hErr]))
+        shown = shown + 1
+        i = i - 1
+    }
+
+    return Column([
+        Row([
+            Heading("Lịch sử kiểm tra"),
+            Spacer(modifier = Modifier(fill = 1)),
+            Muted("Hiển thị tối đa 100 lượt gần nhất")
+        ]),
+        if (rows.size() == 0) {
+            EmptyState(
+                title = "Chưa có lịch sử kiểm tra",
+                description = "Các lượt kiểm tra định kỳ hoặc kiểm tra thủ công sẽ được ghi nhận tại đây."
+            )
+        } else {
+            Table(
+                caption = "Nhật ký kiểm tra",
+                columns = ["Monitor", "Thời điểm", "HTTP", "Phản hồi", "Trạng thái", "Lỗi"],
+                rows = rows
+            )
+        }
+    ], gap = 12)
+}
+
+fun buildSettingsContent(
+    settings: UptimeSettings,
+    schedulerState: String,
+    notifications: Array<NotificationRecord>,
+    onToggleDegraded: (Bool) -> Void,
+    onHealthEndpointChange: (String) -> Void,
+    onSaveSettings: () -> Void,
+    onReconcile: () -> Void,
+    onRunCleanup: () -> Void
+): Widget {
+    var notifRows: Array<String> = []
+    var i: Int = notifications.size() - 1
+    var shown: Int = 0
+    while (i >= 0 && shown < 20) {
+        val n = notifications[i]
+        val nTitle = n.title
+        val nMsg = n.message
+        val nLevel = n.level
+        notifRows.add(Cells([nLevel, nTitle, nMsg]))
+        shown = shown + 1
+        i = i - 1
+    }
+
+    return Column([
+        Heading("Cài đặt giám sát"),
+        Card("Thông báo và ngưỡng cảnh báo", [
+            Switch(
+                label = "Thông báo khi phản hồi chậm (DEGRADED)",
+                checked = settings.notifyOnDegraded,
+                onChange = onToggleDegraded
+            ),
+            Input(
+                label = "Endpoint kiểm tra sức khỏe WebOS Scheduler",
+                value = settings.healthEndpointUrl,
+                onChange = onHealthEndpointChange,
+                placeholder = "https://share-tool-web-os.onrender.com/health"
+            ),
+            Row([
+                Button(label = "Lưu cài đặt", tone = ButtonTone.PRIMARY, onClick = onSaveSettings),
+                Button(label = "Đồng bộ lại Scheduler", tone = ButtonTone.SECONDARY, onClick = onReconcile),
+                Button(label = "Dọn dẹp lịch sử cũ", tone = ButtonTone.GHOST, onClick = onRunCleanup)
+            ], gap = 8)
+        ]),
+        Card("Chính sách lưu trữ dữ liệu", [
+            Column([
+                KeyValue(label = "Trạng thái kết nối Scheduler", value = schedulerState),
+                KeyValue(label = "Kết quả kiểm tra chi tiết", value = settings.rawRetentionDays.toString() + " ngày"),
+                KeyValue(label = "Thống kê theo giờ", value = settings.hourlyRetentionDays.toString() + " ngày"),
+                KeyValue(label = "Thống kê theo ngày", value = settings.dailyRetentionDays.toString() + " ngày"),
+                KeyValue(label = "Lịch sử sự cố", value = settings.incidentRetentionDays.toString() + " ngày"),
+                KeyValue(label = "Thời gian chờ giữa 2 thông báo", value = settings.cooldownMinutes.toString() + " phút")
+            ], gap = 6)
+        ]),
+        Alert(
+            tone = Tone.INFO,
+            title = "Lưu ý về hosting miễn phí",
+            message = "Nếu Scheduler Server ở chế độ ngủ sau 15 phút không có lưu lượng, các khoảng thời gian không hoạt động sẽ không được tính là uptime thành công. Khuyến nghị dùng dịch vụ cron bên ngoài kiểm tra định kỳ endpoint /health."
+        ),
+        Table(
+            caption = "Lịch sử thông báo gần đây",
+            columns = ["Mức độ", "Tiêu đề", "Nội dung"],
+            rows = notifRows
+        )
+    ], gap = 12)
+}

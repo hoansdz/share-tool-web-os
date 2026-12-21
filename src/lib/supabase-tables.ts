@@ -168,6 +168,19 @@ export async function listClassifiedFiles(
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+// Skip cloud requests for guest, mock and stale scopes. Supabase RLS remains
+// authoritative. A local record is still usable if session refresh fails.
+export async function appRecordsClient(scope: string) {
+  try {
+    const client = createClient();
+    if (!client) return null;
+    const { data, error } = await client.auth.getSession();
+    return !error && data.session?.user.id === scope ? client : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function upsertAppRecord<T = Record<string, unknown>>(input: {
   userId: string;
   appId: string;
@@ -204,7 +217,7 @@ export async function upsertAppRecord<T = Record<string, unknown>>(input: {
     await db.put("app_records", record as AppTableRecord);
   }
 
-  const supabase = createClient();
+  const supabase = await appRecordsClient(scope);
   if (supabase) {
     try {
       await supabase.from("app_records").upsert(
@@ -263,7 +276,7 @@ export async function deleteAppRecord(input: {
     await db.delete("app_records", id);
   }
 
-  const supabase = createClient();
+  const supabase = await appRecordsClient(scope);
   if (supabase) {
     try {
       await supabase

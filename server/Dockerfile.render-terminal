@@ -1,0 +1,24 @@
+FROM golang:1.24-bookworm AS builder
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY cmd/terminal ./cmd/terminal
+COPY cmd/atl ./cmd/atl
+COPY cmd/webos ./cmd/webos
+COPY internal ./internal
+RUN CGO_ENABLED=0 go build -trimpath -tags netgo -ldflags="-s -w" -o /out/ ./cmd/terminal ./cmd/webos ./cmd/atl
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash ca-certificates curl git gzip jq nodejs npm procps tar unzip \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -m -s /bin/bash webos
+COPY --from=builder /out/ /usr/local/bin/
+ENV HOME=/home/webos PATH=/home/webos/.local/bin:/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
+    TERMINAL_CONTAINER_DRIVER=local-process
+USER webos
+WORKDIR /home/webos
+RUN mkdir -p Apps .local/bin \
+    && curl -fsSL --retry 3 https://antigravity.google/cli/install.sh -o /tmp/install-agy.sh \
+    && sh /tmp/install-agy.sh --dir /home/webos/.local/bin \
+    && rm /tmp/install-agy.sh && agy --version
+CMD ["/usr/local/bin/terminal"]

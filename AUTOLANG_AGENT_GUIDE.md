@@ -376,6 +376,8 @@ fun saveTodos(items: Array<TodoItem>) {
 
 ### Kiểm tra app đã lưu
 
+Vitest bỏ qua thư mục sao lưu `~/Apps/.history` và đọc cả `schedule/*.manifest.json` để sinh đúng chữ ký hàm Scheduler. Nếu tab WebOS đang chạy mã thu thập cũ, tải lại tab trước khi kiểm thử.
+
 Đăng nhập Supabase trong WebOS chạy bằng `npm run dev` trên localhost và giữ tab mở khi chạy `npm test` hoặc `npm run test:autolang`. Mỗi lượt Vitest yêu cầu quét mới tất cả thư mục trong `~/Apps` của phiên hiện tại. Test kiểm tra manifest, entry, module Autolang và cú pháp QuickJS mà không chạy mã cá nhân. Test thất bại nếu sau 90 giây chưa nhận được dữ liệu, danh sách trống hoặc có lỗi. Bản sao nguồn tạm trong `.webos-data` được dọn sau lượt kiểm tra. Chỉ kiểm tra file đã lưu trên thiết bị này. Dự án chỉ có trên đám mây cần đồng bộ về WebOS trước.
 
 WebOS không tự cài template khi khởi động hoặc mở liên kết chia sẻ. Tài khoản thật chỉ được tạo các thư mục cơ bản. Các file đã lưu được giữ nguyên. Template Studio và kiểm thử riêng cho SDK không thay thế dữ liệu cá nhân.
@@ -399,6 +401,8 @@ Dự án Autolang có thể khai báo thêm thư mục `schedule/` cho các tác
   - Thực thi kèm callback lambda tùy chọn: `.start { result -> ... }`, `.last { result -> ... }`, `.lastOrStart { result -> ... }`.
   - Khi bỏ qua `taskName` hoặc truyền `"none"`, Go Server tự cấp tên `none1`, `none2`, ... và mặc định `autoDelete = true`. Tác vụ định kỳ không tự xóa sau mỗi lượt chạy.
   - `Scheduler.get<Ten>(taskName)` dùng để khôi phục tay cầm tác vụ hiện có.
-- Target **schedule** chỉ có `OsTask`, `getInput()` và `setOutput(...)` kèm module trong `shared/`; không có widget giao diện, `Modifier`, `Render`, `OsUi`, `OsWindow`, `Scheduler`, `OsScheduler`.
+- Target **schedule** có `OsTask` (bao gồm `parentId()`, `rootId()`, `spawn(scriptName, inputJson, childKey)`, `wait(childId)`, `waitAll()`, `waitAny()`, `children()`, `result(childId)`, `cancelChild(childId)`, `retryChild(childId)`, `getCheckpoint()`, `setCheckpoint(data)`), `OsHttp` (yêu cầu quyền `network`, chặn SSRF, chỉ hỗ trợ `GET`/`HEAD`), `OsCache` (quyền `cache`), `OsTemp` (quyền `temp`), `OsCloud` (quyền `cloud.read`/`cloud.write`), `getInput()` và `setOutput(...)` kèm module trong `shared/` và `schedule/libs/`; không có widget giao diện, `Modifier`, `Render`, `OsUi`, `OsWindow`, `Scheduler`, `OsScheduler`.
+- Hỗ trợ khai báo tường minh `@import("os/cache")`, `@import("os/temp")`, `@import("os/cloud")`, `@import("os/http")` trong script nền để bộ thực thi chỉ đăng ký những SDK thực sự cần dùng (giữ tương thích ngược cho script cũ chưa ghi `@import`).
+- `execution` trong `*.manifest.json` hỗ trợ thêm `recovery` (`restart` | `resume` | `manual` | `none`), `retryDelaySeconds`, `target` (`auto` | `edge` | `server` | `prefer-edge` | `prefer-server`), `workload` (`auto` | `io` | `cpu` | `memory` | `mixed`), `memoryMB`, `priority`, `misfirePolicy` (`skip` | `run-once` | `catch-up`), `maxCatchUp` và `childConcurrency`.
 - Dự án không có `schedule/` tiếp tục hoạt động bình thường.
 - Các tên thuộc tính cấp gốc `taskName`, `trigger`, `autoDelete`, `maxAgeSeconds` được dành riêng cho hệ thống.

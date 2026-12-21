@@ -18,13 +18,36 @@ import (
 type RunStatus string
 
 const (
-	StatusQueued     RunStatus = "QUEUED"
-	StatusRunning    RunStatus = "RUNNING"
-	StatusCancelling RunStatus = "CANCELLING"
-	StatusCancelled  RunStatus = "CANCELLED"
-	StatusCompleted  RunStatus = "COMPLETED"
-	StatusFailed     RunStatus = "FAILED"
-	StatusTimeout    RunStatus = "TIMEOUT"
+	StatusQueued          RunStatus = "QUEUED"
+	StatusRunning         RunStatus = "RUNNING"
+	StatusWaitingChildren RunStatus = "WAITING_CHILDREN"
+	StatusRetryWait       RunStatus = "RETRY_WAIT"
+	StatusCancelling      RunStatus = "CANCELLING"
+	StatusCancelled       RunStatus = "CANCELLED"
+	StatusCompleted       RunStatus = "COMPLETED"
+	StatusFailed          RunStatus = "FAILED"
+	StatusTimeout         RunStatus = "TIMEOUT"
+)
+
+// RecoveryPolicy controls how a run is handled after a worker crash or server restart.
+type RecoveryPolicy string
+
+const (
+	RecoveryRestart RecoveryPolicy = "restart"
+	RecoveryResume  RecoveryPolicy = "resume"
+	RecoveryManual  RecoveryPolicy = "manual"
+	RecoveryNone    RecoveryPolicy = "none"
+)
+
+// ExecutionTarget controls whether a run targets Edge Functions, Render Server, or automatic routing.
+type ExecutionTarget string
+
+const (
+	TargetAuto         ExecutionTarget = "auto"
+	TargetEdge         ExecutionTarget = "edge"
+	TargetServer       ExecutionTarget = "server"
+	TargetPreferEdge   ExecutionTarget = "prefer-edge"
+	TargetPreferServer ExecutionTarget = "prefer-server"
 )
 
 var (
@@ -45,12 +68,21 @@ const (
 var reservedAutoNameRe = regexp.MustCompile(`^none[0-9]+$`)
 
 type ExecutionConfig struct {
-	MaxTasks       int    `json:"maxTasks,omitempty"`
-	MaxConcurrent  int    `json:"maxConcurrent,omitempty"`
-	TimeoutSeconds int    `json:"timeoutSeconds,omitempty"`
-	OnDuplicate    string `json:"onDuplicate,omitempty"` // "reject" | "returnExisting"
-	OnBusy         string `json:"onBusy,omitempty"`      // "queue" | "reject"
-	Retry          int    `json:"retry,omitempty"`
+	MaxTasks          int    `json:"maxTasks,omitempty"`
+	MaxConcurrent     int    `json:"maxConcurrent,omitempty"`
+	TimeoutSeconds    int    `json:"timeoutSeconds,omitempty"`
+	OnDuplicate       string `json:"onDuplicate,omitempty"` // "reject" | "returnExisting"
+	OnBusy            string `json:"onBusy,omitempty"`      // "queue" | "reject"
+	Retry             int    `json:"retry,omitempty"`
+	RetryDelaySeconds int    `json:"retryDelaySeconds,omitempty"`
+	Recovery          string `json:"recovery,omitempty"`      // "restart" | "resume" | "manual" | "none"
+	Target            string `json:"target,omitempty"`        // "auto" | "edge" | "server" | "prefer-edge" | "prefer-server"
+	Workload          string `json:"workload,omitempty"`      // "auto" | "io" | "cpu" | "memory" | "mixed"
+	MemoryMB          int    `json:"memoryMB,omitempty"`      // Estimated memory hint in MiB
+	Priority          string `json:"priority,omitempty"`      // "low" | "normal" | "high"
+	MisfirePolicy     string `json:"misfirePolicy,omitempty"` // "skip" | "run-once" | "catch-up"
+	MaxCatchUp        int    `json:"maxCatchUp,omitempty"`
+	ChildConcurrency  int    `json:"childConcurrency,omitempty"`
 }
 
 type ResultConfig struct {
@@ -114,27 +146,42 @@ type Task struct {
 }
 
 type Run struct {
-	seq            int64
-	ID             string         `json:"id"`
-	TaskID         string         `json:"taskId"`
-	ScriptID       string         `json:"scriptId"`
-	DeploymentID   string         `json:"deploymentId,omitempty"`
-	InputSnapshot  map[string]any `json:"inputSnapshot"`
-	InputHash      string         `json:"inputHash,omitempty"`
-	HasOutput      bool           `json:"hasOutput,omitempty"`
-	Status         RunStatus      `json:"status"`
-	Progress       int            `json:"progress"`
-	Message        string         `json:"message"`
-	Output         any            `json:"output,omitempty"`
-	Error          string         `json:"error,omitempty"`
-	Checkpoint     string         `json:"checkpoint,omitempty"`
-	Attempt        int            `json:"attempt"`
-	WorkerID       string         `json:"workerId,omitempty"`
-	LeaseExpiresAt *time.Time     `json:"leaseExpiresAt,omitempty"`
-	HeartbeatAt    *time.Time     `json:"heartbeatAt,omitempty"`
-	StartedAt      *string        `json:"startedAt,omitempty"`
-	FinishedAt     *string        `json:"finishedAt,omitempty"`
-	CreatedAt      string         `json:"createdAt"`
+	seq               int64
+	ID                string         `json:"id"`
+	TaskID            string         `json:"taskId"`
+	ScriptID          string         `json:"scriptId"`
+	DeploymentID      string         `json:"deploymentId,omitempty"`
+	ParentRunID       string         `json:"parentRunId,omitempty"`
+	RootRunID         string         `json:"rootRunId,omitempty"`
+	Depth             int            `json:"depth,omitempty"`
+	ChildKey          string         `json:"childKey,omitempty"`
+	ChildConcurrency  int            `json:"childConcurrency,omitempty"`
+	WaitMode          string         `json:"waitMode,omitempty"` // "" | "one" | "all" | "any"
+	WaitTargetID      string         `json:"waitTargetId,omitempty"`
+	WaitReason        string         `json:"waitReason,omitempty"`
+	RecoveryPolicy    string         `json:"recoveryPolicy,omitempty"`
+	RecoveryState     string         `json:"recoveryState,omitempty"`
+	RetryAt           *time.Time     `json:"retryAt,omitempty"`
+	LeaseToken        string         `json:"-"`
+	ExecutionTarget   string         `json:"executionTarget,omitempty"`
+	IdempotencyKey    string         `json:"idempotencyKey,omitempty"`
+	CheckpointVersion string         `json:"checkpointVersion,omitempty"`
+	InputSnapshot     map[string]any `json:"inputSnapshot"`
+	InputHash         string         `json:"inputHash,omitempty"`
+	HasOutput         bool           `json:"hasOutput,omitempty"`
+	Status            RunStatus      `json:"status"`
+	Progress          int            `json:"progress"`
+	Message           string         `json:"message"`
+	Output            any            `json:"output,omitempty"`
+	Error             string         `json:"error,omitempty"`
+	Checkpoint        string         `json:"checkpoint,omitempty"`
+	Attempt           int            `json:"attempt"`
+	WorkerID          string         `json:"workerId,omitempty"`
+	LeaseExpiresAt    *time.Time     `json:"leaseExpiresAt,omitempty"`
+	HeartbeatAt       *time.Time     `json:"heartbeatAt,omitempty"`
+	StartedAt         *string        `json:"startedAt,omitempty"`
+	FinishedAt        *string        `json:"finishedAt,omitempty"`
+	CreatedAt         string         `json:"createdAt"`
 }
 
 type ResultRecord struct {
@@ -161,16 +208,17 @@ type StorageUsage struct {
 }
 
 type ExecuteInput struct {
-	OwnerID       string
-	ProjectID     string
-	DeploymentID  string
-	ScriptName    string
-	Operation     string // "start" | "last" | "lastOrStart"
-	TaskName      string // "" or "none" -> auto-generated none1, none2...
-	AutoDelete    *bool  // nil -> default (true for auto-named, false for named)
-	MaxAgeSeconds int
-	Input         map[string]any
-	Trigger       *cron.TriggerSpec
+	OwnerID        string
+	ProjectID      string
+	DeploymentID   string
+	ScriptName     string
+	Operation      string // "start" | "last" | "lastOrStart"
+	TaskName       string // "" or "none" -> auto-generated none1, none2...
+	AutoDelete     *bool  // nil -> default (true for auto-named, false for named)
+	MaxAgeSeconds  int
+	Input          map[string]any
+	Trigger        *cron.TriggerSpec
+	IdempotencyKey string
 }
 
 type ExecuteResult struct {
@@ -205,23 +253,30 @@ type LogEntry struct {
 }
 
 type TaskSummary struct {
-	ID           string    `json:"id"`
-	ProjectID    string    `json:"projectId"`
-	ScriptName   string    `json:"scriptName"`
-	TaskName     string    `json:"taskName"`
-	DeploymentID string    `json:"deploymentId"`
-	Enabled      bool      `json:"enabled"`
-	TriggerType  string    `json:"triggerType"`
-	NextRunAt    *string   `json:"nextRunAt"`
-	Status       RunStatus `json:"status"`
-	Progress     int       `json:"progress"`
-	Message      string    `json:"message"`
-	Output       any       `json:"output,omitempty"`
-	Error        string    `json:"error,omitempty"`
-	RunID        string    `json:"runId,omitempty"`
-	Attempt      int       `json:"attempt,omitempty"`
-	CreatedAt    string    `json:"createdAt"`
-	UpdatedAt    string    `json:"updatedAt"`
+	ID              string    `json:"id"`
+	ProjectID       string    `json:"projectId"`
+	ScriptName      string    `json:"scriptName"`
+	TaskName        string    `json:"taskName"`
+	DeploymentID    string    `json:"deploymentId"`
+	Enabled         bool      `json:"enabled"`
+	TriggerType     string    `json:"triggerType"`
+	NextRunAt       *string   `json:"nextRunAt"`
+	Status          RunStatus `json:"status"`
+	Progress        int       `json:"progress"`
+	Message         string    `json:"message"`
+	Output          any       `json:"output,omitempty"`
+	Error           string    `json:"error,omitempty"`
+	RunID           string    `json:"runId,omitempty"`
+	ParentRunID     string    `json:"parentRunId,omitempty"`
+	RootRunID       string    `json:"rootRunId,omitempty"`
+	Depth           int       `json:"depth,omitempty"`
+	ExecutionTarget string    `json:"executionTarget,omitempty"`
+	RecoveryPolicy  string    `json:"recoveryPolicy,omitempty"`
+	WaitReason      string    `json:"waitReason,omitempty"`
+	Checkpoint      string    `json:"checkpoint,omitempty"`
+	Attempt         int       `json:"attempt,omitempty"`
+	CreatedAt       string    `json:"createdAt"`
+	UpdatedAt       string    `json:"updatedAt"`
 }
 
 type CreateDeploymentInput struct {
@@ -282,9 +337,11 @@ type MemoryStore struct {
 	runs         map[string]*Run
 	logs         map[string][]LogEntry
 	results      map[string]*ResultRecord // runID -> ResultRecord
-	counters     map[string]int64         // "owner|project|script" -> lastNumber
-	storageUsage map[string]int64         // ownerID -> usedBytes
+	metrics      []ExecutionMetric
+	counters     map[string]int64 // "owner|project|script" -> lastNumber
+	storageUsage map[string]int64 // ownerID -> usedBytes
 	quotaBytes   int64
+	limits       SchedulerLimits
 	logSeq       int64
 	runSeq       int64
 }
@@ -297,9 +354,11 @@ func NewMemoryStore() *MemoryStore {
 		runs:         make(map[string]*Run),
 		logs:         make(map[string][]LogEntry),
 		results:      make(map[string]*ResultRecord),
+		metrics:      make([]ExecutionMetric, 0),
 		counters:     make(map[string]int64),
 		storageUsage: make(map[string]int64),
 		quotaBytes:   DefaultQuotaBytes,
+		limits:       DefaultSchedulerLimits(),
 		logSeq:       1,
 		runSeq:       1,
 	}
@@ -788,6 +847,13 @@ func (s *MemoryStore) toSummaryLocked(task *Task) *TaskSummary {
 		sum.Message = r.Message
 		sum.Error = r.Error
 		sum.RunID = r.ID
+		sum.ParentRunID = r.ParentRunID
+		sum.RootRunID = r.RootRunID
+		sum.Depth = r.Depth
+		sum.ExecutionTarget = r.ExecutionTarget
+		sum.RecoveryPolicy = r.RecoveryPolicy
+		sum.WaitReason = r.WaitReason
+		sum.Checkpoint = r.Checkpoint
 		sum.Attempt = r.Attempt
 		if rec := s.results[r.ID]; rec != nil {
 			if rec.ExpiresAt.After(time.Now().UTC()) {
@@ -1069,6 +1135,38 @@ func (s *MemoryStore) ClaimNextQueuedRunAt(workerID string, lease time.Duration,
 		if t == nil || scr == nil || !t.Enabled {
 			continue
 		}
+		// Enforce per-user concurrency limit
+		userRunning := 0
+		for _, other := range s.runs {
+			if other.Status != StatusRunning {
+				continue
+			}
+			if ot := s.tasks[other.TaskID]; ot != nil && ot.OwnerID == t.OwnerID {
+				userRunning++
+			}
+		}
+		if s.limits.MaxUserConcurrency > 0 && userRunning >= s.limits.MaxUserConcurrency {
+			continue
+		}
+		// Enforce per-parent child concurrency limit (default 3)
+		if r.ParentRunID != "" {
+			parentLimit := r.ChildConcurrency
+			if parentLimit <= 0 {
+				parentLimit = s.limits.MaxChildConcurrency
+			}
+			if parentLimit > 0 && (s.limits.MaxChildConcurrency <= 0 || parentLimit > s.limits.MaxChildConcurrency) {
+				parentLimit = s.limits.MaxChildConcurrency
+			}
+			childRunning := 0
+			for _, other := range s.runs {
+				if other.ParentRunID == r.ParentRunID && other.Status == StatusRunning {
+					childRunning++
+				}
+			}
+			if parentLimit > 0 && childRunning >= parentLimit {
+				continue
+			}
+		}
 		maxConcurrent := 2
 		if scr.Manifest != nil && scr.Manifest.Execution != nil && scr.Manifest.Execution.MaxConcurrent > 0 {
 			maxConcurrent = scr.Manifest.Execution.MaxConcurrent
@@ -1084,6 +1182,7 @@ func (s *MemoryStore) ClaimNextQueuedRunAt(workerID string, lease time.Duration,
 		}
 		r.Status = StatusRunning
 		r.WorkerID = workerID
+		r.LeaseToken = newLeaseToken()
 		started := now.Format(time.RFC3339)
 		r.StartedAt = &started
 		hb := now
@@ -1195,8 +1294,10 @@ func (s *MemoryStore) FailRunByWorker(runID, workerID string, status RunStatus, 
 	return s.FailRun(runID, status, errMsg, now)
 }
 
-// RecoverExpiredLeases requeues or fails running jobs whose worker lease has expired.
+// RecoverExpiredLeases requeues, waits for retry, marks manual, or fails running jobs
+// whose worker lease has expired according to their recovery policy.
 func (s *MemoryStore) RecoverExpiredLeases(now time.Time) int {
+	now = now.UTC()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	recovered := 0
@@ -1207,22 +1308,11 @@ func (s *MemoryStore) RecoverExpiredLeases(now time.Time) int {
 		if r.LeaseExpiresAt.After(now) {
 			continue
 		}
-		maxRetry := 0
-		if scr := s.scripts[r.ScriptID]; scr != nil && scr.Manifest != nil && scr.Manifest.Execution != nil {
-			maxRetry = scr.Manifest.Execution.Retry
+		var execCfg *ExecutionConfig
+		if scr := s.scripts[r.ScriptID]; scr != nil && scr.Manifest != nil {
+			execCfg = scr.Manifest.Execution
 		}
-		if r.Attempt <= maxRetry {
-			r.Status = StatusQueued
-			r.Attempt++
-			r.WorkerID = ""
-			r.LeaseExpiresAt = nil
-			r.Message = fmt.Sprintf("Đang khôi phục lượt chạy (lần thử %d)", r.Attempt)
-		} else {
-			r.Status = StatusFailed
-			r.Error = "Worker mất kết nối và đã vượt quá số lần thử lại"
-			fin := now.UTC().Format(time.RFC3339)
-			r.FinishedAt = &fin
-		}
+		applyRecoveryPolicy(r, execCfg, "Worker mất kết nối", now)
 		recovered++
 	}
 	return recovered

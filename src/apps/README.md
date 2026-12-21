@@ -48,6 +48,8 @@ Editor tích hợp trình đọc Markdown và soạn thảo mã. Các ID `notepa
 
 ### Kiểm tra app đã lưu
 
+Thư mục `~/Apps/.history` chứa bản sao lưu của registry nên được loại khỏi danh sách dự án cần biên dịch.
+
 Đăng nhập Supabase trong WebOS chạy bằng `npm run dev` trên localhost và giữ tab mở khi chạy `npm test` hoặc `npm run test:autolang`. Mỗi lượt Vitest yêu cầu quét mới tất cả thư mục trong `~/Apps` của phiên hiện tại. Test kiểm tra manifest, entry, module Autolang và cú pháp QuickJS mà không chạy mã cá nhân. Test thất bại nếu sau 90 giây chưa nhận được dữ liệu, danh sách trống hoặc có lỗi. Bản sao nguồn tạm trong `.webos-data` được dọn sau lượt kiểm tra. Chỉ kiểm tra file đã lưu trên thiết bị này. Dự án chỉ có trên đám mây cần đồng bộ về WebOS trước.
 
 WebOS không tự cài template khi khởi động hoặc mở liên kết chia sẻ. Tài khoản thật chỉ được tạo các thư mục cơ bản. Các file đã lưu được giữ nguyên. Template Studio và kiểm thử riêng cho SDK không thay thế dữ liệu cá nhân.
@@ -62,3 +64,7 @@ Shell kiểm tra lại app GUI sandbox sau khi ghi file (gom thay đổi trong 5
 ## Scheduler
 
 Test Notepad++ duyệt cả footer của modal và kiểm tra nâng cấp giữ nguyên sửa đổi cục bộ.
+
+Registry ưu tiên app native và ~/Apps. Khi khởi động, installedPublicIds đối chiếu lịch sử với danh sách động từ /api/apps/public-ids. Chạy registry-public.test.ts để kiểm tra. ID trong lịch sử cài đặt không tự tạo đường dẫn tải manifest tĩnh.
+
+Kiểm thử ứng dụng đã lưu đọc cả `schedule/*.manifest.json` để sinh đúng tham số của Scheduler khi biên dịch Autolang.

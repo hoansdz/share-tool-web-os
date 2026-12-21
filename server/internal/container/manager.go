@@ -83,9 +83,11 @@ func SanitizeUserID(userID string) (string, error) {
 	return "u-" + hex.EncodeToString(sum[:8]), nil
 }
 
-// SanitizeDisplayUser normalizes a WebOS display name for use inside the Linux prompt.
+// SanitizeDisplayUser normalizes a WebOS display name for use inside the Linux prompt,
+// transliterating Vietnamese diacritics before filtering to safe ASCII characters.
 func SanitizeDisplayUser(displayUser string) string {
 	lower := strings.ToLower(strings.TrimSpace(displayUser))
+	lower = stripVietnameseAccents(lower)
 	clean := safeDisplayRe.ReplaceAllString(lower, "")
 	clean = strings.Trim(clean, "._-")
 	if clean == "" {
@@ -95,6 +97,25 @@ func SanitizeDisplayUser(displayUser string) string {
 		clean = clean[:24]
 	}
 	return clean
+}
+
+func stripVietnameseAccents(s string) string {
+	replacer := strings.NewReplacer(
+		"à", "a", "á", "a", "ạ", "a", "ả", "a", "ã", "a",
+		"â", "a", "ầ", "a", "ấ", "a", "ậ", "a", "ẩ", "a", "ẫ", "a",
+		"ă", "a", "ằ", "a", "ắ", "a", "ặ", "a", "ẳ", "a", "ẵ", "a",
+		"è", "e", "é", "e", "ẹ", "e", "ẻ", "e", "ẽ", "e",
+		"ê", "e", "ề", "e", "ế", "e", "ệ", "e", "ể", "e", "ễ", "e",
+		"ì", "i", "í", "i", "ị", "i", "ỉ", "i", "ĩ", "i",
+		"ò", "o", "ó", "o", "ọ", "o", "ỏ", "o", "õ", "o",
+		"ô", "o", "ồ", "o", "ố", "o", "ộ", "o", "ổ", "o", "ỗ", "o",
+		"ơ", "o", "ờ", "o", "ớ", "o", "ợ", "o", "ở", "o", "ỡ", "o",
+		"ù", "u", "ú", "u", "ụ", "u", "ủ", "u", "ũ", "u",
+		"ư", "u", "ừ", "u", "ứ", "u", "ự", "u", "ử", "u", "ữ", "u",
+		"ỳ", "y", "ý", "y", "ỵ", "y", "ỷ", "y", "ỹ", "y",
+		"đ", "d",
+	)
+	return replacer.Replace(s)
 }
 
 // ContainerName returns the canonical Docker container name for a user.

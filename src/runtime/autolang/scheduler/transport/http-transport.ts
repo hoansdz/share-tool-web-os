@@ -1,5 +1,6 @@
 import type {
   ScheduleLogEntry,
+  ScheduleRunNode,
   ScheduleTaskSummary,
   ScheduleTriggerConfig,
 } from "../contracts/types";
@@ -8,6 +9,14 @@ export interface SchedulerHttpTransportConfig {
   baseUrl: string;
   accessToken?: string;
   fetchImpl?: typeof fetch;
+}
+
+export interface ScheduleDeployment {
+  id: string;
+  projectId: string;
+  version: number;
+  status: string;
+  createdAt: string;
 }
 
 export interface DeployProjectPayload {
@@ -235,13 +244,48 @@ export class SchedulerHttpTransport {
       totalTasks: number;
       pendingTasks: number;
       runningTasks: number;
+      waitingChildrenTasks?: number;
+      retryWaitTasks?: number;
       completedTasks: number;
       failedTasks: number;
       cacheUsedBytes: number;
       cacheQuotaBytes: number;
       tempUsedBytes: number;
       storageUsage: StorageUsageResponse;
+      container?: {
+        memoryUsedMB: number;
+        memoryLimitMB: number;
+        memorySource: string;
+        allowedWorkers: number;
+        baseWorkers: number;
+        acceptingNewTasks: boolean;
+        memoryProtection: boolean;
+      };
     }>(`/v1/metrics${qs}`);
+  }
+
+  getRunTree(projectId?: string) {
+    const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+    return this.request<ScheduleRunNode[]>(`/v1/runs/tree${qs}`);
+  }
+
+  cancelRunTree(runId: string) {
+    return this.request<{ ok: boolean; cancelled: number }>(`/v1/runs/${encodeURIComponent(runId)}/cancel-tree`, {
+      method: "POST",
+    });
+  }
+
+  getSystemResources() {
+    return this.request<{
+      memoryUsedMB?: number;
+      memoryLimitMB?: number;
+      memorySource?: string;
+      cpuPercent?: number;
+      baseWorkers: number;
+      allowedWorkers: number;
+      acceptingNewTasks?: boolean;
+      memoryProtection?: boolean;
+    }>("/v1/system/resources");
   }
 
   getStorageUsage() {

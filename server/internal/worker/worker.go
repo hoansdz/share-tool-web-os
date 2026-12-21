@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"webos-autolang-scheduler/internal/executor"
+	"webos-autolang-scheduler/internal/monitor"
 	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
 )
@@ -21,39 +22,61 @@ type JobExecutor interface {
 // lease fencing, and streaming event dispatch.
 type Worker struct {
 	ID                string
+	Index             int
 	Store             store.Store
 	Executor          JobExecutor
 	Dispatcher        *scheduler.Dispatcher
+	Monitor           *monitor.Monitor
 	PollInterval      time.Duration
 	LeaseDuration     time.Duration
 	HeartbeatInterval time.Duration
+	AcceptCtx         context.Context // Cancelled first on SIGTERM to stop claiming new jobs
 }
 
-func (w *Worker) Run(ctx context.Context) {
+func (w *Worker) Run(execCtx context.Context) {
 	poll := w.PollInterval
 	if poll <= 0 {
 		poll = 500 * time.Millisecond
+	}
+	acceptCtx := w.AcceptCtx
+	if acceptCtx == nil {
+		acceptCtx = execCtx
 	}
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
 
 	for {
 		select {
-		case <-ctx.Done():
+		case <-acceptCtx.Done():
+			return
+		case <-execCtx.Done():
 			return
 		default:
 		}
 
-		job := w.Store.ClaimNextQueuedRun(w.ID, w.lease())
-		if job == nil {
+		if w.Monitor != nil && !w.Monitor.CanAcceptTask(w.Index) {
 			select {
-			case <-ctx.Done():
+			case <-acceptCtx.Done():
+				return
+			case <-execCtx.Done():
 				return
 			case <-ticker.C:
 			}
 			continue
 		}
-		w.executeJob(ctx, job)
+
+		job := w.Store.ClaimNextQueuedRun(w.ID, w.lease())
+		if job == nil {
+			select {
+			case <-acceptCtx.Done():
+				return
+			case <-execCtx.Done():
+				return
+			case <-ticker.C:
+			}
+			continue
+		}
+		w.executeJob(execCtx, job)
 	}
 }
 
@@ -109,6 +132,8 @@ func (w *Worker) executeJob(parentCtx context.Context, job *store.ClaimedJob) {
 	req := executor.ExecutionRequest{
 		TaskID:         taskID,
 		RunID:          runID,
+		ParentRunID:    job.Run.ParentRunID,
+		RootRunID:      job.Run.RootRunID,
 		OwnerID:        ownerID,
 		ProjectID:      job.Task.ProjectID,
 		ScriptName:     job.Script.Name,
@@ -176,7 +201,46 @@ func (w *Worker) executeJob(parentCtx context.Context, job *store.ClaimedJob) {
 	close(done)
 
 	now := time.Now().UTC()
+	inputBytesLen := int64(len(inputBytes))
+	outputBytesLen := int64(len(res.OutputJSON))
+	execTarget := job.Run.ExecutionTarget
+	if execTarget == "" {
+		execTarget = "server"
+	}
+	recordMetric := func(status store.RunStatus) {
+		w.Store.RecordExecutionMetric(store.ExecutionMetric{
+			RunID:           runID,
+			TaskID:          taskID,
+			OwnerID:         ownerID,
+			ProjectID:       job.Task.ProjectID,
+			ScriptID:        job.Script.ID,
+			ScriptName:      job.Script.Name,
+			DeploymentID:    job.Run.DeploymentID,
+			ExecutionTarget: execTarget,
+			CompileMs:       res.CompileMs,
+			ExecutionMs:     res.DurationMs,
+			TotalDurationMs: res.DurationMs,
+			InputBytes:      inputBytesLen,
+			OutputBytes:     outputBytesLen,
+			Attempt:         job.Run.Attempt,
+			Status:          string(status),
+			CreatedAt:       now.Format(time.RFC3339),
+		})
+	}
+
 	switch res.Status {
+	case "WAITING_CHILDREN":
+		mode := res.WaitMode
+		if mode == "" {
+			mode = "all"
+		}
+		requeued, _ := w.Store.EnterWaitChildren(runID, w.ID, mode, res.WaitTargetID, "waiting_children", now)
+		if requeued {
+			w.publish(ownerID, "run", taskID, runID, map[string]any{"status": store.StatusQueued, "message": "Tác vụ con đã hoàn tất"})
+		} else {
+			w.publish(ownerID, "run", taskID, runID, map[string]any{"status": store.StatusWaitingChildren, "message": "Đang chờ tác vụ con hoàn tất"})
+		}
+		recordMetric(store.StatusWaitingChildren)
 	case "COMPLETED":
 		var parsedOutput any
 		if res.HasOutput && res.OutputJSON != "" {
@@ -189,6 +253,7 @@ func (w *Worker) executeJob(parentCtx context.Context, job *store.ClaimedJob) {
 					if err := store.ValidateSchemaPayload(job.Script.Manifest.Output, obj, "output"); err != nil {
 						_ = w.Store.FailRunByWorker(runID, w.ID, store.StatusFailed, err.Error(), now)
 						w.publish(ownerID, "error", taskID, runID, map[string]any{"status": store.StatusFailed, "error": err.Error()})
+						recordMetric(store.StatusFailed)
 						return
 					}
 				}
@@ -198,18 +263,32 @@ func (w *Worker) executeJob(parentCtx context.Context, job *store.ClaimedJob) {
 			errMsg := fmt.Sprintf("Không thể lưu kết quả: %v", err)
 			_ = w.Store.FailRunByWorker(runID, w.ID, store.StatusFailed, errMsg, now)
 			w.publish(ownerID, "error", taskID, runID, map[string]any{"status": store.StatusFailed, "error": errMsg})
+			recordMetric(store.StatusFailed)
 			return
 		}
+		_ = w.Store.ResolveWaitingParents(now)
+		recordMetric(store.StatusCompleted)
 		w.publish(ownerID, "output", taskID, runID, map[string]any{
 			"status":   store.StatusCompleted,
 			"progress": 100,
 			"output":   parsedOutput,
 		})
 	case "CANCELLED":
+		// Distinguish graceful system shutdown from user-requested cancellation
+		if parentCtx.Err() != nil && !w.Store.IsRunCancelling(runID) {
+			if w.Store.RequeueInterruptedRun(runID, w.ID, "Máy chủ khởi động lại, tác vụ được đưa lại hàng đợi", now) {
+				w.publish(ownerID, "run", taskID, runID, map[string]any{"status": store.StatusQueued, "message": "Đưa lại hàng đợi do shutdown"})
+				return
+			}
+		}
 		_ = w.Store.FailRunByWorker(runID, w.ID, store.StatusCancelled, res.Message, now)
+		_ = w.Store.ResolveWaitingParents(now)
+		recordMetric(store.StatusCancelled)
 		w.publish(ownerID, "run", taskID, runID, map[string]any{"status": store.StatusCancelled, "message": res.Message})
 	case "TIMEOUT":
 		_ = w.Store.FailRunByWorker(runID, w.ID, store.StatusTimeout, res.Error, now)
+		_ = w.Store.ResolveWaitingParents(now)
+		recordMetric(store.StatusTimeout)
 		w.publish(ownerID, "error", taskID, runID, map[string]any{"status": store.StatusTimeout, "error": res.Error})
 	default:
 		msg := res.Error
@@ -217,6 +296,8 @@ func (w *Worker) executeJob(parentCtx context.Context, job *store.ClaimedJob) {
 			msg = res.Message
 		}
 		_ = w.Store.FailRunByWorker(runID, w.ID, store.StatusFailed, msg, now)
+		_ = w.Store.ResolveWaitingParents(now)
+		recordMetric(store.StatusFailed)
 		w.publish(ownerID, "error", taskID, runID, map[string]any{"status": store.StatusFailed, "error": msg})
 	}
 }

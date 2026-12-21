@@ -21,7 +21,10 @@ func TestSanitizeAndContainerName(t *testing.T) {
 	if name1 == name2 {
 		t.Fatalf("expected isolated container names, got same %q", name1)
 	}
-	if got := SanitizeDisplayUser("Ngọc Hoàn!"); got != "ngchon" {
+	if got := SanitizeDisplayUser("Ngọc Hoàn!"); got != "ngochoan" {
+		t.Fatalf("unexpected display user: %q", got)
+	}
+	if got := SanitizeDisplayUser("Đặng Minh Tuấn"); got != "dangminhtuan" {
 		t.Fatalf("unexpected display user: %q", got)
 	}
 	if got := SanitizeDisplayUser("   "); got != "webos" {

@@ -21,6 +21,11 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - When creating, editing, or reviewing any Autolang (`.atl`) app or SDK capability in this repository, read [`AUTOLANG_AGENT_GUIDE.md`](AUTOLANG_AGENT_GUIDE.md) first (standardized static `Os*` services, UI enums, removed legacy APIs, and `autolang-compiler` 0.0.34 rules).
 - Verify edits via `npm run test:autolang`, `npm run typecheck`, or the internal compiler endpoint `GET|POST /api/autolang/compile-all` (`src/app/api/autolang/compile-all/route.ts`).
 
+## Non-Native App Ownership & App Studio Placement (Mandatory)
+
+- Whenever creating or registering any non-native app (`engine: "autolang"` or `"quickjs"`), bind its ownership directly to the single admin user ID `a41439fe-3096-402b-873b-6c577daf454c` (set `manifest.author.id = "a41439fe-3096-402b-873b-6c577daf454c"`).
+- Always target `~/Apps/<appId>` so the project can be opened and edited directly in App Studio. When live browser/Supabase `~/Apps` storage is not directly writable from the current environment, also generate a valid `<appId>.webos-project.json` bundle (format `"webos-project"`, version `1`) for one-click import into `~/Apps/<appId>` via App Studio.
+
 ## Documentation Sync Requirement (Mandatory)
 
 - Every time an agent updates code, features, SDK APIs, UI components, or architecture in this repository, it MUST update all affected documentation before finishing:

@@ -70,13 +70,32 @@ func (e *Engine) runLeaseLoop(ctx context.Context) {
 	ticker := time.NewTicker(e.Config.LeaseInterval)
 	defer ticker.Stop()
 
+	// Immediate recovery pass on startup for expired leases, retry wait, and waiting parents.
+	now := time.Now().UTC()
+	if n := e.Store.RecoverExpiredLeases(now); n > 0 {
+		log.Printf("[scheduler-engine] recovered %d expired run leases on startup", n)
+	}
+	if n := e.Store.PromoteRetryWaitRuns(now); n > 0 {
+		log.Printf("[scheduler-engine] promoted %d retry-wait runs on startup", n)
+	}
+	if n := e.Store.ResolveWaitingParents(now); n > 0 {
+		log.Printf("[scheduler-engine] woke %d waiting parent runs on startup", n)
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-ticker.C:
-			if n := e.Store.RecoverExpiredLeases(now.UTC()); n > 0 {
+		case tick := <-ticker.C:
+			t := tick.UTC()
+			if n := e.Store.RecoverExpiredLeases(t); n > 0 {
 				log.Printf("[scheduler-engine] recovered %d expired run leases", n)
+			}
+			if n := e.Store.PromoteRetryWaitRuns(t); n > 0 {
+				log.Printf("[scheduler-engine] promoted %d retry-wait runs", n)
+			}
+			if n := e.Store.ResolveWaitingParents(t); n > 0 {
+				log.Printf("[scheduler-engine] woke %d waiting parent runs", n)
 			}
 		}
 	}

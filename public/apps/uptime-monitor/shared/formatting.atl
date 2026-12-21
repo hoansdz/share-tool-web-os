@@ -1,0 +1,204 @@
+// Shared pure formatting and validation helpers for Uptime Monitor
+
+fun sanitizeUrlForDisplay(url: String): String {
+    var s: String = url
+    val qIdx = s.indexOf("?")
+    if (qIdx >= 0) {
+        s = s.substring(0, qIdx)
+    }
+    val hIdx = s.indexOf("#")
+    if (hIdx >= 0) {
+        s = s.substring(0, hIdx)
+    }
+    return s
+}
+
+fun extractHostname(url: String): String {
+    val clean = sanitizeUrlForDisplay(url)
+    var s: String = clean
+    if (s.startsWith("https://")) {
+        s = s.substring(8, s.length())
+    } else if (s.startsWith("http://")) {
+        s = s.substring(7, s.length())
+    }
+    val slashIdx = s.indexOf("/")
+    if (slashIdx >= 0) {
+        s = s.substring(0, slashIdx)
+    }
+    return s
+}
+
+fun validateMonitorUrl(url: String): String {
+    val trimmed = url.trim()
+    if (trimmed == "") {
+        return "URL không được để trống."
+    }
+    if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+        return "Chỉ hỗ trợ giao thức http:// hoặc https://."
+    }
+    if (trimmed.indexOf("@") >= 0) {
+        val afterScheme = if (trimmed.startsWith("https://")) trimmed.substring(8, trimmed.length()) else trimmed.substring(7, trimmed.length())
+        val slashIdx = afterScheme.indexOf("/")
+        val authority = if (slashIdx >= 0) afterScheme.substring(0, slashIdx) else afterScheme
+        if (authority.indexOf("@") >= 0) {
+            return "Không cho phép thông tin đăng nhập trong URL."
+        }
+    }
+    val host = extractHostname(trimmed).toLowerCase()
+    if (host == "") {
+        return "URL thiếu tên miền đích."
+    }
+    if (host == "localhost" || host.startsWith("localhost:") || host.startsWith("127.") || host == "0.0.0.0" || host.startsWith("169.254.") || host.startsWith("10.") || host.startsWith("192.168.")) {
+        return "Không cho phép giám sát địa chỉ nội bộ hoặc metadata endpoint."
+    }
+    return ""
+}
+
+fun formatDurationMs(ms: Int): String {
+    if (ms <= 0) {
+        return "-"
+    }
+    if (ms < 1000) {
+        return ms.toString() + " ms"
+    }
+    val sec = ms / 1000
+    val rem = (ms % 1000) / 100
+    return sec.toString() + "." + rem.toString() + " s"
+}
+
+fun formatDowntimeSeconds(totalSec: Int): String {
+    if (totalSec <= 0) {
+        return "0 giây"
+    }
+    if (totalSec < 60) {
+        return totalSec.toString() + " giây"
+    }
+    val mins = totalSec / 60
+    if (mins < 60) {
+        return mins.toString() + " phút"
+    }
+    val hours = mins / 60
+    val remMins = mins % 60
+    return hours.toString() + " giờ " + remMins.toString() + " phút"
+}
+
+fun formatRelativeMs(nowMs: Int, targetMs: Int): String {
+    if (targetMs <= 0) {
+        return "Chưa kiểm tra"
+    }
+    var diffSec = (nowMs - targetMs) / 1000
+    if (diffSec < 0) {
+        diffSec = 0
+    }
+    if (diffSec < 5) {
+        return "Vừa xong"
+    }
+    if (diffSec < 60) {
+        return diffSec.toString() + " giây trước"
+    }
+    val mins = diffSec / 60
+    if (mins < 60) {
+        return mins.toString() + " phút trước"
+    }
+    val hours = mins / 60
+    if (hours < 24) {
+        return hours.toString() + " giờ trước"
+    }
+    val days = hours / 24
+    return days.toString() + " ngày trước"
+}
+
+fun formatIntervalLabel(seconds: Int): String {
+    return when (seconds) {
+        60 -> "1 phút"
+        180 -> "3 phút"
+        300 -> "5 phút"
+        600 -> "10 phút"
+        900 -> "15 phút"
+        1800 -> "30 phút"
+        3600 -> "1 giờ"
+        else -> {
+            if (seconds >= 60 && seconds % 60 == 0) {
+                (seconds / 60).toString() + " phút"
+            } else {
+                seconds.toString() + " giây"
+            }
+        }
+    }
+}
+
+fun parseIntervalOption(label: String): Int {
+    return when (label) {
+        "1 phút" -> 60
+        "3 phút" -> 180
+        "5 phút" -> 300
+        "10 phút" -> 600
+        "15 phút" -> 900
+        "30 phút" -> 1800
+        "1 giờ" -> 3600
+        else -> 600
+    }
+}
+
+fun formatPercentValue(value: Double): String {
+    val scaled = (value * 100.0).toInt()
+    val whole = scaled / 100
+    val frac = scaled % 100
+    val fracStr = if (frac < 10) "0" + frac.toString() else frac.toString()
+    return whole.toString() + "." + fracStr + "%"
+}
+
+fun intervalOptionLabel(seconds: Int): String {
+    return when (seconds) {
+        60 -> "1 phút"
+        180 -> "3 phút"
+        300 -> "5 phút"
+        600 -> "10 phút"
+        900 -> "15 phút"
+        1800 -> "30 phút"
+        3600 -> "1 giờ"
+        else -> "10 phút"
+    }
+}
+
+fun parseTimeoutOption(label: String): Int {
+    return when (label) {
+        "5 giây" -> 5
+        "10 giây" -> 10
+        "15 giây" -> 15
+        "20 giây" -> 20
+        "30 giây" -> 30
+        else -> 15
+    }
+}
+
+fun timeoutOptionLabel(seconds: Int): String {
+    return when (seconds) {
+        5 -> "5 giây"
+        10 -> "10 giây"
+        15 -> "15 giây"
+        20 -> "20 giây"
+        30 -> "30 giây"
+        else -> "15 giây"
+    }
+}
+
+fun parseRetryOption(label: String): Int {
+    return when (label) {
+        "0 lần" -> 0
+        "1 lần" -> 1
+        "2 lần" -> 2
+        "3 lần" -> 3
+        else -> 2
+    }
+}
+
+fun retryOptionLabel(count: Int): String {
+    return when (count) {
+        0 -> "0 lần"
+        1 -> "1 lần"
+        2 -> "2 lần"
+        3 -> "3 lần"
+        else -> "2 lần"
+    }
+}

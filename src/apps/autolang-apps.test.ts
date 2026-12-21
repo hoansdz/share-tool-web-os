@@ -606,9 +606,12 @@ it("compiles every saved project from the signed-in user's ~/Apps", async () => 
     expect(snapshot.owner).toMatch(/^[a-f0-9-]{36}$/i);
     expect(snapshot.error).toBeUndefined();
     expect(Array.isArray(snapshot.apps)).toBe(true);
-    expect(snapshot.apps.length).toBeGreaterThan(0);
-    console.info("~/Apps", snapshot.apps.map((app: { name: string }) => app.name));
-    expect(await checkSavedApps(snapshot.apps)).toEqual([]);
+    // Tabs opened before hot reload may still include the registry's backup directory.
+    const apps = (snapshot.apps as Awaited<ReturnType<typeof collectUserApps>>)
+      .filter(app => app.name !== ".history");
+    expect(apps.length).toBeGreaterThan(0);
+    console.info("~/Apps", apps.map(app => app.name));
+    expect(await checkSavedApps(apps)).toEqual([]);
   } finally {
     if (existsSync(request) && readFileSync(request, "utf8") === id) rmSync(request);
     rmSync(response, { force: true });

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "description": "Kiểm tra trạng thái HTTP/HTTPS cho một monitor từ Scheduler Server.",
+  "input": {
+    "type": "object",
+    "required": ["monitorId", "url"],
+    "properties": {
+      "monitorId": { "type": "string" },
+      "url": { "type": "string" },
+      "method": { "type": "string", "default": "GET" },
+      "timeoutSeconds": { "type": "integer", "default": 15 },
+      "retryCount": { "type": "integer", "default": 2 },
+      "expectedStatusMin": { "type": "integer", "default": 200 },
+      "expectedStatusMax": { "type": "integer", "default": 299 },
+      "slowThresholdMs": { "type": "integer", "default": 3000 },
+      "monitorName": { "type": "string", "default": "" },
+      "testOnly": { "type": "boolean", "default": false }
+    }
+  },
+  "output": {
+    "type": "object",
+    "required": ["monitorId", "status", "statusCode", "durationMs", "checkedAt", "attempts", "errorType", "error"],
+    "properties": {
+      "monitorId": { "type": "string" },
+      "status": { "type": "string" },
+      "statusCode": { "type": "integer" },
+      "durationMs": { "type": "integer" },
+      "checkedAt": { "type": "string" },
+      "attempts": { "type": "integer" },
+      "errorType": { "type": "string" },
+      "error": { "type": "string" }
+    }
+  },
+  "execution": {
+    "maxTasks": 100,
+    "maxConcurrent": 5,
+    "timeoutSeconds": 60,
+    "onDuplicate": "returnExisting",
+    "onBusy": "queue",
+    "retry": 0
+  },
+  "result": {
+    "enabled": true,
+    "retentionDays": 7
+  },
+  "permissions": ["network", "cache", "cloud.read", "cloud.write"]
+}

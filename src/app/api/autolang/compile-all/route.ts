@@ -46,7 +46,7 @@ function collectAtlFilesRecursive(rootDir: string, currentDir: string, out: Reco
     const stat = statSync(full);
     if (stat.isDirectory()) {
       collectAtlFilesRecursive(rootDir, full, out);
-    } else if (name.toLowerCase().endsWith(".atl")) {
+    } else if (name.toLowerCase().endsWith(".atl") || name.toLowerCase().endsWith(".manifest.json")) {
       const rel = relative(rootDir, full).replace(/\\/g, "/");
       out[rel] = readFileSync(full, "utf8");
     }

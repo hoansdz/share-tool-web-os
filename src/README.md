@@ -23,3 +23,5 @@ DesktopShell → bootstrapShell() → openApp(id) → loadApp(id) → AppHost.st
 ```
 
 Không component nào được gọi trực tiếp vào engine hay giao tiếp với Worker; mọi thứ đi qua `src/runtime/shell/app-host-manager.ts`.
+
+Trong tối đa 5 giây đầu, src/instrumentation-client.ts gỡ riêng thuộc tính bis_skin_checked có giá trị 1 trên div để tránh cảnh báo hydration khi tiện ích trình duyệt sửa HTML. Các cảnh báo khác của React vẫn hiển thị.

@@ -1,0 +1,1 @@
+export const TERMINAL_OWNER_ID = "a41439fe-3096-402b-873b-6c577daf454c";

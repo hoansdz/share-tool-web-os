@@ -10,6 +10,7 @@ import {
 import { subscribeSchedulerEvents } from "@/runtime/autolang/scheduler/transport/sse-client";
 import type {
   ScheduleLogEntry,
+  ScheduleRunNode,
   ScheduleTaskSummary,
 } from "@/runtime/autolang/scheduler/contracts/types";
 import { ToolButton } from "../../ui";
@@ -37,6 +38,15 @@ export function StudioScheduleDashboard({
   );
 
   const [tasks, setTasks] = useState<ScheduleTaskSummary[]>([]);
+  const [runTree, setRunTree] = useState<ScheduleRunNode[]>([]);
+  const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
+  const [serverMetrics, setServerMetrics] = useState<{
+    runningTasks: number;
+    pendingTasks: number;
+    waitingChildrenTasks?: number;
+    failedTasks: number;
+    container?: { memoryUsedMB: number; memoryLimitMB: number; allowedWorkers: number; baseWorkers: number };
+  } | null>(null);
   const [usage, setUsage] = useState<StorageUsageResponse | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<DetailTab>("overview");
@@ -52,12 +62,16 @@ export function StudioScheduleDashboard({
     setLoading(true);
     setError(null);
     try {
-      const [list, storage] = await Promise.all([
+      const [list, storage, tree, metrics] = await Promise.all([
         transport.listTasks(projectId ? { projectId } : undefined),
         transport.getStorageUsage().catch(() => null),
+        transport.getRunTree(projectId ?? undefined).catch(() => []),
+        transport.getMetrics(projectId ?? undefined).catch(() => null),
       ]);
       setTasks(Array.isArray(list) ? list : []);
+      setRunTree(Array.isArray(tree) ? tree : []);
       if (storage) setUsage(storage);
+      if (metrics) setServerMetrics(metrics);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không thể tải danh sách lịch chạy.");
     } finally {
@@ -141,11 +155,20 @@ export function StudioScheduleDashboard({
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 text-[11px] text-[var(--os-fg)]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--os-line-soft)] pb-1.5">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <span className="font-medium">Quản lý lịch chạy</span>
           {usage ? (
             <span className="text-[10px] text-[var(--os-muted)]">
               Dung lượng: {formatBytes(usage.usedBytes)} / {formatBytes(usage.quotaBytes)}
+            </span>
+          ) : null}
+          {serverMetrics ? (
+            <span className="text-[10px] text-[var(--os-muted)]">
+              Đang chạy: {serverMetrics.runningTasks} | Chờ: {serverMetrics.pendingTasks} | Chờ con:{" "}
+              {serverMetrics.waitingChildrenTasks ?? 0} | Lỗi: {serverMetrics.failedTasks}
+              {serverMetrics.container
+                ? ` | Worker: ${serverMetrics.container.allowedWorkers}/${serverMetrics.container.baseWorkers} | RAM: ${serverMetrics.container.memoryUsedMB.toFixed(0)}/${serverMetrics.container.memoryLimitMB.toFixed(0)} MB`
+                : ""}
             </span>
           ) : null}
         </div>
@@ -175,26 +198,69 @@ export function StudioScheduleDashboard({
                 <tr className="border-b border-[var(--os-line-soft)]">
                   <th className="px-2 py-1.5 font-medium">Lịch chạy</th>
                   <th className="px-2 py-1.5 font-medium">Tên tác vụ</th>
+                  <th className="px-2 py-1.5 font-medium">Môi trường</th>
                   <th className="px-2 py-1.5 font-medium">Trạng thái</th>
                   <th className="px-2 py-1.5 font-medium">Tiến độ</th>
                 </tr>
               </thead>
               <tbody>
-                {tasks.map((task) => (
-                  <tr
-                    key={task.id}
-                    onClick={() => setSelectedId(task.id)}
-                    className={cn(
-                      "cursor-pointer border-b border-[var(--os-line-soft)]/60 hover:bg-[var(--os-hover)]",
-                      selectedId === task.id && "bg-[var(--os-hover)] font-medium",
-                    )}
-                  >
-                    <td className="px-2 py-1.5">{task.scriptName}</td>
-                    <td className="px-2 py-1.5">{task.taskName}</td>
-                    <td className="px-2 py-1.5">{task.status}</td>
-                    <td className="px-2 py-1.5">{task.progress}%</td>
-                  </tr>
-                ))}
+                {tasks.map((task) => {
+                  const childRuns = task.runId
+                    ? runTree.filter((r) => r.parentRunId === task.runId)
+                    : [];
+                  const expanded = Boolean(task.runId && expandedParents[task.runId]);
+                  return (
+                    <>
+                      <tr
+                        key={task.id}
+                        onClick={() => setSelectedId(task.id)}
+                        className={cn(
+                          "cursor-pointer border-b border-[var(--os-line-soft)]/60 hover:bg-[var(--os-hover)]",
+                          selectedId === task.id && "bg-[var(--os-hover)] font-medium",
+                        )}
+                      >
+                        <td className="px-2 py-1.5">
+                          <div className="flex items-center gap-1">
+                            {childRuns.length > 0 && task.runId ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setExpandedParents((prev) => ({
+                                    ...prev,
+                                    [task.runId!]: !prev[task.runId!],
+                                  }));
+                                }}
+                                className="rounded border border-[var(--os-line-soft)] px-1 text-[9px] hover:bg-[var(--os-hover)]"
+                              >
+                                {expanded ? "Thu gọn" : `Con (${childRuns.length})`}
+                              </button>
+                            ) : null}
+                            <span>{task.scriptName}</span>
+                          </div>
+                        </td>
+                        <td className="px-2 py-1.5">{task.taskName}</td>
+                        <td className="px-2 py-1.5">{task.executionTarget || "server"}</td>
+                        <td className="px-2 py-1.5">{task.status}</td>
+                        <td className="px-2 py-1.5">{task.progress}%</td>
+                      </tr>
+                      {expanded
+                        ? childRuns.map((child) => (
+                            <tr
+                              key={child.id}
+                              className="border-b border-[var(--os-line-soft)]/40 bg-[var(--os-hover)]/30 text-[10px] text-[var(--os-muted)]"
+                            >
+                              <td className="py-1 pl-6 pr-2">{child.childKey || child.id}</td>
+                              <td className="px-2 py-1">Lần thử {child.attempt}</td>
+                              <td className="px-2 py-1">{child.executionTarget || "server"}</td>
+                              <td className="px-2 py-1">{child.status}</td>
+                              <td className="px-2 py-1">{child.progress}%</td>
+                            </tr>
+                          ))
+                        : null}
+                    </>
+                  );
+                })}
               </tbody>
             </table>
           )}
@@ -216,6 +282,11 @@ export function StudioScheduleDashboard({
                   <ToolButton onClick={() => void runAction(() => transport.cancelTask(selectedTask.id))}>
                     Hủy
                   </ToolButton>
+                  {selectedTask.runId ? (
+                    <ToolButton onClick={() => void runAction(() => transport.cancelRunTree(selectedTask.runId!))}>
+                      Hủy cả cây
+                    </ToolButton>
+                  ) : null}
                   <ToolButton onClick={() => void runAction(() => transport.deleteTask(selectedTask.id))}>
                     Xóa
                   </ToolButton>
@@ -251,6 +322,11 @@ export function StudioScheduleDashboard({
                   <div className="space-y-1 font-sans text-[11px]">
                     <div>Trạng thái: {selectedTask.status}</div>
                     <div>Tiến độ: {selectedTask.progress}%</div>
+                    {selectedTask.executionTarget ? <div>Môi trường: {selectedTask.executionTarget}</div> : null}
+                    {selectedTask.recoveryPolicy ? <div>Chính sách phục hồi: {selectedTask.recoveryPolicy}</div> : null}
+                    {selectedTask.checkpoint ? <div>Điểm lưu tạm: {selectedTask.checkpoint}</div> : null}
+                    {selectedTask.waitReason ? <div>Nguyên nhân chờ: {selectedTask.waitReason}</div> : null}
+                    {selectedTask.attempt ? <div>Lần thử: {selectedTask.attempt}</div> : null}
                     {selectedTask.message ? <div>Thông báo: {selectedTask.message}</div> : null}
                     {selectedTask.error ? <div className="text-[#be123c]">Lỗi: {selectedTask.error}</div> : null}
                     <div>Cập nhật: {selectedTask.updatedAt}</div>

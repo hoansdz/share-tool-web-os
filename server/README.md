@@ -65,10 +65,16 @@ go build -o bin/scheduler-server ./cmd/server
 - `internal/worker/worker.go` và `internal/worker/pool.go`: Worker pool cấu hình bằng `SCHEDULER_WORKERS`, claim nguyên tử, gọi `ProcessExecutor` (môi trường con cô lập không truyền secret của server), heartbeat gia hạn lease, hủy theo yêu cầu, lease fencing và graceful shutdown.
 - `migrations/002_scheduler_engine.sql`: Migration bổ sung cột `shared_modules`, `delete_after_at`, `source_hash` và index `idx_scheduler_tasks_due`.
 - `migrations/003_scheduler_server_modules.sql`: Migration bổ sung cột `server_modules JSONB NOT NULL DEFAULT '{}'::jsonb` trên bảng `scheduler_scripts` (an toàn cho các deployment cũ).
+- `migrations/004_scheduler_upgrade.sql`: Migration mở rộng trạng thái (`WAITING_CHILDREN`, `RETRY_WAIT`), chính sách phục hồi (`recovery_policy`, `retry_at`, `lease_token`), cây parent–child (`parent_run_id`, `root_run_id`, `depth`, `child_key`, `child_concurrency`, `wait_mode`, `wait_target_id`), `idempotency_key`, `misfire_policy` và bảng `scheduler_execution_metrics`.
+- `internal/monitor/monitor.go`: Theo dõi RAM container qua cgroup v2/v1 (fallback runtime Go) và điều chỉnh động số worker theo ngưỡng bộ nhớ (`200 / 300 / 380 / 450 MiB`) kèm hysteresis.
+- `internal/store/upgrade.go` và `internal/store/postgres_upgrade.go`: Đồng nhất logic phục hồi sau restart (`restart`, `resume`, `manual`, `none`), exponential backoff, `RETRY_WAIT`, giới hạn đồng thời (3 child/parent, 3 run/user, độ sâu 3, tối đa 50 child trực tiếp, 100 task/cây), hủy cả cây và tổng hợp chỉ số P50/P95.
+- `internal/executor/deps.go`: Phân tích phụ thuộc `@import("os/cache|temp|cloud|http")` để đăng ký SDK theo nhu cầu (có tương thích ngược với script cũ) và hàm rút gọn mã nguồn an toàn cho chuỗi ký tự khi deploy.
+- Endpoint mới: `GET /v1/runs/tree`, `POST /v1/runs/{id}/cancel-tree`, `GET /v1/metrics/scripts`, `GET /v1/system/resources`, `POST /v1/scheduler/wake`.
 
 ## Đồng bộ Deployment, Server SDK và App Studio
 
-- `internal/executor/rpc.go` và `internal/executor/sdk_sources.go`: Giao thức RPC JSONL hai chiều qua stdin/stdout giữa `ProcessExecutor` và tiến trình `autolang-executor` cho `OsCache`, `OsTemp`, `OsCloud`, kiểm tra quyền (`cache`, `temp`, `cloud.read`, `cloud.write`) và cách ly `(ownerId, projectId)` ngay tại tiến trình cha.
+- `internal/executor/rpc.go` và `internal/executor/sdk_sources.go`: Giao thức RPC JSONL hai chiều qua stdin/stdout giữa `ProcessExecutor` và tiến trình `autolang-executor` cho `OsCache`, `OsTemp`, `OsCloud`, `OsHttp`, kiểm tra quyền (`cache`, `temp`, `cloud.read`, `cloud.write`, `network`) và cách ly `(ownerId, projectId)` ngay tại tiến trình cha.
+- `internal/httpguard`: HTTP client bảo vệ SSRF cho `OsHttp` (chỉ `GET`/`HEAD`, chỉ `http`/`https`, kiểm tra IP sau phân giải DNS, chặn loopback/private/link-local/metadata, tắt redirect mặc định, giới hạn timeout và dung lượng phản hồi, phân loại lỗi `TIMEOUT`/`DNS_ERROR`/`TLS_ERROR`/`CONNECTION_ERROR`/`RESTRICTED_DESTINATION`).
 - `internal/serverapp/run.go`: Khởi tạo `cache.MemoryCache` dùng chung giữa worker và API `/v1/cache`, cấu hình `tempfs`, dọn thư mục tạm tồn đọng khi khởi động và định kỳ.
 - Kiểm thử tích hợp mới: `internal/api/deployment_validation_test.go` và `internal/executor/services_integration_test.go`.
 
@@ -129,15 +135,27 @@ CGO_ENABLED=1 go build -o bin/autolang-executor ./cmd/executor
 
 ## WebOS Native Linux Terminal Service
 
+### Cloud Terminal dành cho chủ hệ thống trên Render Free
+
+1. Dùng Blueprint riêng [render-terminal.yaml](../render-terminal.yaml) từ nhánh đã có mã Terminal. Giữ nguyên Blueprint Scheduler. Dockerfile.render-terminal build ba binary Go và cài AGY từ Google bằng user webos. Service chạy trực tiếp Bash trên PTY Linux, không cần Docker socket.
+2. Đặt TERMINAL_ALLOWED_ORIGINS bằng origin WebOS thực tế, ví dụ https://webos.example.org. Thêm http://localhost:3000 nếu cần dùng giao diện dev. Đặt TERMINAL_AUTH_SECRET ngẫu nhiên riêng, tối thiểu 32 ký tự, trùng với Next.js. Không đưa vào Git, NEXT_PUBLIC_ hoặc build args. Không sao chép biến môi trường của Scheduler.
+3. Sau deploy, kiểm tra GET /health và GET /v1/terminal/sessions không có token lần lượt trả 200 và 401. Đặt TERMINAL_SERVICE_URL trên Next.js bằng URL HTTPS thực do Render cấp, không thêm /v1, rồi khởi động lại Next.js. Blueprint tắt tự động deploy.
+4. Đăng nhập WebOS bằng tài khoản có UUID a41439fe-3096-402b-873b-6c577daf454c. Mở dự án trong ~/Apps và chọn AGY. Kiểm tra pwd, agy --version, webos --help, atl --version. Thử xác thực Google theo hướng dẫn của CLI, sửa tệp thử rồi kiểm tra Studio nhận thay đổi. Tài khoản khác phải nhận 403 từ API cấp phiên.
+
+Các tab dùng chung quyền của user webos. Chỉ chạy lệnh và dự án tin cậy. Chế độ local-process dành riêng cho một người. Render Free có thể ngủ, mất file và phiên đăng nhập AGY khi khởi động lại. Chỉ coi các file đã đồng bộ về Studio là bản lưu. Xóa file từ Studio nếu muốn xóa lâu dài. Hai service Free dùng chung ngân sách giờ của workspace. Theo dõi [hạn mức Render](https://render.com/docs/free) và dừng Terminal nếu cần ưu tiên Scheduler.
+
+Để tắt Terminal, suspend riêng service webos-terminal và gỡ TERMINAL_SERVICE_URL trên Next.js.
+
 Tách biệt hoàn toàn khỏi Scheduler Executor nhưng dùng chung Go module `webos-autolang-scheduler`.
 
 - `cmd/terminal/main.go`: Service HTTP + WebSocket độc lập (`GET /health`, `POST|GET /v1/terminal/sessions`, `GET|DELETE /v1/terminal/sessions/{id}`, `POST /v1/terminal/sessions/{id}/attach|detach`, `POST /v1/terminal/sessions/revoke-all`, `GET /v1/terminal/sessions/{id}/ws`).
 - `cmd/webos/main.go` và `internal/weboscli/`: Executable Linux `/usr/local/bin/webos` hỗ trợ `--json`, `--help`, `version`, `whoami`, `system`, `project`, `compile`, `app`, `schedule`, `sdk`, `open`, `studio`, `run`, `install`, `notify`, `clipboard`, `window`, `settings`, `cloud`, `logs`, `completion bash`.
 - `cmd/atl/main.go`: Executable cầu nối `/usr/local/bin/atl` cho Autolang (`compile`, `check`, `run`, `version`).
-- `internal/container/`: `DockerManager` quản lý vòng đời container cô lập theo từng user (non-root `1000:1000`, `--cap-drop ALL`, `no-new-privileges:true`, không mount docker socket, không truyền host secret, giới hạn CPU/RAM/PIDs).
-- `internal/terminal/`: Xác thực HMAC-SHA256 ngắn hạn, kiểm tra Origin, RFC 6455 WebSocket thuần Go (binary frame cho PTY + JSON control frame), ring buffer 64 KiB cho reconnect, giới hạn số session mỗi user và thu hồi session khi logout.
-- `internal/workspace/`: Cầu nối đồng bộ workspace có kiểm tra path traversal, loại trừ thư mục runtime (`.cache`, `.config`, `.local`, `node_modules`, `.venv`), hash SHA-256 và ghi nguyên tử (`WriteAtomic`).
-- `terminal-runtime/`: `Dockerfile` Ubuntu 24.04 LTS, `entrypoint.sh`, `bashrc`, `profile` và `scripts/install-agy.sh`.
+- `internal/container/`: `DockerManager` quản lý vòng đời container cô lập theo từng user (non-root `1000:1000`, `--cap-drop ALL`, `no-new-privileges:true`, không mount docker socket, không truyền host secret, giới hạn CPU/RAM/PIDs). Hỗ trợ `TERMINAL_HOST_WORKSPACE_ROOT` để ánh xạ đúng đường dẫn bind mount khi Terminal Service chạy trong Docker. Bao gồm `pty_linux.go` (PTY gốc qua `/dev/ptmx` và `TIOCSWINSZ`) và `stripVietnameseAccents` để chuẩn hóa tên hiển thị tiếng Việt có dấu.
+- `internal/terminal/`: Xác thực HMAC-SHA256 ngắn hạn, kiểm tra Origin, RFC 6455 WebSocket thuần Go (binary frame cho PTY + JSON control frame), ring buffer 64 KiB cho reconnect, giới hạn số session mỗi user, thu hồi session khi logout và API đồng bộ workspace (`workspace_handlers.go`: `scan?root=`, `GET/PUT/DELETE file`, `POST mkdir`, `POST rename`, hỗ trợ `utf8`/`base64` và kiểm tra `expectedHash`).
+- `internal/workspace/`: Cầu nối đồng bộ workspace có kiểm tra path traversal và symlink escape, loại trừ thư mục runtime và tệp nhạy cảm (`.cache`, `.config`, `.local`, `node_modules`, `.venv`, `.git`, `.next`, `__pycache__`, `.ssh`, `.agy`, `.env`, `*.pem`, `*.key`), hash SHA-256, `ScanScoped`, `MkdirSafe`, `RenameSafe` và ghi nguyên tử (`WriteAtomic` với tệp tạm duy nhất).
+- `internal/weboscli/`: Bổ sung nhóm lệnh `agent` (`list|status|install|update|launch`), `project validate|tree`, `docs`, `preview` và `schedule validate`.
+- `terminal-runtime/`: `Dockerfile` Ubuntu 24.04 LTS, `entrypoint.sh`, `bashrc`, `profile` và `scripts/install-agy.sh` (cài đặt Google Antigravity CLI chính thức vào `~/.local/bin/agy`).
 - `Dockerfile.terminal` và `docker-compose.terminal.yml`: Build và chạy Terminal Service cục bộ.
 
 ### Kiểm thử Terminal packages
@@ -148,3 +166,5 @@ go test -tags netgo -count=1 ./internal/container ./internal/terminal ./internal
 go vet -tags netgo ./internal/container ./internal/terminal ./internal/workspace ./internal/weboscli ./cmd/terminal ./cmd/webos ./cmd/atl
 go build -tags netgo ./cmd/terminal ./cmd/webos ./cmd/atl
 ```
+
+Docker Compose cho Terminal chỉ bind 127.0.0.1:8788 và yêu cầu TERMINAL_AUTH_SECRET trùng với biến phía Next.js. Không đặt khóa này vào biến NEXT_PUBLIC_. Driver Docker cần socket Docker của host. Blueprint Scheduler trên Render chưa cung cấp môi trường này. Tích hợp Render Sandboxes cần thêm driver quản lý phiên, PTY và file.

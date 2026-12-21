@@ -11,6 +11,8 @@ import {
   type AppVersionSnapshot,
 } from "@/apps/app-registry";
 import { isBuiltInDefaultApp, loadManifest, type AppIcon as AppIconName } from "@/apps/registry";
+import { saveCustomApp } from "@/apps/custom-apps";
+import { bundleToSavePayload, parseProjectBundle } from "@/apps/native/studio/studio-project-bundle";
 import { seedStarterApp } from "@/apps/native/studio/templates";
 import { AppIcon } from "@/components/shell/AppIcon";
 import { notifySystem } from "@/components/notifications/notify";
@@ -130,9 +132,22 @@ export function StoreAppView() {
       if (seeded) {
         useShellStore.getState().registerApp(seeded);
       } else {
-        await recordInstall({ appId: app.id, version: app.version, installedAt: Date.now() });
-        const manifest = await loadManifest(app.id).catch(() => null);
-        if (manifest) useShellStore.getState().registerApp(manifest);
+        const bundleRes = await fetch(`/apps/${app.id}/${app.id}.webos-project.json`, { cache: "no-store" }).catch(() => null);
+        if (bundleRes?.ok) {
+          const parsed = parseProjectBundle(await bundleRes.text());
+          if (!parsed.ok) {
+            throw new Error(parsed.error);
+          }
+          const payload = bundleToSavePayload(parsed.bundle);
+          await saveCustomApp(payload.manifest, payload.source, payload.extraFiles, {
+            replace: true,
+            source: "store-bundle",
+          });
+        } else {
+          await recordInstall({ appId: app.id, version: app.version, installedAt: Date.now() });
+          const manifest = await loadManifest(app.id).catch(() => null);
+          if (manifest) useShellStore.getState().registerApp(manifest);
+        }
       }
       setInstalled((current) => new Set(current).add(app.id));
       notifySystem("info", `Đã cài đặt ${app.name}`);

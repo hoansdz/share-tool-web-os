@@ -4,7 +4,8 @@ import {
   downloadFileFromSupabaseUsers,
   listSupabaseUserObjects,
   queueUserFileUpload,
-  removeFileFromSupabaseUsers,
+  queueUserFileDelete,
+  queueUserFileMove,
 } from "@/lib/supabase-storage";
 import { useAuthStore } from "@/store/auth-store";
 
@@ -588,7 +589,7 @@ export class OsFileSystem {
     this.cachedStats = null;
     this.emit({ path: normalized, kind: "remove" });
     if (this.shouldSyncCloud()) {
-      void removeFileFromSupabaseUsers(this.userId, normalized);
+      queueUserFileDelete(this.userId, normalized);
     }
   }
 
@@ -607,7 +608,7 @@ export class OsFileSystem {
       await this.writeText(target, await this.backend.read(source));
       await this.backend.remove(source, false);
       if (this.shouldSyncCloud()) {
-        void removeFileFromSupabaseUsers(this.userId, source);
+        queueUserFileMove(this.userId, source, target);
       }
     } else {
       await this.copyDirectory(source, target);

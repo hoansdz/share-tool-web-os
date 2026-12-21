@@ -1,6 +1,5 @@
 import { sanitizeUserScopeId } from "@/lib/permissions";
-import { deleteAppRecord, upsertAppRecord } from "@/lib/supabase-tables";
-import { createClient } from "@/utils/supabase/client";
+import { appRecordsClient, deleteAppRecord, upsertAppRecord } from "@/lib/supabase-tables";
 import type { TaskActionType } from "@/runtime/contracts/host-api";
 
 const CLOUD_APP_ID = "webos-scheduler";
@@ -162,9 +161,9 @@ export function clearAppSchedulesForApp(userId: string, appId: string): void {
  * devices (desktop/mobile). Local storage stays as a fast cache.
  */
 export async function syncAppSchedulesFromCloud(userId: string): Promise<void> {
-  const supabase = createClient();
-  if (!supabase) return;
   const scope = sanitizeUserScopeId(userId);
+  const supabase = await appRecordsClient(scope);
+  if (!supabase) return;
   try {
     const { data, error } = await supabase
       .from("app_records")
@@ -172,7 +171,11 @@ export async function syncAppSchedulesFromCloud(userId: string): Promise<void> {
       .eq("user_id", scope)
       .eq("app_id", CLOUD_APP_ID)
       .eq("table_name", CLOUD_TABLE_NAME);
-    if (error || !Array.isArray(data)) return;
+    if (error) {
+      console.warn("Không tải được lịch từ app_records. Giữ lịch trên thiết bị.", error.code, error.message);
+      return;
+    }
+    if (!Array.isArray(data)) return;
 
     const remoteEntries = data
       .map((row) => row.content as AppScheduleEntry | null)

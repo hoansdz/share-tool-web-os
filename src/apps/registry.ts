@@ -170,6 +170,17 @@ export async function loadManifest(appId: string): Promise<ToolManifest> {
   return loadPublicManifest(appId);
 }
 
+// Install history may outlive a project or belong to an older WebOS release.
+export async function installedPublicIds(ids: string[]): Promise<string[]> {
+  if (!ids.length) return [];
+  const response = await fetch("/api/apps/public-ids", { cache: "no-store" });
+  if (!response.ok) return [];
+  const list: unknown = await response.json();
+  if (!Array.isArray(list)) return [];
+  const available = new Set(list);
+  return ids.filter((id) => available.has(id));
+}
+
 async function loadPublicManifest(appId: string) {
   const raw = await fetchText(`/apps/${appId}/manifest.json`, appId);
   const manifest = parseManifest(JSON.parse(raw), `apps/${appId}`);

@@ -13,12 +13,12 @@ async function collectSources(dir: string, files: Record<string, string>, patter
 export async function collectUserApps() {
   const apps = [];
   for (const dir of await osFs.list(CUSTOM_APPS_DIR)) {
-    if (dir.kind !== "dir") continue;
+    if (dir.kind !== "dir" || dir.name === ".history") continue;
     const files: Record<string, string> = {};
     try {
       const manifest = await osFs.readText(dir.path + "/manifest.json");
       const js = JSON.parse(manifest)?.engine === "quickjs";
-      await collectSources(dir.path, files, js ? /\.js$/i : /\.atl$/i);
+      await collectSources(dir.path, files, js ? /\.js$/i : /(?:\.atl|^schedule\/[^/]+\.manifest\.json)$/i);
       apps.push({ name: dir.name, manifest, files });
     } catch (error) {
       apps.push({ name: dir.name, error: String(error) });
@@ -44,7 +44,7 @@ export function watchUserApps() {
       if (user.isMock || !useAuthStore.getState().hydratedFromSupabase) return;
       const owner = osFs.getUserScope();
       if (user.id !== owner) return;
-      const request = await fetch(endpoint, { cache: "no-store", headers: { "X-WebOS-Test": "1" } });
+      const request = await fetch(endpoint, { cache: "no-store", headers: { "X-WebOS-Test": "2" } });
       if (request.status === 204) return;
       if (!request.ok) throw new Error("Snapshot request HTTP " + request.status);
       const id = await request.text();

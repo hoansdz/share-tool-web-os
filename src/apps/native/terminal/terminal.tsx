@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { TERMINAL_OWNER_ID } from "@/lib/terminal-owner";
+import "@xterm/xterm/css/xterm.css";
 import { HOME, displayPath } from "@/lib/path";
 import { useAuthStore } from "@/store/auth-store";
 import { useSettingsStore } from "@/store/settings-store";
@@ -14,14 +16,29 @@ import {
   type TerminalAuthResponse,
   type TerminalControlMessage,
 } from "./client";
+import { useTerminalBridge } from "./use-terminal-bridge";
 
 type ConnectionState = "idle" | "connecting" | "connected" | "disconnected" | "error";
+
+export interface AgentLaunchRequest {
+  nonce: number;
+  agentId: string;
+  label: string;
+  projectRoot: string;
+  cwd: string;
+  command: string;
+  contextFile?: string;
+}
 
 interface TerminalTab {
   id: string;
   title: string;
   remoteId?: string;
+  kind: "shell" | "agent";
+  agentId?: string;
+  projectRoot: string;
   cwd: string;
+  pendingCommand?: string;
   status: ConnectionState;
   error?: string;
   cols: number;
@@ -32,6 +49,7 @@ interface TerminalProps {
   instanceId?: string;
   cliAppId?: string;
   directory?: string;
+  agentLaunchRequest?: AgentLaunchRequest | null;
   onDirectory?(cwd: string): void;
   onOpenFile?(path: string): void;
 }
@@ -52,20 +70,23 @@ const MOBILE_KEYS: ReadonlyArray<{ label: string; data: string; isMod?: "ctrl" |
 
 function mapWebosPathToLinux(path?: string): string {
   if (!path || path === HOME || path === "~") return "/home/webos";
+  if (path === "/home/webos" || path.startsWith("/home/webos/")) return path;
   if (path.startsWith(`${HOME}/`)) return `/home/webos${path.slice(HOME.length)}`;
   if (path.startsWith("~/")) return `/home/webos${path.slice(1)}`;
-  if (path.startsWith("/home/webos")) return path;
   return "/home/webos";
 }
 
-function makeLocalTab(index: number, cwd: string): TerminalTab {
+function makeLocalTab(index: number, cwd: string, extra?: Partial<TerminalTab>): TerminalTab {
   return {
     id: `local-${Date.now()}-${index}`,
     title: "Bash",
+    kind: "shell",
+    projectRoot: cwd,
     cwd,
     status: "connecting",
     cols: 120,
     rows: 32,
+    ...extra,
   };
 }
 
@@ -80,13 +101,16 @@ interface XtermHandle {
 
 export function TerminalApp(props: TerminalProps) {
   const userId = useAuthStore((state) => state.user.id);
+  useTerminalBridge(userId === TERMINAL_OWNER_ID);
+  if (userId !== TERMINAL_OWNER_ID) {
+    return <div className="p-4 text-sm">Cloud Terminal chỉ dành cho chủ hệ thống.</div>;
+  }
   return <TerminalWorkspace key={userId} {...props} />;
 }
 
-function TerminalWorkspace({ directory }: TerminalProps) {
+function TerminalWorkspace({ directory, agentLaunchRequest }: TerminalProps) {
   const initialCwd = mapWebosPathToLinux(directory);
   const authUser = useAuthStore((state) => state.user);
-  const role = useAuthStore((state) => state.role);
   const fontSize = useSettingsStore((state) => state.terminalFontSize);
   const setFontSize = useSettingsStore((state) => state.setTerminalFontSize);
 
@@ -140,6 +164,43 @@ function TerminalWorkspace({ directory }: TerminalProps) {
     setTabs((prev) => [...prev, next]);
     setActiveTabId(next.id);
   }, [activeTab?.cwd, initialCwd]);
+
+  // Open or focus an AI agent tab scoped to a specific project without spawning duplicates.
+  const handledLaunchNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (!agentLaunchRequest || agentLaunchRequest.nonce === handledLaunchNonceRef.current) return;
+    handledLaunchNonceRef.current = agentLaunchRequest.nonce;
+    const targetCwd = mapWebosPathToLinux(agentLaunchRequest.cwd);
+    const targetRoot = mapWebosPathToLinux(agentLaunchRequest.projectRoot);
+    const existing = tabs.find(
+      (t) =>
+        t.kind === "agent" &&
+        t.agentId === agentLaunchRequest.agentId &&
+        t.projectRoot === targetRoot &&
+        t.status !== "error",
+    );
+    if (existing) {
+      setActiveTabId(existing.id);
+      xtermRef.current?.focus();
+      return;
+    }
+    tabCounterRef.current += 1;
+    const projectName = targetRoot.split("/").filter(Boolean).pop() ?? "";
+    const title = projectName ? `${agentLaunchRequest.label} · ${projectName}` : agentLaunchRequest.label;
+    const context = agentLaunchRequest.contextFile;
+    const command = context && !/[\x00-\x1f\x7f]/.test(context)
+      ? "agy './" + context.replaceAll("'", "'\\''") + "'"
+      : "agy";
+    const next = makeLocalTab(tabCounterRef.current, targetCwd, {
+      title,
+      kind: "agent",
+      agentId: agentLaunchRequest.agentId,
+      projectRoot: targetRoot,
+      pendingCommand: command,
+    });
+    setTabs((prev) => [...prev, next]);
+    setActiveTabId(next.id);
+  }, [agentLaunchRequest, tabs]);
 
   const closeTab = useCallback(
     (tabId: string) => {
@@ -204,11 +265,8 @@ function TerminalWorkspace({ directory }: TerminalProps) {
       let searchMod: { SearchAddon: new () => any };
 
       try {
-        // @ts-expect-error Optional runtime dependency installed via npm install @xterm/xterm @xterm/addon-fit @xterm/addon-search
         xtermMod = await import("@xterm/xterm");
-        // @ts-expect-error Optional runtime dependency
         fitMod = await import("@xterm/addon-fit");
-        // @ts-expect-error Optional runtime dependency
         searchMod = await import("@xterm/addon-search");
       } catch {
         if (!disposed) {
@@ -274,24 +332,32 @@ function TerminalWorkspace({ directory }: TerminalProps) {
       resizeObserver.observe(hostEl);
 
       try {
-        const auth = await requestTerminalAuth({
-          userId: authUser.id,
-          displayName: authUser.name,
-          role,
-        });
+        const auth = await requestTerminalAuth();
         if (disposed) return;
         authRef.current = auth;
 
-        const sessionId =
-          activeTab.remoteId ??
-          (await createRemoteSession(auth, {
+        let sessionId = activeTab.remoteId;
+        if (sessionId) {
+          const response = await fetch(auth.serviceUrl + "/v1/terminal/sessions/" + encodeURIComponent(sessionId), {
+            headers: { Authorization: "Bearer " + auth.token }, cache: "no-store",
+          });
+          if (response.status === 404) sessionId = undefined;
+          else if (!response.ok) throw new Error("Terminal HTTP " + response.status);
+          else if (["closed", "exited"].includes((await response.json()).state)) sessionId = undefined;
+        }
+        if (disposed) return;
+        const fresh = !sessionId;
+        sessionId ??= (await createRemoteSession(auth, {
             title: activeTab.title,
             cwd: activeTab.cwd,
             cols: dims.cols,
             rows: dims.rows,
           })).id;
 
-        if (disposed) return;
+        if (disposed) {
+          if (fresh) void deleteRemoteSession(auth, sessionId);
+          return;
+        }
         updateTab(tabId, { remoteId: sessionId });
 
         const ws = new WebSocket(buildTerminalWsUrl(auth, sessionId));
@@ -300,7 +366,6 @@ function TerminalWorkspace({ directory }: TerminalProps) {
 
         ws.onopen = () => {
           if (disposed) return;
-          updateTab(tabId, { status: "connected", error: undefined });
           const msg: TerminalControlMessage = { type: "resize", cols: dims.cols, rows: dims.rows };
           ws.send(JSON.stringify(msg));
           term.focus();
@@ -320,7 +385,9 @@ function TerminalWorkspace({ directory }: TerminalProps) {
               } else if (ctrl.type === "exit") {
                 updateTab(tabId, { status: "disconnected" });
               } else if (ctrl.type === "status" && ctrl.status === "connected") {
-                updateTab(tabId, { status: "connected" });
+                const command = activeTab.pendingCommand ?? (fresh && activeTab.kind === "agent" ? "agy" : undefined);
+                if (command) ws.send(encoderRef.current.encode(command + "\r"));
+                updateTab(tabId, { status: "connected", error: undefined, pendingCommand: undefined });
               }
             } catch {
               term.write(event.data);
@@ -364,7 +431,7 @@ function TerminalWorkspace({ directory }: TerminalProps) {
       xtermRef.current?.dispose();
       xtermRef.current = null;
     };
-  }, [activeTab?.id, authUser.id, authUser.name, fontSize, reconnectNonce, role, sendBytes, updateTab]);
+  }, [activeTab?.id, authUser.id, authUser.name, fontSize, reconnectNonce, sendBytes, updateTab]);
 
   const statusText: Record<ConnectionState, string> = {
     idle: "Sẵn sàng",

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -121,6 +122,7 @@ func (c *WSConn) ReadFrame(maxBytes int64) (byte, []byte, error) {
 func (c *WSConn) WriteFrame(opcode byte, payload []byte) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 
 	header := make([]byte, 0, 10)
 	header = append(header, 0x80|(opcode&0x0F))

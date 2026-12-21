@@ -1,0 +1,36 @@
+{
+  "id": "uptime-monitor",
+  "name": "Uptime Monitor",
+  "version": "1.0.0",
+  "author": { "name": "WebOS Team", "id": "a41439fe-3096-402b-873b-6c577daf454c" },
+  "engine": "autolang",
+  "entry": "main.atl",
+  "modules": [
+    "shared/models.atl",
+    "shared/formatting.atl",
+    "shared/statistics.atl",
+    "lib/store.atl",
+    "lib/views.atl"
+  ],
+  "description": "Quản lý, kiểm tra và giám sát trạng thái website, API và server theo chu kỳ bằng WebOS Scheduler.",
+  "icon": "monitor",
+  "multiInstance": false,
+  "supportsMobile": true,
+  "permissions": {
+    "ui": true,
+    "notifications": true,
+    "cloud": { "read": true, "write": true },
+    "net": { "allowedOrigins": [] }
+  },
+  "limits": {
+    "maxMemoryBytes": 33554432,
+    "maxOpcodeCount": 5000000,
+    "timeoutMs": 5000
+  },
+  "ui": {
+    "width": 1060,
+    "height": 720,
+    "minWidth": 420,
+    "minHeight": 420
+  }
+}

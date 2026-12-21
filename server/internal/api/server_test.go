@@ -182,8 +182,14 @@ func TestClaimLeaseRecoveryAndCron(t *testing.T) {
 		t.Fatalf("expected claimed running job")
 	}
 	recovered := st.RecoverExpiredLeases(time.Now().UTC().Add(time.Second))
-	if recovered != 1 || claimed.Run.Status != store.StatusQueued || claimed.Run.Attempt != 2 {
-		t.Fatalf("expected lease recovery requeue with attempt=2, got recovered=%d status=%s attempt=%d", recovered, claimed.Run.Status, claimed.Run.Attempt)
+	if recovered != 1 || claimed.Run.Status != store.StatusRetryWait || claimed.Run.Attempt != 2 {
+		t.Fatalf("expected lease recovery RETRY_WAIT with attempt=2, got recovered=%d status=%s attempt=%d", recovered, claimed.Run.Status, claimed.Run.Attempt)
+	}
+	if promoted := st.PromoteRetryWaitRuns(time.Now().UTC().Add(60 * time.Second)); promoted != 1 {
+		t.Fatalf("expected 1 promoted run after backoff, got %d", promoted)
+	}
+	if claimed.Run.Status != store.StatusQueued || claimed.Run.Attempt != 2 {
+		t.Fatalf("expected QUEUED with attempt=2 after promotion, got status=%s attempt=%d", claimed.Run.Status, claimed.Run.Attempt)
 	}
 
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)

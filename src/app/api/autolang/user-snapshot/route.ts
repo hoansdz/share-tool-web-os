@@ -23,9 +23,10 @@ async function pendingId() {
 }
 
 export async function GET(request: Request) {
-  if (!localOrigin(request) || request.headers.get("x-webos-test") !== "1") {
+  if (!localOrigin(request) || !["1", "2"].includes(request.headers.get("x-webos-test") ?? "")) {
     return new Response(null, { status: 403 });
   }
+  if (request.headers.get("x-webos-test") === "1") return new Response(null, { status: 204 });
   const id = await pendingId();
   return new Response(id, { status: id ? 200 : 204, headers: { "Cache-Control": "no-store" } });
 }

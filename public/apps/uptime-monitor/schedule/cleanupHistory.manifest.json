@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "description": "Dọn dẹp lịch sử kiểm tra và sự cố cũ theo chính sách lưu trữ.",
+  "input": {
+    "type": "object",
+    "properties": {
+      "retentionDays": { "type": "integer", "default": 7 },
+      "incidentRetentionDays": { "type": "integer", "default": 90 }
+    }
+  },
+  "output": {
+    "type": "object",
+    "required": ["deletedChecks", "deletedIncidents", "cleanedAt"],
+    "properties": {
+      "deletedChecks": { "type": "integer" },
+      "deletedIncidents": { "type": "integer" },
+      "cleanedAt": { "type": "string" }
+    }
+  },
+  "execution": {
+    "maxTasks": 5,
+    "maxConcurrent": 1,
+    "timeoutSeconds": 60,
+    "onDuplicate": "returnExisting",
+    "onBusy": "queue",
+    "retry": 0
+  },
+  "result": {
+    "enabled": true,
+    "retentionDays": 7
+  },
+  "permissions": ["cloud.read", "cloud.write"]
+}

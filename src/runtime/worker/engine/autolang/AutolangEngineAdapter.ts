@@ -4,6 +4,8 @@ import type { ToolEvent } from "../../../contracts/ui";
 import { createOsSdkMethods } from "./os_sdk.auto";
 import { WidgetHandlePool } from "../../../api/widget-handles";
 import { registerAutolangModules, validateModuleImports } from "./framework/resolver";
+import { discoverScheduleProject } from "../../../autolang/scheduler/manifest/discovery";
+import { generateClientSdk } from "../../../autolang/scheduler/codegen";
 import { OS_SCHEDULER_CLIENT_SDK_SOURCE } from "../../../autolang/scheduler/sdk/client/os-scheduler";
 import { createSchedulerNativeBindings } from "../../../autolang/scheduler/transport/native-bindings";
 import { createCloudStubs, OS_CLOUD_SDK_SOURCE } from "../../../autolang/scheduler/sdk/shared/os-cloud";
@@ -44,9 +46,18 @@ export class AutolangEngineAdapter implements RuntimeEngine {
       compiler.setExecutionTimeoutMs(this.ctx.manifest.limits.timeoutMs);
       compiler.setOnError((message: string) => this.diagnostics.push(message));
       compiler.setOnWarning(null);
+      const rawModules = this.ctx.modules ?? {};
+      const clientModules: Record<string, string> = {};
+      for (const [relPath, src] of Object.entries(rawModules)) {
+        const norm = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
+        if (norm.startsWith("schedule/")) continue;
+        if (!norm.toLowerCase().endsWith(".atl")) continue;
+        clientModules[norm] = src;
+      }
+
       const importErr = validateModuleImports([
         this.ctx.source,
-        ...Object.values(this.ctx.modules ?? {}),
+        ...Object.values(clientModules),
       ]);
       if (importErr) {
         compiler.dispose();
@@ -60,10 +71,24 @@ export class AutolangEngineAdapter implements RuntimeEngine {
 
       registerAutolangModules(compiler, createOsSdkMethods(this.ctx.host, this.widgetPool));
 
+      const projectFiles: Record<string, string> = {
+        ...rawModules,
+        [this.ctx.manifest.entry]: this.ctx.source,
+      };
+      const scheduleDiscovery = discoverScheduleProject(projectFiles);
+      const hasSchedules = scheduleDiscovery.schedules.length > 0;
+
       const schedBindings = createSchedulerNativeBindings(this.ctx.host.scheduler);
       compiler.registerBuiltInLibrary("os/scheduler", OS_SCHEDULER_CLIENT_SDK_SOURCE, {
-        autoImport: false,
+        autoImport: true,
       }, schedBindings);
+
+      if (hasSchedules) {
+        const clientSchedulerSdk = generateClientSdk(scheduleDiscovery.schedules);
+        compiler.registerBuiltInLibrary("__scheduler_client_sdk", clientSchedulerSdk.source, {
+          autoImport: true,
+        }, schedBindings);
+      }
 
       const cloudBridge = this.ctx.host.cloud;
       const cloudBindings = cloudBridge
@@ -97,7 +122,7 @@ export class AutolangEngineAdapter implements RuntimeEngine {
         autoImport: false,
       }, cloudBindings);
 
-      for (const { name, source } of sortAutolangModules(this.ctx.modules ?? {}, this.ctx.manifest.entry)) {
+      for (const { name, source } of sortAutolangModules(clientModules, this.ctx.manifest.entry)) {
         compiler.registerBuiltInLibrary(name, source, { autoImport: false });
       }
 

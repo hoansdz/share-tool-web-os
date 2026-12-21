@@ -130,6 +130,8 @@ Mỗi thư mục kiến trúc có `README.md` riêng mô tả nội dung và h�
 
 ### Kiểm tra app đã lưu
 
+Vitest bỏ qua thư mục sao lưu ~/Apps/.history và đọc cả schedule/*.manifest.json khi kiểm tra các dự án Autolang đã lưu.
+
 Đăng nhập Supabase trong WebOS chạy bằng `npm run dev` trên localhost và giữ tab mở khi chạy `npm test` hoặc `npm run test:autolang`. Mỗi lượt Vitest yêu cầu quét mới tất cả thư mục trong `~/Apps` của phiên hiện tại. Test kiểm tra manifest, entry, module Autolang và cú pháp QuickJS mà không chạy mã cá nhân. Test thất bại nếu sau 90 giây chưa nhận được dữ liệu, danh sách trống hoặc có lỗi. Bản sao nguồn tạm trong `.webos-data` được dọn sau lượt kiểm tra. Chỉ kiểm tra file đã lưu trên thiết bị này. Dự án chỉ có trên đám mây cần đồng bộ về WebOS trước.
 
 WebOS không tự cài template khi khởi động hoặc mở liên kết chia sẻ. Tài khoản thật chỉ được tạo các thư mục cơ bản. Các file đã lưu được giữ nguyên. Template Studio và kiểm thử riêng cho SDK không thay thế dữ liệu cá nhân.
@@ -139,3 +141,22 @@ WebOS không tự cài template khi khởi động hoặc mở liên kết chia 
 Khi cập nhật bằng AI, sửa đúng dự án đang chạy. `~/Apps/<id>` được ưu tiên trước `public/apps/<id>`. Bản public cùng tên không ghi đè bản cá nhân. Nếu dự án cá nhân hỏng, kiểm tra manifest và entry trong App Studio.
 
 Shell kiểm tra lại app GUI sandbox sau khi ghi file (gom thay đổi trong 500 ms), khi mở lại hoặc quay về tab, và mỗi 10 giây khi tab hiển thị. Khi manifest, mã chính hoặc module thay đổi, shell chờ Worker rảnh, cửa sổ đã lưu và hộp thoại đã đóng rồi thay Worker, giữ cửa sổ và file đang mở. App có bản nháp cần báo `OsWindow.setDirty(true)` và đặt lại `false` khi đã lưu. Dữ liệu đã lưu vẫn còn. Trạng thái chỉ giữ trong RAM sẽ khởi tạo lại. Lệnh CLI đọc bản mới ở lần chạy tiếp theo.
+
+### WebOS Native Linux Terminal
+
+Ứng dụng Terminal của WebOS đã chuyển sang giao diện @xterm/xterm (@xterm/addon-fit, @xterm/addon-search) kết nối trực tiếp tới **Go Terminal Service** độc lập qua WebSocket, chạy trên container Linux cô lập theo từng người dùng.
+
+- **Go Terminal Service**: server/cmd/terminal/, server/internal/terminal/, server/internal/container/, server/internal/workspace/.
+- **Linux Runtime**: server/terminal-runtime/ (Ubuntu 24.04 LTS non-root) và server/docker-compose.terminal.yml.
+- **WebOS & Autolang CLI**: server/cmd/webos/ (/usr/local/bin/webos) và server/cmd/atl/ (/usr/local/bin/atl).
+- **API & Cầu nối trình duyệt**: /api/terminal/session, /api/terminal/cli, /api/terminal/bridge (SSE) cùng hook useTerminalBridge và bộ đồng bộ tệp workspace-sync.ts.
+- **Lưu ý triển khai**: Cài đặt gói frontend bằng 
+pm install, cấu hình TERMINAL_SERVICE_URL và TERMINAL_AUTH_SECRET trên server, sau đó khởi chạy Terminal Service bằng docker compose -f server/docker-compose.terminal.yml up --build.
+
+Terminal yêu cầu phiên Supabase. Khi triển khai trên cloud, đặt TERMINAL_SERVICE_URL thành URL HTTPS của Terminal Service. Render Blueprint hiện chỉ khai báo Scheduler. Xem server/README.md trước khi triển khai Terminal.
+
+Cloud Terminal chỉ mở cho chủ hệ thống. Dùng [Blueprint Terminal riêng](render-terminal.yaml) và [hướng dẫn cấu hình Render Free](server/README.md#webos-native-linux-terminal-service). Môi trường tạm chạy Bash và AGY bằng user thường. Terminal dùng chung hạn mức giờ Free với Scheduler nếu cùng workspace.
+
+Khi khôi phục lịch sử cài đặt, WebOS kiểm tra các gói hiện có qua GET /api/apps/public-ids. Với Supabase đã cài đặt, kiểm tra quyền app_records và áp dụng supabase/migrations/0007_app_records_access.sql nếu thiếu quyền của authenticated.
+
+Trong tối đa 5 giây đầu, src/instrumentation-client.ts gỡ riêng thuộc tính bis_skin_checked có giá trị 1 trên div để tránh cảnh báo hydration khi tiện ích trình duyệt sửa HTML. Các cảnh báo khác của React vẫn hiển thị.

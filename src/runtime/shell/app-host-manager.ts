@@ -6,7 +6,7 @@ import { editorChanges } from "./editor-changes";
 import { startTransition } from "react";
 import { CUSTOM_APPS_DIR, listCustomApps, removeCustomApp } from "@/apps/custom-apps";
 import { markStarterAppRemoved } from "@/apps/native/studio/templates";
-import { getDescriptor, isBuiltInDefaultApp, listBuiltInApps, loadApp, loadManifest, nativeManifest } from "@/apps/registry";
+import { getDescriptor, installedPublicIds, isBuiltInDefaultApp, listBuiltInApps, loadApp, loadManifest, nativeManifest } from "@/apps/registry";
 import { notifyFromApp, notifySystem } from "@/components/notifications/notify";
 import { cancelAppSchedule, clearAppSchedulesForApp, startAppScheduler, upsertAppSchedule } from "@/lib/app-scheduler";
 import { listInstalls, recordInstall } from "@/lib/install-repository";
@@ -956,14 +956,13 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
     // Non-blocking background tasks: install records + sandbox manifest warmup.
     void listInstalls()
       .then(async (installs) => {
-        for (const record of installs) {
-          if (editorAppId(record.appId) !== record.appId) continue;
-          installed.add(record.appId);
-          if (!getDescriptor(record.appId)) {
-            await loadManifest(record.appId)
-              .then((manifest) => useShellStore.getState().registerApp(manifest))
-              .catch(() => undefined);
-          }
+        const pending = installs.map(({ appId }) => appId).filter((id) =>
+          editorAppId(id) === id && !getDescriptor(id) && !useShellStore.getState().apps[id]);
+        for (const id of await installedPublicIds(pending)) {
+          const manifest = await loadManifest(id).catch(() => null);
+          if (!manifest) continue;
+          installed.add(id);
+          useShellStore.getState().registerApp(manifest);
         }
       })
       .catch(() => undefined);

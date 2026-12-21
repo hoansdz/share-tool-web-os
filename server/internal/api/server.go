@@ -11,6 +11,7 @@ import (
 	"webos-autolang-scheduler/internal/boundaries"
 	"webos-autolang-scheduler/internal/cache"
 	"webos-autolang-scheduler/internal/cron"
+	"webos-autolang-scheduler/internal/monitor"
 	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
 	"webos-autolang-scheduler/internal/tempfs"
@@ -21,6 +22,7 @@ type Server struct {
 	Cache          cache.Store
 	AuthTokens     map[string]string // bearer token -> ownerId
 	Dispatcher     *scheduler.Dispatcher
+	Monitor        *monitor.Monitor
 	AllowedOrigins []string
 	StoreKind      string
 	WorkerCount    int
@@ -119,6 +121,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /v1/call", s.withAuth(s.handleCall))
 	s.mux.HandleFunc("GET /v1/storage/usage", s.withAuth(s.handleStorageUsage))
 	s.mux.HandleFunc("GET /v1/metrics", s.withAuth(s.handleMetrics))
+	s.mux.HandleFunc("GET /v1/metrics/scripts", s.withAuth(s.handleScriptMetrics))
+	s.mux.HandleFunc("GET /v1/system/resources", s.withAuth(s.handleSystemResources))
+	s.mux.HandleFunc("POST /v1/scheduler/wake", s.withAuth(s.handleWake))
 
 	// Deployments & versioning
 	s.mux.HandleFunc("POST /v1/deployments", s.withAuth(s.handleCreateDeployment))
@@ -145,7 +150,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/tasks/{id}/runs", s.withAuth(s.handleTaskRuns))
 
 	// Runs
+	s.mux.HandleFunc("GET /v1/runs/tree", s.withAuth(s.handleRunTree))
 	s.mux.HandleFunc("GET /v1/runs/{id}", s.withAuth(s.handleGetRun))
+	s.mux.HandleFunc("POST /v1/runs/{id}/cancel-tree", s.withAuth(s.handleCancelRunTree))
 	s.mux.HandleFunc("GET /v1/runs/{id}/logs", s.withAuth(s.handleRunLogs))
 	s.mux.HandleFunc("GET /v1/runs/{id}/output", s.withAuth(s.handleRunOutput))
 
@@ -459,13 +466,17 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, ownerID stri
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request, ownerID string) {
 	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
 	tasks := s.Store.ListTasks(ownerID, projectID, "", "")
-	var pending, running, completed, failed int
+	var pending, running, waitingChildren, retryWait, completed, failed int
 	for _, t := range tasks {
 		switch t.Status {
 		case store.StatusQueued:
 			pending++
 		case store.StatusRunning, store.StatusCancelling:
 			running++
+		case store.StatusWaitingChildren:
+			waitingChildren++
+		case store.StatusRetryWait:
+			retryWait++
 		case store.StatusCompleted:
 			completed++
 		case store.StatusFailed, store.StatusTimeout, store.StatusCancelled:
@@ -489,20 +500,69 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request, ownerID s
 	if uptime < 0 {
 		uptime = 0
 	}
+	resp := map[string]any{
+		"storeKind":            s.StoreKind,
+		"activeWorkers":        s.WorkerCount,
+		"uptimeSeconds":        uptime,
+		"totalTasks":           len(tasks),
+		"pendingTasks":         pending,
+		"runningTasks":         running,
+		"waitingChildrenTasks": waitingChildren,
+		"retryWaitTasks":       retryWait,
+		"completedTasks":       completed,
+		"failedTasks":          failed,
+		"cacheUsedBytes":       cacheUsed,
+		"cacheQuotaBytes":      cacheQuota,
+		"tempUsedBytes":        tempUsed,
+		"storageUsage":         s.Store.GetStorageUsage(ownerID),
+		"limits":               s.Store.GetLimits(),
+	}
+	if s.Monitor != nil {
+		resp["container"] = s.Monitor.Snapshot()
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleScriptMetrics(w http.ResponseWriter, r *http.Request, ownerID string) {
+	scriptName := strings.TrimSpace(r.URL.Query().Get("script"))
+	writeJSON(w, http.StatusOK, s.Store.GetMetricSummary(ownerID, scriptName))
+}
+
+func (s *Server) handleSystemResources(w http.ResponseWriter, _ *http.Request, _ string) {
+	if s.Monitor == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":        "online",
+			"baseWorkers":   s.WorkerCount,
+			"allowedWorkers": s.WorkerCount,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.Monitor.Snapshot())
+}
+
+func (s *Server) handleWake(w http.ResponseWriter, _ *http.Request, _ string) {
+	now := time.Now().UTC()
+	enqueued := s.Store.EnqueueDueTasks(now)
+	recovered := s.Store.RecoverExpiredLeases(now)
+	promoted := s.Store.PromoteRetryWaitRuns(now)
+	woken := s.Store.ResolveWaitingParents(now)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"storeKind":       s.StoreKind,
-		"activeWorkers":   s.WorkerCount,
-		"uptimeSeconds":   uptime,
-		"totalTasks":      len(tasks),
-		"pendingTasks":    pending,
-		"runningTasks":    running,
-		"completedTasks":  completed,
-		"failedTasks":     failed,
-		"cacheUsedBytes":  cacheUsed,
-		"cacheQuotaBytes": cacheQuota,
-		"tempUsedBytes":   tempUsed,
-		"storageUsage":    s.Store.GetStorageUsage(ownerID),
+		"ok":        true,
+		"enqueued":  enqueued,
+		"recovered": recovered,
+		"promoted":  promoted,
+		"woken":     woken,
 	})
+}
+
+func (s *Server) handleRunTree(w http.ResponseWriter, r *http.Request, ownerID string) {
+	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
+	writeJSON(w, http.StatusOK, s.Store.ListRunTree(ownerID, projectID))
+}
+
+func (s *Server) handleCancelRunTree(w http.ResponseWriter, r *http.Request, ownerID string) {
+	cancelled := s.Store.CancelRunTree(ownerID, r.PathValue("id"), time.Now().UTC())
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "cancelled": cancelled})
 }
 
 func (s *Server) handleListCache(w http.ResponseWriter, r *http.Request, ownerID string) {

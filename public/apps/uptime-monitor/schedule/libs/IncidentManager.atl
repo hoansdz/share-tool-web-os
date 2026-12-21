@@ -1,0 +1,91 @@
+// Server-only incident lifecycle manager using OsCloud
+@import("std/json")
+@import("shared/models")
+
+fun loadServerIncidents(): Array<IncidentRecord> {
+    val path = "uptime/incidents.json"
+    try {
+        if (!OsCloud.exists(path)) {
+            return []
+        }
+        val raw = OsCloud.readText(path)
+        if (raw == "") {
+            return []
+        }
+        val decoded = Json.decodeArrayFromString<IncidentRecord>(raw)
+        var out: Array<IncidentRecord> = []
+        var i: Int = 0
+        while (i < decoded.size()) {
+            val r = decoded[i]
+            out.add(IncidentRecord(
+                r.id + "",
+                r.monitorId + "",
+                r.monitorName + "",
+                r.startedAt,
+                r.resolvedAt,
+                r.failureCount,
+                r.reason + "",
+                r.status + ""
+            ))
+            i = i + 1
+        }
+        return out
+    } catch (e) {
+        return []
+    }
+}
+
+fun saveServerIncidents(items: Array<IncidentRecord>): Void {
+    try {
+        val payload: String = Json.encodeToString(items)
+        OsCloud.writeText("uptime/incidents.json", payload)
+    } catch (e) {
+        OsTask.log("Không thể lưu incident lên OsCloud")
+    }
+}
+
+fun updateIncidentForCheck(
+    monitorId: String,
+    monitorName: String,
+    status: String,
+    reason: String,
+    timestampMs: Int
+): Void {
+    var incidents = loadServerIncidents()
+    var openIndex: Int = -1
+    var i: Int = 0
+    while (i < incidents.size()) {
+        val item = incidents[i]
+        val mid = item.monitorId
+        val st = item.status
+        if (mid == monitorId && st == "OPEN") {
+            openIndex = i
+        }
+        i = i + 1
+    }
+
+    if (status == "DOWN") {
+        if (openIndex >= 0) {
+            val existing = incidents[openIndex]
+            existing.failureCount = existing.failureCount + 1
+            if (reason != "") {
+                existing.reason = reason
+            }
+            incidents[openIndex] = existing
+        } else {
+            val incId = "inc-" + monitorId + "-" + timestampMs.toString()
+            val incReason = if (reason != "") reason else "DOWN"
+            incidents.add(IncidentRecord(incId, monitorId, monitorName, timestampMs, 0, 1, incReason, "OPEN"))
+        }
+        saveServerIncidents(incidents)
+        return
+    }
+
+    if ((status == "UP" || status == "DEGRADED") && openIndex >= 0) {
+        val existing = incidents[openIndex]
+        existing.status = "RESOLVED"
+        existing.resolvedAt = timestampMs
+        incidents[openIndex] = existing
+        saveServerIncidents(incidents)
+    }
+}

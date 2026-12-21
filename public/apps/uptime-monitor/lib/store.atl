@@ -1,0 +1,313 @@
+// Client storage and Scheduler lifecycle adapter for Uptime Monitor
+@import("std/json")
+@import("shared/models")
+@import("shared/formatting")
+
+val MONITORS_FILE = "monitors.json"
+val HISTORY_FILE = "history.json"
+val INCIDENTS_FILE = "incidents.json"
+val NOTIFICATIONS_FILE = "notifications.json"
+val SETTINGS_FILE = "settings.json"
+val MAX_LOCAL_HISTORY = 2000
+
+fun cloneMonitor(r: MonitorConfig): MonitorConfig {
+    return MonitorConfig(
+        r.id + "",
+        r.name + "",
+        r.url + "",
+        r.method + "",
+        r.intervalSeconds,
+        r.timeoutSeconds,
+        r.retryCount,
+        r.expectedStatusMin,
+        r.expectedStatusMax,
+        r.slowThresholdMs,
+        r.enabled,
+        r.notifyDown,
+        r.notifyRecovery,
+        r.taskName + "",
+        r.lastStatus + "",
+        r.lastHttpStatus,
+        r.lastDurationMs,
+        r.lastCheckedAt,
+        r.lastError + "",
+        r.consecutiveFailures,
+        r.createdAt,
+        r.updatedAt
+    )
+}
+
+fun loadMonitors(): Array<MonitorConfig> {
+    if (!OsData.exists(MONITORS_FILE)) {
+        return []
+    }
+    try {
+        val raw = OsData.readText(MONITORS_FILE)
+        if (raw == "") {
+            return []
+        }
+        val decoded = Json.decodeArrayFromString<MonitorConfig>(raw)
+        var out: Array<MonitorConfig> = []
+        var i: Int = 0
+        while (i < decoded.size()) {
+            out.add(cloneMonitor(decoded[i]))
+            i = i + 1
+        }
+        return out
+    } catch (e) {
+        return []
+    }
+}
+
+fun saveMonitors(items: Array<MonitorConfig>): Void {
+    val payload: String = Json.encodeToString(items)
+    OsData.writeText(MONITORS_FILE, payload)
+}
+
+fun loadHistory(): Array<CheckResult> {
+    if (!OsData.exists(HISTORY_FILE)) {
+        return []
+    }
+    try {
+        val raw = OsData.readText(HISTORY_FILE)
+        if (raw == "") {
+            return []
+        }
+        val decoded = Json.decodeArrayFromString<CheckResult>(raw)
+        var out: Array<CheckResult> = []
+        var i: Int = 0
+        while (i < decoded.size()) {
+            val r = decoded[i]
+            out.add(CheckResult(
+                r.monitorId + "",
+                r.runId + "",
+                r.timestamp,
+                r.status + "",
+                r.httpStatus,
+                r.durationMs,
+                r.attempts,
+                r.errorType + "",
+                r.errorMessage + ""
+            ))
+            i = i + 1
+        }
+        return out
+    } catch (e) {
+        return []
+    }
+}
+
+fun saveHistory(items: Array<CheckResult>): Void {
+    var toSave: Array<CheckResult> = items
+    if (items.size() > MAX_LOCAL_HISTORY) {
+        var trimmed: Array<CheckResult> = []
+        var start = items.size() - MAX_LOCAL_HISTORY
+        var i: Int = start
+        while (i < items.size()) {
+            trimmed.add(items[i])
+            i = i + 1
+        }
+        toSave = trimmed
+    }
+    val payload: String = Json.encodeToString(toSave)
+    OsData.writeText(HISTORY_FILE, payload)
+}
+
+fun loadIncidents(): Array<IncidentRecord> {
+    if (!OsData.exists(INCIDENTS_FILE)) {
+        return []
+    }
+    try {
+        val raw = OsData.readText(INCIDENTS_FILE)
+        if (raw == "") {
+            return []
+        }
+        val decoded = Json.decodeArrayFromString<IncidentRecord>(raw)
+        var out: Array<IncidentRecord> = []
+        var i: Int = 0
+        while (i < decoded.size()) {
+            val r = decoded[i]
+            out.add(IncidentRecord(
+                r.id + "",
+                r.monitorId + "",
+                r.monitorName + "",
+                r.startedAt,
+                r.resolvedAt,
+                r.failureCount,
+                r.reason + "",
+                r.status + ""
+            ))
+            i = i + 1
+        }
+        return out
+    } catch (e) {
+        return []
+    }
+}
+
+fun saveIncidents(items: Array<IncidentRecord>): Void {
+    val payload: String = Json.encodeToString(items)
+    OsData.writeText(INCIDENTS_FILE, payload)
+}
+
+fun loadNotifications(): Array<NotificationRecord> {
+    if (!OsData.exists(NOTIFICATIONS_FILE)) {
+        return []
+    }
+    try {
+        val raw = OsData.readText(NOTIFICATIONS_FILE)
+        if (raw == "") {
+            return []
+        }
+        val decoded = Json.decodeArrayFromString<NotificationRecord>(raw)
+        var out: Array<NotificationRecord> = []
+        var i: Int = 0
+        while (i < decoded.size()) {
+            val r = decoded[i]
+            out.add(NotificationRecord(
+                r.id + "",
+                r.monitorId + "",
+                r.title + "",
+                r.message + "",
+                r.level + "",
+                r.createdAt,
+                r.read
+            ))
+            i = i + 1
+        }
+        return out
+    } catch (e) {
+        return []
+    }
+}
+
+fun saveNotifications(items: Array<NotificationRecord>): Void {
+    var toSave: Array<NotificationRecord> = items
+    if (items.size() > 100) {
+        var trimmed: Array<NotificationRecord> = []
+        var start = items.size() - 100
+        var i: Int = start
+        while (i < items.size()) {
+            trimmed.add(items[i])
+            i = i + 1
+        }
+        toSave = trimmed
+    }
+    val payload: String = Json.encodeToString(toSave)
+    OsData.writeText(NOTIFICATIONS_FILE, payload)
+}
+
+fun loadSettings(): UptimeSettings {
+    if (!OsData.exists(SETTINGS_FILE)) {
+        return defaultUptimeSettings()
+    }
+    try {
+        val raw = OsData.readText(SETTINGS_FILE)
+        if (raw == "") {
+            return defaultUptimeSettings()
+        }
+        val r = Json.decodeFromString<UptimeSettings>(raw)
+        return UptimeSettings(
+            r.notifyOnDegraded,
+            if (r.cooldownMinutes > 0) r.cooldownMinutes else 5,
+            if (r.rawRetentionDays > 0) r.rawRetentionDays else 7,
+            if (r.hourlyRetentionDays > 0) r.hourlyRetentionDays else 30,
+            if (r.dailyRetentionDays > 0) r.dailyRetentionDays else 365,
+            if (r.incidentRetentionDays > 0) r.incidentRetentionDays else 90,
+            if (r.healthEndpointUrl != "") r.healthEndpointUrl + "" else "https://share-tool-web-os.onrender.com/health",
+            r.lastCleanupAt
+        )
+    } catch (e) {
+        return defaultUptimeSettings()
+    }
+}
+
+fun saveSettings(s: UptimeSettings): Void {
+    val payload: String = Json.encodeToString(s)
+    OsData.writeText(SETTINGS_FILE, payload)
+}
+
+fun checkSchedulerConnection(): String {
+    try {
+        val raw = OsScheduler.list("checkMonitor")
+        if (raw == "") {
+            return "Disconnected"
+        }
+        return "Connected"
+    } catch (e) {
+        return "Disconnected"
+    }
+}
+
+fun scheduleMonitorTask(m: MonitorConfig): Bool {
+    try {
+        val tName = m.taskName
+        val mId = m.id
+        val mUrl = m.url
+        val mMethod = m.method
+        val mName = m.name
+        val intervalSec = m.intervalSeconds
+        Scheduler.checkMonitor(
+            monitorId = mId,
+            url = mUrl,
+            method = mMethod,
+            timeoutSeconds = m.timeoutSeconds,
+            retryCount = m.retryCount,
+            expectedStatusMin = m.expectedStatusMin,
+            expectedStatusMax = m.expectedStatusMax,
+            slowThresholdMs = m.slowThresholdMs,
+            monitorName = mName,
+            testOnly = false,
+            taskName = tName
+        )
+            .every(intervalSec)
+            .autoDelete(false)
+            .start(null)
+        if (!m.enabled) {
+            OsScheduler.disable("checkMonitor", tName)
+        }
+        return true
+    } catch (e) {
+        return false
+    }
+}
+
+fun removeMonitorTask(taskName: String): Bool {
+    try {
+        return OsScheduler.delete("checkMonitor", taskName)
+    } catch (e) {
+        return false
+    }
+}
+
+fun pauseMonitorTask(taskName: String): Bool {
+    try {
+        return OsScheduler.disable("checkMonitor", taskName)
+    } catch (e) {
+        return false
+    }
+}
+
+fun resumeMonitorTask(taskName: String): Bool {
+    try {
+        return OsScheduler.enable("checkMonitor", taskName)
+    } catch (e) {
+        return false
+    }
+}
+
+fun runCleanupSchedule(retentionDays: Int, incidentRetentionDays: Int): Bool {
+    try {
+        Scheduler.cleanupHistory(
+            retentionDays = retentionDays,
+            incidentRetentionDays = incidentRetentionDays,
+            taskName = "uptime-cleanup-daily"
+        )
+            .every(86400)
+            .autoDelete(false)
+            .start(null)
+        return true
+    } catch (e) {
+        return false
+    }
+}

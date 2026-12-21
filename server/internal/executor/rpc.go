@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"webos-autolang-scheduler/internal/cache"
+	"webos-autolang-scheduler/internal/httpguard"
 	"webos-autolang-scheduler/internal/tempfs"
 )
 
@@ -34,12 +36,25 @@ type CloudBridge interface {
 	KeysKV(ownerID, projectID string) (string, error)
 }
 
+// TaskBridge exposes scoped parent-child microtask orchestration to OsTask RPC calls
+// without exposing the full client Scheduler API to server scripts.
+type TaskBridge interface {
+	SpawnChild(parentRunID, scriptName, childKey, inputJSON string) (childRunID string, err error)
+	ListChildren(parentRunID string) (jsonList string, err error)
+	GetChildResult(ownerID, parentRunID, childRunID string) (outputJSON string, status string, err error)
+	CancelChild(parentRunID, childRunID string) error
+	RetryChild(parentRunID, childRunID string) (newRunID string, err error)
+	AreChildrenDone(parentRunID, mode, targetID string) bool
+}
+
 // RuntimeServices holds shared host-side services exposed to executor subprocesses
 // through permission-checked bidirectional JSONL RPC.
 type RuntimeServices struct {
 	Cache      cache.Store
 	TempConfig tempfs.Config
 	Cloud      CloudBridge
+	HTTP       *httpguard.Client
+	Tasks      TaskBridge
 }
 
 func hasPermission(perms []string, required string) bool {
@@ -108,8 +123,106 @@ func (s *RuntimeServices) handleRPC(
 		return s.handleTempRPC(req, ownerID, projectID, runSpace, rpc)
 	case "cloud":
 		return s.handleCloudRPC(req, ownerID, projectID, rpc)
+	case "http":
+		return s.handleHttpRPC(req, rpc)
+	case "task":
+		return s.handleTaskRPC(req, ownerID, rpc)
 	default:
 		return rpcErr(rpc.ID, fmt.Sprintf("Dịch vụ RPC không hỗ trợ: %s", rpc.Service))
+	}
+}
+
+func (s *RuntimeServices) handleTaskRPC(req ExecutionRequest, ownerID string, rpc *RPCRequest) RPCResponse {
+	if s.Tasks == nil {
+		return rpcErr(rpc.ID, "TASK_UNAVAILABLE: Dịch vụ microtask chưa sẵn sàng")
+	}
+	arg := func(i int) string {
+		if i < len(rpc.Args) {
+			return rpc.Args[i]
+		}
+		return ""
+	}
+	switch rpc.Method {
+	case "spawn":
+		childID, err := s.Tasks.SpawnChild(req.RunID, arg(0), arg(1), arg(2))
+		if err != nil {
+			return rpcErr(rpc.ID, err.Error())
+		}
+		return rpcOK(rpc.ID, childID)
+	case "children":
+		list, err := s.Tasks.ListChildren(req.RunID)
+		if err != nil {
+			return rpcErr(rpc.ID, err.Error())
+		}
+		return rpcOK(rpc.ID, list)
+	case "result":
+		out, status, err := s.Tasks.GetChildResult(ownerID, req.RunID, arg(0))
+		if err != nil {
+			return rpcErr(rpc.ID, err.Error())
+		}
+		payload, _ := json.Marshal(map[string]string{
+			"status": status,
+			"output": out,
+		})
+		return rpcOK(rpc.ID, string(payload))
+	case "cancelChild":
+		if err := s.Tasks.CancelChild(req.RunID, arg(0)); err != nil {
+			return rpcErr(rpc.ID, err.Error())
+		}
+		return rpcOK(rpc.ID, "true")
+	case "retryChild":
+		newID, err := s.Tasks.RetryChild(req.RunID, arg(0))
+		if err != nil {
+			return rpcErr(rpc.ID, err.Error())
+		}
+		return rpcOK(rpc.ID, newID)
+	case "checkWait":
+		done := s.Tasks.AreChildrenDone(req.RunID, arg(0), arg(1))
+		return rpcOK(rpc.ID, strconv.FormatBool(done))
+	default:
+		return rpcErr(rpc.ID, "Phương thức OsTask không hợp lệ: "+rpc.Method)
+	}
+}
+
+func (s *RuntimeServices) handleHttpRPC(req ExecutionRequest, rpc *RPCRequest) RPCResponse {
+	if !hasPermission(req.Permissions, "network") {
+		return rpcErr(rpc.ID, "PERMISSION_DENIED: Schedule chưa được cấp quyền network")
+	}
+	client := s.HTTP
+	if client == nil {
+		client = httpguard.NewClient()
+	}
+	arg := func(i int) string {
+		if i < len(rpc.Args) {
+			return rpc.Args[i]
+		}
+		return ""
+	}
+	switch rpc.Method {
+	case "request":
+		timeoutSec := httpguard.DefaultTimeoutSeconds
+		if raw := arg(2); raw != "" {
+			if parsed, err := strconv.Atoi(raw); err == nil {
+				timeoutSec = parsed
+			}
+		}
+		followRedirects := arg(3) == "true"
+		var maxBytes int64 = httpguard.DefaultMaxBytes
+		if raw := arg(4); raw != "" {
+			if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil {
+				maxBytes = parsed
+			}
+		}
+		resp := client.Do(context.Background(), httpguard.Options{
+			Method:          arg(0),
+			URL:             arg(1),
+			TimeoutSeconds:  timeoutSec,
+			FollowRedirects: followRedirects,
+			MaxBytes:        maxBytes,
+		})
+		return rpcOK(rpc.ID, httpguard.MarshalResponse(resp))
+	default:
+		return rpcErr(rpc.ID, "Phương thức OsHttp không hợp lệ: "+rpc.Method)
 	}
 }
 

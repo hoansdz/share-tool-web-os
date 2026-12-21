@@ -1,0 +1,22 @@
+# Apply independently of the Scheduler blueprint.
+services:
+  - type: web
+    name: webos-terminal
+    runtime: docker
+    plan: free
+    rootDir: server
+    dockerfilePath: ./Dockerfile.render-terminal
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: "off"
+    envVars:
+      - key: TERMINAL_AUTH_SECRET
+        sync: false
+      - key: TERMINAL_ALLOWED_ORIGINS
+        sync: false
+      - key: TERMINAL_CONTAINER_DRIVER
+        value: local-process
+      - key: TERMINAL_MAX_SESSIONS_PER_USER
+        value: "3"
+      - key: TERMINAL_RECONNECT_TIMEOUT_SECONDS
+        value: "300"

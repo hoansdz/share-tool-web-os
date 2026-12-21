@@ -1,0 +1,255 @@
+// Shared pure uptime statistics and classification logic
+@import("shared/models")
+
+fun classifyCheckStatus(
+    httpStatus: Int,
+    durationMs: Int,
+    expectedMin: Int,
+    expectedMax: Int,
+    slowThresholdMs: Int,
+    errorType: String
+): String {
+    if (errorType != "") {
+        return "DOWN"
+    }
+    if (httpStatus < expectedMin || httpStatus > expectedMax) {
+        return "DOWN"
+    }
+    if (slowThresholdMs > 0 && durationMs > slowThresholdMs) {
+        return "DEGRADED"
+    }
+    return "UP"
+}
+
+fun isAccessibleStatus(status: String): Bool {
+    return status == "UP" || status == "DEGRADED"
+}
+
+fun isMonitoredKnownStatus(status: String): Bool {
+    return status == "UP" || status == "DEGRADED" || status == "DOWN"
+}
+
+fun computeUptimePercentForWindow(
+    checks: Array<CheckResult>,
+    monitorId: String,
+    windowStartMs: Int,
+    windowEndMs: Int
+): Double {
+    var accessibleCount: Int = 0
+    var knownCount: Int = 0
+    var i: Int = 0
+    while (i < checks.size()) {
+        val c = checks[i]
+        val cid = c.monitorId
+        val cStatus = c.status
+        if (cid == monitorId && c.timestamp >= windowStartMs && c.timestamp <= windowEndMs) {
+            if (isMonitoredKnownStatus(cStatus)) {
+                knownCount = knownCount + 1
+                if (isAccessibleStatus(cStatus)) {
+                    accessibleCount = accessibleCount + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+    if (knownCount == 0) {
+        return 0.0
+    }
+    return (accessibleCount.toDouble() / knownCount.toDouble()) * 100.0
+}
+
+fun computeCoveragePercent(
+    checks: Array<CheckResult>,
+    monitorId: String,
+    intervalSeconds: Int,
+    windowMs: Int,
+    nowMs: Int
+): Double {
+    if (intervalSeconds <= 0 || windowMs <= 0) {
+        return 0.0
+    }
+    val expectedChecks = windowMs / (intervalSeconds * 1000)
+    if (expectedChecks <= 0) {
+        return 0.0
+    }
+    val startMs = nowMs - windowMs
+    var knownCount: Int = 0
+    var i: Int = 0
+    while (i < checks.size()) {
+        val c = checks[i]
+        val cid = c.monitorId
+        val cStatus = c.status
+        if (cid == monitorId && c.timestamp >= startMs && isMonitoredKnownStatus(cStatus)) {
+            knownCount = knownCount + 1
+        }
+        i = i + 1
+    }
+    val pct = (knownCount.toDouble() / expectedChecks.toDouble()) * 100.0
+    if (pct > 100.0) {
+        return 100.0
+    }
+    return pct
+}
+
+fun sortIntsAscending(values: Array<Int>): Array<Int> {
+    var arr: Array<Int> = []
+    var i: Int = 0
+    while (i < values.size()) {
+        arr.add(values[i])
+        i = i + 1
+    }
+    var n: Int = arr.size()
+    var a: Int = 0
+    while (a < n) {
+        var b: Int = a + 1
+        while (b < n) {
+            if (arr[b] < arr[a]) {
+                val tmp = arr[a]
+                arr[a] = arr[b]
+                arr[b] = tmp
+            }
+            b = b + 1
+        }
+        a = a + 1
+    }
+    return arr
+}
+
+fun computePercentileFromSorted(sorted: Array<Int>, percentile: Int): Int {
+    val n = sorted.size()
+    if (n == 0) {
+        return 0
+    }
+    var idx = ((percentile * n) / 100) - 1
+    if (idx < 0) {
+        idx = 0
+    }
+    if (idx >= n) {
+        idx = n - 1
+    }
+    return sorted[idx]
+}
+
+fun computeMonitorStats(
+    checks: Array<CheckResult>,
+    monitor: MonitorConfig,
+    nowMs: Int
+): MonitorStatsSnapshot {
+    val dayMs = 86400000
+    val weekMs = 604800000
+    val monthMs = 2592000000
+    val mid = monitor.id
+
+    val u24 = computeUptimePercentForWindow(checks, mid, nowMs - dayMs, nowMs)
+    val u7 = computeUptimePercentForWindow(checks, mid, nowMs - weekMs, nowMs)
+    val u30 = computeUptimePercentForWindow(checks, mid, nowMs - monthMs, nowMs)
+
+    var latencies: Array<Int> = []
+    var sumLatency: Int = 0
+    var minLatency: Int = 0
+    var maxLatency: Int = 0
+    var totalChecks: Int = 0
+    var failCount: Int = 0
+
+    var i: Int = 0
+    while (i < checks.size()) {
+        val c = checks[i]
+        val cid = c.monitorId
+        val cStatus = c.status
+        if (cid == mid) {
+            totalChecks = totalChecks + 1
+            if (cStatus == "DOWN") {
+                failCount = failCount + 1
+            }
+            if (c.durationMs > 0) {
+                latencies.add(c.durationMs)
+                sumLatency = sumLatency + c.durationMs
+                if (minLatency == 0 || c.durationMs < minLatency) {
+                    minLatency = c.durationMs
+                }
+                if (c.durationMs > maxLatency) {
+                    maxLatency = c.durationMs
+                }
+            }
+        }
+        i = i + 1
+    }
+
+    var avgLatency: Int = 0
+    if (latencies.size() > 0) {
+        avgLatency = sumLatency / latencies.size()
+    }
+    val sorted = sortIntsAscending(latencies)
+    val p50 = computePercentileFromSorted(sorted, 50)
+    val p95 = computePercentileFromSorted(sorted, 95)
+    val coverage = computeCoveragePercent(checks, mid, monitor.intervalSeconds, dayMs, nowMs)
+
+    return MonitorStatsSnapshot(
+        u24,
+        u7,
+        u30,
+        avgLatency,
+        minLatency,
+        maxLatency,
+        p50,
+        p95,
+        totalChecks,
+        failCount,
+        coverage
+    )
+}
+
+fun buildUptimeSparkValues(checks: Array<CheckResult>, monitorId: String, maxPoints: Int): Array<Double> {
+    var matching: Array<Double> = []
+    var i: Int = 0
+    while (i < checks.size()) {
+        val c = checks[i]
+        val cid = c.monitorId
+        val cStatus = c.status
+        if (cid == monitorId) {
+            val score = when (cStatus) {
+                "UP" -> 100.0
+                "DEGRADED" -> 60.0
+                "DOWN" -> 5.0
+                else -> 0.0
+            }
+            matching.add(score)
+        }
+        i = i + 1
+    }
+    if (matching.size() <= maxPoints) {
+        return matching
+    }
+    var trimmed: Array<Double> = []
+    var start = matching.size() - maxPoints
+    var j: Int = start
+    while (j < matching.size()) {
+        trimmed.add(matching[j])
+        j = j + 1
+    }
+    return trimmed
+}
+
+fun buildLatencySeriesValues(checks: Array<CheckResult>, monitorId: String, maxPoints: Int): Array<Double> {
+    var matching: Array<Double> = []
+    var i: Int = 0
+    while (i < checks.size()) {
+        val c = checks[i]
+        val cid = c.monitorId
+        if (cid == monitorId && c.durationMs > 0) {
+            matching.add(c.durationMs.toDouble())
+        }
+        i = i + 1
+    }
+    if (matching.size() <= maxPoints) {
+        return matching
+    }
+    var trimmed: Array<Double> = []
+    var start = matching.size() - maxPoints
+    var j: Int = start
+    while (j < matching.size()) {
+        trimmed.add(matching[j])
+        j = j + 1
+    }
+    return trimmed
+}

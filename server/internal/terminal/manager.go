@@ -50,7 +50,7 @@ func (m *SessionManager) Create(userID, displayUser, title, cwd string, cols, ro
 
 	count := 0
 	for _, s := range m.sessions {
-		if s.userID == userID && s.state != SessionClosed {
+		if s.userID == userID && s.Snapshot().State != SessionClosed {
 			count++
 		}
 	}
@@ -111,7 +111,7 @@ func (m *SessionManager) ListOwned(userID string) []SessionSnapshot {
 	defer m.mu.RUnlock()
 	var out []SessionSnapshot
 	for _, s := range m.sessions {
-		if s.userID == userID && s.state != SessionClosed {
+		if s.userID == userID && s.Snapshot().State != SessionClosed {
 			out = append(out, s.Snapshot())
 		}
 	}
@@ -158,7 +158,7 @@ func (m *SessionManager) CleanupExpired(now time.Time) int {
 	var expired []*Session
 	for id, s := range m.sessions {
 		snap := s.Snapshot()
-		if (snap.State == SessionDetached || snap.State == SessionExited) &&
+		if (snap.State == SessionCreated || snap.State == SessionDetached || snap.State == SessionExited) &&
 			now.Sub(snap.LastSeenAt) > m.reconnectTimeout {
 			expired = append(expired, s)
 			delete(m.sessions, id)

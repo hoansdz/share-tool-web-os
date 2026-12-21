@@ -1108,3 +1108,8 @@ ALTER TABLE scheduler_deployments
 
 
 
+
+-- SOURCE: supabase\migrations\0007_app_records_access.sql
+-- Data API grants and row-level security are both required for user records.
+alter table public.app_records enable row level security;
+grant select, insert, update, delete on table public.app_records to authenticated;

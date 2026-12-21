@@ -14,6 +14,7 @@ type Config struct {
 	Driver            string // "docker" or "memory" (for tests / dry-run)
 	RuntimeImage      string
 	WorkspaceRoot     string
+	HostWorkspaceRoot string // Optional host path corresponding to WorkspaceRoot when Terminal Service runs in Docker
 	NetworkName       string
 	MaxSessionsUser   int
 	MemoryLimitMB     int
@@ -29,11 +30,12 @@ type Config struct {
 // DefaultConfig loads container settings from environment variables with safe defaults.
 func DefaultConfig() Config {
 	return Config{
-		Enabled:          envBool("TERMINAL_ENABLED", true),
-		Driver:           envString("TERMINAL_CONTAINER_DRIVER", "docker"),
-		RuntimeImage:     envString("TERMINAL_RUNTIME_IMAGE", "webos-terminal-runtime:latest"),
-		WorkspaceRoot:    envString("TERMINAL_WORKSPACE_ROOT", "/var/lib/webos/workspaces"),
-		NetworkName:      envString("TERMINAL_CONTAINER_NETWORK", "webos-user-net"),
+		Enabled:           envBool("TERMINAL_ENABLED", true),
+		Driver:            envString("TERMINAL_CONTAINER_DRIVER", "docker"),
+		RuntimeImage:      envString("TERMINAL_RUNTIME_IMAGE", "webos-terminal-runtime:latest"),
+		WorkspaceRoot:     envString("TERMINAL_WORKSPACE_ROOT", "/var/lib/webos/workspaces"),
+		HostWorkspaceRoot: envString("TERMINAL_HOST_WORKSPACE_ROOT", ""),
+		NetworkName:       envString("TERMINAL_CONTAINER_NETWORK", "webos-user-net"),
 		MaxSessionsUser:  envInt("TERMINAL_MAX_SESSIONS_PER_USER", 5),
 		MemoryLimitMB:    envInt("TERMINAL_MEMORY_LIMIT_MB", 2048),
 		CPULimit:         envFloat("TERMINAL_CPU_LIMIT", 1.0),

@@ -3,6 +3,7 @@ import { createClientSchedulerStubs, OS_SCHEDULER_CLIENT_SDK_SOURCE } from "../s
 import { createServerTaskStubs, OS_TASK_SERVER_SDK_SOURCE } from "../sdk/server/os-task";
 import { createServerTempStubs, OS_TEMP_SERVER_SDK_SOURCE } from "../sdk/server/os-temp";
 import { createServerCacheStubs, OS_CACHE_SERVER_SDK_SOURCE } from "../sdk/server/os-cache";
+import { createServerHttpStubs, OS_HTTP_SERVER_SDK_SOURCE } from "../sdk/server/os-http";
 import { createCloudStubs, OS_CLOUD_SDK_SOURCE } from "../sdk/shared/os-cloud";
 import { generateClientSdk, generateServerSdkForSchedule, type GeneratedClientSdk } from "../codegen";
 import type {
@@ -122,6 +123,12 @@ export async function compileScheduleEntry(
       OS_CLOUD_SDK_SOURCE,
       { autoImport: true },
       createCloudStubs(),
+    );
+    compiler.registerBuiltInLibrary(
+      "os_http_sdk",
+      OS_HTTP_SERVER_SDK_SOURCE,
+      { autoImport: true },
+      createServerHttpStubs(),
     );
     compiler.registerBuiltInLibrary(
       `__scheduler_server_${entry.name}`,

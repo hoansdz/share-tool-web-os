@@ -73,6 +73,7 @@ var (
 		{regexp.MustCompile(`\bOsTask\s*\.`), "OsTask"},
 		{regexp.MustCompile(`\bOsTemp\s*\.`), "OsTemp"},
 		{regexp.MustCompile(`\bOsCache\s*\.`), "OsCache"},
+		{regexp.MustCompile(`\bOsHttp\s*\.`), "OsHttp"},
 	}
 	scheduleEntryOnlyTokens = []struct {
 		re    *regexp.Regexp

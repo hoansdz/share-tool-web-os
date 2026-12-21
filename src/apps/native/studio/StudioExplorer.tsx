@@ -45,6 +45,7 @@ interface StudioExplorerProps {
   onDeleteEntry(entry: FsEntry): void;
   onFormatFile(path: string): void;
   onOpenInTerminal(dirPath: string): void;
+  onOpenWithAgy?(path: string): void;
 }
 
 function detectFolderKind(dirPath: string): "schedule" | "shared" | "components" | "other" {
@@ -74,6 +75,7 @@ export const StudioExplorer = memo(function StudioExplorer({
   onDeleteEntry,
   onFormatFile,
   onOpenInTerminal,
+  onOpenWithAgy,
 }: StudioExplorerProps) {
   const { openContextMenu } = useContextMenu();
   const [childrenByDir, setChildrenByDir] = useState<Record<string, FsEntry[]>>({});
@@ -248,6 +250,27 @@ export const StudioExplorer = memo(function StudioExplorer({
           icon: Terminal,
           onSelect: () => onOpenInTerminal(entry.path),
         },
+        ...(onOpenWithAgy
+          ? [
+              {
+                id: "open-agy",
+                label: "Mở với AGY",
+                icon: Sparkles,
+                onSelect: () => onOpenWithAgy(entry.path),
+              },
+            ]
+          : []),
+        {
+          id: "copy-rel-path",
+          label: "Sao chép đường dẫn tương đối",
+          icon: Copy,
+          onSelect: () => {
+            const rel = entry.path.startsWith(`${workspaceRoot}/`)
+              ? entry.path.slice(workspaceRoot.length + 1)
+              : entry.name;
+            void navigator.clipboard?.writeText(rel);
+          },
+        },
       );
     } else {
       items.push(
@@ -263,6 +286,27 @@ export const StudioExplorer = memo(function StudioExplorer({
           icon: Sparkles,
           disabled: !canWrite,
           onSelect: () => onFormatFile(entry.path),
+        },
+        ...(onOpenWithAgy
+          ? [
+              {
+                id: "open-agy-file",
+                label: "Mở với AGY",
+                icon: Sparkles,
+                onSelect: () => onOpenWithAgy(entry.path),
+              },
+            ]
+          : []),
+        {
+          id: "copy-rel-path-file",
+          label: "Sao chép đường dẫn tương đối",
+          icon: Copy,
+          onSelect: () => {
+            const rel = entry.path.startsWith(`${workspaceRoot}/`)
+              ? entry.path.slice(workspaceRoot.length + 1)
+              : entry.name;
+            void navigator.clipboard?.writeText(rel);
+          },
         },
         {
           id: "duplicate-file",

@@ -1,11 +1,18 @@
 export type ScheduleRunStatus =
   | "QUEUED"
   | "RUNNING"
+  | "WAITING_CHILDREN"
+  | "RETRY_WAIT"
   | "CANCELLING"
   | "CANCELLED"
   | "COMPLETED"
   | "FAILED"
   | "TIMEOUT";
+
+export type ScheduleRecoveryPolicy = "restart" | "resume" | "manual" | "none";
+export type ScheduleExecutionTarget = "auto" | "edge" | "server" | "prefer-edge" | "prefer-server";
+export type ScheduleWorkload = "auto" | "io" | "cpu" | "memory" | "mixed";
+export type ScheduleMisfirePolicy = "skip" | "run-once" | "catch-up";
 
 export type ScheduleOnDuplicate = "reject" | "returnExisting";
 export type ScheduleOnBusy = "queue" | "reject";
@@ -54,6 +61,15 @@ export interface ScheduleExecutionConfig {
   onDuplicate: ScheduleOnDuplicate;
   onBusy: ScheduleOnBusy;
   retry: number;
+  retryDelaySeconds?: number;
+  recovery?: ScheduleRecoveryPolicy;
+  target?: ScheduleExecutionTarget;
+  workload?: ScheduleWorkload;
+  memoryMB?: number;
+  priority?: "low" | "normal" | "high";
+  misfirePolicy?: ScheduleMisfirePolicy;
+  maxCatchUp?: number;
+  childConcurrency?: number;
 }
 
 export const DEFAULT_EXECUTION_CONFIG: ScheduleExecutionConfig = {
@@ -150,8 +166,36 @@ export interface ScheduleTaskSummary {
   createdAt: string;
   updatedAt: string;
   runId?: string;
+  parentRunId?: string;
+  rootRunId?: string;
+  depth?: number;
+  executionTarget?: string;
+  recoveryPolicy?: string;
+  waitReason?: string;
+  checkpoint?: string;
   attempt?: number;
   logs?: ScheduleLogEntry[];
+}
+
+export interface ScheduleRunNode {
+  id: string;
+  taskId: string;
+  scriptId: string;
+  deploymentId?: string;
+  parentRunId?: string;
+  rootRunId?: string;
+  depth?: number;
+  childKey?: string;
+  status: ScheduleRunStatus;
+  progress: number;
+  message: string;
+  error?: string;
+  checkpoint?: string;
+  attempt: number;
+  executionTarget?: string;
+  recoveryPolicy?: string;
+  waitReason?: string;
+  createdAt: string;
 }
 
 export interface ScheduleTriggerConfig {

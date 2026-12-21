@@ -4,6 +4,8 @@ package executor
 type ExecutionRequest struct {
 	TaskID         string            `json:"taskId"`
 	RunID          string            `json:"runId"`
+	ParentRunID    string            `json:"parentRunId,omitempty"`
+	RootRunID      string            `json:"rootRunId,omitempty"`
 	OwnerID        string            `json:"ownerId,omitempty"`
 	ProjectID      string            `json:"projectId,omitempty"`
 	ScriptName     string            `json:"scriptName"`
@@ -63,17 +65,20 @@ type EventEmitter func(ev StreamEvent)
 
 // ExecutionResult is the final outcome of a Schedule script run.
 type ExecutionResult struct {
-	TaskID     string     `json:"taskId"`
-	RunID      string     `json:"runId"`
-	ScriptName string     `json:"scriptName"`
-	TaskName   string     `json:"taskName"`
-	Status     string     `json:"status"` // COMPLETED | FAILED | CANCELLED | TIMEOUT
-	Progress   int        `json:"progress"`
-	Message    string     `json:"message"`
-	OutputJSON string     `json:"outputJson,omitempty"`
-	HasOutput  bool       `json:"hasOutput"`
-	Error      string     `json:"error,omitempty"`
-	Checkpoint string     `json:"checkpoint,omitempty"`
-	Logs       []LogEntry `json:"logs"`
-	DurationMs int64      `json:"durationMs"`
+	TaskID       string     `json:"taskId"`
+	RunID        string     `json:"runId"`
+	ScriptName   string     `json:"scriptName"`
+	TaskName     string     `json:"taskName"`
+	Status       string     `json:"status"` // COMPLETED | FAILED | CANCELLED | TIMEOUT | WAITING_CHILDREN
+	WaitMode     string     `json:"waitMode,omitempty"`
+	WaitTargetID string     `json:"waitTargetId,omitempty"`
+	Progress     int        `json:"progress"`
+	Message      string     `json:"message"`
+	OutputJSON   string     `json:"outputJson,omitempty"`
+	HasOutput    bool       `json:"hasOutput"`
+	Error        string     `json:"error,omitempty"`
+	Checkpoint   string     `json:"checkpoint,omitempty"`
+	Logs         []LogEntry `json:"logs"`
+	CompileMs    int64      `json:"compileMs,omitempty"`
+	DurationMs   int64      `json:"durationMs"`
 }

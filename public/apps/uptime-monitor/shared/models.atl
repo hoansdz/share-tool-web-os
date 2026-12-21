@@ -1,0 +1,130 @@
+// Shared pure data models for Uptime Monitor (no Os* or UI dependencies)
+
+class MonitorConfig(
+    var id: String,
+    var name: String,
+    var url: String,
+    var method: String,
+    var intervalSeconds: Int,
+    var timeoutSeconds: Int,
+    var retryCount: Int,
+    var expectedStatusMin: Int,
+    var expectedStatusMax: Int,
+    var slowThresholdMs: Int,
+    var enabled: Bool,
+    var notifyDown: Bool,
+    var notifyRecovery: Bool,
+    var taskName: String,
+    var lastStatus: String,
+    var lastHttpStatus: Int,
+    var lastDurationMs: Int,
+    var lastCheckedAt: Int,
+    var lastError: String,
+    var consecutiveFailures: Int,
+    var createdAt: Int,
+    var updatedAt: Int
+)
+
+class CheckResult(
+    var monitorId: String,
+    var runId: String,
+    var timestamp: Int,
+    var status: String,
+    var httpStatus: Int,
+    var durationMs: Int,
+    var attempts: Int,
+    var errorType: String,
+    var errorMessage: String
+)
+
+class IncidentRecord(
+    var id: String,
+    var monitorId: String,
+    var monitorName: String,
+    var startedAt: Int,
+    var resolvedAt: Int,
+    var failureCount: Int,
+    var reason: String,
+    var status: String
+)
+
+class NotificationRecord(
+    var id: String,
+    var monitorId: String,
+    var title: String,
+    var message: String,
+    var level: String,
+    var createdAt: Int,
+    var read: Bool
+)
+
+class UptimeSettings(
+    var notifyOnDegraded: Bool,
+    var cooldownMinutes: Int,
+    var rawRetentionDays: Int,
+    var hourlyRetentionDays: Int,
+    var dailyRetentionDays: Int,
+    var incidentRetentionDays: Int,
+    var healthEndpointUrl: String,
+    var lastCleanupAt: Int
+)
+
+class HttpCheckPayload(
+    var ok: Bool,
+    var statusCode: Int,
+    var statusText: String,
+    var durationMs: Int,
+    var finalUrl: String,
+    var contentType: String,
+    var errorType: String,
+    var error: String
+)
+
+class ScheduleCheckOutput(
+    var monitorId: String,
+    var status: String,
+    var statusCode: Int,
+    var durationMs: Int,
+    var checkedAt: String,
+    var attempts: Int,
+    var errorType: String,
+    var error: String
+)
+
+class MonitorStatsSnapshot(
+    var uptime24h: Double,
+    var uptime7d: Double,
+    var uptime30d: Double,
+    var avgLatencyMs: Int,
+    var minLatencyMs: Int,
+    var maxLatencyMs: Int,
+    var p50LatencyMs: Int,
+    var p95LatencyMs: Int,
+    var totalChecks: Int,
+    var failureCount: Int,
+    var coveragePercent: Double
+)
+
+fun statusLabel(status: String): String {
+    return when (status) {
+        "UP" -> "UP"
+        "DOWN" -> "DOWN"
+        "DEGRADED" -> "DEGRADED"
+        "PAUSED" -> "PAUSED"
+        "PENDING" -> "PENDING"
+        else -> "UNKNOWN"
+    }
+}
+
+fun defaultUptimeSettings(): UptimeSettings {
+    return UptimeSettings(
+        false,
+        5,
+        7,
+        30,
+        365,
+        90,
+        "https://share-tool-web-os.onrender.com/health",
+        0
+    )
+}

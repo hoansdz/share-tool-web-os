@@ -43,6 +43,25 @@ type Store interface {
 	FailRun(runID string, status RunStatus, errMsg string, now time.Time) error
 	FailRunByWorker(runID, workerID string, status RunStatus, errMsg string, now time.Time) error
 	RecoverExpiredLeases(now time.Time) int
+	PromoteRetryWaitRuns(now time.Time) int
+	RequeueInterruptedRun(runID, workerID, reason string, now time.Time) bool
+	SetLimits(limits SchedulerLimits)
+	GetLimits() SchedulerLimits
+
+	// Parent-child microtask methods
+	SpawnChildRun(in SpawnChildInput) (*Run, bool, error)
+	ListChildRuns(parentRunID string) []*Run
+	EnterWaitChildren(parentRunID, workerID, mode, targetID, reason string, now time.Time) (bool, error)
+	ResolveWaitingParents(now time.Time) int
+	CancelChildRun(parentRunID, childRunID string, now time.Time) error
+	RetryChildRun(parentRunID, childRunID string, now time.Time) (*Run, error)
+	CancelRunTree(ownerID, runID string, now time.Time) int
+
+	// Execution metrics & tree listing
+	RecordExecutionMetric(metric ExecutionMetric)
+	GetMetricSummary(ownerID, scriptName string) []ScriptMetricSummary
+	ListRunTree(ownerID, projectID string) []*Run
+
 	CleanupExpiredResults(now time.Time) int
 	CleanupExpiredAutoDeleteTasks(now time.Time) int
 }

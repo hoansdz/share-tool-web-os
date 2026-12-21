@@ -1,12 +1,13 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, ExternalLink, Trash2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { displayPath } from "@/lib/path";
 import { openApp } from "@/runtime/shell/app-host-manager";
 import { useShellStore } from "@/store/shell-store";
-import { TerminalApp } from "../terminal/terminal";
+import { TerminalApp, type AgentLaunchRequest } from "../terminal/terminal";
+import type { SyncStatusSnapshot } from "../terminal/workspace-sync-types";
 import { ToolButton } from "../ui";
 import type { AutolangCompileMetrics } from "./autolang-check";
 import { StudioWidgetInspector } from "./components/StudioWidgetInspector";
@@ -39,6 +40,10 @@ interface StudioBottomPanelProps {
   diagnostics: readonly ProjectDiagnostic[];
   buildNotes: readonly string[];
   lastCompileMetrics?: AutolangCompileMetrics | null;
+  syncStatus?: SyncStatusSnapshot | null;
+  agentLaunchRequest?: AgentLaunchRequest | null;
+  onLaunchAgy?(): void;
+  onRetrySync?(): void;
   onToggleOpen(): void;
   onChangeTab(tab: BottomTab): void;
   onChangeTerminalCwd(cwd: string): void;
@@ -58,6 +63,10 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
   diagnostics,
   buildNotes,
   lastCompileMetrics,
+  syncStatus,
+  agentLaunchRequest,
+  onLaunchAgy,
+  onRetrySync,
   onToggleOpen,
   onChangeTab,
   onChangeTerminalCwd,
@@ -65,6 +74,10 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
   onOpenDiagnostic,
   onClearOutput,
 }: StudioBottomPanelProps) {
+  const [terminalOpened, setTerminalOpened] = useState(false);
+  useEffect(() => {
+    if (open && tab === "terminal") setTerminalOpened(true);
+  }, [open, tab]);
   const runningInstance = useShellStore((state) => {
     if (!activeAppId) return null;
     for (let i = state.order.length - 1; i >= 0; i -= 1) {
@@ -197,6 +210,35 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
               {formatCompileSummary(lastCompileMetrics)}
             </span>
           ) : null}
+          {syncStatus && syncStatus.state !== "idle" ? (
+            <button
+              type="button"
+              onClick={onRetrySync}
+              title={syncStatus.error || "Nhấn để đồng bộ lại với Linux Terminal"}
+              className={cn(
+                "rounded px-1.5 py-0.5 text-[10px] font-medium",
+                syncStatus.state === "synced" && "text-[#0f9d63]",
+                syncStatus.state === "syncing" && "text-[var(--os-accent)]",
+                syncStatus.state === "conflict" && "text-[#b45309]",
+                (syncStatus.state === "offline" || syncStatus.state === "error") && "text-[var(--os-muted)]",
+              )}
+            >
+              {syncStatus.state === "synced"
+                ? "Đã đồng bộ"
+                : syncStatus.state === "syncing"
+                  ? syncStatus.pendingCount > 0
+                    ? `Đang đồng bộ ${syncStatus.pendingCount} tệp`
+                    : "Đang đồng bộ"
+                  : syncStatus.state === "conflict"
+                    ? `${syncStatus.conflicts.length} xung đột`
+                    : "Ngoại tuyến"}
+            </button>
+          ) : null}
+          {onLaunchAgy ? (
+            <ToolButton title="Khởi chạy AI Coding Agent (AGY) trong Terminal" onClick={onLaunchAgy}>
+              <span>AGY</span>
+            </ToolButton>
+          ) : null}
           {open && tab === "terminal" ? (
             <>
               <ToolButton title="Mở cửa sổ Terminal riêng" onClick={() => void openApp("terminal", { newWindow: true })}>
@@ -225,7 +267,12 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
       </div>
 
       <div className={open && tab === "terminal" ? "min-h-0 flex-1" : "hidden"}>
-        <TerminalApp directory={terminalCwd} onDirectory={onChangeTerminalCwd} onOpenFile={onOpenFile} />
+        {terminalOpened && <TerminalApp
+          directory={terminalCwd}
+          agentLaunchRequest={agentLaunchRequest}
+          onDirectory={onChangeTerminalCwd}
+          onOpenFile={onOpenFile}
+        />}
       </div>
       {open && tab !== "terminal" ? (
           <div className="os-scroll min-h-0 flex-1 overflow-auto p-2">

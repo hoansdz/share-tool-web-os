@@ -84,6 +84,8 @@ func (r *RingBuffer) Snapshot() []byte {
 
 // Session holds the state and optional live PTY process for a single terminal tab.
 type Session struct {
+	streamMu    sync.Mutex
+	viewer      *WSConn
 	mu          sync.Mutex
 	id          string
 	userID      string
@@ -162,6 +164,9 @@ func (s *Session) Resize(cols, rows int) error {
 func (s *Session) MarkExited(code int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.state == SessionClosed {
+		return
+	}
 	s.state = SessionExited
 	c := code
 	s.exitCode = &c

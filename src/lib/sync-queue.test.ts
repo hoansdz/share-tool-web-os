@@ -1,0 +1,68 @@
+import { describe, expect, it, beforeEach } from "vitest";
+import {
+  clearSyncQueueForTests,
+  computeBackoffMs,
+  computeContentHash,
+  enqueueSyncOperation,
+  getSyncQueueSnapshot,
+  listSyncOperations,
+  markSyncOperationConflict,
+  markSyncOperationFailed,
+  resetFailedOperationsForRetry,
+} from "./sync-queue";
+
+describe("Persistent Cloud Sync Queue", () => {
+  beforeEach(() => {
+    clearSyncQueueForTests();
+  });
+
+  it("coalesces multiple uploads to the same file", () => {
+    enqueueSyncOperation({ userId: "u1", path: "/home/a.txt", operation: "upload", content: "v1" });
+    enqueueSyncOperation({ userId: "u1", path: "/home/a.txt", operation: "upload", content: "v2" });
+    const ops = listSyncOperations("u1");
+    expect(ops).toHaveLength(1);
+    expect(ops[0].content).toBe("v2");
+    expect(ops[0].localHash).toBe(computeContentHash("v2"));
+  });
+
+  it("isolates queues per user", () => {
+    enqueueSyncOperation({ userId: "u1", path: "/home/a.txt", operation: "upload", content: "1" });
+    enqueueSyncOperation({ userId: "u2", path: "/home/a.txt", operation: "upload", content: "2" });
+    expect(listSyncOperations("u1")).toHaveLength(1);
+    expect(listSyncOperations("u2")).toHaveLength(1);
+    expect(listSyncOperations("u1")[0].content).toBe("1");
+    expect(listSyncOperations("u2")[0].content).toBe("2");
+  });
+
+  it("replaces pending upload when deleted", () => {
+    enqueueSyncOperation({ userId: "u1", path: "/home/temp.txt", operation: "upload", content: "draft" });
+    enqueueSyncOperation({ userId: "u1", path: "/home/temp.txt", operation: "delete" });
+    const ops = listSyncOperations("u1");
+    expect(ops).toHaveLength(1);
+    expect(ops[0].operation).toBe("delete");
+  });
+
+  it("applies exponential backoff on failure and supports manual retry", () => {
+    const op = enqueueSyncOperation({ userId: "u1", path: "/home/doc.md", operation: "upload", content: "hello" });
+    markSyncOperationFailed("u1", op.id, "Mất kết nối");
+    let snap = getSyncQueueSnapshot("u1");
+    expect(snap.failedCount).toBe(1);
+    expect(snap.operations[0].retryCount).toBe(1);
+    expect(computeBackoffMs(1)).toBe(2000);
+    expect(computeBackoffMs(3)).toBe(8000);
+
+    const retried = resetFailedOperationsForRetry("u1");
+    expect(retried).toBe(1);
+    snap = getSyncQueueSnapshot("u1");
+    expect(snap.pendingCount).toBe(1);
+    expect(snap.failedCount).toBe(0);
+  });
+
+  it("tracks conflict state without silently overwriting", () => {
+    const op = enqueueSyncOperation({ userId: "u1", path: "/home/note.md", operation: "upload", content: "local" });
+    markSyncOperationConflict("u1", op.id, "remote-hash-xyz");
+    const snap = getSyncQueueSnapshot("u1");
+    expect(snap.conflictCount).toBe(1);
+    expect(snap.operations[0].remoteHash).toBe("remote-hash-xyz");
+  });
+});

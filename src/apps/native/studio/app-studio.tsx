@@ -46,6 +46,10 @@ import { resolveAppFolderForContext, useStudioCompiler } from "./hooks/use-studi
 import { useStudioFileBuffer, type ExternalFileConflict } from "./hooks/use-studio-file-buffer";
 import { useStudioModals } from "./hooks/use-studio-modals";
 import { useStudioPersistedState } from "./hooks/use-studio-persisted-state";
+import { ensureProjectAgentDocs } from "./agent-docs-generator";
+import { useWorkspaceSync } from "../terminal/use-workspace-sync";
+import { TERMINAL_OWNER_ID } from "@/lib/terminal-owner";
+import type { AgentLaunchRequest } from "../terminal/terminal";
 import { recordFileSnapshot } from "./studio-local-history";
 import { PROJECT_TEMPLATES, markStarterAppRemoved, type ProjectDiagnostic } from "./templates";
 import { isInsideStudioHome } from "./studio-limits";
@@ -70,6 +74,8 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
 
   const draftFilesRef = useRef<Record<string, string>>({});
   const savedFilesRef = useRef<Record<string, string>>({});
+  const autoDeployTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoDeployFnRef = useRef<(savedPath: string) => void>(() => {});
   const [bufferRevision, setBufferRevision] = useState(0);
   const [revealTarget, setRevealTarget] = useState<(CodeRevealTarget & { path: string }) | null>(null);
   const [findCommand, setFindCommand] = useState<{ mode: "find" | "replace"; seq: number } | null>(null);
@@ -86,6 +92,9 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<ExternalFileConflict | null>(null);
   const [historyPath, setHistoryPath] = useState<string | null>(null);
+  const [agentLaunchRequest, setAgentLaunchRequest] = useState<AgentLaunchRequest | null>(null);
+  const agentLaunchSeqRef = useRef(0);
+  const syncPushRef = useRef<(path: string, content: string) => void>(() => {});
   const [referencesState, setReferencesState] = useState<{
     symbol: string;
     references: ReferenceLocation[];
@@ -166,6 +175,8 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     },
     onFileSaved: ({ path, content }) => {
       recordFileSnapshot(userId, path, content, "Lưu tệp");
+      syncPushRef.current(path, content);
+      autoDeployFnRef.current(path);
     },
   });
 
@@ -198,6 +209,74 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
   const activeAppEntry = activeAppContext
     ? (useShellStore.getState().apps[activeAppContext.appId]?.entry ?? null)
     : null;
+
+  const activeProjectRoot = activeAppContext?.appDir ?? workspaceRoot;
+  const canUseCloudTerminal = userId === TERMINAL_OWNER_ID;
+  const canSyncProject = canUseCloudTerminal && activeProjectRoot.startsWith(CUSTOM_APPS_DIR + "/");
+  const workspaceSync = useWorkspaceSync({
+    enabled: canSyncProject,
+    projectRoot: activeProjectRoot,
+    userId,
+    isDirty: (path) => dirtyFiles.has(path),
+    onFilesPulled: (paths) => {
+      void runDiagnostics();
+      for (const path of paths) {
+        if (draftFilesRef.current[path] !== undefined && !dirtyFiles.has(path)) {
+          void osFs
+            .readText(path)
+            .then((text) => {
+              draftFilesRef.current[path] = text;
+              savedFilesRef.current[path] = text;
+              setBufferRevision((v) => v + 1);
+            })
+            .catch(() => undefined);
+        }
+      }
+    },
+  });
+  syncPushRef.current = (path, content) => {
+    workspaceSync.schedulePush(path, content);
+  };
+
+  const launchAgyForProject = useCallback(
+    async (contextPath?: string) => {
+      const projectRoot = activeAppContext?.appDir ?? workspaceRoot;
+      const saved = await saveAllFiles({ silent: true });
+      if (!saved) {
+        setError("Hãy giải quyết xung đột hoặc lưu tệp trước khi khởi chạy AGY.");
+        return;
+      }
+      if (canWrite && activeAppContext) {
+        const engine =
+          useShellStore.getState().apps[activeAppContext.appId]?.engine === "quickjs"
+            ? "quickjs"
+            : "autolang";
+        await ensureProjectAgentDocs(projectRoot, engine).catch(() => undefined);
+      }
+      if (!(await workspaceSync.prepareAgent())) {
+        setError("Chưa đồng bộ được dự án với Cloud Terminal. Kiểm tra kết nối và xung đột trước khi chạy AGY.");
+        return;
+      }
+      setTerminalCwd(projectRoot);
+      setPanelOpen(true);
+      setBottomTab("terminal");
+      const relativeContext =
+        contextPath && contextPath.startsWith(`${projectRoot}/`)
+          ? contextPath.slice(projectRoot.length + 1)
+          : undefined;
+      agentLaunchSeqRef.current += 1;
+      setAgentLaunchRequest({
+        nonce: agentLaunchSeqRef.current,
+        agentId: "agy",
+        label: "AGY",
+        projectRoot,
+        cwd: projectRoot,
+        command: "agy",
+        contextFile: relativeContext,
+      });
+    },
+    [activeAppContext, canWrite, saveAllFiles, setBottomTab, setPanelOpen, setTerminalCwd, workspaceRoot, workspaceSync],
+  );
 
   const mergedDiagnostics: ProjectDiagnostic[] =
     runningInstanceError && activeAppContext
@@ -702,42 +781,84 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     return merged;
   }, []);
 
-  const handleDeploySchedule = useCallback(async () => {
+  const handleDeploySchedule = useCallback(async (options?: { silent?: boolean }) => {
     if (!activeAppContext) return;
+    const silent = options?.silent === true;
     setDeploying(true);
-    setError(null);
-    setPanelOpen(true);
+    if (!silent) {
+      setError(null);
+      setPanelOpen(true);
+    }
     try {
       const appDir = activeAppContext.appDir;
       const files = await readProjectFilesWithDrafts(appDir);
-      appendOutput(`Đang kiểm tra và triển khai Schedule cho ${activeAppContext.appId}...`);
+      const discovery = discoverScheduleProject(files);
+      if (silent && discovery.schedules.length === 0) {
+        return;
+      }
+      appendOutput(
+        silent
+          ? `Tự động đồng bộ Schedule cho ${activeAppContext.appId}...`
+          : `Đang kiểm tra và triển khai Schedule cho ${activeAppContext.appId}...`,
+      );
       const res = await deployProjectSchedules({
         projectId: activeAppContext.appId,
         files,
       });
       if (!res.ok) {
-        setError(res.error ?? "Triển khai Schedule thất bại.");
-        appendOutput(`Triển khai thất bại: ${res.error ?? "Có lỗi cấu hình."}`);
+        if (!silent) {
+          setError(res.error ?? "Triển khai Schedule thất bại.");
+          setBottomTab("problems");
+        }
+        appendOutput(`Đồng bộ Schedule thất bại: ${res.error ?? "Có lỗi cấu hình."}`);
         for (const d of res.diagnostics) {
           appendOutput(`[${d.severity}] ${d.code} ${d.file}:${d.line}:${d.column} — ${d.message}`);
         }
-        setBottomTab("problems");
         return;
       }
       setDeployVersion(res.version ?? null);
       appendOutput(
-        `Triển khai thành công ${activeAppContext.appId} (v${res.version ?? "?"}, ${res.scheduleCount} lịch chạy).`,
+        `Đã đồng bộ Schedule ${activeAppContext.appId} (v${res.version ?? "?"}, ${res.scheduleCount} lịch chạy).`,
       );
-      notifySystem("App Studio", `Đã triển khai Schedule v${res.version ?? "?"}`);
-      setBottomTab("schedule");
+      if (!silent) {
+        notifySystem("info", `Đã triển khai Schedule v${res.version ?? "?"}`);
+        setBottomTab("schedule");
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Không thể triển khai Schedule.";
-      setError(msg);
-      appendOutput(`Triển khai thất bại: ${msg}`);
+      if (!silent) {
+        setError(msg);
+      }
+      appendOutput(`Đồng bộ Schedule thất bại: ${msg}`);
     } finally {
       setDeploying(false);
     }
   }, [activeAppContext, readProjectFilesWithDrafts, appendOutput, setPanelOpen, setBottomTab]);
+
+  useEffect(() => {
+    autoDeployFnRef.current = (savedPath: string) => {
+      if (!activeAppContext) return;
+      const normDir = activeAppContext.appDir.endsWith("/")
+        ? activeAppContext.appDir
+        : `${activeAppContext.appDir}/`;
+      if (!savedPath.startsWith(normDir)) return;
+      const rel = savedPath.slice(normDir.length).replace(/\\/g, "/");
+      if (!rel.startsWith("schedule/") && !rel.startsWith("shared/")) return;
+      if (autoDeployTimerRef.current) {
+        clearTimeout(autoDeployTimerRef.current);
+      }
+      autoDeployTimerRef.current = setTimeout(() => {
+        autoDeployTimerRef.current = null;
+        void handleDeploySchedule({ silent: true });
+      }, 1200);
+    };
+    return () => {
+      if (autoDeployTimerRef.current) {
+        clearTimeout(autoDeployTimerRef.current);
+        autoDeployTimerRef.current = null;
+      }
+    };
+  }, [activeAppContext, handleDeploySchedule]);
 
   const handleOpenRunSchedule = useCallback(async () => {
     if (!activeAppContext) return;
@@ -956,6 +1077,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
                   setPanelOpen(true);
                   setBottomTab("terminal");
                 }}
+                onOpenWithAgy={canSyncProject ? (targetPath) => void launchAgyForProject(targetPath) : undefined}
               />
             ) : sidebarTab === "search" ? (
               <StudioSearchPanel
@@ -1018,6 +1140,10 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
             diagnostics={mergedDiagnostics}
             buildNotes={buildNotes}
             lastCompileMetrics={lastCompileMetrics}
+            syncStatus={workspaceSync.status}
+            agentLaunchRequest={agentLaunchRequest}
+            onLaunchAgy={canSyncProject ? () => void launchAgyForProject() : undefined}
+            onRetrySync={() => void workspaceSync.syncNow()}
             onToggleOpen={() => setPanelOpen((v) => !v)}
             onChangeTab={setBottomTab}
             onChangeTerminalCwd={setTerminalCwd}

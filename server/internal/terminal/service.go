@@ -12,16 +12,23 @@ import (
 	"webos-autolang-scheduler/internal/container"
 )
 
+const OwnerID = "a41439fe-3096-402b-873b-6c577daf454c"
+
+type Runtime interface {
+	EnsureRunning(context.Context, string, string) (container.Info, error)
+	ExecTTY(context.Context, container.ExecSpec) (container.Process, error)
+}
+
 // Service exposes REST and WebSocket endpoints for the WebOS Native Linux Terminal.
 type Service struct {
 	auth       *Authenticator
 	sessions   *SessionManager
-	containers container.Manager
+	containers Runtime
 	mux        *http.ServeMux
 }
 
 // NewService wires up authentication, session management, and container execution.
-func NewService(auth *Authenticator, sessions *SessionManager, containers container.Manager) *Service {
+func NewService(auth *Authenticator, sessions *SessionManager, containers Runtime) *Service {
 	s := &Service{
 		auth:       auth,
 		sessions:   sessions,
@@ -37,7 +44,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if origin := r.Header.Get("Origin"); origin != "" {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		}
 	}
 	if r.Method == http.MethodOptions {
@@ -57,6 +64,12 @@ func (s *Service) routes() {
 	s.mux.HandleFunc("POST /v1/terminal/sessions/{id}/attach", s.handleAttachSession)
 	s.mux.HandleFunc("POST /v1/terminal/sessions/{id}/detach", s.handleDetachSession)
 	s.mux.HandleFunc("GET /v1/terminal/sessions/{id}/ws", s.handleWS)
+	s.mux.HandleFunc("GET /v1/terminal/workspace/scan", s.handleWorkspaceScan)
+	s.mux.HandleFunc("GET /v1/terminal/workspace/file", s.handleWorkspaceReadFile)
+	s.mux.HandleFunc("PUT /v1/terminal/workspace/file", s.handleWorkspaceWriteFile)
+	s.mux.HandleFunc("DELETE /v1/terminal/workspace/file", s.handleWorkspaceDeleteFile)
+	s.mux.HandleFunc("POST /v1/terminal/workspace/mkdir", s.handleWorkspaceMkdir)
+	s.mux.HandleFunc("POST /v1/terminal/workspace/rename", s.handleWorkspaceRename)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
@@ -73,6 +86,10 @@ func (s *Service) requireAuth(w http.ResponseWriter, r *http.Request) (Claims, b
 	claims, err := s.auth.AuthenticateRequest(r)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+		return Claims{}, false
+	}
+	if claims.UserID != OwnerID {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "owner access required"})
 		return Claims{}, false
 	}
 	return claims, true
@@ -246,66 +263,53 @@ func (s *Service) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-
-	if _, err := s.containers.EnsureRunning(ctx, claims.UserID, claims.DisplayUser); err != nil {
+	if _, err := s.containers.EnsureRunning(r.Context(), claims.UserID, claims.DisplayUser); err != nil {
 		sendCtrl(ControlMessage{Type: ControlError, Message: err.Error()})
 		return
 	}
-
-	snap := sess.Snapshot()
+	// Each session has one PTY reader, even when its browser tab is detached.
+	sess.streamMu.Lock()
 	sess.mu.Lock()
+	if sess.state == SessionClosed || sess.state == SessionExited {
+		sess.mu.Unlock()
+		sess.streamMu.Unlock()
+		sendCtrl(ControlMessage{Type: ControlError, Message: "session ended"})
+		return
+	}
 	proc := sess.proc
-	sess.mu.Unlock()
-
 	if proc == nil {
-		proc, err = s.containers.ExecTTY(ctx, container.ExecSpec{
-			UserID:      claims.UserID,
-			DisplayUser: claims.DisplayUser,
-			SessionID:   sess.id,
-			Cwd:         snap.Cwd,
-			Cols:        snap.Cols,
-			Rows:        snap.Rows,
+		proc, err = s.containers.ExecTTY(context.Background(), container.ExecSpec{
+			UserID: claims.UserID, DisplayUser: claims.DisplayUser, SessionID: sess.id, Cwd: sess.cwd, Cols: sess.cols, Rows: sess.rows,
 		})
 		if err != nil {
+			sess.mu.Unlock()
+			sess.streamMu.Unlock()
 			sendCtrl(ControlMessage{Type: ControlError, Message: err.Error()})
 			return
 		}
-		sess.SetProcess(proc)
+		sess.proc = proc
+		go sess.forwardOutput(proc)
 	}
-
+	sess.state = SessionAttached
+	sess.lastSeenAt = time.Now().UTC()
+	sess.mu.Unlock()
+	if sess.viewer != nil {
+		_ = sess.viewer.conn.Close()
+	}
+	sess.viewer = ws
 	sendCtrl(ControlMessage{Type: ControlStatus, Status: "connected"})
-
-	// Replay bounded scrollback buffer for reconnect recovery
 	if replay := sess.replay.Snapshot(); len(replay) > 0 {
 		_ = ws.WriteBinary(replay)
 	}
-
-	// Stream PTY -> WebSocket binary frames
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		buf := make([]byte, 8192)
-		for {
-			n, rErr := proc.Read(buf)
-			if n > 0 {
-				chunk := buf[:n]
-				_, _ = sess.replay.Write(chunk)
-				if wErr := ws.WriteBinary(chunk); wErr != nil {
-					return
-				}
-			}
-			if rErr != nil {
-				if code, wErr := proc.Wait(); wErr == nil {
-					sess.MarkExited(code)
-					sendCtrl(ControlMessage{Type: ControlExit, Code: code})
-				}
-				return
-			}
+	sess.streamMu.Unlock()
+	defer func() {
+		sess.streamMu.Lock()
+		if sess.viewer == ws {
+			sess.viewer = nil
+			sess.Detach()
 		}
+		sess.streamMu.Unlock()
 	}()
-
 	// Stream WebSocket -> PTY stdin / control messages
 	for {
 		opcode, payload, rErr := ws.ReadFrame(64 * 1024)
@@ -315,7 +319,7 @@ func (s *Service) handleWS(w http.ResponseWriter, r *http.Request) {
 		switch opcode {
 		case OpcodeBinary:
 			if _, wErr := proc.Write(payload); wErr != nil {
-				break
+				return
 			}
 		case OpcodeText:
 			var ctrl ControlMessage
@@ -331,15 +335,35 @@ func (s *Service) handleWS(w http.ResponseWriter, r *http.Request) {
 		case OpcodePing:
 			_ = ws.WritePong(payload)
 		case OpcodeClose:
-			sess.Detach()
 			return
 		}
 	}
+}
 
-	sess.Detach()
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(1 * time.Second):
+func (sess *Session) forwardOutput(proc container.Process) {
+	defer proc.Close()
+	buf := make([]byte, 8192)
+	for {
+		n, err := proc.Read(buf)
+		if n > 0 {
+			sess.streamMu.Lock()
+			_, _ = sess.replay.Write(buf[:n])
+			if sess.viewer != nil {
+				_ = sess.viewer.WriteBinary(buf[:n])
+			}
+			sess.streamMu.Unlock()
+		}
+		if err != nil {
+			break
+		}
+	}
+	code, _ := proc.Wait()
+	sess.streamMu.Lock()
+	defer sess.streamMu.Unlock()
+	sess.MarkExited(code)
+	if sess.viewer != nil {
+		msg, _ := json.Marshal(ControlMessage{Type: ControlExit, Code: code})
+		_ = sess.viewer.WriteText(msg)
+		_ = sess.viewer.Close()
 	}
 }

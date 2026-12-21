@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: Dockerfile.terminal
     ports:
-      - "8788:8788"
+      - "127.0.0.1:8788:8788"
     environment:
       TERMINAL_ENABLED: "true"
       TERMINAL_PORT: "8788"
@@ -17,14 +17,13 @@ services:
       TERMINAL_RECONNECT_TIMEOUT_SECONDS: "300"
       TERMINAL_RUNTIME_IMAGE: "webos-terminal-runtime:latest"
       TERMINAL_WORKSPACE_ROOT: "/var/lib/webos/workspaces"
+      # Host path matching the bind mount below so user containers mount the exact same directory.
+      TERMINAL_HOST_WORKSPACE_ROOT: "${TERMINAL_HOST_WORKSPACE_ROOT:-/var/lib/webos/workspaces}"
       TERMINAL_CONTAINER_DRIVER: "docker"
-      TERMINAL_AUTH_SECRET: "${TERMINAL_AUTH_SECRET:-change-me-in-production}"
+      TERMINAL_AUTH_SECRET: "${TERMINAL_AUTH_SECRET:?Set TERMINAL_AUTH_SECRET}"
       TERMINAL_ALLOWED_ORIGINS: "${TERMINAL_ALLOWED_ORIGINS:-http://localhost:3000}"
     volumes:
-      - terminal-workspaces:/var/lib/webos/workspaces
+      - "${TERMINAL_HOST_WORKSPACE_ROOT:-/var/lib/webos/workspaces}:/var/lib/webos/workspaces"
       # Note: Only the control-plane Terminal Service mounts docker socket;
       # user containers NEVER mount the docker socket.
       - /var/run/docker.sock:/var/run/docker.sock
-
-volumes:
-  terminal-workspaces:

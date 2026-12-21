@@ -44,6 +44,36 @@ fun __task_set_output_json(outputJson: String): Void
 @native("__task_json_quote")
 fun __task_json_quote(value: String): String
 
+@native("__task_parent_id")
+fun __task_parent_id(): String
+
+@native("__task_root_id")
+fun __task_root_id(): String
+
+@native("__task_spawn")
+fun __task_spawn(scriptName: String, inputJson: String, childKey: String): String
+
+@native("__task_wait")
+fun __task_wait(childId: String): String
+
+@native("__task_wait_all")
+fun __task_wait_all(): String
+
+@native("__task_wait_any")
+fun __task_wait_any(): String
+
+@native("__task_children")
+fun __task_children(): String
+
+@native("__task_result")
+fun __task_result(childId: String): String
+
+@native("__task_cancel_child")
+fun __task_cancel_child(childId: String): Bool
+
+@native("__task_retry_child")
+fun __task_retry_child(childId: String): String
+
 @no_constructor
 class OsTask {
     static fun getId(): String {
@@ -54,6 +84,12 @@ class OsTask {
     }
     static fun getRunId(): String {
         return __task_get_run_id()
+    }
+    static fun parentId(): String {
+        return __task_parent_id()
+    }
+    static fun rootId(): String {
+        return __task_root_id()
     }
     static fun log(message: String): Void {
         __task_log(message)
@@ -75,6 +111,30 @@ class OsTask {
     }
     static fun setCheckpoint(data: String): Void {
         __task_set_checkpoint(data)
+    }
+    static fun spawn(scriptName: String, inputJson: String = "{}", childKey: String = ""): String {
+        return __task_spawn(scriptName, inputJson, childKey)
+    }
+    static fun wait(childId: String): String {
+        return __task_wait(childId)
+    }
+    static fun waitAll(): String {
+        return __task_wait_all()
+    }
+    static fun waitAny(): String {
+        return __task_wait_any()
+    }
+    static fun children(): String {
+        return __task_children()
+    }
+    static fun result(childId: String): String {
+        return __task_result(childId)
+    }
+    static fun cancelChild(childId: String): Bool {
+        return __task_cancel_child(childId)
+    }
+    static fun retryChild(childId: String): String {
+        return __task_retry_child(childId)
     }
 }
 `;
@@ -129,6 +189,16 @@ export function createServerTaskNativeMethods(
       return undefined;
     },
     __task_json_quote: (v) => JSON.stringify(String(v ?? "")),
+    __task_parent_id: () => "",
+    __task_root_id: () => bindings.getRunId(),
+    __task_spawn: () => "",
+    __task_wait: () => "DONE",
+    __task_wait_all: () => "DONE",
+    __task_wait_any: () => "DONE",
+    __task_children: () => "[]",
+    __task_result: () => "{}",
+    __task_cancel_child: () => false,
+    __task_retry_child: () => "",
   };
 }
 

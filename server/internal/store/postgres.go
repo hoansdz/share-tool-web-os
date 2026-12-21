@@ -979,11 +979,12 @@ func (p *PostgresStore) ClaimNextQueuedRunAt(workerID string, lease time.Duratio
 		return nil
 	}
 	exp := now.Add(lease)
+	leaseToken := newLeaseToken()
 	_, err = tx.Exec(
 		`UPDATE scheduler_runs
-		 SET status='RUNNING', worker_id=$1, started_at=$2, heartbeat_at=$2, lease_expires_at=$3
-		 WHERE id=$4`,
-		workerID, now, exp, runID,
+		 SET status = 'RUNNING', worker_id = $1, lease_token = $2, started_at = $3, heartbeat_at = $3, lease_expires_at = $4
+		 WHERE id = $5 AND status = 'QUEUED'`,
+		workerID, leaseToken, now, exp, runID,
 	)
 	if err != nil {
 		return nil
@@ -1085,8 +1086,8 @@ func (p *PostgresStore) CompleteRunByWorker(runID, workerID string, output any, 
 	now = now.UTC()
 	outJSON, _ := json.Marshal(output)
 	res, err := p.db.Exec(
-		`UPDATE scheduler_runs SET status='COMPLETED', progress=100, message='Hoàn tất', output=$1, has_output=$2, finished_at=$3, lease_expires_at=NULL
-		 WHERE id=$4 AND worker_id=$5`,
+		`UPDATE scheduler_runs SET status='COMPLETED', progress=100, message='Hoàn tất', output=$1, has_output=$2, finished_at=$3, lease_expires_at=NULL, lease_token=''
+		 WHERE id=$4 AND worker_id=$5 AND status IN ('RUNNING','CANCELLING')`,
 		string(outJSON), output != nil, now, runID, workerID,
 	)
 	if err != nil {
@@ -1108,8 +1109,8 @@ func (p *PostgresStore) FailRun(runID string, status RunStatus, errMsg string, n
 
 func (p *PostgresStore) FailRunByWorker(runID, workerID string, status RunStatus, errMsg string, now time.Time) error {
 	res, err := p.db.Exec(
-		`UPDATE scheduler_runs SET status=$1, error=$2, message=$2, finished_at=$3, lease_expires_at=NULL
-		 WHERE id=$4 AND worker_id=$5`,
+		`UPDATE scheduler_runs SET status=$1, error=$2, message=$2, finished_at=$3, lease_expires_at=NULL, lease_token=''
+		 WHERE id=$4 AND worker_id=$5 AND status IN ('RUNNING','CANCELLING')`,
 		string(status), errMsg, now.UTC(), runID, workerID,
 	)
 	if err != nil {
@@ -1122,17 +1123,83 @@ func (p *PostgresStore) FailRunByWorker(runID, workerID string, status RunStatus
 }
 
 func (p *PostgresStore) RecoverExpiredLeases(now time.Time) int {
-	res, err := p.db.Exec(
-		`UPDATE scheduler_runs
-		 SET status='FAILED', error='Worker mất kết nối', finished_at=$1, lease_expires_at=NULL
-		 WHERE status='RUNNING' AND lease_expires_at IS NOT NULL AND lease_expires_at <= $1`,
-		now.UTC(),
+	now = now.UTC()
+	tx, err := p.db.Begin()
+	if err != nil {
+		return 0
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.Query(
+		`SELECT r.id, r.attempt, COALESCE(r.recovery_policy,'restart'), COALESCE(r.checkpoint,''), s.manifest
+		 FROM scheduler_runs r
+		 JOIN scheduler_scripts s ON s.id = r.script_id
+		 WHERE r.status = 'RUNNING' AND r.lease_expires_at IS NOT NULL AND r.lease_expires_at <= $1
+		 FOR UPDATE OF r SKIP LOCKED
+		 LIMIT 100`,
+		now,
 	)
 	if err != nil {
 		return 0
 	}
-	n, _ := res.RowsAffected()
-	return int(n)
+	type expiredRow struct {
+		id, policy, checkpoint string
+		attempt                int
+		manifestRaw            sql.NullString
+	}
+	items := make([]expiredRow, 0)
+	for rows.Next() {
+		var it expiredRow
+		if rows.Scan(&it.id, &it.attempt, &it.policy, &it.checkpoint, &it.manifestRaw) == nil {
+			items = append(items, it)
+		}
+	}
+	_ = rows.Close()
+
+	recovered := 0
+	for _, it := range items {
+		r := &Run{
+			ID:             it.id,
+			Status:         StatusRunning,
+			Attempt:        it.attempt,
+			RecoveryPolicy: it.policy,
+			Checkpoint:     it.checkpoint,
+		}
+		var execCfg *ExecutionConfig
+		if it.manifestRaw.Valid && it.manifestRaw.String != "" {
+			var m ScriptManifest
+			if json.Unmarshal([]byte(it.manifestRaw.String), &m) == nil {
+				execCfg = m.Execution
+			}
+		}
+		applyRecoveryPolicy(r, execCfg, "Worker mất kết nối", now)
+		var retryAt any
+		if r.RetryAt != nil {
+			retryAt = *r.RetryAt
+		}
+		var finAt any
+		if r.FinishedAt != nil {
+			if t, err := time.Parse(time.RFC3339, *r.FinishedAt); err == nil {
+				finAt = t
+			}
+		}
+		_, err := tx.Exec(
+			`UPDATE scheduler_runs
+			 SET status = $1, attempt = $2, worker_id = NULL, lease_token = '', lease_expires_at = NULL,
+			     heartbeat_at = NULL, retry_at = $3, finished_at = $4, message = $5, error = $6,
+			     wait_reason = $7, recovery_state = $8
+			 WHERE id = $9 AND status = 'RUNNING'`,
+			string(r.Status), r.Attempt, retryAt, finAt, r.Message, nullIfEmpty(r.Error),
+			r.WaitReason, r.RecoveryState, r.ID,
+		)
+		if err == nil {
+			recovered++
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0
+	}
+	return recovered
 }
 
 func (p *PostgresStore) CleanupExpiredResults(now time.Time) int {

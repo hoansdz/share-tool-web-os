@@ -32,4 +32,14 @@ Studio đọc lại file đang mở khi cửa sổ lấy lại tiêu điểm ho�
 
 ## Scheduler
 
-Tab Schedule lưu lựa chọn giữa các phiên. Nâng cấp Notepad++ chỉ thay workspace khớp bản mẫu đã biết.
+Tab Schedule lưu lựa chọn giữa các phiên. Khi lưu tệp trong `schedule/` hoặc `shared/`, App Studio tự động kiểm tra và đồng bộ lại bản triển khai lên Scheduler Server sau 1,2 giây (nếu không còn lỗi cấu hình). Nâng cấp Notepad++ chỉ thay workspace khớp bản mẫu đã biết.
+
+## Tích hợp AI Coding Agent (AGY) trong Terminal
+
+- Thanh bảng dưới (`StudioBottomPanel.tsx`) bổ sung nút **AGY** và trạng thái đồng bộ văn bản (`Đã đồng bộ`, `Đang đồng bộ`, `xung đột`, `Ngoại tuyến`).
+- Khi nhấn **AGY** (hoặc **Mở với AGY** trong menu chuột phải của Explorer), App Studio tự động lưu các thay đổi, sinh tài liệu hướng dẫn `.webos/docs/*.md` và tạo `AGENTS.md` mặc định (không ghi đè tệp người dùng tự tạo) qua `agent-docs-generator.ts`, đồng bộ workspace rồi mở hoặc chuyển tiêu điểm tới tab AGY của đúng dự án.
+- `use-workspace-sync.ts` đồng bộ hai chiều theo phạm vi thư mục dự án, phát hiện xung đột bằng SHA-256 và tự làm mới nội dung các tệp đang mở khi không có thay đổi chưa lưu.
+
+Đồng bộ workspace của Studio yêu cầu đăng nhập Supabase. API cấp token tự xác định tài khoản từ phiên đăng nhập.
+
+Nút AGY chỉ xuất hiện với chủ hệ thống trong dự án ~/Apps/<appId>. Studio đợi lưu và đồng bộ thành công trước khi chạy AGY. Terminal chỉ mount sau khi mở tab lần đầu.

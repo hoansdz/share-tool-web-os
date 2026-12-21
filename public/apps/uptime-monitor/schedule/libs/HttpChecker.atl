@@ -1,0 +1,90 @@
+// Server-only HTTP checker helper using guarded OsHttp SDK
+@import("std/json")
+@import("shared/models")
+@import("shared/statistics")
+
+class HttpAttemptResult(
+    var status: String,
+    var statusCode: Int,
+    var durationMs: Int,
+    var attempts: Int,
+    var errorType: String,
+    var error: String
+)
+
+fun performHttpCheckWithRetry(
+    url: String,
+    method: String,
+    timeoutSeconds: Int,
+    retryCount: Int,
+    expectedMin: Int,
+    expectedMax: Int,
+    slowThresholdMs: Int
+): HttpAttemptResult {
+    var maxAttempts = retryCount + 1
+    if (maxAttempts < 1) {
+        maxAttempts = 1
+    }
+    if (maxAttempts > 4) {
+        maxAttempts = 4
+    }
+
+    var attempt: Int = 0
+    var lastStatus: String = "UNKNOWN"
+    var lastCode: Int = 0
+    var lastDuration: Int = 0
+    var lastErrType: String = ""
+    var lastErr: String = ""
+
+    while (attempt < maxAttempts) {
+        if (OsTask.isCancelled()) {
+            return HttpAttemptResult("UNKNOWN", 0, 0, attempt, "CANCELLED", "Tác vụ đã bị hủy")
+        }
+        attempt = attempt + 1
+        val upperMethod = method.toUpperCase()
+        val raw = if (upperMethod == "HEAD") {
+            OsHttp.head(url, timeoutSeconds, false)
+        } else {
+            OsHttp.get(url, timeoutSeconds, false)
+        }
+
+        try {
+            val parsed = Json.decodeFromString<HttpCheckPayload>(raw)
+            lastCode = parsed.statusCode
+            lastDuration = parsed.durationMs
+            lastErrType = parsed.errorType + ""
+            lastErr = parsed.error + ""
+        } catch (e) {
+            lastCode = 0
+            lastDuration = 0
+            lastErrType = "INVALID_RESPONSE"
+            lastErr = "Không thể phân tích phản hồi từ bộ kiểm tra HTTP"
+        }
+
+        lastStatus = classifyCheckStatus(
+            lastCode,
+            lastDuration,
+            expectedMin,
+            expectedMax,
+            slowThresholdMs,
+            lastErrType
+        )
+
+        if (lastStatus == "UP" || lastStatus == "DEGRADED") {
+            return HttpAttemptResult(lastStatus, lastCode, lastDuration, attempt, "", "")
+        }
+
+        // Do not retry policy rejections or invalid URLs
+        if (lastErrType == "PERMISSION_DENIED" || lastErrType == "INVALID_URL" || lastErrType == "RESTRICTED_DESTINATION") {
+            return HttpAttemptResult("DOWN", lastCode, lastDuration, attempt, lastErrType, lastErr)
+        }
+
+        // Record HTTP_ERROR when server returned unexpected status code without network error
+        if (lastErrType == "" && lastCode > 0) {
+            lastErrType = "HTTP_ERROR"
+            lastErr = "Mã phản hồi HTTP không mong đợi: " + lastCode.toString()
+        }
+    }
+
+    return HttpAttemptResult(lastStatus, lastCode, lastDuration, attempt, lastErrType, lastErr)
+}

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"webos-autolang-scheduler/internal/monitor"
 	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
 )
@@ -16,9 +17,11 @@ type PoolConfig struct {
 	PollInterval      time.Duration
 	LeaseDuration     time.Duration
 	HeartbeatInterval time.Duration
+	Monitor           *monitor.Monitor
+	AcceptCtx         context.Context
 }
 
-// Pool manages a fixed set of background Workers with graceful shutdown.
+// Pool manages a set of background Workers with dynamic concurrency & graceful shutdown.
 type Pool struct {
 	workers []*Worker
 	wg      sync.WaitGroup
@@ -33,12 +36,15 @@ func NewPool(st store.Store, exec JobExecutor, disp *scheduler.Dispatcher, cfg P
 	for i := 0; i < count; i++ {
 		workers = append(workers, &Worker{
 			ID:                fmt.Sprintf("worker-%d", i+1),
+			Index:             i,
 			Store:             st,
 			Executor:          exec,
 			Dispatcher:        disp,
+			Monitor:           cfg.Monitor,
 			PollInterval:      cfg.PollInterval,
 			LeaseDuration:     cfg.LeaseDuration,
 			HeartbeatInterval: cfg.HeartbeatInterval,
+			AcceptCtx:         cfg.AcceptCtx,
 		})
 	}
 	return &Pool{workers: workers}

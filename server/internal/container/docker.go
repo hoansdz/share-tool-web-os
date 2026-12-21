@@ -28,8 +28,24 @@ func NewDockerManager(cfg Config) (*DockerManager, error) {
 	return &DockerManager{cfg: cfg}, nil
 }
 
+// hostWorkspaceSource maps an inner WorkspaceRoot path to the Docker host bind path
+// when Terminal Service itself runs inside a container.
+func (d *DockerManager) hostWorkspaceSource(workspacePath string) string {
+	hostRoot := strings.TrimSpace(d.cfg.HostWorkspaceRoot)
+	if hostRoot == "" {
+		return workspacePath
+	}
+	innerRoot := filepath.Clean(d.cfg.WorkspaceRoot)
+	rel, err := filepath.Rel(innerRoot, filepath.Clean(workspacePath))
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return workspacePath
+	}
+	return filepath.Join(filepath.Clean(hostRoot), rel)
+}
+
 // BuildCreateArgs returns the exact docker create flags enforcing isolation and resource limits.
 func (d *DockerManager) BuildCreateArgs(name, workspacePath, displayUser string) []string {
+	mountSource := d.hostWorkspaceSource(workspacePath)
 	args := []string{
 		"create",
 		"--name", name,
@@ -51,7 +67,7 @@ func (d *DockerManager) BuildCreateArgs(name, workspacePath, displayUser string)
 		"--env", "LANG=C.UTF-8",
 		"--env", "WEBOS_HOME=/home/webos",
 		"--env", "WEBOS_DISPLAY_USER=" + SanitizeDisplayUser(displayUser),
-		"--mount", fmt.Sprintf("type=bind,source=%s,target=/home/webos", workspacePath),
+		"--mount", fmt.Sprintf("type=bind,source=%s,target=/home/webos", mountSource),
 	}
 	if d.cfg.SeccompProfile != "" {
 		args = append(args, "--security-opt", "seccomp="+d.cfg.SeccompProfile)
@@ -298,19 +314,7 @@ func (d *DockerManager) ExecTTY(ctx context.Context, spec ExecSpec) (Process, er
 	}
 
 	cmd := exec.CommandContext(ctx, "docker", args...)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	cmd.Stderr = cmd.Stdout
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	return &dockerProcess{cmd: cmd, stdin: stdin, stdout: stdout}, nil
+	return startWithPTY(cmd, spec.Cols, spec.Rows)
 }
 
 // isAllowedContainerEnv blocks host secrets from leaking into user containers.
@@ -330,40 +334,4 @@ func isAllowedContainerEnv(kv string) bool {
 		}
 	}
 	return true
-}
-
-type dockerProcess struct {
-	cmd    *exec.Cmd
-	stdin  interface{ Write([]byte) (int, error); Close() error }
-	stdout interface{ Read([]byte) (int, error); Close() error }
-	once   sync.Once
-}
-
-func (p *dockerProcess) Read(b []byte) (int, error)  { return p.stdout.Read(b) }
-func (p *dockerProcess) Write(b []byte) (int, error) { return p.stdin.Write(b) }
-func (p *dockerProcess) Resize(cols, rows int) error {
-	// Actual PTY ioctl resize requires a native Linux PTY wrapper around docker exec;
-	// on non-Linux hosts or pipe fallback this is a no-op.
-	return nil
-}
-func (p *dockerProcess) Wait() (int, error) {
-	err := p.cmd.Wait()
-	if err == nil {
-		return 0, nil
-	}
-	if exitErr, ok := err.(*exec.ExitError); ok {
-		return exitErr.ExitCode(), nil
-	}
-	return -1, err
-}
-func (p *dockerProcess) Close() error {
-	var err error
-	p.once.Do(func() {
-		_ = p.stdin.Close()
-		_ = p.stdout.Close()
-		if p.cmd.Process != nil {
-			err = p.cmd.Process.Kill()
-		}
-	})
-	return err
 }

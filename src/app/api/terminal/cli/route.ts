@@ -1,4 +1,6 @@
+import { terminalOwner } from "../owner";
 import { NextResponse } from "next/server";
+import { dispatchBridgeCommand } from "@/lib/terminal-bridge-bus";
 
 export const runtime = "nodejs";
 
@@ -9,12 +11,15 @@ interface CliPayload {
   json?: boolean;
 }
 
+const BROWSER_COMMANDS = new Set(["open", "studio", "run", "notify", "clipboard", "window", "settings", "app"]);
+
 /**
  * Bridge endpoint invoked by the Go `webos` CLI executable inside the Linux container.
- * Browser-interactive commands (open, studio, notify, clipboard, window, settings)
- * are validated here and routed through the WebOS client bridge when a desktop session is online.
+ * Browser-interactive commands are dispatched over the SSE bridge to the active WebOS Desktop session.
  */
 export async function POST(request: Request) {
+  const { error } = await terminalOwner();
+  if (error) return error;
   let body: CliPayload = {};
   try {
     body = (await request.json()) as CliPayload;
@@ -29,17 +34,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: "Thiếu tên lệnh." }, { status: 400 });
   }
 
-  const browserCommands = new Set(["open", "studio", "run", "notify", "clipboard", "window", "settings", "app"]);
-  if (browserCommands.has(command)) {
-    return NextResponse.json(
-      {
-        ok: false,
-        command,
-        args,
-        error: `Lệnh 'webos ${command}' yêu cầu phiên WebOS Desktop đang kết nối để thực thi qua client bridge.`,
-      },
-      { status: 503 },
-    );
+  if (BROWSER_COMMANDS.has(command)) {
+    const reply = await dispatchBridgeCommand(command, args, body.cwd);
+    return NextResponse.json(reply, { status: reply.ok ? 200 : 503 });
   }
 
   return NextResponse.json(

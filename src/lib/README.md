@@ -16,3 +16,7 @@ Quy ước: file ở đây không import React (trừ hook), không import runti
 Đăng nhập Supabase trong WebOS chạy bằng `npm run dev` trên localhost và giữ tab mở khi chạy `npm test` hoặc `npm run test:autolang`. Mỗi lượt Vitest yêu cầu quét mới tất cả thư mục trong `~/Apps` của phiên hiện tại. Test kiểm tra manifest, entry, module Autolang và cú pháp QuickJS mà không chạy mã cá nhân. Test thất bại nếu sau 90 giây chưa nhận được dữ liệu, danh sách trống hoặc có lỗi. Bản sao nguồn tạm trong `.webos-data` được dọn sau lượt kiểm tra. Chỉ kiểm tra file đã lưu trên thiết bị này. Dự án chỉ có trên đám mây cần đồng bộ về WebOS trước.
 
 WebOS không tự cài template khi khởi động hoặc mở liên kết chia sẻ. Tài khoản thật chỉ được tạo các thư mục cơ bản. Các file đã lưu được giữ nguyên. Template Studio và kiểm thử riêng cho SDK không thay thế dữ liệu cá nhân.
+
+terminal-owner.ts chứa UUID chủ Cloud Terminal dùng chung cho UI và API Next.js. Giữ đồng nhất với OwnerID trong server/internal/terminal/service.go.
+
+appRecordsClient chỉ gửi yêu cầu đến app_records khi phiên Supabase trùng với tài khoản hiện tại. Lịch nhắc việc vẫn lưu cục bộ khi không có phiên hoặc khi truy vấn cloud thất bại. Nếu lỗi 42501, kiểm tra migration 0007 và chính sách app_records_owner_all.

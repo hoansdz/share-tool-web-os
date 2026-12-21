@@ -273,7 +273,58 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    return jsonResponse({ ok: true, dispatched: results.length, results });
+    // Wake Render Go Scheduler only when there is actual work due in scheduler_runs / scheduler_tasks.
+    let renderWake: { attempted: boolean; ok: boolean; status?: number; error?: string } = {
+      attempted: false,
+      ok: false,
+    };
+    const renderUrl = (Deno.env.get("RENDER_SCHEDULER_URL") ?? "").trim().replace(/\/+$/, "");
+    const renderToken = (Deno.env.get("RENDER_SCHEDULER_TOKEN") ?? "").trim();
+    if (renderUrl && renderToken) {
+      const nowIsoCheck = new Date().toISOString();
+      const [{ count: queuedCount }, { count: dueTaskCount }, { count: retryDueCount }] = await Promise.all([
+        admin.from("scheduler_runs").select("id", { count: "exact", head: true }).eq("status", "QUEUED"),
+        admin
+          .from("scheduler_tasks")
+          .select("id", { count: "exact", head: true })
+          .eq("enabled", true)
+          .not("next_run_at", "is", null)
+          .lte("next_run_at", nowIsoCheck),
+        admin
+          .from("scheduler_runs")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "RETRY_WAIT")
+          .not("retry_at", "is", null)
+          .lte("retry_at", nowIsoCheck),
+      ]);
+      const hasRenderWork = (queuedCount ?? 0) > 0 || (dueTaskCount ?? 0) > 0 || (retryDueCount ?? 0) > 0;
+      if (hasRenderWork) {
+        renderWake.attempted = true;
+        const wakeController = new AbortController();
+        const wakeTimer = setTimeout(() => wakeController.abort(), 15_000);
+        try {
+          const wakeRes = await fetch(`${renderUrl}/v1/scheduler/wake`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${renderToken}`,
+            },
+            signal: wakeController.signal,
+          });
+          renderWake = { attempted: true, ok: wakeRes.ok, status: wakeRes.status };
+        } catch (err) {
+          renderWake = {
+            attempted: true,
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        } finally {
+          clearTimeout(wakeTimer);
+        }
+      }
+    }
+
+    return jsonResponse({ ok: true, dispatched: results.length, results, renderWake });
   }
 
   const targetUserId = authUserId || (isTrustedDispatcher ? String(payload.userId ?? "") : "");
