@@ -1,6 +1,6 @@
 "use client";
 
-import { version } from "../../../package.json";
+import packageInfo from "../../../package.json";
 import { useCallback, useEffect, useState } from "react";
 import {
   Check,
@@ -169,7 +169,7 @@ export function SettingsApp() {
           </button>
         ))}
         <div className="mt-auto hidden px-2 pt-4 text-xs text-slate-500 @min-[580px]:block">
-          WebOS {version}
+          WebOS {packageInfo.version}
         </div>
       </aside>
 
@@ -734,7 +734,7 @@ function SystemInfo() {
         <AppIcon icon="monitor" className="size-11 rounded-xl" />
         <div>
           <h2 className="text-sm font-semibold">WebOS Tool Hub</h2>
-          <p className="text-xs text-slate-600">Phiên bản {version}</p>
+          <p className="text-xs text-slate-600">Phiên bản {packageInfo.version}</p>
         </div>
       </div>
       <dl className="divide-y divide-[var(--os-line-soft)] rounded-xl border border-slate-200 bg-white px-3 text-xs">

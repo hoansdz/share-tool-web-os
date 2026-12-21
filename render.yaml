@@ -5,14 +5,14 @@ services:
     rootDir: server
     dockerfilePath: ./Dockerfile
     plan: free
-    healthCheckPath: /health
+    healthCheckPath: /health/ready
     envVars:
       - key: SCHEDULER_API_TOKEN
         sync: false
       - key: SCHEDULER_OWNER_ID
-        value: default-owner
+        sync: false
       - key: SCHEDULER_STORE
-        value: memory
+        value: postgres
       - key: DATABASE_URL
         sync: false
       - key: SCHEDULER_WORKERS

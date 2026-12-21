@@ -1,5 +1,7 @@
 # `src/lib/` — tiện ích thuần
 
+Hàng đợi đồng bộ chỉ gộp các lần lưu khi chưa có thao tác di chuyển, xóa, xung đột hay yêu cầu đang chạy xen giữa trên cùng đường dẫn. Trước khi gửi, hệ thống đọc phiên bản mới nhất trong hàng đợi. Yêu cầu mạng bị từ chối được đưa vào trạng thái thử lại. Kiểm thử mô phỏng lưu ngoại tuyến và kết nối lại nằm trong `supabase-storage.test.ts` và `sync-queue.test.ts`.
+
 | File | Vai trò |
 | --- | --- |
 | `cn.ts` | `clsx` + `tailwind-merge` |

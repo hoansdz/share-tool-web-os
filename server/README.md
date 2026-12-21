@@ -66,7 +66,7 @@ go build -o bin/scheduler-server ./cmd/server
 - `migrations/002_scheduler_engine.sql`: Migration bổ sung cột `shared_modules`, `delete_after_at`, `source_hash` và index `idx_scheduler_tasks_due`.
 - `migrations/003_scheduler_server_modules.sql`: Migration bổ sung cột `server_modules JSONB NOT NULL DEFAULT '{}'::jsonb` trên bảng `scheduler_scripts` (an toàn cho các deployment cũ).
 - `migrations/004_scheduler_upgrade.sql`: Migration mở rộng trạng thái (`WAITING_CHILDREN`, `RETRY_WAIT`), chính sách phục hồi (`recovery_policy`, `retry_at`, `lease_token`), cây parent–child (`parent_run_id`, `root_run_id`, `depth`, `child_key`, `child_concurrency`, `wait_mode`, `wait_target_id`), `idempotency_key`, `misfire_policy` và bảng `scheduler_execution_metrics`.
-- `migrations/005_scheduler_hardening.sql`: Migration bổ sung các index từng phần/phức hợp phục vụ claim hàng đợi, khôi phục lease, `RETRY_WAIT`, dọn dẹp theo lô, phân trang log và đối soát an toàn các bản ghi `output` cũ không còn kết quả hợp lệ sau 7 ngày.
+- `migrations/005_scheduler_hardening.sql`: Migration bổ sung các index từng phần/phức hợp phục vụ claim hàng đợi, khôi phục lease, `RETRY_WAIT`, dọn dẹp theo lô, phân trang log. Giữ nguyên output cũ thiếu thông tin TTL.
 - `PRODUCTION_CHECKLIST.md` và `BENCHMARK.md`: Danh sách kiểm tra sẵn sàng vận hành và kết quả đo hiệu năng worker pool có thể tái lập.
 - Kiểm tra sức khỏe bổ sung: `GET /health/live` (liveness) và `GET /health/ready` (readiness, kiểm tra kết nối cơ sở dữ liệu với timeout 2s).
 - `internal/monitor/monitor.go`: Theo dõi RAM container qua cgroup v2/v1 (fallback runtime Go) và điều chỉnh động số worker theo ngưỡng bộ nhớ (`200 / 300 / 380 / 450 MiB`) kèm hysteresis.
@@ -100,7 +100,7 @@ CGO_ENABLED=1 go build -o bin/autolang-executor ./cmd/executor
 
 ## Cấu hình PostgreSQL / Supabase
 
-1. Chạy lần lượt `migrations/001_scheduler_schema.sql` và `migrations/002_scheduler_engine.sql` trên Supabase SQL Editor.
+1. Sao lưu dữ liệu hiện có rồi chạy `migrations/all_scheduler_migrations.sql` (001–005) trên PostgreSQL hoặc Supabase SQL Editor.
 2. Driver PostgreSQL `pgx` đã được đăng ký trong `internal/serverapp`. Dùng Go 1.23 trở lên.
 3. Cấu hình biến môi trường `DATABASE_URL=<connection string>` (máy chủ tự chuyển sang PostgreSQL khi có `DATABASE_URL`; chỉ cần đặt `SCHEDULER_STORE=memory` nếu muốn ép dùng RAM). `SCHEDULER_PG_DRIVER` mặc định là `pgx`.
 
@@ -111,13 +111,13 @@ CGO_ENABLED=1 go build -o bin/autolang-executor ./cmd/executor
   - Root Directory: `server`
   - Build Command: `go build -tags netgo -ldflags '-s -w' -o app .`
   - Start Command: `./app`
-  - Health check path: `/health`
+  - Health check path: `/health/ready`
 - Biến môi trường chính:
   - `PORT` (mặc định `8787`, Render tự cấp)
   - `SCHEDULER_API_TOKEN` (bắt buộc)
-  - `SCHEDULER_OWNER_ID` (mặc định `default-owner`)
+  - `SCHEDULER_OWNER_ID` (nhập UUID Supabase của chủ tài khoản, khớp với Next.js)
   - `SCHEDULER_API_TOKENS` (tùy chọn nhiều tenant dạng `tok1:owner1,tok2:owner2`)
-  - `SCHEDULER_STORE` (`memory` | `postgres`)
+  - `SCHEDULER_STORE=postgres` trong blueprint Render. Chế độ `memory` chỉ dành cho dữ liệu tạm và sẽ mất lịch khi tiến trình khởi động lại.
   - `DATABASE_URL`
   - `SCHEDULER_WORKERS` (mặc định `2`)
   - `SCHEDULER_EXECUTOR_PATH` (mặc định `./bin/autolang-executor`)

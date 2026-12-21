@@ -4,7 +4,7 @@ Trên Windows AMD64, [executor của Scheduler](server/README.md) dùng Autolang
 
 Tab Schedule của Studio dùng [Scheduler API](server/README.md). Build Docker Linux AMD64 từ thư mục server. Đặt SCHEDULER_OWNER_ID là UUID Supabase của chủ tài khoản trên Next.js và Render, dùng chung SCHEDULER_API_TOKEN ở phía máy chủ.
 
-[Triển khai Scheduler API trên Render](server/README.md) với Root Directory là server, lệnh build go build -o app . và lệnh chạy ./app.
+[Triển khai Scheduler cho một người dùng](server/PRODUCTION_CHECKLIST.md) bằng Docker theo `render.yaml`. Sao lưu trước khi chạy [SQL 001–005](server/migrations/all_scheduler_migrations.sql). Blueprint yêu cầu `DATABASE_URL`, UUID chủ tài khoản và token để giữ lịch qua các lần khởi động lại. Đặt `SCHEDULER_BASE_URL` trên Next.js trỏ đúng máy chủ của bạn.
 
 Một "hệ điều hành web": desktop kéo/thả được trên máy tính, workspace dạng card toàn màn hình trên điện thoại (chỉ mở app khai báo `supportsMobile: true`). Giao diện nền sáng với các app hệ thống Native (Files, Editor kiểu Notepad++, Terminal Linux, App Store, Cài đặt, Chẩn đoán) và các app sandbox chạy trong **Web Worker riêng** bằng engine Autolang WASM hoặc QuickJS WASM. App không thấy DOM, `fetch` thật, `localStorage` — mọi năng lực đều đi qua SDK `os_*` / `ui_*` do OS kiểm soát. App Studio là trung tâm phát triển: soạn dự án, chạy thử, xuất/nhập gói và đọc tài liệu Autolang ngay trong app.
 

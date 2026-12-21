@@ -1,12 +1,20 @@
 # WebOS Scheduler Server — Production Checklist
 
+## Bản cá nhân dùng một tài khoản
+
+1. Sao lưu PostgreSQL và các dự án trong App Studio. Nếu đang chạy bằng RAM, lưu lại mã nguồn cùng cấu hình lịch trước khi đổi store. Chuyển sang PostgreSQL không tự nhập các lịch đang nằm trong RAM.
+2. Chạy [SQL gộp](migrations/all_scheduler_migrations.sql) trên database dành cho Scheduler. Cấu hình Render với `DATABASE_URL`, `SCHEDULER_STORE=postgres`, `SCHEDULER_OWNER_ID` và `SCHEDULER_API_TOKEN`. Dùng một instance và hai worker làm điểm khởi đầu.
+3. Trên Next.js đặt cùng UUID Supabase và token, đặt `SCHEDULER_BASE_URL` là URL dịch vụ Scheduler của bạn, không kèm `/v1`. Giữ token ở phía máy chủ.
+4. Xác nhận `GET /health/ready` trả 200. Trong Studio chạy một tác vụ có output, ghi lại ID rồi khởi động lại Scheduler. Kiểm tra lại cùng ID, output và lịch chạy kế tiếp. Chỉ dùng dịch vụ luôn hoạt động nếu cần chạy lịch khi không mở WebOS.
+5. Thử ngoại tuyến với tệp nháp. Lưu A, chuyển A sang B, tạo lại A với nội dung khác rồi kết nối lại. Xác nhận cả hai phiên bản sau khi đồng bộ và tải lại.
+
 ## 1. Cơ sở dữ liệu & Migration
 - [ ] Áp dụng lần lượt toàn bộ migration theo thứ tự:
   - `migrations/001_scheduler_schema.sql`
   - `migrations/002_scheduler_engine.sql`
   - `migrations/003_scheduler_server_modules.sql`
   - `migrations/004_scheduler_upgrade.sql`
-  - `migrations/005_scheduler_hardening.sql` (index từng phần/phức hợp và đối soát dữ liệu `output` cũ không còn bản ghi `scheduler_results` sau 7 ngày)
+  - `migrations/005_scheduler_hardening.sql` (chỉ bổ sung chỉ mục, giữ nguyên output cũ thiếu thông tin TTL)
 - [ ] Đảm bảo `DATABASE_URL` trỏ tới cơ sở dữ liệu sản xuất tách biệt, không dùng chung DB kiểm thử.
 - [ ] Cấu hình backup tự động và kiểm tra phục hồi định kỳ.
 

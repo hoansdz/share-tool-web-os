@@ -1,9 +1,12 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"testing"
 	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func runSharedBehaviorSuite(t *testing.T, st Store, label string) {
@@ -25,6 +28,7 @@ func runSharedBehaviorSuite(t *testing.T, st Store, label string) {
 					Manifest: &ScriptManifest{
 						Version: 1,
 						Execution: &ExecutionConfig{
+							MaxTasks:          1,
 							Recovery:          "resume",
 							Retry:             3,
 							RetryDelaySeconds: 1,
@@ -38,6 +42,12 @@ func runSharedBehaviorSuite(t *testing.T, st Store, label string) {
 		}, now)
 		if err != nil {
 			t.Fatalf("execute failed: %v", err)
+		}
+
+		if _, _, err := st.CreateTask(CreateTaskInput{
+			OwnerID: "u-fence", ProjectID: "p-fence", ScriptName: "fenced", TaskName: "second",
+		}); !errors.Is(err, ErrConflict) {
+			t.Fatalf("CreateTask ignored maxTasks after ExecuteAt: %v", err)
 		}
 
 		// Worker 1 claims
@@ -187,7 +197,9 @@ func runSharedBehaviorSuite(t *testing.T, st Store, label string) {
 		for len(active) > 0 {
 			cur := active[0]
 			active = active[1:]
-			_, _ = st.CompleteRunByWorkerFenced(cur.Run.ID, "w-c", cur.Run.LeaseToken, map[string]any{"ok": true}, now)
+			if _, err := st.CompleteRunByWorkerFenced(cur.Run.ID, "w-c", cur.Run.LeaseToken, map[string]any{"ok": true}, now); err != nil {
+				t.Fatalf("complete child %s: %v", cur.Run.ID, err)
+			}
 			done++
 			if next := st.ClaimNextQueuedRunAt("w-c", 60*time.Second, now); next != nil {
 				active = append(active, next)
@@ -242,6 +254,22 @@ func runSharedBehaviorSuite(t *testing.T, st Store, label string) {
 		if rec == nil || rec.SizeBytes <= 0 {
 			t.Fatalf("expected ResultRecord returned with positive SizeBytes, got %+v", rec)
 		}
+		if _, ok := st.(*PostgresStore); ok {
+			// A separate connection pool must see the committed payload.
+			reader, err := NewPostgresStore("pgx", os.Getenv("TEST_DATABASE_URL"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reader.Close()
+			out, exists, expired := reader.GetRunValidOutput("u-exp", r1.RunID, now)
+			value, ok := out.(map[string]any)
+			if !exists || expired || !ok || value["ans"] != float64(42) {
+				t.Fatalf("reopened store lost result: %v", out)
+			}
+		}
+		if out, exists, expired := st.GetRunValidOutput("u-exp", r1.RunID, now); !exists || expired || out == nil {
+			t.Fatalf("missing fresh output: %v exists=%v expired=%v", out, exists, expired)
+		}
 		// Valid before expiry -> lastOrStart reuses cached result
 		reuse, err := st.ExecuteAt(ExecuteInput{
 			OwnerID: "u-exp", ProjectID: "p-exp", ScriptName: "cached", Operation: "lastOrStart", TaskName: "job-1",
@@ -249,6 +277,9 @@ func runSharedBehaviorSuite(t *testing.T, st Store, label string) {
 		}, now.Add(time.Hour))
 		if err != nil || !reuse.Reused || !reuse.Cached || reuse.RunID != r1.RunID {
 			t.Fatalf("expected cached reuse, got %+v err=%v", reuse, err)
+		}
+		if cached, ok := reuse.Output.(map[string]any); !ok || cached["ans"] != float64(42) {
+			t.Fatalf("incorrect cached payload: %v", reuse.Output)
 		}
 		// Expired after 8 days -> GetRunValidOutput reports expired=true, CleanupExpiredResults frees bytes
 		future := now.Add(8 * 24 * time.Hour)

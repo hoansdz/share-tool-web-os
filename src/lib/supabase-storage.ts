@@ -357,100 +357,108 @@ export async function flushUserSyncQueue(userId: string): Promise<{ synced: numb
       if (ops.length === 0) break;
 
       let passSynced = 0;
-      for (const op of ops) {
-        updateSyncOperation(scope, op.id, { status: "syncing" });
+      for (const candidate of ops) {
+        // An earlier network request may have yielded to a newer save or delete.
+        const op = updateSyncOperation(scope, candidate.id, { status: "syncing" });
+        if (!op) continue;
         refreshQueueStatus(scope);
 
-        if (op.operation === "upload" && typeof op.content === "string") {
-          // Conflict detection: compare known remote hash against live remote content if present
-          const knownRemote = op.remoteHash ?? getKnownRemoteHash(scope, op.path);
-          if (knownRemote) {
-            const remoteNow = await downloadFileFromSupabaseUsers(scope, op.path);
-            if (remoteNow !== null) {
-              const remoteNowHash = computeContentHash(remoteNow);
-              if (remoteNowHash !== knownRemote && remoteNowHash !== op.localHash) {
-                markSyncOperationConflict(scope, op.id, remoteNowHash);
-                conflicts += 1;
-                continue;
-              }
-            }
-          }
-          const ok = await uploadFileToSupabaseUsers(scope, op.path, op.content);
-          if (ok) {
-            setKnownRemoteHash(scope, op.path, op.localHash ?? computeContentHash(op.content));
-            removeSyncOperation(scope, op.id);
-            synced += 1;
-            passSynced += 1;
-          } else {
-            markSyncOperationFailed(scope, op.id, getCloudStorageStatus(scope).message);
-            failed += 1;
-          }
-        } else if (op.operation === "delete") {
-          const ok = await removeFileFromSupabaseUsers(scope, op.path);
-          if (ok) {
-            setKnownRemoteHash(scope, op.path, undefined);
-            removeSyncOperation(scope, op.id);
-            synced += 1;
-            passSynced += 1;
-          } else {
-            markSyncOperationFailed(scope, op.id, getCloudStorageStatus(scope).message);
-            failed += 1;
-          }
-        } else if (op.operation === "move" && op.targetPath) {
-          let uploaded = Boolean(op.uploadedTarget);
-          let movedHash = op.localHash;
-          if (!uploaded) {
-            const content = op.content ?? (await downloadFileFromSupabaseUsers(scope, op.path));
-            if (content === null) {
-              markSyncOperationFailed(scope, op.id, "Không đọc được tệp nguồn khi di chuyển.");
-              failed += 1;
-              continue;
-            }
-            // Check target conflict before overwriting if we have a known baseline
-            const targetBaseline = getKnownRemoteHash(scope, op.targetPath);
-            if (targetBaseline) {
-              const targetNow = await downloadFileFromSupabaseUsers(scope, op.targetPath);
-              if (targetNow !== null) {
-                const targetNowHash = computeContentHash(targetNow);
-                if (targetNowHash !== targetBaseline) {
-                  markSyncOperationConflict(
-                    scope,
-                    op.id,
-                    targetNowHash,
-                    "Tệp đích đã bị chỉnh sửa trên thiết bị khác.",
-                  );
+        try {
+          if (op.operation === "upload" && typeof op.content === "string") {
+            // Conflict detection: compare known remote hash against live remote content if present
+            const knownRemote = op.remoteHash ?? getKnownRemoteHash(scope, op.path);
+            if (knownRemote) {
+              const remoteNow = await downloadFileFromSupabaseUsers(scope, op.path);
+              if (remoteNow !== null) {
+                const remoteNowHash = computeContentHash(remoteNow);
+                if (remoteNowHash !== knownRemote && remoteNowHash !== op.localHash) {
+                  markSyncOperationConflict(scope, op.id, remoteNowHash);
                   conflicts += 1;
                   continue;
                 }
               }
             }
-            movedHash = computeContentHash(content);
-            const okUpload = await uploadFileToSupabaseUsers(scope, op.targetPath, content);
-            if (!okUpload) {
+            const ok = await uploadFileToSupabaseUsers(scope, op.path, op.content);
+            if (ok) {
+              setKnownRemoteHash(scope, op.path, op.localHash ?? computeContentHash(op.content));
+              removeSyncOperation(scope, op.id);
+              synced += 1;
+              passSynced += 1;
+            } else {
               markSyncOperationFailed(scope, op.id, getCloudStorageStatus(scope).message);
+              failed += 1;
+            }
+          } else if (op.operation === "delete") {
+            const ok = await removeFileFromSupabaseUsers(scope, op.path);
+            if (ok) {
+              setKnownRemoteHash(scope, op.path, undefined);
+              removeSyncOperation(scope, op.id);
+              synced += 1;
+              passSynced += 1;
+            } else {
+              markSyncOperationFailed(scope, op.id, getCloudStorageStatus(scope).message);
+              failed += 1;
+            }
+          } else if (op.operation === "move" && op.targetPath) {
+            let uploaded = Boolean(op.uploadedTarget);
+            let movedHash = op.localHash;
+            if (!uploaded) {
+              const content = op.content ?? (await downloadFileFromSupabaseUsers(scope, op.path));
+              if (content === null) {
+                markSyncOperationFailed(scope, op.id, "Không đọc được tệp nguồn khi di chuyển.");
+                failed += 1;
+                continue;
+              }
+              // Check target conflict before overwriting if we have a known baseline
+              const targetBaseline = getKnownRemoteHash(scope, op.targetPath);
+              if (targetBaseline) {
+                const targetNow = await downloadFileFromSupabaseUsers(scope, op.targetPath);
+                if (targetNow !== null) {
+                  const targetNowHash = computeContentHash(targetNow);
+                  if (targetNowHash !== targetBaseline) {
+                    markSyncOperationConflict(
+                      scope,
+                      op.id,
+                      targetNowHash,
+                      "Tệp đích đã bị chỉnh sửa trên thiết bị khác.",
+                    );
+                    conflicts += 1;
+                    continue;
+                  }
+                }
+              }
+              movedHash = computeContentHash(content);
+              const okUpload = await uploadFileToSupabaseUsers(scope, op.targetPath, content);
+              if (!okUpload) {
+                markSyncOperationFailed(scope, op.id, getCloudStorageStatus(scope).message);
+                failed += 1;
+                continue;
+              }
+              uploaded = true;
+              updateSyncOperation(scope, op.id, { uploadedTarget: true, localHash: movedHash });
+              setKnownRemoteHash(scope, op.targetPath, movedHash);
+            }
+
+            const removedSource = await removeFileFromSupabaseUsers(scope, op.path);
+            if (!removedSource) {
+              // Keep op in queue with uploadedTarget=true so retry only deletes source without re-uploading!
+              markSyncOperationFailed(
+                scope,
+                op.id,
+                `Đã tải tệp đích nhưng chưa xóa được tệp nguồn: ${getCloudStorageStatus(scope).message}`,
+              );
               failed += 1;
               continue;
             }
-            uploaded = true;
-            updateSyncOperation(scope, op.id, { uploadedTarget: true, localHash: movedHash });
-            setKnownRemoteHash(scope, op.targetPath, movedHash);
+            setKnownRemoteHash(scope, op.path, undefined);
+            removeSyncOperation(scope, op.id);
+            synced += 1;
+            passSynced += 1;
           }
-
-          const removedSource = await removeFileFromSupabaseUsers(scope, op.path);
-          if (!removedSource) {
-            // Keep op in queue with uploadedTarget=true so retry only deletes source without re-uploading!
-            markSyncOperationFailed(
-              scope,
-              op.id,
-              `Đã tải tệp đích nhưng chưa xóa được tệp nguồn: ${getCloudStorageStatus(scope).message}`,
-            );
-            failed += 1;
-            continue;
-          }
-          setKnownRemoteHash(scope, op.path, undefined);
-          removeSyncOperation(scope, op.id);
-          synced += 1;
-          passSynced += 1;
+        } catch {
+          // A rejected storage request must not leave the path stuck in syncing.
+          markSyncOperationFailed(scope, op.id, "Không thể đồng bộ tệp. Sẽ thử lại.");
+          failed += 1;
         }
       }
 

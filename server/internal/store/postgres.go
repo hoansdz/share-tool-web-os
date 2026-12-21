@@ -375,6 +375,52 @@ func (p *PostgresStore) allocateAutoNameTx(tx *sql.Tx, ownerID, projectID, scrip
 	return fmt.Sprintf("none%d", num), nil
 }
 
+func checkTaskLimitsTx(tx *sql.Tx, script *Script, ownerID, projectID, scriptName string) error {
+	if _, err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", ownerID, projectID); err != nil {
+		return err
+	}
+	// Enforce maxTasks and onBusy/maxConcurrent matching MemoryStore
+	maxTasks := 10
+	maxConcurrent := 2
+	onBusy := "queue"
+	if script.Manifest != nil && script.Manifest.Execution != nil {
+		cfg := script.Manifest.Execution
+		if cfg.MaxTasks > 0 {
+			maxTasks = cfg.MaxTasks
+		}
+		if cfg.MaxConcurrent > 0 {
+			maxConcurrent = cfg.MaxConcurrent
+		}
+		if cfg.OnBusy != "" {
+			onBusy = cfg.OnBusy
+		}
+	}
+	var taskCount int
+	if err := tx.QueryRow(
+		`SELECT COUNT(*) FROM scheduler_tasks WHERE owner_id=$1 AND project_id=$2 AND script_name=$3`,
+		ownerID, projectID, scriptName,
+	).Scan(&taskCount); err != nil {
+		return err
+	}
+	if taskCount >= maxTasks {
+		return fmt.Errorf("%w: vượt quá giới hạn maxTasks (%d) cho Schedule %q", ErrConflict, maxTasks, scriptName)
+	}
+	if onBusy == "reject" {
+		var activeRuns int
+		if err := tx.QueryRow(
+			`SELECT COUNT(*) FROM scheduler_runs WHERE script_id=$1 AND status IN ('RUNNING','QUEUED')`,
+			script.ID,
+		).Scan(&activeRuns); err != nil {
+			return err
+		}
+		if activeRuns >= maxConcurrent {
+			return fmt.Errorf("%w: Schedule %q đang bận (maxConcurrent=%d)", ErrConflict, scriptName, maxConcurrent)
+		}
+	}
+
+	return nil
+}
+
 func (p *PostgresStore) CreateTask(in CreateTaskInput) (*TaskSummary, bool, error) {
 	if err := assertPayloadSize(in.Input, "input"); err != nil {
 		return nil, false, err
@@ -417,6 +463,12 @@ func (p *PostgresStore) CreateTask(in CreateTaskInput) (*TaskSummary, bool, erro
 		return nil, false, fmt.Errorf("%w: task %q đã tồn tại", ErrConflict, in.TaskName)
 	}
 
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, false, err
+	}
+	if err := checkTaskLimitsTx(tx, script, in.OwnerID, in.ProjectID, in.ScriptName); err != nil {
+		return nil, false, err
+	}
 	triggerType := "immediate"
 	tz := "UTC"
 	if in.Trigger != nil {
@@ -704,12 +756,12 @@ func (p *PostgresStore) GetRun(ownerID, runID string) (*Run, bool) {
 	var errText, depID, inputRaw sql.NullString
 	var createdAt time.Time
 	err := p.db.QueryRow(
-		`SELECT r.id, r.task_id, r.script_id, r.deployment_id, r.input_snapshot::text, r.status, r.progress, r.message, r.error, r.attempt, r.created_at
+		`SELECT r.id, r.task_id, r.script_id, r.deployment_id, r.input_snapshot::text, r.status, r.progress, r.message, r.error, r.attempt, r.created_at, r.recovery_state
 		 FROM scheduler_runs r
 		 JOIN scheduler_tasks t ON t.id = r.task_id
 		 WHERE r.id=$1 AND t.owner_id=$2`,
 		runID, ownerID,
-	).Scan(&r.ID, &r.TaskID, &r.ScriptID, &depID, &inputRaw, &r.Status, &r.Progress, &r.Message, &errText, &r.Attempt, &createdAt)
+	).Scan(&r.ID, &r.TaskID, &r.ScriptID, &depID, &inputRaw, &r.Status, &r.Progress, &r.Message, &errText, &r.Attempt, &createdAt, &r.RecoveryState)
 	if err != nil {
 		return nil, false
 	}
@@ -757,35 +809,21 @@ func (p *PostgresStore) GetRunLogs(ownerID, runID string) ([]LogEntry, bool) {
 
 func (p *PostgresStore) GetRunValidOutput(ownerID, runID string, now time.Time) (any, bool, bool) {
 	var hasOutput bool
-	var runOutputRaw, resOutputRaw sql.NullString
+	var runOutputRaw sql.NullString
 	var expiresAt sql.NullTime
 	err := p.db.QueryRow(
-		`SELECT COALESCE(r.has_output, FALSE), r.output::text, res.output::text, res.expires_at
+		`SELECT COALESCE(r.has_output, FALSE), r.output::text, res.expires_at
 		 FROM scheduler_runs r
 		 JOIN scheduler_tasks t ON t.id = r.task_id
 		 LEFT JOIN scheduler_results res ON res.run_id = r.id
 		 WHERE r.id=$1 AND t.owner_id=$2`,
 		runID, ownerID,
-	).Scan(&hasOutput, &runOutputRaw, &resOutputRaw, &expiresAt)
+	).Scan(&hasOutput, &runOutputRaw, &expiresAt)
 	if err != nil {
 		return nil, false, false
 	}
-	if expiresAt.Valid {
-		if !expiresAt.Time.After(now.UTC()) {
-			return nil, true, true
-		}
-		raw := resOutputRaw.String
-		if !resOutputRaw.Valid || raw == "" {
-			raw = runOutputRaw.String
-		}
-		if raw == "" {
-			return nil, true, false
-		}
-		var out any
-		if json.Unmarshal([]byte(raw), &out) != nil {
-			return raw, true, false
-		}
-		return out, true, false
+	if expiresAt.Valid && !expiresAt.Time.After(now.UTC()) {
+		return nil, true, true
 	}
 	if hasOutput && (!runOutputRaw.Valid || runOutputRaw.String == "") {
 		return nil, true, true
@@ -807,7 +845,7 @@ func (p *PostgresStore) loadValidResultTx(tx *sql.Tx, runID string, maxAgeSecond
 	err := tx.QueryRow(
 		`SELECT id, owner_id, project_id, task_id, run_id, script_name, task_name,
 		        COALESCE(deployment_id,''), COALESCE(input_hash,''), COALESCE(storage_path,''),
-		        size_bytes, output::text, expires_at, created_at
+		        size_bytes, (SELECT r.output::text FROM scheduler_runs r WHERE r.id = scheduler_results.run_id), expires_at, created_at
 		 FROM scheduler_results
 		 WHERE run_id = $1`,
 		runID,
@@ -1098,39 +1136,9 @@ func (p *PostgresStore) ExecuteAt(in ExecuteInput, now time.Time) (*ExecuteResul
 	}
 
 	if !taskExisted {
-		// Enforce maxTasks and onBusy/maxConcurrent matching MemoryStore
-		maxTasks := 10
-		maxConcurrent := 2
-		onBusy := "queue"
-		if script.Manifest != nil && script.Manifest.Execution != nil {
-			cfg := script.Manifest.Execution
-			if cfg.MaxTasks > 0 {
-				maxTasks = cfg.MaxTasks
-			}
-			if cfg.MaxConcurrent > 0 {
-				maxConcurrent = cfg.MaxConcurrent
-			}
-			if cfg.OnBusy != "" {
-				onBusy = cfg.OnBusy
-			}
+		if err := checkTaskLimitsTx(tx, script, in.OwnerID, in.ProjectID, in.ScriptName); err != nil {
+			return nil, err
 		}
-		var taskCount int
-		if tx.QueryRow(
-			`SELECT COUNT(*) FROM scheduler_tasks WHERE owner_id=$1 AND project_id=$2 AND script_name=$3`,
-			in.OwnerID, in.ProjectID, in.ScriptName,
-		).Scan(&taskCount) == nil && taskCount >= maxTasks {
-			return nil, fmt.Errorf("%w: vượt quá giới hạn maxTasks (%d) cho Schedule %q", ErrConflict, maxTasks, in.ScriptName)
-		}
-		if onBusy == "reject" {
-			var activeRuns int
-			if tx.QueryRow(
-				`SELECT COUNT(*) FROM scheduler_runs WHERE script_id=$1 AND status IN ('RUNNING','QUEUED')`,
-				script.ID,
-			).Scan(&activeRuns) == nil && activeRuns >= maxConcurrent {
-				return nil, fmt.Errorf("%w: Schedule %q đang bận (maxConcurrent=%d)", ErrConflict, in.ScriptName, maxConcurrent)
-			}
-		}
-
 		taskID = newID("tsk")
 		_, err = tx.Exec(
 			`INSERT INTO scheduler_tasks
@@ -1323,10 +1331,10 @@ func (p *PostgresStore) ClaimNextQueuedRunAt(workerID string, lease time.Duratio
 		return nil
 	}
 	type candidate struct {
-		run          Run
-		inputRaw     string
-		ownerID      string
-		manifestRaw  sql.NullString
+		run         Run
+		inputRaw    string
+		ownerID     string
+		manifestRaw sql.NullString
 	}
 	cands := make([]candidate, 0, 8)
 	for rows.Next() {
@@ -1604,15 +1612,14 @@ func (p *PostgresStore) completeRunInternal(runID, workerID, leaseToken string, 
 		resID := newID("res")
 		_, err = tx.Exec(
 			`INSERT INTO scheduler_results
-			 (id, owner_id, project_id, task_id, run_id, script_name, task_name, deployment_id, input_hash, storage_path, size_bytes, output, expires_at, created_at)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+			 (id, owner_id, project_id, task_id, run_id, script_name, task_name, deployment_id, input_hash, storage_path, size_bytes, expires_at, created_at)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 			 ON CONFLICT (run_id) DO UPDATE SET
 			   size_bytes = EXCLUDED.size_bytes,
-			   output = EXCLUDED.output,
 			   expires_at = EXCLUDED.expires_at,
 			   created_at = EXCLUDED.created_at`,
 			resID, ownerID, projectID, taskID, runID, scriptName, taskName, depID, inputHash,
-			storagePath, sizeBytes, string(encoded), expiresAt, now,
+			storagePath, sizeBytes, expiresAt, now,
 		)
 		if err != nil {
 			return nil, err

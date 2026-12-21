@@ -336,11 +336,13 @@ export function enqueueSyncOperation(input: {
   const localHash =
     input.localHash ?? (typeof input.content === "string" ? computeContentHash(input.content) : undefined);
 
+  // A move consumes the old version on either side. Never merge across it.
+  let idx = list.length - 1;
+  while (idx >= 0 && list[idx].path !== input.path && list[idx].targetPath !== input.path) idx--;
+  const previous = list[idx];
+  const replaceable = previous && (previous.status === "pending" || previous.status === "failed");
   if (input.operation === "upload") {
-    const idx = list.findIndex(
-      (op) => op.path === input.path && op.operation === "upload" && op.status !== "syncing",
-    );
-    if (idx >= 0) {
+    if (replaceable && previous.operation === "upload") {
       const updated: SyncOperation = {
         ...list[idx],
         content: input.content,
@@ -357,22 +359,9 @@ export function enqueueSyncOperation(input: {
       notifyListeners();
       return updated;
     }
-  } else if (input.operation === "delete") {
-    // Drop queued uploads for this path before appending delete
-    const kept: SyncOperation[] = [];
-    for (const op of list) {
-      if (op.path === input.path && op.operation === "upload" && op.status !== "syncing") {
-        void removePersistedOp(op.id);
-        continue;
-      }
-      if (op.path === input.path && op.operation === "delete" && op.status !== "syncing") {
-        void removePersistedOp(op.id);
-        continue;
-      }
-      kept.push(op);
-    }
-    list.length = 0;
-    list.push(...kept);
+  } else if (input.operation === "delete" && replaceable && previous.operation !== "move") {
+    void removePersistedOp(previous.id);
+    list.splice(idx, 1);
   }
 
   const created: SyncOperation = {
@@ -383,7 +372,8 @@ export function enqueueSyncOperation(input: {
     operation: input.operation,
     status: "pending",
     retryCount: 0,
-    createdAt: now,
+    // IndexedDB returns rows in key order when timestamps tie.
+    createdAt: Math.max(now, (list[list.length - 1]?.createdAt ?? 0) + 1),
     updatedAt: now,
     localHash,
     remoteHash: input.remoteHash ?? getKnownRemoteHash(scope, input.path),

@@ -18,6 +18,18 @@ describe("Persistent Cloud Sync Queue", () => {
     clearSyncQueueForTests();
   });
 
+  it.each(["upload", "delete"] as const)("preserves the original file across a move followed by %s", (operation) => {
+    const file = { userId: "u1", path: "/home/a.txt" };
+    enqueueSyncOperation({ ...file, operation: "upload", content: "v1" });
+    enqueueSyncOperation({ ...file, operation: "move", targetPath: "/home/b.txt" });
+    enqueueSyncOperation({ ...file, operation, content: operation === "upload" ? "v2" : undefined });
+    const ops = listSyncOperations("u1");
+    expect(ops.map(op => op.operation)).toEqual(["upload", "move", operation]);
+    expect(ops[0].content).toBe("v1");
+    expect(ops[2].createdAt).toBeGreaterThan(ops[1].createdAt);
+    expect(getRunnableOperations("u1")).toEqual([ops[0]]);
+  });
+
   it("coalesces multiple uploads to the same file", () => {
     enqueueSyncOperation({ userId: "u1", path: "/home/a.txt", operation: "upload", content: "v1" });
     enqueueSyncOperation({ userId: "u1", path: "/home/a.txt", operation: "upload", content: "v2" });
