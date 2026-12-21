@@ -217,6 +217,7 @@ const InputNode = memo(function InputNode({ node, instanceId }: { node: Extract<
           style={node.modifier && fieldStyle(node.modifier)}
           className={cn(
             "os-field w-full",
+            (node.inputType === "date" || node.inputType === "time") && "min-h-[34px] tabular-nums",
             node.prefixIcon && "pl-8",
             node.suffixIcon && "pr-8",
             node.error && "border-[var(--os-theme-danger)]",
@@ -713,9 +714,25 @@ const FilePickerNode = memo(function FilePickerNode({
   return (
     <div className="os-field-wrap min-w-0">
       {node.label ? <FieldLabel htmlFor={domId}>{node.label}</FieldLabel> : null}
-      <button type="button" className="os-button os-button-ghost" onClick={() => setDialog(true)}>
-        {mode === "dir" ? "Chọn thư mục…" : mode === "save" ? "Lưu thành…" : "Mở tệp…"}
-      </button>
+      <div className="flex min-w-0 items-center gap-2">
+        <input
+          id={domId}
+          aria-label={node.label || "Đường dẫn đã chọn"}
+          className="os-field min-w-0 flex-1 font-mono text-[11.5px]"
+          value={selected}
+          placeholder={node.placeholder ?? (mode === "dir" ? "Chưa chọn thư mục" : "Chưa chọn tệp")}
+          readOnly
+          spellCheck={false}
+          autoComplete="off"
+        />
+        <button
+          type="button"
+          className="os-button os-button-outline os-button-sm shrink-0"
+          onClick={() => setDialog(true)}
+        >
+          {mode === "dir" ? "Chọn thư mục…" : mode === "save" ? "Lưu thành…" : "Chọn tệp…"}
+        </button>
+      </div>
       {dialog && <SystemFilePicker saving={mode === "save"} folder={mode === "dir"}
         startDir={currentDir} initialPath={selected ? filePickerHomeDir(selected) ?? undefined : undefined}
         allowed={allowed} close={() => setDialog(false)}
@@ -727,34 +744,24 @@ const FilePickerNode = memo(function FilePickerNode({
           dispatchToolEvent(instanceId, "change", node.id, rel);
           return true;
         }}/>}
-      <input
-        id={domId}
-        aria-label={node.label || "Đường dẫn đã chọn"}
-        className="os-field min-w-0 font-mono text-[11px]"
-        value={selected}
-        placeholder={node.placeholder ?? (mode === "dir" ? "Chưa chọn thư mục" : "Chưa chọn tệp")}
-        readOnly
-        spellCheck={false}
-        autoComplete="off"
-      />
-      <div className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-[var(--os-line)] bg-[var(--os-card-bg)]">
-        <div className="flex min-w-0 items-center gap-1.5 border-b border-[var(--os-line-soft)] bg-[var(--os-surface-strong)] px-2 py-1.5">
+      <div className="mt-1.5 flex min-w-0 flex-col overflow-hidden rounded-xl border border-[var(--os-line)] bg-[var(--os-card-bg)]">
+        <div className="flex min-w-0 items-center gap-1.5 border-b border-[var(--os-line-soft)] bg-[var(--os-surface-strong)] px-2.5 py-2">
           <button
             type="button"
             disabled={currentDir === HOME}
             onClick={() => setCurrentDir(dirname(currentDir))}
-            className="rounded border border-[var(--os-line)] bg-[var(--os-field-bg)] px-1.5 py-0.5 text-[10px] text-[var(--os-fg)] hover:bg-[var(--os-line-soft)] disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-md border border-[var(--os-line)] bg-[var(--os-field-bg)] px-2 py-0.5 text-[11px] text-[var(--os-fg)] transition-colors hover:bg-[var(--os-line-soft)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             Lên
           </button>
-          <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-[var(--os-muted)]" title={displayPath(currentDir)}>
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--os-muted)]" title={displayPath(currentDir)}>
             {displayPath(currentDir)}
           </span>
           {mode === "dir" ? (
             <button
               type="button"
               onClick={selectCurrentDirectory}
-              className="shrink-0 rounded border border-[var(--os-accent)]/40 bg-[var(--os-accent)]/10 px-1.5 py-0.5 text-[10px] font-medium text-[var(--os-accent)] hover:bg-[var(--os-accent)]/20"
+              className="shrink-0 rounded-md border border-[var(--os-accent)]/40 bg-[var(--os-accent)]/10 px-2 py-0.5 text-[11px] font-medium text-[var(--os-accent)] transition-colors hover:bg-[var(--os-accent)]/20"
             >
               Chọn thư mục này
             </button>
@@ -764,9 +771,9 @@ const FilePickerNode = memo(function FilePickerNode({
             aria-label="Tải lại thư mục"
             title="Tải lại thư mục"
             onClick={() => setRefreshKey((key) => key + 1)}
-            className="grid size-5 shrink-0 place-items-center rounded text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
+            className="grid size-6 shrink-0 place-items-center rounded-md text-[var(--os-muted)] transition-colors hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
           >
-            <RefreshCw className="size-3" aria-hidden />
+            <RefreshCw className="size-3.5" aria-hidden />
           </button>
         </div>
         <div

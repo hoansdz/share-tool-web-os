@@ -71,15 +71,21 @@ export function SidebarItem({
   children,
   active,
   onClick,
+  onContextMenu,
+  title,
 }: {
   children: ReactNode;
   active?: boolean;
   onClick?: () => void;
+  onContextMenu?: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  title?: string;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      onContextMenu={onContextMenu}
+      title={title}
       aria-current={active ? "page" : undefined}
       className={cn(
         "flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors",

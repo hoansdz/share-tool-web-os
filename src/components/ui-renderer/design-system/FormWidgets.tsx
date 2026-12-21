@@ -282,39 +282,91 @@ export const ColorPickerNodeView = memo(function ColorPickerNodeView({
 }) {
   const domId = useId();
   const presets = node.presets ?? ["#0a6cf0", "#4f46e5", "#16a34a", "#d97706", "#dc2626", "#0f172a"];
+  const [hexDraft, setHexDraft] = useState(node.value);
+
+  useEffect(() => {
+    setHexDraft(node.value);
+  }, [node.value]);
+
+  const safeColor = /^#[\da-f]{6}$/i.test(node.value) ? node.value : "#4f46e5";
+
+  const commitHex = (raw: string) => {
+    const trimmed = raw.trim();
+    const normalized = trimmed.startsWith("#") ? trimmed : `#${trimmed}`;
+    if (/^#[\da-f]{6}$/i.test(normalized)) {
+      dispatchToolEvent(instanceId, "change", node.id, normalized.toLowerCase());
+    } else {
+      setHexDraft(node.value);
+    }
+  };
+
   return (
     <div className="os-field-wrap" style={node.modifier ? modifierStyle(node.modifier) : undefined}>
       {node.label ? <label htmlFor={domId} className="os-field-label">{node.label}</label> : null}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] p-2">
+        <label className="relative flex size-9 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-[var(--os-theme-border)] shadow-sm">
+          <input
+            id={domId}
+            type="color"
+            value={safeColor}
+            onChange={(e) => dispatchToolEvent(instanceId, "change", node.id, e.target.value)}
+            className="absolute -inset-2 h-14 w-14 cursor-pointer border-0 bg-transparent p-0"
+          />
+          <span className="sr-only">Chọn màu</span>
+        </label>
         <input
-          id={domId}
-          type="color"
-          value={/^#[\da-f]{6}$/i.test(node.value) ? node.value : "#4f46e5"}
-          onChange={(e) => dispatchToolEvent(instanceId, "change", node.id, e.target.value)}
-          className="h-8 w-10 cursor-pointer rounded border border-[var(--os-theme-border)] bg-transparent p-0.5"
+          type="text"
+          aria-label="Mã màu HEX"
+          value={hexDraft}
+          maxLength={7}
+          spellCheck={false}
+          onChange={(e) => {
+            const next = e.target.value;
+            setHexDraft(next);
+            const normalized = next.trim().startsWith("#") ? next.trim() : `#${next.trim()}`;
+            if (/^#[\da-f]{6}$/i.test(normalized)) {
+              dispatchToolEvent(instanceId, "change", node.id, normalized.toLowerCase());
+            }
+          }}
+          onBlur={() => commitHex(hexDraft)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") commitHex(hexDraft);
+          }}
+          className="os-field w-24 font-mono text-[12px] uppercase"
         />
-        <span className="font-mono text-[12px] text-[var(--os-theme-text-muted)]">{node.value}</span>
-        <div className="flex items-center gap-1">
-          {presets.map((c) => (
-            <button
-              key={c}
-              type="button"
-              aria-label={`Chọn màu ${c}`}
-              onClick={() => dispatchToolEvent(instanceId, "change", node.id, c)}
-              className={cn(
-                "size-5 rounded-full border",
-                node.value.toLowerCase() === c.toLowerCase()
-                  ? "border-[var(--os-theme-text)] ring-2 ring-[var(--os-theme-accent)]/40"
-                  : "border-[var(--os-theme-border)]",
-              )}
-              style={{ background: c }}
-            />
-          ))}
+        <div className="flex flex-wrap items-center gap-1.5 pl-1">
+          {presets.map((c) => {
+            const active = node.value.toLowerCase() === c.toLowerCase();
+            return (
+              <button
+                key={c}
+                type="button"
+                title={c.toUpperCase()}
+                aria-label={`Chọn màu ${c}`}
+                aria-pressed={active}
+                onClick={() => dispatchToolEvent(instanceId, "change", node.id, c)}
+                className={cn(
+                  "size-6 rounded-full border transition-transform hover:scale-110",
+                  active
+                    ? "border-[var(--os-theme-text)] ring-2 ring-[var(--os-theme-accent)]/40 ring-offset-1"
+                    : "border-[var(--os-theme-border)]",
+                )}
+                style={{ background: c }}
+              />
+            );
+          })}
         </div>
       </div>
     </div>
   );
 });
+
+function formatIsoDate(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 
 export const DateRangePickerNodeView = memo(function DateRangePickerNodeView({
   node,
@@ -326,25 +378,88 @@ export const DateRangePickerNodeView = memo(function DateRangePickerNodeView({
   const emit = (start: string, end: string) => {
     dispatchToolEvent(instanceId, "change", node.id, JSON.stringify({ start, end }));
   };
+
+  const applyPreset = (kind: "today" | "7d" | "30d" | "month") => {
+    const now = new Date();
+    const end = formatIsoDate(now);
+    if (kind === "today") {
+      emit(end, end);
+      return;
+    }
+    if (kind === "7d") {
+      const start = new Date(now);
+      start.setDate(start.getDate() - 6);
+      emit(formatIsoDate(start), end);
+      return;
+    }
+    if (kind === "30d") {
+      const start = new Date(now);
+      start.setDate(start.getDate() - 29);
+      emit(formatIsoDate(start), end);
+      return;
+    }
+    const start = new Date(now.getFullYear(), now.getMonth(), 1);
+    emit(formatIsoDate(start), end);
+  };
+
+  const hasValue = Boolean(node.start || node.end);
+
   return (
     <div className="os-field-wrap" style={node.modifier ? modifierStyle(node.modifier) : undefined}>
       {node.label ? <span className="os-field-label">{node.label}</span> : null}
-      <div className="flex flex-wrap items-center gap-2">
-        <input
-          type="date"
-          aria-label="Từ ngày"
-          value={node.start}
-          onChange={(e) => emit(e.target.value, node.end)}
-          className="os-field flex-1"
-        />
-        <span className="text-[12px] text-[var(--os-theme-text-muted)]">đến</span>
-        <input
-          type="date"
-          aria-label="Đến ngày"
-          value={node.end}
-          onChange={(e) => emit(node.start, e.target.value)}
-          className="os-field flex-1"
-        />
+      <div className="space-y-2 rounded-xl border border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] p-2.5">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <label className="flex min-w-0 flex-col gap-1">
+            <span className="text-[11px] text-[var(--os-theme-text-muted)]">Từ ngày</span>
+            <input
+              type="date"
+              aria-label="Từ ngày"
+              value={node.start}
+              max={node.end || undefined}
+              onChange={(e) => emit(e.target.value, node.end)}
+              className="os-field w-full min-w-0"
+            />
+          </label>
+          <label className="flex min-w-0 flex-col gap-1">
+            <span className="text-[11px] text-[var(--os-theme-text-muted)]">Đến ngày</span>
+            <input
+              type="date"
+              aria-label="Đến ngày"
+              value={node.end}
+              min={node.start || undefined}
+              onChange={(e) => emit(node.start, e.target.value)}
+              className="os-field w-full min-w-0"
+            />
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          {(
+            [
+              ["today", "Hôm nay"],
+              ["7d", "7 ngày qua"],
+              ["30d", "30 ngày qua"],
+              ["month", "Tháng này"],
+            ] as const
+          ).map(([kind, label]) => (
+            <button
+              key={kind}
+              type="button"
+              onClick={() => applyPreset(kind)}
+              className="rounded-md border border-[var(--os-theme-border)] bg-[var(--os-theme-background)] px-2 py-1 text-[11px] text-[var(--os-theme-text)] transition-colors hover:border-[var(--os-theme-accent)] hover:text-[var(--os-theme-accent)]"
+            >
+              {label}
+            </button>
+          ))}
+          {hasValue ? (
+            <button
+              type="button"
+              onClick={() => emit("", "")}
+              className="ml-auto rounded-md px-2 py-1 text-[11px] text-[var(--os-theme-text-muted)] hover:bg-[var(--os-theme-secondary)] hover:text-[var(--os-theme-text)]"
+            >
+              Xóa
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   );
@@ -397,11 +512,18 @@ export const FileDropZoneNodeView = memo(function FileDropZoneNodeView({
   instanceId: string;
 }) {
   const [dragging, setDragging] = useState(false);
+  const [pickedNames, setPickedNames] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const handleNames = (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const names = Array.from(files).map((f) => f.name);
+    setPickedNames(names);
     dispatchToolEvent(instanceId, "change", node.id, JSON.stringify(names));
+  };
+  const clearPicked = () => {
+    setPickedNames([]);
+    if (inputRef.current) inputRef.current.value = "";
+    dispatchToolEvent(instanceId, "change", node.id, "[]");
   };
   return (
     <div
@@ -416,27 +538,57 @@ export const FileDropZoneNodeView = memo(function FileDropZoneNodeView({
         handleNames(e.dataTransfer.files);
       }}
       className={cn(
-        "flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-5 text-center transition-colors",
+        "flex flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed px-5 py-6 text-center transition-colors",
         dragging
           ? "border-[var(--os-theme-accent)] bg-[var(--os-theme-accent-soft)]"
-          : "border-[var(--os-theme-border)] bg-[var(--os-theme-surface)]",
+          : "border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] hover:border-[var(--os-theme-accent)]/60",
       )}
       style={node.modifier ? modifierStyle(node.modifier) : undefined}
     >
-      <div className="text-[13px] font-medium text-[var(--os-theme-text)]">
-        {node.label || "Kéo thả tệp vào đây"}
+      <div className="space-y-0.5">
+        <div className="text-[13px] font-medium text-[var(--os-theme-text)]">
+          {dragging ? "Thả tệp tại đây để chọn" : node.label || "Kéo thả tệp vào đây"}
+        </div>
+        {node.hint ? (
+          <div className="text-[11.5px] text-[var(--os-theme-text-muted)]">{node.hint}</div>
+        ) : (
+          <div className="text-[11.5px] text-[var(--os-theme-text-muted)]">
+            Hoặc chọn tệp trực tiếp từ thiết bị
+          </div>
+        )}
       </div>
-      {node.hint ? (
-        <div className="text-[11.5px] text-[var(--os-theme-text-muted)]">{node.hint}</div>
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          className="os-button os-button-outline os-button-sm inline-flex items-center gap-1.5"
+        >
+          <Upload className="size-3.5" aria-hidden />
+          <span>Chọn tệp</span>
+        </button>
+        {pickedNames.length > 0 ? (
+          <button
+            type="button"
+            onClick={clearPicked}
+            className="rounded-md px-2 py-1 text-[11px] text-[var(--os-theme-text-muted)] hover:bg-[var(--os-theme-secondary)] hover:text-[var(--os-theme-text)]"
+          >
+            Xóa lựa chọn
+          </button>
+        ) : null}
+      </div>
+      {pickedNames.length > 0 ? (
+        <ul className="flex w-full max-w-md flex-wrap justify-center gap-1.5 pt-1">
+          {pickedNames.map((fileName) => (
+            <li
+              key={fileName}
+              className="max-w-full truncate rounded-md border border-[var(--os-theme-border)] bg-[var(--os-theme-background)] px-2 py-0.5 text-[11px] text-[var(--os-theme-text)]"
+              title={fileName}
+            >
+              {fileName}
+            </li>
+          ))}
+        </ul>
       ) : null}
-      <button
-        type="button"
-        onClick={() => inputRef.current?.click()}
-        className="os-button os-button-outline os-button-sm inline-flex items-center gap-1.5"
-      >
-        <Upload className="size-3.5" aria-hidden />
-        <span>Chọn tệp</span>
-      </button>
       <input
         ref={inputRef}
         type="file"

@@ -18,6 +18,8 @@ import {
   HardDrive,
   Home,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
   RefreshCw,
   Scissors,
@@ -48,6 +50,31 @@ const PLACES = [
   { path: "/home/Downloads", label: "Tải xuống", icon: Download },
   { path: "/home/Desktop", label: "Màn hình chính", icon: HardDrive },
 ];
+
+const QUICK_ACCESS_KEY_PREFIX = "webos:quick-access:";
+const DEFAULT_PLACE_PATHS = new Set(PLACES.map((place) => place.path));
+
+function loadQuickAccess(userId: string): string[] {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(`${QUICK_ACCESS_KEY_PREFIX}${userId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is string => typeof item === "string" && item.startsWith(HOME));
+  } catch {
+    return [];
+  }
+}
+
+function saveQuickAccess(userId: string, paths: string[]): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(`${QUICK_ACCESS_KEY_PREFIX}${userId}`, JSON.stringify(paths));
+  } catch {
+    /* private browsing */
+  }
+}
 
 type SortKey = "name" | "size" | "modified";
 type DialogState = { kind: "file" | "folder" | "rename"; value: string } | null;
@@ -102,6 +129,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
   const [pathDraft, setPathDraft] = useState(displayPath(HOME));
   const uploadRef = useRef<HTMLInputElement>(null);
   const auth = useAuthStore();
+  const [quickAccess, setQuickAccess] = useState<string[]>(() => loadQuickAccess(auth.user.id));
   const clipboardFiles = useClipboardStore((state) => state.files);
   const registeredApps = useShellStore((state) => state.apps);
   const [cloudStatus, setCloudStatus] = useState<CloudStorageStatus>(() => getCloudStorageStatus(auth.user.id));
@@ -147,6 +175,45 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
       setLoading(false);
     }
   }, [cwd]);
+
+  useEffect(() => {
+    setQuickAccess(loadQuickAccess(auth.user.id));
+  }, [auth.user.id]);
+
+  const toggleQuickAccess = useCallback(
+    (path: string) => {
+      if (DEFAULT_PLACE_PATHS.has(path)) return;
+      setQuickAccess((current) => {
+        const next = current.includes(path) ? current.filter((item) => item !== path) : [...current, path];
+        saveQuickAccess(auth.user.id, next);
+        return next;
+      });
+    },
+    [auth.user.id],
+  );
+
+  const remapQuickAccess = useCallback(
+    (fromPath: string, toPath: string | null) => {
+      setQuickAccess((current) => {
+        let changed = false;
+        const next: string[] = [];
+        for (const item of current) {
+          if (item === fromPath || item.startsWith(`${fromPath}/`)) {
+            changed = true;
+            if (toPath) {
+              const updated = `${toPath}${item.slice(fromPath.length)}`;
+              if (!DEFAULT_PLACE_PATHS.has(updated) && !next.includes(updated)) next.push(updated);
+            }
+          } else {
+            next.push(item);
+          }
+        }
+        if (changed) saveQuickAccess(auth.user.id, next);
+        return changed ? next : current;
+      });
+    },
+    [auth.user.id],
+  );
 
   useEffect(() => {
     setPathDraft(displayPath(cwd));
@@ -244,6 +311,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
           return;
         }
         await osFs.move(selectedEntry.path, target);
+        if (selectedEntry.kind === "dir") remapQuickAccess(selectedEntry.path, target);
         setSelected(target);
       }
       setDialog(null);
@@ -257,6 +325,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
     if (!confirmDelete) return;
     try {
       await osFs.remove(confirmDelete.path, { recursive: true });
+      if (confirmDelete.kind === "dir") remapQuickAccess(confirmDelete.path, null);
       setConfirmDelete(null);
       setError(null);
     } catch (cause) {
@@ -327,6 +396,18 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
               icon: Plus,
               onSelect: () => void openApp("files", { newWindow: true, filePath: entry.path }),
             },
+            ...(!DEFAULT_PLACE_PATHS.has(entry.path)
+              ? [
+                  {
+                    id: "toggle-quick-access",
+                    label: quickAccess.includes(entry.path)
+                      ? "Bỏ ghim khỏi Truy cập nhanh"
+                      : "Ghim vào Truy cập nhanh",
+                    icon: quickAccess.includes(entry.path) ? PinOff : Pin,
+                    onSelect: () => toggleQuickAccess(entry.path),
+                  },
+                ]
+              : []),
           ]
         : [
             ...allowedApps.slice(0, 3).map((candidate) => ({
@@ -458,6 +539,18 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
           separatorBefore: true,
           onSelect: () => void load(),
         },
+        ...(!DEFAULT_PLACE_PATHS.has(cwd)
+          ? [
+              {
+                id: "toggle-cwd-quick-access",
+                label: quickAccess.includes(cwd)
+                  ? "Bỏ ghim thư mục này"
+                  : "Ghim thư mục này vào Truy cập nhanh",
+                icon: quickAccess.includes(cwd) ? PinOff : Pin,
+                onSelect: () => toggleQuickAccess(cwd),
+              },
+            ]
+          : []),
       ],
     });
   };
@@ -512,6 +605,55 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
               <span className="truncate">{place.label}</span>
             </SidebarItem>
           ))}
+          {quickAccess.length > 0 ? (
+            <>
+              <p className="px-2 pb-1 pt-3 text-[11px] font-semibold text-[var(--os-muted)]">
+                Truy cập nhanh
+              </p>
+              {quickAccess.map((pinnedPath) => (
+                <SidebarItem
+                  key={pinnedPath}
+                  active={cwd === pinnedPath}
+                  title={displayPath(pinnedPath)}
+                  onClick={() => go(pinnedPath)}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    openContextMenu({
+                      x: event.clientX,
+                      y: event.clientY,
+                      owner: event.currentTarget,
+                      ariaLabel: `Tùy chọn ${basename(pinnedPath)}`,
+                      items: [
+                        {
+                          id: "open-pinned",
+                          label: "Mở thư mục",
+                          icon: ExternalLink,
+                          onSelect: () => go(pinnedPath),
+                        },
+                        {
+                          id: "open-pinned-new-window",
+                          label: "Mở trong cửa sổ mới",
+                          icon: Plus,
+                          onSelect: () => void openApp("files", { newWindow: true, filePath: pinnedPath }),
+                        },
+                        {
+                          id: "unpin",
+                          label: "Bỏ ghim khỏi Truy cập nhanh",
+                          icon: PinOff,
+                          separatorBefore: true,
+                          onSelect: () => toggleQuickAccess(pinnedPath),
+                        },
+                      ],
+                    });
+                  }}
+                >
+                  <Pin className="size-3.5 shrink-0" aria-hidden />
+                  <span className="truncate">{basename(pinnedPath)}</span>
+                </SidebarItem>
+              ))}
+            </>
+          ) : null}
           <p className="mt-auto px-2 pb-1 pt-3 text-[11px] font-semibold text-[var(--os-muted)]">
             Bộ nhớ
           </p>
