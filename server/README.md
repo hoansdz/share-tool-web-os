@@ -4,7 +4,7 @@ Backend Go độc lập triển khai trên Render để quản lý và cung cấ
 
 ## Cấu trúc
 
-- `cmd/server/main.go`: Điểm khởi động máy chủ HTTP và vòng lặp khôi phục lease hết hạn.
+- `main.go` và `cmd/server/main.go` cùng gọi `internal/serverapp.Run` để khởi động HTTP API và khôi phục lease hết hạn.
 - `openapi.json`: Đặc tả OpenAPI 3.0.3 khớp toàn bộ endpoint thực tế (`/health`, `/v1/execute`, `/v1/storage/usage`, `/v1/deployments`, `/v1/tasks`, `/v1/runs`).
 - `internal/api/server.go`: Toàn bộ REST API `/v1/execute` (`start`, `last`, `lastOrStart`), `/v1/storage/usage`, `/v1/deployments`, `/v1/tasks`, `/v1/runs` và `/health`.
 - `internal/api/server_test.go`: Bộ kiểm thử API, chính sách `maxTasks`/`maxConcurrent`/`onDuplicate`, phân quyền tài khoản, lease recovery và cron theo múi giờ.
@@ -32,7 +32,10 @@ Backend Go độc lập triển khai trên Render để quản lý và cung cấ
 
 ### Yêu cầu toolchain native
 
-- **Windows AMD64**: Module `github.com/hoansdz/autolang-compiler` đóng gói sẵn `libs/windows_amd64/*.a` biên dịch với **MinGW-w64 UCRT** (`_Mbstatet`, `__imp_isblank`, `__imp___sys_nerr`, `__imp___sys_errlist`). Cần cài toolchain **MSYS2 UCRT64** (`mingw-w64-ucrt-x86_64-gcc`) và trỏ `CC`/`CXX` tới `ucrt64/bin/gcc.exe` khi link `cmd/executor`. Toolchain MSVCRT (`D:\mingw64\bin\gcc.exe`, `D:\msys64\mingw64\bin\gcc.exe`) sẽ gặp lỗi undefined reference cho `std::codecvt<wchar_t, char, _Mbstatet>` và `std::basic_streambuf::seekpos(std::fpos<_Mbstatet>, ...)`.
+- **Windows AMD64**: Module `github.com/hoansdz/autolang-compiler` (`v0.0.0-20261220105952-f66db4bb2e7a`) đóng gói sẵn `libs/windows_amd64/*.a` biên dịch bằng **MinGW-Builds UCRT `x86_64-posix-seh-rev1` GCC 15.2.0** (sử dụng `emutls`).
+  - Toolchain MSVCRT (`D:\mingw64\bin\gcc.exe` 12.1.0, `D:\msys64\mingw64\bin\gcc.exe` 15.2.0) lỗi undefined reference (`std::codecvt<wchar_t, char, _Mbstatet>`, `std::basic_streambuf::seekpos`).
+  - Toolchain MSYS2 UCRT64 **GCC 16.2.0** chuyển `libstdc++` `std::call_once` sang native Windows TLS (`.tls$$_ZSt11__once_call`), lệch ABI với `emutls` trong `.a` (thiếu `__emutls_v._ZSt11__once_call` và `__emutls_v._ZSt15__once_callable`).
+  - Để link và chạy ổn định trên Windows local, cần đúng **MinGW-Builds UCRT `x86_64-posix-seh-rev1` GCC 15.2.0** hoặc biên dịch lại thư viện tĩnh C++ trong repo `autolang-compiler` bằng toolchain cục bộ.
 - **Linux AMD64**: Module đóng gói sẵn `libs/linux_amd64/*.a` (`libautolang_cabi.a`, `libautolang_lib.a`, `libcurl.a`). Cờ liên kết trong `cgo_bridge.go`: `-lautolang_cabi -lautolang_lib -lcurl -lstdc++ -lpthread -lm -ldl`. Khi build và chạy trên Linux AMD64 cần `CGO_ENABLED=1`, `gcc`/`g++`, `libstdc++6`, `libc6` (`lpthread`, `lm`, `ldl`) và `ca-certificates` nếu dùng HTTPS qua `libcurl`.
 
 ## Khoảng trống tích hợp executor còn lại
@@ -51,8 +54,10 @@ go build -o bin/scheduler-server ./cmd/server
 
 ## Triển khai trên Render
 
-- Build command: `go build -o bin/scheduler-server ./cmd/server`
-- Start command: `./bin/scheduler-server`
+- Root Directory: `server`
+- Build Command: `go build -tags netgo -ldflags '-s -w' -o app .` (có thể bỏ dấu chấm cuối)
+- Start Command: `./app`
+- Với commit cũ chưa có `server/main.go`, thêm `./cmd/server` vào cuối lệnh build thay cho `.`.
 - Health check path: `/health`
 - Biến môi trường:
   - `PORT` (mặc định `8787`)

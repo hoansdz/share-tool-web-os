@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: webos-autolang-scheduler
+    runtime: docker
+    rootDir: server
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: SCHEDULER_API_TOKEN
+        sync: false
+      - key: SCHEDULER_OWNER_ID
+        value: default-owner
+      - key: SCHEDULER_STORE
+        value: memory
+      - key: DATABASE_URL
+        sync: false
+      - key: SCHEDULER_WORKERS
+        value: "2"
+      - key: SCHEDULER_EXECUTOR_PATH
+        value: /app/bin/autolang-executor
+      - key: SCHEDULER_CORS_ORIGINS
+        value: "*"
+      - key: SCHEDULER_QUOTA_BYTES
+        value: "104857600"

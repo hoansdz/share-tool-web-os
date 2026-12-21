@@ -193,7 +193,12 @@ func (s *MemoryStore) createTaskAndRunLocked(
 	}
 	s.tasks[task.ID] = task
 
-	run := s.enqueueRunLocked(task, script, 1)
+	// Only immediate triggers enqueue right away; delay/at/interval/cron wait for EnqueueDueTasks.
+	var run *Run
+	if triggerType == "immediate" {
+		run = s.enqueueRunLocked(task, script, 1)
+		task.NextRunAt = nil
+	}
 	return task, run, nil
 }
 
@@ -239,6 +244,11 @@ func (s *MemoryStore) ExecuteAt(in ExecuteInput, now time.Time) (*ExecuteResult,
 	script := s.findScriptLocked(in.OwnerID, in.ProjectID, in.ScriptName, in.DeploymentID)
 	if script == nil {
 		return nil, fmt.Errorf("%w: không tìm thấy Schedule %q trong project %q", ErrNotFound, in.ScriptName, in.ProjectID)
+	}
+	if op != "last" && script.Manifest != nil && len(script.Manifest.Input) > 0 {
+		if err := ValidateSchemaPayload(script.Manifest.Input, in.Input, "input"); err != nil {
+			return nil, err
+		}
 	}
 
 	inputHash := hashInput(in.Input)
@@ -314,22 +324,39 @@ func (s *MemoryStore) ExecuteAt(in ExecuteInput, now time.Time) (*ExecuteResult,
 		if in.AutoDelete != nil {
 			existing.AutoDelete = *in.AutoDelete
 		}
+		triggerType := existing.TriggerType
 		if in.Trigger != nil {
 			existing.TriggerConfig = in.Trigger
 			if in.Trigger.Type != "" {
-				existing.TriggerType = in.Trigger.Type
+				triggerType = in.Trigger.Type
+				existing.TriggerType = triggerType
 			}
 			if in.Trigger.Timezone != "" {
 				existing.Timezone = in.Trigger.Timezone
 			}
-			if next := cron.ComputeNextRunAt(in.Trigger, now); next != nil {
+			switch triggerType {
+			case "immediate", "delay", "at", "interval", "cron":
+			default:
+				return nil, fmt.Errorf("%w: loại trigger không hợp lệ: %q", ErrInvalidInput, triggerType)
+			}
+			next := cron.ComputeNextRunAt(in.Trigger, now)
+			if next == nil && (triggerType == "at" || triggerType == "cron") {
+				return nil, fmt.Errorf("%w: cấu hình trigger %q không hợp lệ", ErrInvalidInput, triggerType)
+			}
+			if next != nil {
 				v := next.Format(time.RFC3339)
 				existing.NextRunAt = &v
+			} else {
+				existing.NextRunAt = nil
 			}
 		}
 		existing.UpdatedAt = now.Format(time.RFC3339)
-		run := s.enqueueRunLocked(existing, script, 1)
-		return s.buildExecuteResultLocked(existing, run, op, false, false, now), nil
+		if triggerType == "immediate" {
+			existing.NextRunAt = nil
+			run := s.enqueueRunLocked(existing, script, 1)
+			return s.buildExecuteResultLocked(existing, run, op, false, false, now), nil
+		}
+		return s.buildExecuteResultLocked(existing, s.latestRunLocked(existing.ID), op, false, false, now), nil
 	}
 
 	task, run, err := s.createTaskAndRunLocked(in, script, normName, false, inputHash, now)
