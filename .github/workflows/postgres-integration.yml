@@ -1,0 +1,61 @@
+name: Scheduler Postgres Integration
+
+on:
+  push:
+    paths:
+      - "server/**"
+      - ".github/workflows/postgres-integration.yml"
+  pull_request:
+    paths:
+      - "server/**"
+      - ".github/workflows/postgres-integration.yml"
+
+jobs:
+  postgres-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: webos_test
+          POSTGRES_PASSWORD: webos_test_password
+          POSTGRES_DB: webos_scheduler_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U webos_test -d webos_scheduler_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    defaults:
+      run:
+        working-directory: server
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache-dependency-path: server/go.sum
+
+      - name: Apply scheduler migrations
+        env:
+          PGPASSWORD: webos_test_password
+        run: |
+          for f in migrations/001_scheduler_schema.sql \
+                   migrations/002_scheduler_engine.sql \
+                   migrations/003_scheduler_server_modules.sql \
+                   migrations/004_scheduler_upgrade.sql \
+                   migrations/005_scheduler_hardening.sql; do
+            echo "Applying $f"
+            psql -h 127.0.0.1 -U webos_test -d webos_scheduler_test -v ON_ERROR_STOP=1 -f "$f"
+          done
+
+      - name: Run Go unit tests & race detector
+        env:
+          TEST_DATABASE_URL: postgres://webos_test:webos_test_password@127.0.0.1:5432/webos_scheduler_test?sslmode=disable
+        run: |
+          go vet -tags netgo ./...
+          go test -tags netgo -race -count=1 ./...

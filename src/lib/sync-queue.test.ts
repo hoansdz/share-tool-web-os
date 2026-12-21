@@ -4,11 +4,13 @@ import {
   computeBackoffMs,
   computeContentHash,
   enqueueSyncOperation,
+  getRunnableOperations,
   getSyncQueueSnapshot,
   listSyncOperations,
   markSyncOperationConflict,
   markSyncOperationFailed,
   resetFailedOperationsForRetry,
+  updateSyncOperation,
 } from "./sync-queue";
 
 describe("Persistent Cloud Sync Queue", () => {
@@ -64,5 +66,29 @@ describe("Persistent Cloud Sync Queue", () => {
     const snap = getSyncQueueSnapshot("u1");
     expect(snap.conflictCount).toBe(1);
     expect(snap.operations[0].remoteHash).toBe("remote-hash-xyz");
+  });
+
+  it("pauses dependent operations on a failed path while letting independent paths continue", () => {
+    const uploadA = enqueueSyncOperation({ userId: "u1", path: "/home/a.txt", operation: "upload", content: "A" });
+    enqueueSyncOperation({ userId: "u1", path: "/home/a.txt", targetPath: "/home/b.txt", operation: "move" });
+    enqueueSyncOperation({ userId: "u1", path: "/home/b.txt", operation: "delete" });
+    const uploadC = enqueueSyncOperation({ userId: "u1", path: "/home/c.txt", operation: "upload", content: "C" });
+
+    markSyncOperationFailed("u1", uploadA.id, "timeout");
+
+    const runnable = getRunnableOperations("u1", Date.now());
+    expect(runnable.map((op) => op.id)).toEqual([uploadC.id]);
+  });
+
+  it("blocks dependent operations while an earlier operation on the same path is syncing", () => {
+    const uploadX = enqueueSyncOperation({ userId: "u2", path: "/home/x.txt", operation: "upload", content: "X" });
+    enqueueSyncOperation({ userId: "u2", path: "/home/x.txt", targetPath: "/home/y.txt", operation: "move" });
+    const uploadZ = enqueueSyncOperation({ userId: "u2", path: "/home/z.txt", operation: "upload", content: "Z" });
+
+    // Simulate in-flight status
+    updateSyncOperation("u2", uploadX.id, { status: "syncing" });
+
+    const runnable = getRunnableOperations("u2", Date.now());
+    expect(runnable.map((op) => op.id)).toEqual([uploadZ.id]);
   });
 });

@@ -551,5 +551,8 @@ func (s *MemoryStore) GetRunValidOutput(ownerID, runID string, now time.Time) (a
 		}
 		return rec.Output, true, false
 	}
+	if r.HasOutput && r.Output == nil {
+		return nil, true, true // result existed and was cleaned up after TTL expiry
+	}
 	return r.Output, true, false
 }

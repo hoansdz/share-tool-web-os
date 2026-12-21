@@ -41,6 +41,33 @@
         }
       }
     },
+    "/health/live": {
+      "get": {
+        "operationId": "getHealthLive",
+        "summary": "Kiểm tra tiến trình máy chủ còn sống (liveness)",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Tiến trình đang hoạt động"
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "getHealthReady",
+        "summary": "Kiểm tra máy chủ sẵn sàng nhận tải (readiness, bao gồm kết nối cơ sở dữ liệu)",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Sẵn sàng nhận yêu cầu"
+          },
+          "503": {
+            "description": "Chưa sẵn sàng (mất kết nối cơ sở dữ liệu)"
+          }
+        }
+      }
+    },
     "/v1/execute": {
       "post": {
         "operationId": "executeSchedule",

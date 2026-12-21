@@ -35,16 +35,22 @@ type Store interface {
 	ClaimNextQueuedRun(workerID string, lease time.Duration) *ClaimedJob
 	ClaimNextQueuedRunAt(workerID string, lease time.Duration, now time.Time) *ClaimedJob
 	RenewLease(runID, workerID string, lease time.Duration, now time.Time) bool
+	RenewLeaseFenced(runID, workerID, leaseToken string, lease time.Duration, now time.Time) bool
 	IsRunCancelling(runID string) bool
 	UpdateRunProgress(runID, workerID string, progress int, message string) bool
+	UpdateRunProgressFenced(runID, workerID, leaseToken string, progress int, message string) bool
 	UpdateRunCheckpoint(runID, workerID string, checkpoint string) bool
+	UpdateRunCheckpointFenced(runID, workerID, leaseToken string, checkpoint string) bool
 	CompleteRun(runID string, output any, now time.Time) (*ResultRecord, error)
 	CompleteRunByWorker(runID, workerID string, output any, now time.Time) (*ResultRecord, error)
+	CompleteRunByWorkerFenced(runID, workerID, leaseToken string, output any, now time.Time) (*ResultRecord, error)
 	FailRun(runID string, status RunStatus, errMsg string, now time.Time) error
 	FailRunByWorker(runID, workerID string, status RunStatus, errMsg string, now time.Time) error
+	FailRunByWorkerFenced(runID, workerID, leaseToken string, status RunStatus, errMsg string, now time.Time) error
 	RecoverExpiredLeases(now time.Time) int
 	PromoteRetryWaitRuns(now time.Time) int
 	RequeueInterruptedRun(runID, workerID, reason string, now time.Time) bool
+	RequeueInterruptedRunFenced(runID, workerID, leaseToken, reason string, now time.Time) bool
 	SetLimits(limits SchedulerLimits)
 	GetLimits() SchedulerLimits
 
@@ -52,6 +58,7 @@ type Store interface {
 	SpawnChildRun(in SpawnChildInput) (*Run, bool, error)
 	ListChildRuns(parentRunID string) []*Run
 	EnterWaitChildren(parentRunID, workerID, mode, targetID, reason string, now time.Time) (bool, error)
+	EnterWaitChildrenFenced(parentRunID, workerID, leaseToken, mode, targetID, reason string, now time.Time) (bool, error)
 	ResolveWaitingParents(now time.Time) int
 	CancelChildRun(parentRunID, childRunID string, now time.Time) error
 	RetryChildRun(parentRunID, childRunID string, now time.Time) (*Run, error)

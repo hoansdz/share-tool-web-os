@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:autolang": "vitest run src/apps/autolang-apps.test.ts src/app/api/autolang/compile-all/route.test.ts src/app/api/mcp/route.test.ts src/apps/custom-apps.test.ts src/apps/native/studio/autolang-check.test.ts src/apps/native/studio/autolang-docs.test.ts src/runtime/worker/engine/autolang/os_sdk_ui.test.ts src/runtime/shell/app-reload.test.ts",
+    "test:autolang:live": "node -e \"const { spawnSync } = require('child_process'); const r = spawnSync('npx', ['vitest', 'run', 'src/apps/autolang-apps.test.ts', '-t', 'signed-in'], { stdio: 'inherit', shell: true, env: { ...process.env, WEBOS_LIVE_APPS_TEST: '1' } }); process.exit(r.status ?? 1);\"",
     "test:editor-browser": "node scripts/check-editor-browser.mjs",
     "repro:autolang": "node scripts/check-autolang-native-strings.mjs",
     "docs:autolang": "node scripts/generate-autolang-sdk-docs.mjs",

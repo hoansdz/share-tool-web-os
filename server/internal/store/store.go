@@ -1302,10 +1302,22 @@ func (s *MemoryStore) RecoverExpiredLeases(now time.Time) int {
 	defer s.mu.Unlock()
 	recovered := 0
 	for _, r := range s.runs {
-		if r.Status != StatusRunning || r.LeaseExpiresAt == nil {
+		if r.LeaseExpiresAt == nil || r.LeaseExpiresAt.After(now) {
 			continue
 		}
-		if r.LeaseExpiresAt.After(now) {
+		if r.Status == StatusCancelling {
+			r.Status = StatusCancelled
+			r.WorkerID = ""
+			r.LeaseToken = ""
+			r.LeaseExpiresAt = nil
+			r.HeartbeatAt = nil
+			r.Message = "Đã hủy (worker mất kết nối trong khi hủy)"
+			fin := now.Format(time.RFC3339)
+			r.FinishedAt = &fin
+			recovered++
+			continue
+		}
+		if r.Status != StatusRunning {
 			continue
 		}
 		var execCfg *ExecutionConfig

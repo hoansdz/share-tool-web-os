@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -113,6 +114,33 @@ func (s *Server) registerRoutes() {
 			"ok":      true,
 			"service": "webos-autolang-scheduler",
 			"runtime": "go",
+		})
+	})
+	s.mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"status": "live",
+		})
+	})
+	s.mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
+		type pinger interface {
+			Ping(ctx context.Context) error
+		}
+		if p, ok := s.Store.(pinger); ok {
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			if err := p.Ping(ctx); err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+					"ok":     false,
+					"status": "not_ready",
+					"reason": "database_unavailable",
+				})
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"status": "ready",
 		})
 	})
 

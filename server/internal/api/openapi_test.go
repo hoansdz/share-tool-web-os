@@ -73,6 +73,8 @@ func TestOpenAPIContractMatchesRoutes(t *testing.T) {
 
 	expected := map[string][]string{
 		"/health":                {"get"},
+		"/health/live":           {"get"},
+		"/health/ready":          {"get"},
 		"/v1/execute":            {"post"},
 		"/v1/storage/usage":      {"get"},
 		"/v1/deployments":        {"post", "get"},
@@ -112,10 +114,12 @@ func TestOpenAPIContractMatchesRoutes(t *testing.T) {
 		}
 	}
 
-	// /health must explicitly declare no security
-	health := doc.Paths["/health"]["get"]
-	if health.Security == nil || len(*health.Security) != 0 {
-		t.Fatalf("GET /health must declare empty security array")
+	// /health endpoints must explicitly declare no security
+	for _, hp := range []string{"/health", "/health/live", "/health/ready"} {
+		health := doc.Paths[hp]["get"]
+		if health.Security == nil || len(*health.Security) != 0 {
+			t.Fatalf("GET %s must declare empty security array", hp)
+		}
 	}
 }
 

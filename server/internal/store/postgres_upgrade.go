@@ -9,10 +9,42 @@ import (
 	"time"
 )
 
-func (p *PostgresStore) SetLimits(_ SchedulerLimits) {}
+func (p *PostgresStore) SetLimits(limits SchedulerLimits) {
+	p.limitsMu.Lock()
+	defer p.limitsMu.Unlock()
+	if limits.MaxChildConcurrency > 0 {
+		p.limits.MaxChildConcurrency = limits.MaxChildConcurrency
+	}
+	if limits.MaxChildrenPerRun > 0 {
+		p.limits.MaxChildrenPerRun = limits.MaxChildrenPerRun
+	}
+	if limits.MaxDepth > 0 {
+		p.limits.MaxDepth = limits.MaxDepth
+	}
+	if limits.MaxTasksPerTree > 0 {
+		p.limits.MaxTasksPerTree = limits.MaxTasksPerTree
+	}
+	if limits.MaxUserConcurrency > 0 {
+		p.limits.MaxUserConcurrency = limits.MaxUserConcurrency
+	}
+	if limits.MaxUserQueued > 0 {
+		p.limits.MaxUserQueued = limits.MaxUserQueued
+	}
+	if limits.MaxRetry > 0 {
+		p.limits.MaxRetry = limits.MaxRetry
+	}
+	if limits.MaxCPUHeavyTasks > 0 {
+		p.limits.MaxCPUHeavyTasks = limits.MaxCPUHeavyTasks
+	}
+}
 
 func (p *PostgresStore) GetLimits() SchedulerLimits {
-	return DefaultSchedulerLimits()
+	p.limitsMu.RLock()
+	defer p.limitsMu.RUnlock()
+	if p.limits.MaxChildConcurrency <= 0 {
+		return DefaultSchedulerLimits()
+	}
+	return p.limits
 }
 
 // PromoteRetryWaitRuns transitions RETRY_WAIT runs whose retry_at <= now back to QUEUED.
@@ -31,18 +63,105 @@ func (p *PostgresStore) PromoteRetryWaitRuns(now time.Time) int {
 	return int(n)
 }
 
-// RequeueInterruptedRun returns a running job back to QUEUED during graceful shutdown.
+// RequeueInterruptedRun returns a running job back to QUEUED during graceful shutdown
+// while respecting its configured recovery policy.
 func (p *PostgresStore) RequeueInterruptedRun(runID, workerID, reason string, now time.Time) bool {
+	return p.requeueInterruptedRunInternal(runID, workerID, "", false, reason, now)
+}
+
+func (p *PostgresStore) RequeueInterruptedRunFenced(runID, workerID, leaseToken, reason string, now time.Time) bool {
+	return p.requeueInterruptedRunInternal(runID, workerID, leaseToken, true, reason, now)
+}
+
+func (p *PostgresStore) requeueInterruptedRunInternal(runID, workerID, leaseToken string, strict bool, reason string, now time.Time) bool {
+	now = now.UTC()
+	tx, err := p.db.Begin()
+	if err != nil {
+		return false
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var attempt int
+	var policy, checkpoint, dbToken string
+	var manifestRaw sql.NullString
+	err = tx.QueryRow(
+		`SELECT r.attempt, COALESCE(r.recovery_policy,'restart'), COALESCE(r.checkpoint,''),
+		        COALESCE(r.lease_token,''), s.manifest
+		 FROM scheduler_runs r
+		 JOIN scheduler_scripts s ON s.id = r.script_id
+		 WHERE r.id = $1 AND r.worker_id = $2 AND r.status = 'RUNNING'
+		 FOR UPDATE OF r`,
+		runID, workerID,
+	).Scan(&attempt, &policy, &checkpoint, &dbToken, &manifestRaw)
+	if err != nil {
+		return false
+	}
+	if strict && (leaseToken == "" || dbToken != leaseToken) {
+		return false
+	}
+
+	r := &Run{
+		ID:             runID,
+		Status:         StatusRunning,
+		Attempt:        attempt,
+		RecoveryPolicy: policy,
+		Checkpoint:     checkpoint,
+	}
+	var execCfg *ExecutionConfig
+	if manifestRaw.Valid && manifestRaw.String != "" {
+		var m ScriptManifest
+		if json.Unmarshal([]byte(manifestRaw.String), &m) == nil {
+			execCfg = m.Execution
+		}
+	}
 	if reason == "" {
-		reason = "Máy chủ khởi động lại, tác vụ được đưa lại hàng đợi"
+		reason = "Máy chủ khởi động lại"
+	}
+	applyRecoveryPolicy(r, execCfg, reason, now)
+	if r.Status == StatusRetryWait {
+		r.Status = StatusQueued
+		r.RetryAt = nil
+		r.WaitReason = "server_shutdown"
+		if r.RecoveryState == "resuming_from_checkpoint" {
+			r.Message = fmt.Sprintf("Tiếp tục từ checkpoint sau khi máy chủ khởi động lại (lần thử %d)", r.Attempt)
+		} else {
+			r.RecoveryState = "graceful_shutdown"
+			r.Message = fmt.Sprintf("Máy chủ khởi động lại, tác vụ được đưa lại hàng đợi (lần thử %d)", r.Attempt)
+		}
+	}
+	var finAt any
+	if r.FinishedAt != nil {
+		if t, err := time.Parse(time.RFC3339, *r.FinishedAt); err == nil {
+			finAt = t
+		}
+	}
+	res, err := tx.Exec(
+		`UPDATE scheduler_runs
+		 SET status = $1, attempt = $2, worker_id = NULL, lease_token = '', lease_expires_at = NULL,
+		     heartbeat_at = NULL, retry_at = NULL, finished_at = $3,
+		     recovery_state = $4, wait_reason = $5, message = $6, error = $7
+		 WHERE id = $8 AND status = 'RUNNING'`,
+		string(r.Status), r.Attempt, finAt, r.RecoveryState, r.WaitReason, r.Message, nullIfEmpty(r.Error), runID,
+	)
+	if err != nil {
+		return false
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return false
+	}
+	return tx.Commit() == nil
+}
+
+func (p *PostgresStore) RenewLeaseFenced(runID, workerID, leaseToken string, lease time.Duration, now time.Time) bool {
+	if leaseToken == "" {
+		return false
 	}
 	res, err := p.db.Exec(
-		`UPDATE scheduler_runs
-		 SET status = 'QUEUED', worker_id = NULL, lease_token = '', lease_expires_at = NULL,
-		     heartbeat_at = NULL, attempt = attempt + 1, recovery_state = 'graceful_shutdown',
-		     wait_reason = 'server_shutdown', message = $1
-		 WHERE id = $2 AND worker_id = $3 AND status = 'RUNNING'`,
-		reason, runID, workerID,
+		`UPDATE scheduler_runs SET heartbeat_at = $1, lease_expires_at = $2
+		 WHERE id = $3 AND worker_id = $4 AND lease_token = $5
+		   AND status IN ('RUNNING','CANCELLING')`,
+		now.UTC(), now.UTC().Add(lease), runID, workerID, leaseToken,
 	)
 	if err != nil {
 		return false
@@ -51,11 +170,69 @@ func (p *PostgresStore) RequeueInterruptedRun(runID, workerID, reason string, no
 	return n > 0
 }
 
+func (p *PostgresStore) UpdateRunProgressFenced(runID, workerID, leaseToken string, progress int, message string) bool {
+	if leaseToken == "" {
+		return false
+	}
+	res, err := p.db.Exec(
+		`UPDATE scheduler_runs SET progress = $1, message = $2
+		 WHERE id = $3 AND worker_id = $4 AND lease_token = $5
+		   AND status = 'RUNNING'`,
+		progress, message, runID, workerID, leaseToken,
+	)
+	if err != nil {
+		return false
+	}
+	n, _ := res.RowsAffected()
+	return n > 0
+}
+
+func (p *PostgresStore) UpdateRunCheckpointFenced(runID, workerID, leaseToken string, checkpoint string) bool {
+	if leaseToken == "" || len(checkpoint) > maxCheckpointBytes {
+		return false
+	}
+	res, err := p.db.Exec(
+		`UPDATE scheduler_runs SET checkpoint = $1
+		 WHERE id = $2 AND worker_id = $3 AND lease_token = $4
+		   AND status = 'RUNNING'`,
+		checkpoint, runID, workerID, leaseToken,
+	)
+	if err != nil {
+		return false
+	}
+	n, _ := res.RowsAffected()
+	return n > 0
+}
+
+func (p *PostgresStore) CompleteRunByWorkerFenced(runID, workerID, leaseToken string, output any, now time.Time) (*ResultRecord, error) {
+	return p.completeRunInternal(runID, workerID, leaseToken, true, true, output, now)
+}
+
+func (p *PostgresStore) FailRunByWorkerFenced(runID, workerID, leaseToken string, status RunStatus, errMsg string, now time.Time) error {
+	if leaseToken == "" {
+		return ErrConflict
+	}
+	res, err := p.db.Exec(
+		`UPDATE scheduler_runs
+		 SET status = $1, error = $2, message = $2, finished_at = $3, lease_expires_at = NULL, heartbeat_at = NULL, lease_token = ''
+		 WHERE id = $4 AND worker_id = $5 AND lease_token = $6
+		   AND status IN ('RUNNING','CANCELLING')`,
+		string(status), errMsg, now.UTC(), runID, workerID, leaseToken,
+	)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrConflict
+	}
+	return nil
+}
+
 func (p *PostgresStore) SpawnChildRun(in SpawnChildInput) (*Run, bool, error) {
 	if err := assertPayloadSize(in.Input, "child input"); err != nil {
 		return nil, false, err
 	}
-	limits := DefaultSchedulerLimits()
+	limits := p.GetLimits()
 	tx, err := p.db.Begin()
 	if err != nil {
 		return nil, false, err
@@ -228,21 +405,44 @@ func (p *PostgresStore) ListChildRuns(parentRunID string) []*Run {
 	return out
 }
 
-func (p *PostgresStore) EnterWaitChildren(parentRunID, workerID, mode, targetID, reason string, _ time.Time) (bool, error) {
+func (p *PostgresStore) EnterWaitChildren(parentRunID, workerID, mode, targetID, reason string, now time.Time) (bool, error) {
+	return p.enterWaitChildrenInternal(parentRunID, workerID, "", false, mode, targetID, reason, now)
+}
+
+func (p *PostgresStore) EnterWaitChildrenFenced(parentRunID, workerID, leaseToken, mode, targetID, reason string, now time.Time) (bool, error) {
+	if leaseToken == "" {
+		return false, ErrConflict
+	}
+	return p.enterWaitChildrenInternal(parentRunID, workerID, leaseToken, true, mode, targetID, reason, now)
+}
+
+func (p *PostgresStore) enterWaitChildrenInternal(parentRunID, workerID, leaseToken string, strict bool, mode, targetID, reason string, _ time.Time) (bool, error) {
 	tx, err := p.db.Begin()
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := tx.Exec(
-		`UPDATE scheduler_runs
-		 SET status = 'WAITING_CHILDREN', worker_id = NULL, lease_token = '', lease_expires_at = NULL,
-		     heartbeat_at = NULL, wait_mode = $1, wait_target_id = $2, wait_reason = $3,
-		     message = 'Đang chờ tác vụ con hoàn tất'
-		 WHERE id = $4 AND ($5 = '' OR worker_id = $5)`,
-		mode, targetID, reason, parentRunID, workerID,
-	)
+	var res sql.Result
+	if strict {
+		res, err = tx.Exec(
+			`UPDATE scheduler_runs
+			 SET status = 'WAITING_CHILDREN', worker_id = NULL, lease_token = '', lease_expires_at = NULL,
+			     heartbeat_at = NULL, wait_mode = $1, wait_target_id = $2, wait_reason = $3,
+			     message = 'Đang chờ tác vụ con hoàn tất'
+			 WHERE id = $4 AND status = 'RUNNING' AND worker_id = $5 AND lease_token = $6`,
+			mode, targetID, reason, parentRunID, workerID, leaseToken,
+		)
+	} else {
+		res, err = tx.Exec(
+			`UPDATE scheduler_runs
+			 SET status = 'WAITING_CHILDREN', worker_id = NULL, lease_token = '', lease_expires_at = NULL,
+			     heartbeat_at = NULL, wait_mode = $1, wait_target_id = $2, wait_reason = $3,
+			     message = 'Đang chờ tác vụ con hoàn tất'
+			 WHERE id = $4 AND status = 'RUNNING' AND ($5 = '' OR worker_id = $5)`,
+			mode, targetID, reason, parentRunID, workerID,
+		)
+	}
 	if err != nil {
 		return false, err
 	}

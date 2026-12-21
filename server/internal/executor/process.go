@@ -15,6 +15,39 @@ import (
 	"webos-autolang-scheduler/internal/tempfs"
 )
 
+const (
+	maxStderrBytes       = 64 * 1024
+	maxCollectedLogLines = 500
+)
+
+type limitedBuffer struct {
+	buf       bytes.Buffer
+	max       int
+	truncated bool
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if b.buf.Len() < b.max {
+		remain := b.max - b.buf.Len()
+		if len(p) > remain {
+			b.buf.Write(p[:remain])
+			b.truncated = true
+		} else {
+			b.buf.Write(p)
+		}
+	} else {
+		b.truncated = true
+	}
+	return len(p), nil
+}
+
+func (b *limitedBuffer) String() string {
+	if b.truncated {
+		return b.buf.String() + "\n... [stderr truncated]"
+	}
+	return b.buf.String()
+}
+
 // ProcessExecutor runs each Autolang Schedule script in a separate OS subprocess
 // so native runtime crashes, infinite loops, and cancellations cannot affect the
 // parent Go Scheduler HTTP server.
@@ -67,6 +100,8 @@ func (p *ProcessExecutor) Execute(ctx context.Context, req ExecutionRequest, emi
 	}
 
 	cmd := exec.CommandContext(runCtx, p.BinaryPath)
+	// Ensure stuck subprocesses holding stdio open cannot block Wait() indefinitely.
+	cmd.WaitDelay = 3 * time.Second
 	// Do not pass server secrets (tokens, DATABASE_URL, etc.) into untrusted script subprocesses.
 	cmd.Env = []string{
 		"LANG=C.UTF-8",
@@ -105,11 +140,12 @@ func (p *ProcessExecutor) Execute(ctx context.Context, req ExecutionRequest, emi
 		return fallback
 	}
 
-	var stderrBuf bytes.Buffer
-	cmd.Stderr = &stderrBuf
+	stderrBuf := &limitedBuffer{max: maxStderrBytes}
+	cmd.Stderr = stderrBuf
 
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
+		_ = stdout.Close()
 		fallback.Error = "Không thể khởi chạy tiến trình autolang-executor: " + err.Error()
 		fallback.Message = fallback.Error
 		fallback.DurationMs = time.Since(started).Milliseconds()
@@ -138,7 +174,7 @@ func (p *ProcessExecutor) Execute(ctx context.Context, req ExecutionRequest, emi
 			}
 			continue
 		}
-		if ev.Type == "log" && ev.Log != nil {
+		if ev.Type == "log" && ev.Log != nil && len(collectedLogs) < maxCollectedLogLines {
 			collectedLogs = append(collectedLogs, *ev.Log)
 		}
 		if ev.Type == "result" && ev.Result != nil {
@@ -148,8 +184,10 @@ func (p *ProcessExecutor) Execute(ctx context.Context, req ExecutionRequest, emi
 			emit(ev)
 		}
 	}
+	scanErr := scanner.Err()
 
 	_ = stdin.Close()
+	_ = stdout.Close()
 	waitErr := cmd.Wait()
 
 	if errors.Is(ctx.Err(), context.Canceled) {
@@ -180,6 +218,9 @@ func (p *ProcessExecutor) Execute(ctx context.Context, req ExecutionRequest, emi
 	}
 
 	errDetail := stderrBuf.String()
+	if errDetail == "" && scanErr != nil {
+		errDetail = scanErr.Error()
+	}
 	if errDetail == "" && waitErr != nil {
 		errDetail = waitErr.Error()
 	}

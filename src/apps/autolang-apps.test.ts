@@ -589,7 +589,9 @@ async function checkSavedApps(apps: Awaited<ReturnType<typeof collectUserApps>>)
   return failures;
 }
 
-it("compiles every saved project from the signed-in user's ~/Apps", async () => {
+const liveAppsIt = process.env.WEBOS_LIVE_APPS_TEST === "1" ? it : it.skip;
+
+liveAppsIt("compiles every saved project from the signed-in user's ~/Apps", async () => {
   const dir = resolve(".webos-data");
   mkdirSync(dir, { recursive: true });
   const id = crypto.randomUUID();

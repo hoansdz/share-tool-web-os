@@ -1,0 +1,293 @@
+package store
+
+import (
+	"os"
+	"testing"
+	"time"
+)
+
+func runSharedBehaviorSuite(t *testing.T, st Store, label string) {
+	now := time.Now().UTC().Truncate(time.Second)
+
+	t.Run(label+"/lease_token_fencing", func(t *testing.T) {
+		st.SetLimits(DefaultSchedulerLimits())
+		st.CreateDeployment(CreateDeploymentInput{
+			OwnerID:   "u-fence",
+			ProjectID: "p-fence",
+			Schedules: []struct {
+				Name     string          `json:"name"`
+				Source   string          `json:"source"`
+				Manifest *ScriptManifest `json:"manifest,omitempty"`
+			}{
+				{
+					Name:   "fenced",
+					Source: "OsTask.log(\"ok\")",
+					Manifest: &ScriptManifest{
+						Version: 1,
+						Execution: &ExecutionConfig{
+							Recovery:          "resume",
+							Retry:             3,
+							RetryDelaySeconds: 1,
+						},
+					},
+				},
+			},
+		})
+		res, err := st.ExecuteAt(ExecuteInput{
+			OwnerID: "u-fence", ProjectID: "p-fence", ScriptName: "fenced", Operation: "start", TaskName: "t1",
+		}, now)
+		if err != nil {
+			t.Fatalf("execute failed: %v", err)
+		}
+
+		// Worker 1 claims
+		j1 := st.ClaimNextQueuedRunAt("instA:worker-1", 10*time.Second, now)
+		if j1 == nil || j1.Run.ID != res.RunID || j1.Run.LeaseToken == "" {
+			t.Fatalf("worker 1 failed to claim with lease token: %+v", j1)
+		}
+		oldToken := j1.Run.LeaseToken
+
+		// Save checkpoint under valid lease
+		if !st.UpdateRunCheckpointFenced(j1.Run.ID, "instA:worker-1", oldToken, "step-40") {
+			t.Fatalf("expected checkpoint update with valid token to succeed")
+		}
+
+		// Lease expires -> recovery -> promote -> Worker 2 claims with NEW token
+		if n := st.RecoverExpiredLeases(now.Add(15 * time.Second)); n < 1 {
+			t.Fatalf("expected lease recovery")
+		}
+		st.PromoteRetryWaitRuns(now.Add(30 * time.Second))
+		j2 := st.ClaimNextQueuedRunAt("instB:worker-1", 60*time.Second, now.Add(31*time.Second))
+		if j2 == nil || j2.Run.ID != res.RunID {
+			t.Fatalf("worker 2 failed to re-claim run")
+		}
+		if j2.Run.LeaseToken == oldToken {
+			t.Fatalf("expected new lease token after reclaim")
+		}
+		if j2.Run.Checkpoint != "step-40" {
+			t.Fatalf("expected checkpoint step-40 restored, got %q", j2.Run.Checkpoint)
+		}
+		if j2.Run.Attempt != 2 {
+			t.Fatalf("expected attempt=2, got %d", j2.Run.Attempt)
+		}
+
+		// Stale Worker 1 (even with same ID or old token) MUST be rejected on every fenced call!
+		if st.RenewLeaseFenced(j1.Run.ID, "instA:worker-1", oldToken, 60*time.Second, now.Add(32*time.Second)) {
+			t.Fatalf("stale worker must not renew lease")
+		}
+		if st.UpdateRunProgressFenced(j1.Run.ID, "instA:worker-1", oldToken, 99, "stale") {
+			t.Fatalf("stale worker must not update progress")
+		}
+		if st.UpdateRunCheckpointFenced(j1.Run.ID, "instA:worker-1", oldToken, "stale-cp") {
+			t.Fatalf("stale worker must not overwrite checkpoint")
+		}
+		if _, err := st.CompleteRunByWorkerFenced(j1.Run.ID, "instA:worker-1", oldToken, map[string]any{"bad": true}, now.Add(33*time.Second)); err == nil {
+			t.Fatalf("stale worker must not complete run")
+		}
+		if err := st.FailRunByWorkerFenced(j1.Run.ID, "instA:worker-1", oldToken, StatusFailed, "stale", now.Add(33*time.Second)); err == nil {
+			t.Fatalf("stale worker must not fail run")
+		}
+
+		// Legitimate Worker 2 completes
+		if _, err := st.CompleteRunByWorkerFenced(j2.Run.ID, "instB:worker-1", j2.Run.LeaseToken, map[string]any{"ok": true}, now.Add(35*time.Second)); err != nil {
+			t.Fatalf("worker 2 failed to complete: %v", err)
+		}
+	})
+
+	t.Run(label+"/requeue_respects_recovery_policy", func(t *testing.T) {
+		st.CreateDeployment(CreateDeploymentInput{
+			OwnerID:   "u-rec",
+			ProjectID: "p-rec",
+			Schedules: []struct {
+				Name     string          `json:"name"`
+				Source   string          `json:"source"`
+				Manifest *ScriptManifest `json:"manifest,omitempty"`
+			}{
+				{
+					Name:   "no-rec",
+					Source: "OsTask.log(\"x\")",
+					Manifest: &ScriptManifest{
+						Version:   1,
+						Execution: &ExecutionConfig{Recovery: "none", Retry: 3},
+					},
+				},
+			},
+		})
+		res, _ := st.ExecuteAt(ExecuteInput{
+			OwnerID: "u-rec", ProjectID: "p-rec", ScriptName: "no-rec", Operation: "start", TaskName: "t-none",
+		}, now)
+		j := st.ClaimNextQueuedRunAt("w-rec", 60*time.Second, now)
+		if j == nil || j.Run.ID != res.RunID {
+			t.Fatalf("expected claim")
+		}
+		if !st.RequeueInterruptedRunFenced(j.Run.ID, "w-rec", j.Run.LeaseToken, "SIGTERM", now) {
+			t.Fatalf("expected requeue handler to accept valid token")
+		}
+		after, _ := st.GetRun("u-rec", res.RunID)
+		if after.Status != StatusFailed || after.RecoveryState != "failed_no_recovery" {
+			t.Fatalf("recovery=none must fail on SIGTERM instead of requeueing, got status=%s state=%s", after.Status, after.RecoveryState)
+		}
+	})
+
+	t.Run(label+"/parent_10_children_max_3_concurrent", func(t *testing.T) {
+		st.SetLimits(SchedulerLimits{
+			MaxChildConcurrency: 3,
+			MaxChildrenPerRun:   50,
+			MaxDepth:            3,
+			MaxTasksPerTree:     100,
+			MaxUserConcurrency:  10, // higher than 3 to prove child cap works independently
+			MaxRetry:            3,
+		})
+		st.CreateDeployment(CreateDeploymentInput{
+			OwnerID:   "u-mc",
+			ProjectID: "p-mc",
+			Schedules: []struct {
+				Name     string          `json:"name"`
+				Source   string          `json:"source"`
+				Manifest *ScriptManifest `json:"manifest,omitempty"`
+			}{
+				{Name: "parent", Source: "OsTask.log(\"p\")", Manifest: &ScriptManifest{Version: 1, Execution: &ExecutionConfig{MaxConcurrent: 4}}},
+				{Name: "child", Source: "OsTask.log(\"c\")", Manifest: &ScriptManifest{Version: 1, Execution: &ExecutionConfig{MaxConcurrent: 10}}},
+			},
+		})
+		pRes, _ := st.ExecuteAt(ExecuteInput{
+			OwnerID: "u-mc", ProjectID: "p-mc", ScriptName: "parent", Operation: "start", TaskName: "p10",
+		}, now)
+		pj := st.ClaimNextQueuedRunAt("w-p", 60*time.Second, now)
+		if pj == nil {
+			t.Fatalf("expected parent claim")
+		}
+		for i := 0; i < 10; i++ {
+			if _, _, err := st.SpawnChildRun(SpawnChildInput{
+				ParentRunID: pRes.RunID,
+				ScriptName:  "child",
+				ChildKey:    "k-" + string(rune('a'+i)),
+				Input:       map[string]any{"i": i},
+			}); err != nil {
+				t.Fatalf("spawn child %d failed: %v", i, err)
+			}
+		}
+		requeued, err := st.EnterWaitChildrenFenced(pRes.RunID, "w-p", pj.Run.LeaseToken, "all", "", "wait", now)
+		if err != nil || requeued {
+			t.Fatalf("expected parent to wait, requeued=%v err=%v", requeued, err)
+		}
+
+		// Simulate a 4-worker pool: MUST still claim at most 3 concurrent children!
+		var active []*ClaimedJob
+		for i := 0; i < 4; i++ {
+			if c := st.ClaimNextQueuedRunAt("w-c", 60*time.Second, now); c != nil {
+				active = append(active, c)
+			}
+		}
+		if len(active) != 3 {
+			t.Fatalf("expected cap of 3 concurrent children even with 4 workers, got %d", len(active))
+		}
+		// Drain remaining 7 children
+		done := 0
+		for len(active) > 0 {
+			cur := active[0]
+			active = active[1:]
+			_, _ = st.CompleteRunByWorkerFenced(cur.Run.ID, "w-c", cur.Run.LeaseToken, map[string]any{"ok": true}, now)
+			done++
+			if next := st.ClaimNextQueuedRunAt("w-c", 60*time.Second, now); next != nil {
+				active = append(active, next)
+			}
+		}
+		if done != 10 {
+			t.Fatalf("expected all 10 children completed, got %d", done)
+		}
+		if woken := st.ResolveWaitingParents(now); woken != 1 {
+			t.Fatalf("expected parent woken, got %d", woken)
+		}
+		// Drain the woken parent so subsequent subtests start with an empty queue
+		if pw := st.ClaimNextQueuedRunAt("w-p", 60*time.Second, now); pw != nil {
+			_, _ = st.CompleteRunByWorkerFenced(pw.Run.ID, "w-p", pw.Run.LeaseToken, map[string]any{"done": true}, now)
+		}
+	})
+
+	t.Run(label+"/result_expiry_and_last_or_start", func(t *testing.T) {
+		st.CreateDeployment(CreateDeploymentInput{
+			OwnerID:   "u-exp",
+			ProjectID: "p-exp",
+			Schedules: []struct {
+				Name     string          `json:"name"`
+				Source   string          `json:"source"`
+				Manifest *ScriptManifest `json:"manifest,omitempty"`
+			}{
+				{
+					Name:   "cached",
+					Source: "OsTask.log(\"cached\")",
+					Manifest: &ScriptManifest{
+						Version: 1,
+						Result:  &ResultConfig{RetentionDays: 7},
+					},
+				},
+			},
+		})
+		r1, err := st.ExecuteAt(ExecuteInput{
+			OwnerID: "u-exp", ProjectID: "p-exp", ScriptName: "cached", Operation: "start", TaskName: "job-1",
+			Input: map[string]any{"k": "v"},
+		}, now)
+		if err != nil {
+			t.Fatalf("start failed: %v", err)
+		}
+		j := st.ClaimNextQueuedRunAt("w-exp", 60*time.Second, now)
+		if j == nil || j.Run.ID != r1.RunID {
+			t.Fatalf("expected claim for r1")
+		}
+		rec, err := st.CompleteRunByWorkerFenced(j.Run.ID, "w-exp", j.Run.LeaseToken, map[string]any{"ans": float64(42)}, now)
+		if err != nil {
+			t.Fatalf("complete failed: %v", err)
+		}
+		if rec == nil || rec.SizeBytes <= 0 {
+			t.Fatalf("expected ResultRecord returned with positive SizeBytes, got %+v", rec)
+		}
+		// Valid before expiry -> lastOrStart reuses cached result
+		reuse, err := st.ExecuteAt(ExecuteInput{
+			OwnerID: "u-exp", ProjectID: "p-exp", ScriptName: "cached", Operation: "lastOrStart", TaskName: "job-1",
+			Input: map[string]any{"k": "v"},
+		}, now.Add(time.Hour))
+		if err != nil || !reuse.Reused || !reuse.Cached || reuse.RunID != r1.RunID {
+			t.Fatalf("expected cached reuse, got %+v err=%v", reuse, err)
+		}
+		// Expired after 8 days -> GetRunValidOutput reports expired=true, CleanupExpiredResults frees bytes
+		future := now.Add(8 * 24 * time.Hour)
+		if out, exists, expired := st.GetRunValidOutput("u-exp", r1.RunID, future); !exists || !expired || out != nil {
+			t.Fatalf("expected expired output, got out=%v exists=%v expired=%v", out, exists, expired)
+		}
+		if cleaned := st.CleanupExpiredResults(future); cleaned < 1 {
+			t.Fatalf("expected at least 1 expired result cleaned, got %d", cleaned)
+		}
+		// After cleanup, GetRunValidOutput must STILL report expired=true (not valid/nil)
+		if out, exists, expired := st.GetRunValidOutput("u-exp", r1.RunID, future); !exists || !expired || out != nil {
+			t.Fatalf("after cleanup expected expired=true, got out=%v exists=%v expired=%v", out, exists, expired)
+		}
+		usage := st.GetStorageUsage("u-exp")
+		if usage.UsedBytes != 0 {
+			t.Fatalf("expected storage usage freed to 0, got %d", usage.UsedBytes)
+		}
+		// last() must fail after expiry
+		if _, err := st.ExecuteAt(ExecuteInput{
+			OwnerID: "u-exp", ProjectID: "p-exp", ScriptName: "cached", Operation: "last", TaskName: "job-1",
+		}, future); err == nil {
+			t.Fatalf("expected last() to fail after expiry")
+		}
+	})
+}
+
+func TestSharedBehaviorMemoryStore(t *testing.T) {
+	runSharedBehaviorSuite(t, NewMemoryStore(), "MemoryStore")
+}
+
+func TestSharedBehaviorPostgresStore(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set; skipping live PostgreSQL integration test")
+	}
+	pg, err := NewPostgresStore("pgx", dsn)
+	if err != nil {
+		t.Fatalf("failed to connect PostgresStore: %v", err)
+	}
+	defer func() { _ = pg.Close() }()
+	runSharedBehaviorSuite(t, pg, "PostgresStore")
+}

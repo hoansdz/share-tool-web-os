@@ -282,7 +282,7 @@ Deno.serve(async (req: Request) => {
     const renderToken = (Deno.env.get("RENDER_SCHEDULER_TOKEN") ?? "").trim();
     if (renderUrl && renderToken) {
       const nowIsoCheck = new Date().toISOString();
-      const [{ count: queuedCount }, { count: dueTaskCount }, { count: retryDueCount }] = await Promise.all([
+      const [{ count: queuedCount }, { count: dueTaskCount }, { count: retryDueCount }, { count: expiredLeaseCount }, { count: waitingParentCount }] = await Promise.all([
         admin.from("scheduler_runs").select("id", { count: "exact", head: true }).eq("status", "QUEUED"),
         admin
           .from("scheduler_tasks")
@@ -296,8 +296,23 @@ Deno.serve(async (req: Request) => {
           .eq("status", "RETRY_WAIT")
           .not("retry_at", "is", null)
           .lte("retry_at", nowIsoCheck),
+        admin
+          .from("scheduler_runs")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "RUNNING")
+          .not("lease_expires_at", "is", null)
+          .lte("lease_expires_at", nowIsoCheck),
+        admin
+          .from("scheduler_runs")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "WAITING_CHILDREN"),
       ]);
-      const hasRenderWork = (queuedCount ?? 0) > 0 || (dueTaskCount ?? 0) > 0 || (retryDueCount ?? 0) > 0;
+      const hasRenderWork =
+        (queuedCount ?? 0) > 0 ||
+        (dueTaskCount ?? 0) > 0 ||
+        (retryDueCount ?? 0) > 0 ||
+        (expiredLeaseCount ?? 0) > 0 ||
+        (waitingParentCount ?? 0) > 0;
       if (hasRenderWork) {
         renderWake.attempted = true;
         const wakeController = new AbortController();

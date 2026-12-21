@@ -18,6 +18,8 @@ export interface SyncOperation {
   localHash?: string;
   remoteHash?: string;
   content?: string;
+  /** Tracks phase 1 of a move so retries only delete the old path without re-uploading. */
+  uploadedTarget?: boolean;
 }
 
 export interface SyncQueueSnapshot {
@@ -32,8 +34,9 @@ export interface SyncQueueSnapshot {
 }
 
 const DB_NAME = "webos-sync-queue";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = "operations";
+const BASELINE_STORE_NAME = "remote_baselines";
 const MAX_RETRY_BACKOFF_MS = 5 * 60 * 1000;
 const BASE_RETRY_BACKOFF_MS = 2_000;
 
@@ -91,6 +94,10 @@ function openDb(): Promise<IDBDatabase | null> {
             const store = db.createObjectStore(STORE_NAME, { keyPath: "id" });
             store.createIndex("by_user", "userId", { unique: false });
           }
+          if (!db.objectStoreNames.contains(BASELINE_STORE_NAME)) {
+            const bStore = db.createObjectStore(BASELINE_STORE_NAME, { keyPath: "key" });
+            bStore.createIndex("by_user", "userId", { unique: false });
+          }
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => resolve(null);
@@ -100,6 +107,24 @@ function openDb(): Promise<IDBDatabase | null> {
     });
   }
   return idbPromise;
+}
+
+async function persistBaseline(userId: string, path: string, hash: string | undefined): Promise<void> {
+  const db = await openDb();
+  if (!db || !db.objectStoreNames.contains(BASELINE_STORE_NAME)) return;
+  const key = `${userId}\0${path}`;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(BASELINE_STORE_NAME, "readwrite");
+      const store = tx.objectStore(BASELINE_STORE_NAME);
+      if (hash === undefined) store.delete(key);
+      else store.put({ key, userId, path, hash, updatedAt: Date.now() });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
 }
 
 async function persistOp(op: SyncOperation): Promise<void> {
@@ -152,12 +177,48 @@ export async function hydrateSyncQueue(userId: string): Promise<SyncOperation[]>
     }
   });
 
+  const loadedBaselines = await new Promise<Array<{ path: string; hash: string }>>((resolve) => {
+    try {
+      if (!db.objectStoreNames.contains(BASELINE_STORE_NAME)) {
+        resolve([]);
+        return;
+      }
+      const tx = db.transaction(BASELINE_STORE_NAME, "readonly");
+      const idx = tx.objectStore(BASELINE_STORE_NAME).index("by_user");
+      const req = idx.getAll(scope);
+      req.onsuccess = () =>
+        resolve(Array.isArray(req.result) ? (req.result as Array<{ path: string; hash: string }>) : []);
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+
+  if (loadedBaselines.length > 0) {
+    let map = knownRemoteHashesByUser.get(scope);
+    if (!map) {
+      map = new Map();
+      knownRemoteHashesByUser.set(scope, map);
+    }
+    for (const row of loadedBaselines) {
+      if (row.path && row.hash && !map.has(row.path)) {
+        map.set(row.path, row.hash);
+      }
+    }
+  }
+
   if (loaded.length > 0) {
     const existing = opsByUser.get(scope) ?? [];
     const byId = new Map<string, SyncOperation>();
     for (const op of loaded) {
       // Reset interrupted "syncing" ops back to "pending" after page reload
-      byId.set(op.id, op.status === "syncing" ? { ...op, status: "pending" } : op);
+      if (op.status === "syncing") {
+        const resetOp: SyncOperation = { ...op, status: "pending" };
+        byId.set(op.id, resetOp);
+        void persistOp(resetOp);
+      } else {
+        byId.set(op.id, op);
+      }
     }
     for (const op of existing) byId.set(op.id, op);
     const merged = [...byId.values()].sort((a, b) => a.createdAt - b.createdAt);
@@ -180,6 +241,49 @@ export function setKnownRemoteHash(userId: string, path: string, hash: string | 
   }
   if (hash === undefined) map.delete(path);
   else map.set(path, hash);
+  void persistBaseline(scope, path, hash);
+}
+
+/**
+ * Returns queued operations eligible for execution while pausing operations
+ * that depend on a path whose earlier operation has failed or conflicted.
+ */
+export function getRunnableOperations(userId: string, now = Date.now()): SyncOperation[] {
+  const scope = sanitizeUserScopeId(userId);
+  const ops = opsByUser.get(scope) ?? [];
+  const blockedPaths = new Set<string>();
+  const runnable: SyncOperation[] = [];
+
+  for (const op of ops) {
+    const dependsOnBlocked =
+      blockedPaths.has(op.path) || (op.targetPath ? blockedPaths.has(op.targetPath) : false);
+
+    if (dependsOnBlocked) {
+      blockedPaths.add(op.path);
+      if (op.targetPath) blockedPaths.add(op.targetPath);
+      continue;
+    }
+
+    if (op.status === "conflict" || op.status === "syncing") {
+      blockedPaths.add(op.path);
+      if (op.targetPath) blockedPaths.add(op.targetPath);
+      continue;
+    }
+
+    if (op.status === "failed" && op.nextRetryAt && op.nextRetryAt > now) {
+      blockedPaths.add(op.path);
+      if (op.targetPath) blockedPaths.add(op.targetPath);
+      continue;
+    }
+
+    if (op.status === "pending" || (op.status === "failed" && (!op.nextRetryAt || op.nextRetryAt <= now))) {
+      runnable.push(op);
+      // Block later operations on the same path(s) until this one runs in order
+      blockedPaths.add(op.path);
+      if (op.targetPath) blockedPaths.add(op.targetPath);
+    }
+  }
+  return runnable;
 }
 
 export function listSyncOperations(userId: string): SyncOperation[] {

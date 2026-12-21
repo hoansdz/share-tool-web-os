@@ -150,7 +150,7 @@ describe("Uptime Monitor Autolang App", () => {
       host,
       setEvent: (ev) => {
         if (ev) {
-          currentEvent = { type: ev.type, nodeId: ev.nodeId, value: ev.value };
+          currentEvent = { type: ev.type, nodeId: ev.nodeId ?? "", value: ev.value ?? "" };
         } else {
           currentEvent = null;
         }
@@ -214,7 +214,7 @@ describe("Uptime Monitor Autolang App", () => {
       const initial = JSON.parse(renderedSchema);
       const addBtn = findNode(initial, (n) => n.type === "button" && n.label === "Thêm Monitor");
       expect(addBtn).not.toBeNull();
-      const afterOpen = await adapter.dispatchEvent({ type: "click", nodeId: String(addBtn!.id), value: "" });
+      const afterOpen = await adapter.dispatchEvent({ seq: 1, type: "click", nodeId: String(addBtn!.id), value: "" });
       expect(afterOpen.ok).toBe(true);
       checkPatch("open");
 
@@ -225,7 +225,7 @@ describe("Uptime Monitor Autolang App", () => {
       for (const value of ["A", "API"]) {
         const input = findNode(prevSchema, (n) => n.id === "form.name");
         expect(input).toBeTruthy();
-        const result = await adapter.dispatchEvent({ type: "change", nodeId: String(input!.id), value });
+        const result = await adapter.dispatchEvent({ seq: 2, type: "change", nodeId: String(input!.id), value });
         expect(result.ok).toBe(true);
         checkPatch("name");
         expect(findNode(prevSchema, (n) => n.type === "modal")?.open).toBe(true);
@@ -238,7 +238,7 @@ describe("Uptime Monitor Autolang App", () => {
         expect(modal?.open).toBe(true);
         expect(cb).not.toBeNull();
         const nextVal = cb!.checked ? "0" : "1";
-        const res = await adapter.dispatchEvent({ type: "change", nodeId: String(cb!.id), value: nextVal });
+        const res = await adapter.dispatchEvent({ seq: 2 + click, type: "change", nodeId: String(cb!.id), value: nextVal });
         expect(res.ok).toBe(true);
         checkPatch(`click-${click}`);
         const modalAfter = findNode(prevSchema, (n) => n.type === "modal");

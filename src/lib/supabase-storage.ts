@@ -5,6 +5,7 @@ import {
   computeContentHash,
   enqueueSyncOperation,
   getKnownRemoteHash,
+  getRunnableOperations,
   getSyncQueueSnapshot,
   hydrateSyncQueue,
   markSyncOperationConflict,
@@ -213,7 +214,37 @@ export async function removeFileFromSupabaseUsers(userId: string, virtualPath: s
 }
 
 const flushingUsers = new Set<string>();
+const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const registeredOnlineUsers = new Set<string>();
 let onlineListenerBound = false;
+
+function scheduleRetryTimer(userId: string): void {
+  const scope = sanitizeUserScopeId(userId);
+  const existing = retryTimers.get(scope);
+  if (existing) {
+    clearTimeout(existing);
+    retryTimers.delete(scope);
+  }
+  if (typeof window === "undefined" || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+    return;
+  }
+  const snap = getSyncQueueSnapshot(scope);
+  const nextAt = snap.operations
+    .filter((op) => op.status === "failed" && typeof op.nextRetryAt === "number")
+    .reduce<number | null>((min, op) => {
+      const t = op.nextRetryAt!;
+      return min === null || t < min ? t : min;
+    }, null);
+  if (nextAt === null) return;
+  const delay = Math.max(500, nextAt - Date.now());
+  retryTimers.set(
+    scope,
+    setTimeout(() => {
+      retryTimers.delete(scope);
+      void flushUserSyncQueue(scope);
+    }, delay),
+  );
+}
 
 function refreshQueueStatus(userId: string): void {
   const scope = sanitizeUserScopeId(userId);
@@ -279,24 +310,37 @@ function refreshQueueStatus(userId: string): void {
 }
 
 function bindOnlineListener(userId: string): void {
+  const scope = sanitizeUserScopeId(userId);
+  registeredOnlineUsers.add(scope);
   if (onlineListenerBound || typeof window === "undefined") return;
   onlineListenerBound = true;
   window.addEventListener("online", () => {
-    resetFailedOperationsForRetry(userId);
-    void flushUserSyncQueue(userId);
+    for (const uid of registeredOnlineUsers) {
+      resetFailedOperationsForRetry(uid);
+      void flushUserSyncQueue(uid);
+    }
   });
   window.addEventListener("offline", () => {
-    refreshQueueStatus(userId);
+    for (const uid of registeredOnlineUsers) {
+      const existing = retryTimers.get(uid);
+      if (existing) {
+        clearTimeout(existing);
+        retryTimers.delete(uid);
+      }
+      refreshQueueStatus(uid);
+    }
   });
 }
 
 export async function flushUserSyncQueue(userId: string): Promise<{ synced: number; failed: number; conflicts: number }> {
   const scope = sanitizeUserScopeId(userId);
+  bindOnlineListener(scope);
   if (flushingUsers.has(scope)) return { synced: 0, failed: 0, conflicts: 0 };
   flushingUsers.add(scope);
   let synced = 0;
   let failed = 0;
   let conflicts = 0;
+  const maxDrainPasses = 64;
 
   try {
     await hydrateSyncQueue(scope);
@@ -305,72 +349,118 @@ export async function flushUserSyncQueue(userId: string): Promise<{ synced: numb
       return { synced: 0, failed: 0, conflicts: 0 };
     }
 
-    const now = Date.now();
-    const ops = getSyncQueueSnapshot(scope).operations.filter(
-      (op: SyncOperation) =>
-        op.status === "pending" || (op.status === "failed" && (!op.nextRetryAt || op.nextRetryAt <= now)),
-    );
+    for (let pass = 0; pass < maxDrainPasses; pass += 1) {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        break;
+      }
+      const ops = getRunnableOperations(scope, Date.now());
+      if (ops.length === 0) break;
 
-    for (const op of ops) {
-      updateSyncOperation(scope, op.id, { status: "syncing" });
-      refreshQueueStatus(scope);
+      let passSynced = 0;
+      for (const op of ops) {
+        updateSyncOperation(scope, op.id, { status: "syncing" });
+        refreshQueueStatus(scope);
 
-      if (op.operation === "upload" && typeof op.content === "string") {
-        // Conflict detection: compare known remote hash against live remote content if present
-        const knownRemote = op.remoteHash ?? getKnownRemoteHash(scope, op.path);
-        if (knownRemote) {
-          const remoteNow = await downloadFileFromSupabaseUsers(scope, op.path);
-          if (remoteNow !== null) {
-            const remoteNowHash = computeContentHash(remoteNow);
-            if (remoteNowHash !== knownRemote && remoteNowHash !== op.localHash) {
-              markSyncOperationConflict(scope, op.id, remoteNowHash);
-              conflicts += 1;
-              continue;
+        if (op.operation === "upload" && typeof op.content === "string") {
+          // Conflict detection: compare known remote hash against live remote content if present
+          const knownRemote = op.remoteHash ?? getKnownRemoteHash(scope, op.path);
+          if (knownRemote) {
+            const remoteNow = await downloadFileFromSupabaseUsers(scope, op.path);
+            if (remoteNow !== null) {
+              const remoteNowHash = computeContentHash(remoteNow);
+              if (remoteNowHash !== knownRemote && remoteNowHash !== op.localHash) {
+                markSyncOperationConflict(scope, op.id, remoteNowHash);
+                conflicts += 1;
+                continue;
+              }
             }
           }
-        }
-        const ok = await uploadFileToSupabaseUsers(scope, op.path, op.content);
-        if (ok) {
-          setKnownRemoteHash(scope, op.path, op.localHash ?? computeContentHash(op.content));
-          removeSyncOperation(scope, op.id);
-          synced += 1;
-        } else {
-          markSyncOperationFailed(scope, op.id, getCloudStorageStatus(scope).message);
-          failed += 1;
-        }
-      } else if (op.operation === "delete") {
-        const ok = await removeFileFromSupabaseUsers(scope, op.path);
-        if (ok) {
+          const ok = await uploadFileToSupabaseUsers(scope, op.path, op.content);
+          if (ok) {
+            setKnownRemoteHash(scope, op.path, op.localHash ?? computeContentHash(op.content));
+            removeSyncOperation(scope, op.id);
+            synced += 1;
+            passSynced += 1;
+          } else {
+            markSyncOperationFailed(scope, op.id, getCloudStorageStatus(scope).message);
+            failed += 1;
+          }
+        } else if (op.operation === "delete") {
+          const ok = await removeFileFromSupabaseUsers(scope, op.path);
+          if (ok) {
+            setKnownRemoteHash(scope, op.path, undefined);
+            removeSyncOperation(scope, op.id);
+            synced += 1;
+            passSynced += 1;
+          } else {
+            markSyncOperationFailed(scope, op.id, getCloudStorageStatus(scope).message);
+            failed += 1;
+          }
+        } else if (op.operation === "move" && op.targetPath) {
+          let uploaded = Boolean(op.uploadedTarget);
+          let movedHash = op.localHash;
+          if (!uploaded) {
+            const content = op.content ?? (await downloadFileFromSupabaseUsers(scope, op.path));
+            if (content === null) {
+              markSyncOperationFailed(scope, op.id, "Không đọc được tệp nguồn khi di chuyển.");
+              failed += 1;
+              continue;
+            }
+            // Check target conflict before overwriting if we have a known baseline
+            const targetBaseline = getKnownRemoteHash(scope, op.targetPath);
+            if (targetBaseline) {
+              const targetNow = await downloadFileFromSupabaseUsers(scope, op.targetPath);
+              if (targetNow !== null) {
+                const targetNowHash = computeContentHash(targetNow);
+                if (targetNowHash !== targetBaseline) {
+                  markSyncOperationConflict(
+                    scope,
+                    op.id,
+                    targetNowHash,
+                    "Tệp đích đã bị chỉnh sửa trên thiết bị khác.",
+                  );
+                  conflicts += 1;
+                  continue;
+                }
+              }
+            }
+            movedHash = computeContentHash(content);
+            const okUpload = await uploadFileToSupabaseUsers(scope, op.targetPath, content);
+            if (!okUpload) {
+              markSyncOperationFailed(scope, op.id, getCloudStorageStatus(scope).message);
+              failed += 1;
+              continue;
+            }
+            uploaded = true;
+            updateSyncOperation(scope, op.id, { uploadedTarget: true, localHash: movedHash });
+            setKnownRemoteHash(scope, op.targetPath, movedHash);
+          }
+
+          const removedSource = await removeFileFromSupabaseUsers(scope, op.path);
+          if (!removedSource) {
+            // Keep op in queue with uploadedTarget=true so retry only deletes source without re-uploading!
+            markSyncOperationFailed(
+              scope,
+              op.id,
+              `Đã tải tệp đích nhưng chưa xóa được tệp nguồn: ${getCloudStorageStatus(scope).message}`,
+            );
+            failed += 1;
+            continue;
+          }
           setKnownRemoteHash(scope, op.path, undefined);
           removeSyncOperation(scope, op.id);
           synced += 1;
-        } else {
-          markSyncOperationFailed(scope, op.id, getCloudStorageStatus(scope).message);
-          failed += 1;
+          passSynced += 1;
         }
-      } else if (op.operation === "move" && op.targetPath) {
-        const content = op.content ?? (await downloadFileFromSupabaseUsers(scope, op.path));
-        if (content === null) {
-          markSyncOperationFailed(scope, op.id, "Không đọc được tệp nguồn khi di chuyển.");
-          failed += 1;
-          continue;
-        }
-        const uploaded = await uploadFileToSupabaseUsers(scope, op.targetPath, content);
-        if (!uploaded) {
-          markSyncOperationFailed(scope, op.id, getCloudStorageStatus(scope).message);
-          failed += 1;
-          continue;
-        }
-        await removeFileFromSupabaseUsers(scope, op.path);
-        setKnownRemoteHash(scope, op.path, undefined);
-        setKnownRemoteHash(scope, op.targetPath, computeContentHash(content));
-        removeSyncOperation(scope, op.id);
-        synced += 1;
       }
+
+      // Stop if no operation succeeded in this pass to prevent spinning.
+      if (passSynced === 0) break;
     }
   } finally {
     flushingUsers.delete(scope);
     refreshQueueStatus(scope);
+    scheduleRetryTimer(scope);
   }
   return { synced, failed, conflicts };
 }

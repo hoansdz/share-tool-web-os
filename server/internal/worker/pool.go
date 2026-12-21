@@ -2,7 +2,10 @@ package worker
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -11,8 +14,19 @@ import (
 	"webos-autolang-scheduler/internal/store"
 )
 
+func makeInstanceID() string {
+	host, _ := os.Hostname()
+	if host == "" {
+		host = "node"
+	}
+	buf := make([]byte, 4)
+	_, _ = rand.Read(buf)
+	return fmt.Sprintf("%s-%s", host, hex.EncodeToString(buf))
+}
+
 // PoolConfig configures worker concurrency and lease timing.
 type PoolConfig struct {
+	InstanceID        string
 	Workers           int
 	PollInterval      time.Duration
 	LeaseDuration     time.Duration
@@ -32,10 +46,14 @@ func NewPool(st store.Store, exec JobExecutor, disp *scheduler.Dispatcher, cfg P
 	if count <= 0 {
 		count = 2
 	}
+	instID := cfg.InstanceID
+	if instID == "" {
+		instID = makeInstanceID()
+	}
 	workers := make([]*Worker, 0, count)
 	for i := 0; i < count; i++ {
 		workers = append(workers, &Worker{
-			ID:                fmt.Sprintf("worker-%d", i+1),
+			ID:                fmt.Sprintf("%s:worker-%d", instID, i+1),
 			Index:             i,
 			Store:             st,
 			Executor:          exec,

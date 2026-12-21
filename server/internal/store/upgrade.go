@@ -256,25 +256,143 @@ func (s *MemoryStore) PromoteRetryWaitRuns(now time.Time) int {
 // RequeueInterruptedRun returns a running job back to QUEUED on graceful shutdown,
 // distinguishing system shutdown from user cancellation.
 func (s *MemoryStore) RequeueInterruptedRun(runID, workerID, reason string, now time.Time) bool {
+	return s.requeueInterruptedRun(runID, workerID, "", false, reason, now)
+}
+
+func (s *MemoryStore) RequeueInterruptedRunFenced(runID, workerID, leaseToken, reason string, now time.Time) bool {
+	return s.requeueInterruptedRun(runID, workerID, leaseToken, true, reason, now)
+}
+
+func (s *MemoryStore) requeueInterruptedRun(runID, workerID, leaseToken string, strict bool, reason string, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.runs[runID]
 	if !ok || r.WorkerID != workerID || r.Status != StatusRunning {
 		return false
 	}
-	r.Status = StatusQueued
-	r.WorkerID = ""
-	r.LeaseToken = ""
-	r.LeaseExpiresAt = nil
-	r.HeartbeatAt = nil
-	r.Attempt++
-	r.RecoveryState = "graceful_shutdown"
-	r.WaitReason = "server_shutdown"
-	if reason == "" {
-		reason = "Máy chủ khởi động lại, tác vụ được đưa lại hàng đợi"
+	if strict && (leaseToken == "" || r.LeaseToken != leaseToken) {
+		return false
 	}
-	r.Message = reason
+	var execCfg *ExecutionConfig
+	if scr := s.scripts[r.ScriptID]; scr != nil && scr.Manifest != nil {
+		execCfg = scr.Manifest.Execution
+	}
+	if reason == "" {
+		reason = "Máy chủ khởi động lại"
+	}
+	applyRecoveryPolicy(r, execCfg, reason, now)
+	// For graceful shutdown, if policy allows retry/resume, promote straight to QUEUED without waiting backoff.
+	if r.Status == StatusRetryWait {
+		r.Status = StatusQueued
+		r.RetryAt = nil
+		r.WaitReason = "server_shutdown"
+		if r.RecoveryState == "resuming_from_checkpoint" {
+			r.Message = fmt.Sprintf("Tiếp tục từ checkpoint sau khi máy chủ khởi động lại (lần thử %d)", r.Attempt)
+		} else {
+			r.RecoveryState = "graceful_shutdown"
+			r.Message = fmt.Sprintf("Máy chủ khởi động lại, tác vụ được đưa lại hàng đợi (lần thử %d)", r.Attempt)
+		}
+	}
 	return true
+}
+
+func (s *MemoryStore) RenewLeaseFenced(runID, workerID, leaseToken string, lease time.Duration, now time.Time) bool {
+	now = now.UTC()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.runs[runID]
+	if !ok || r.WorkerID != workerID || (r.Status != StatusRunning && r.Status != StatusCancelling) {
+		return false
+	}
+	if leaseToken == "" || r.LeaseToken != leaseToken {
+		return false
+	}
+	hb := now
+	exp := now.Add(lease)
+	r.HeartbeatAt = &hb
+	r.LeaseExpiresAt = &exp
+	return true
+}
+
+func (s *MemoryStore) UpdateRunProgressFenced(runID, workerID, leaseToken string, progress int, message string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.runs[runID]
+	if !ok || r.WorkerID != workerID || r.Status != StatusRunning {
+		return false
+	}
+	if leaseToken == "" || r.LeaseToken != leaseToken {
+		return false
+	}
+	if progress < 0 {
+		progress = 0
+	}
+	if progress > 100 {
+		progress = 100
+	}
+	if len(message) > 1024 {
+		message = message[:1024]
+	}
+	r.Progress = progress
+	if message != "" {
+		r.Message = message
+	}
+	return true
+}
+
+func (s *MemoryStore) UpdateRunCheckpointFenced(runID, workerID, leaseToken string, checkpoint string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.runs[runID]
+	if !ok || r.WorkerID != workerID || r.Status != StatusRunning {
+		return false
+	}
+	if leaseToken == "" || r.LeaseToken != leaseToken {
+		return false
+	}
+	if len(checkpoint) > maxCheckpointBytes {
+		return false
+	}
+	r.Checkpoint = checkpoint
+	return true
+}
+
+func (s *MemoryStore) CompleteRunByWorkerFenced(runID, workerID, leaseToken string, output any, now time.Time) (*ResultRecord, error) {
+	s.mu.Lock()
+	r, ok := s.runs[runID]
+	if !ok {
+		s.mu.Unlock()
+		return nil, ErrNotFound
+	}
+	if r.WorkerID != workerID || leaseToken == "" || r.LeaseToken != leaseToken {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("%w: worker %q đã mất quyền sở hữu lượt chạy %q", ErrConflict, workerID, runID)
+	}
+	if r.Status != StatusRunning && r.Status != StatusCancelling {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("%w: lượt chạy %q không còn ở trạng thái đang chạy (%s)", ErrConflict, runID, r.Status)
+	}
+	s.mu.Unlock()
+	return s.CompleteRun(runID, output, now)
+}
+
+func (s *MemoryStore) FailRunByWorkerFenced(runID, workerID, leaseToken string, status RunStatus, errMsg string, now time.Time) error {
+	s.mu.Lock()
+	r, ok := s.runs[runID]
+	if !ok {
+		s.mu.Unlock()
+		return ErrNotFound
+	}
+	if r.WorkerID != workerID || leaseToken == "" || r.LeaseToken != leaseToken {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: worker %q đã mất quyền sở hữu lượt chạy %q", ErrConflict, workerID, runID)
+	}
+	if r.Status != StatusRunning && r.Status != StatusCancelling {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: lượt chạy %q không còn ở trạng thái đang chạy (%s)", ErrConflict, runID, r.Status)
+	}
+	s.mu.Unlock()
+	return s.FailRun(runID, status, errMsg, now)
 }
 
 func (s *MemoryStore) SpawnChildRun(in SpawnChildInput) (*Run, bool, error) {
@@ -407,14 +525,28 @@ func (s *MemoryStore) ListChildRuns(parentRunID string) []*Run {
 // EnterWaitChildren transitions a parent run to WAITING_CHILDREN and releases its worker lease.
 // Returns immediatelyRequeued=true if the wait condition is already satisfied.
 func (s *MemoryStore) EnterWaitChildren(parentRunID, workerID, mode, targetID, reason string, now time.Time) (bool, error) {
+	return s.enterWaitChildren(parentRunID, workerID, "", false, mode, targetID, reason, now)
+}
+
+func (s *MemoryStore) EnterWaitChildrenFenced(parentRunID, workerID, leaseToken, mode, targetID, reason string, now time.Time) (bool, error) {
+	return s.enterWaitChildren(parentRunID, workerID, leaseToken, true, mode, targetID, reason, now)
+}
+
+func (s *MemoryStore) enterWaitChildren(parentRunID, workerID, leaseToken string, strict bool, mode, targetID, reason string, now time.Time) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	parent, ok := s.runs[parentRunID]
 	if !ok {
 		return false, ErrNotFound
 	}
-	if workerID != "" && parent.WorkerID != "" && parent.WorkerID != workerID {
+	if parent.Status != StatusRunning {
+		return false, fmt.Errorf("%w: lượt chạy %q không còn ở trạng thái đang chạy (%s)", ErrConflict, parentRunID, parent.Status)
+	}
+	if workerID != "" && parent.WorkerID != workerID {
 		return false, fmt.Errorf("%w: worker %q đã mất lease", ErrConflict, workerID)
+	}
+	if strict && (leaseToken == "" || parent.LeaseToken != leaseToken) {
+		return false, fmt.Errorf("%w: lease token không hợp lệ cho lượt chạy %q", ErrConflict, parentRunID)
 	}
 	parent.WorkerID = ""
 	parent.LeaseToken = ""
