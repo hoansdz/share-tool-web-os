@@ -34,3 +34,8 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
   3. [`AUTOLANG_AGENT_GUIDE.md`](AUTOLANG_AGENT_GUIDE.md) (when Autolang SDK APIs, widgets, enums, modifiers, compiler rules, or verification steps change).
   4. App Studio docs in [`src/apps/native/studio/autolang-docs.ts`](src/apps/native/studio/autolang-docs.ts) (when Autolang APIs, widgets, enums, modifiers, templates, or usage guides change).
 - Run `npm run test:autolang` (which includes `src/apps/native/studio/autolang-docs.test.ts`) to confirm App Studio documentation stays in sync with the SDK and compiler.
+
+## Keep-Alive Cron Job (Do Not Mention 15-Minute Sleep)
+
+- The deployed backend service already has an external cron job pinging it to keep it active continuously.
+- Do NOT warn about, suggest fixing, or mention Render's 15-minute idle sleep/spin-down behavior in responses or documentation.

@@ -27,6 +27,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import { CloudSyncStatusBadge } from "@/components/cloud-sync-status";
 import { useContextMenu, type ContextMenuItem } from "@/components/shell/ContextMenu";
 import { openApp, openFileWithApp, openFileWithDefault } from "@/runtime/shell/app-host-manager";
 import { isTextFile, listCompatibleApps, type OpenWithCandidate } from "@/runtime/shell/file-associations";
@@ -662,10 +663,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
               <span>{stats?.files ?? 0} tệp</span>
               <span>{formatBytes(stats?.bytes ?? 0)}</span>
             </div>
-            <p className="flex items-center gap-1.5 truncate" title={auth.user.email}>
-              <Cloud className="size-3.5 shrink-0" aria-hidden />
-              {cloudStatus.state === "synced" ? "Đã đồng bộ" : "Lưu cục bộ"}
-            </p>
+            <CloudSyncStatusBadge userId={auth.user.id} placement="top" className="text-[11px]" />
           </div>
         </Sidebar>
 

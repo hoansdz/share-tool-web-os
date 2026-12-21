@@ -2,6 +2,7 @@
 
 import { memo, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Bell, LogOut, Maximize2, Minimize2, Search, Settings2, Trash2, UserRound } from "lucide-react";
+import { CloudSyncStatusBadge } from "@/components/cloud-sync-status";
 import { createClient } from "@/utils/supabase/client";
 import { ROLE_LABELS } from "@/lib/permissions";
 import { openApp } from "@/runtime/shell/app-host-manager";
@@ -94,6 +95,9 @@ export const MenuBar = memo(function MenuBar() {
 
   return (
     <div className="flex shrink-0 items-center border-l border-[var(--os-line)] pl-1 text-[11px] text-[var(--os-fg)]">
+      {signedIn ? (
+        <CloudSyncStatusBadge userId={user.id} placement="top" className="hidden px-1.5 sm:inline-flex" />
+      ) : null}
       <button
         type="button"
         aria-label={`Tài khoản ${user.name}`}

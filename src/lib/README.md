@@ -12,7 +12,7 @@ Khi đăng nhập Supabase và đồng bộ đám mây đang bật, `OsFileSyste
 | `use-media-query.ts` | `useSyncExternalStore` cho `matchMedia` — không nháy layout sai ở lần paint đầu |
 | `sanitize.ts` | `sanitizeToolMessage`, `sanitizeLogLine`, `normalizeNotifyLevel` (chống giả mạo nhãn nguồn) |
 | `format.ts` | `formatClock`, `formatBytes`, `formatDuration` |
-| `install-repository.ts` | IndexedDB (`idb`) store `installs` — placeholder cho `user_installed_apps` phase 2 |
+| `install-repository.ts` | IndexedDB (`idb`) store `installs` — lưu cục bộ kèm hook `setInstallSyncHandler` và `mergeRemoteInstalls` để đồng bộ danh sách ứng dụng đã cài đặt lên đám mây theo tài khoản (`/home/.webos/installed-apps.json`) |
 | `app-scheduler.ts` | Quản lý **Reminders (Nhắc việc phía WebOS client)** — thông báo, mở ứng dụng và đồng bộ trên `app_records`. Khác với **Server Tasks** (`src/runtime/autolang/scheduler/`), vốn dùng để chạy chương trình nền Autolang, cron và xử lý dữ liệu phía máy chủ Go |
 
 Quy ước: file ở đây không import React (trừ hook), không import runtime Worker, không có side effect khi import.

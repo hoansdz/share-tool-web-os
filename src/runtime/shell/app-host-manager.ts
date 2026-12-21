@@ -9,7 +9,13 @@ import { markStarterAppRemoved } from "@/apps/native/studio/templates";
 import { getDescriptor, installedPublicIds, isBuiltInDefaultApp, listBuiltInApps, loadApp, loadManifest, nativeManifest } from "@/apps/registry";
 import { notifyFromApp, notifySystem } from "@/components/notifications/notify";
 import { cancelAppSchedule, clearAppSchedulesForApp, startAppScheduler, upsertAppSchedule } from "@/lib/app-scheduler";
-import { listInstalls, recordInstall } from "@/lib/install-repository";
+import {
+  listInstalls,
+  mergeRemoteInstalls,
+  recordInstall,
+  setInstallSyncHandler,
+  type InstallRecord,
+} from "@/lib/install-repository";
 import { osFs } from "@/lib/os-fs";
 import { sanitizeUserScopeId } from "@/lib/permissions";
 import { navigateToMobileApp } from "./shared-app";
@@ -919,35 +925,93 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
     }
 
     const activeUser = useAuthStore.getState().user;
-    try {
-      await osFs.setUserScope(activeUser.id);
-      if (useAuthStore.getState().hydratedFromSupabase) {
-        void osFs.syncAndMergeLocalWithSupabase().catch(() => undefined);
-      }
-      watchUserApps();
+    const INSTALLED_APPS_SYNC_PATH = "/home/.webos/installed-apps.json";
+
+    const registerCustomAppsFromDisk = async () => {
       const customs = await listCustomApps().catch(() => []);
       for (const manifest of customs) {
         if (editorAppId(manifest.id) !== manifest.id) continue;
         installed.add(manifest.id);
         useShellStore.getState().registerApp(manifest);
       }
+    };
+
+    const hydratePublicInstalls = async () => {
+      const installs = await listInstalls().catch(() => []);
+      const pending = installs
+        .map(({ appId }) => appId)
+        .filter((id) => editorAppId(id) === id && !getDescriptor(id) && !useShellStore.getState().apps[id]);
+      for (const id of await installedPublicIds(pending)) {
+        const manifest = await loadManifest(id).catch(() => null);
+        if (!manifest) continue;
+        installed.add(id);
+        useShellStore.getState().registerApp(manifest);
+      }
+    };
+
+    const writeInstalledAppsManifest = async (records: InstallRecord[]) => {
+      const auth = useAuthStore.getState();
+      if (
+        !auth.hydratedFromSupabase ||
+        !auth.cloudSyncEnabled ||
+        auth.user.id !== osFs.getUserScope() ||
+        !auth.can("fs.write") ||
+        !auth.can("storage.sync")
+      ) {
+        return;
+      }
+      await osFs.writeText(INSTALLED_APPS_SYNC_PATH, JSON.stringify(records)).catch(() => undefined);
+    };
+
+    const syncInstalledAppsWithCloud = async () => {
+      const auth = useAuthStore.getState();
+      if (!auth.hydratedFromSupabase || !auth.cloudSyncEnabled || auth.user.id !== osFs.getUserScope()) return;
+      let remoteRecords: InstallRecord[] = [];
+      try {
+        if (await osFs.exists(INSTALLED_APPS_SYNC_PATH)) {
+          const raw = await osFs.readText(INSTALLED_APPS_SYNC_PATH);
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) remoteRecords = parsed as InstallRecord[];
+        }
+      } catch {
+        remoteRecords = [];
+      }
+      if (remoteRecords.length > 0) {
+        await mergeRemoteInstalls(remoteRecords).catch(() => 0);
+      }
+      const merged = await listInstalls().catch(() => []);
+      if (merged.length > 0) {
+        const remoteIds = new Set(remoteRecords.map((item) => item.appId));
+        if (remoteRecords.length === 0 || merged.some((item) => !remoteIds.has(item.appId))) {
+          await writeInstalledAppsManifest(merged);
+        }
+      }
+      await hydratePublicInstalls().catch(() => undefined);
+    };
+
+    setInstallSyncHandler((records) => {
+      void writeInstalledAppsManifest(records);
+    });
+
+    try {
+      await osFs.setUserScope(activeUser.id);
+      watchUserApps();
+      await registerCustomAppsFromDisk();
+      if (useAuthStore.getState().hydratedFromSupabase) {
+        void osFs
+          .syncAndMergeLocalWithSupabase()
+          .then(async () => {
+            await registerCustomAppsFromDisk().catch(() => undefined);
+            await syncInstalledAppsWithCloud().catch(() => undefined);
+          })
+          .catch(() => undefined);
+      }
     } catch {
       /* private mode / OPFS unavailable: shell still boots with registered apps */
     }
 
     // Non-blocking background tasks: install records + sandbox manifest warmup.
-    void listInstalls()
-      .then(async (installs) => {
-        const pending = installs.map(({ appId }) => appId).filter((id) =>
-          editorAppId(id) === id && !getDescriptor(id) && !useShellStore.getState().apps[id]);
-        for (const id of await installedPublicIds(pending)) {
-          const manifest = await loadManifest(id).catch(() => null);
-          if (!manifest) continue;
-          installed.add(id);
-          useShellStore.getState().registerApp(manifest);
-        }
-      })
-      .catch(() => undefined);
+    void hydratePublicInstalls().catch(() => undefined);
 
     void Promise.all(
       descriptors

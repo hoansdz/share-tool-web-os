@@ -23,7 +23,7 @@ Vì sao watchdog ở đây: vòng lặp WASM chặn hẳn thread Worker, `termin
 - `closeApp(instanceId)`: `host.shutdown()` (nếu sandbox) + xóa cửa sổ.
 - `dispatchToolEvent(instanceId, type, nodeId, value)`: tăng `seq`, gửi sang Worker (sandbox) hoặc xử lý theo event bridge của native app.
 - `shutdownAll()`: dùng cho `pagehide`.
-- `bootstrapShell()`: nạp install records, đăng ký manifest built-in, khởi động shell (native apps + sandbox khi được mở). Khi phiên đã đăng nhập Supabase, shell gọi chạy nền `osFs.syncAndMergeLocalWithSupabase()` sau khi chuyển phạm vi lưu trữ sang tài khoản để tự động kéo dữ liệu cũ từ đám mây và gộp dữ liệu cục bộ chưa có trên tài khoản mà không chặn hiển thị màn hình chính.
+- `bootstrapShell()`: nạp install records, đăng ký manifest built-in, khởi động shell (native apps + sandbox khi được mở). Khi phiên đã đăng nhập Supabase, shell gọi chạy nền `osFs.syncAndMergeLocalWithSupabase()` sau khi chuyển phạm vi lưu trữ sang tài khoản để tự động kéo dữ liệu cũ từ đám mây, gộp dữ liệu cục bộ chưa có trên tài khoản, sau đó tự động đăng ký lại các ứng dụng cá nhân trong `~/Apps` và đồng bộ danh sách ứng dụng đã cài đặt từ `/home/.webos/installed-apps.json`.
 
 Callbacks map message → store:
 

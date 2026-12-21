@@ -45,7 +45,10 @@ async function proxyRequest(
   const isHealth = path.length === 1 && path[0] === "health";
   const isEvents = path.length === 2 && path[0] === "v1" && path[1] === "events";
 
+  const routeLabel = `${req.method.toUpperCase()} /${path.join("/")}`;
+
   if (!isHealth && !token) {
+    console.warn(`[scheduler-proxy] 503 ${routeLabel}: missing SCHEDULER_API_TOKEN`);
     return NextResponse.json(
       { error: "Chưa cấu hình SCHEDULER_API_TOKEN trên server WebOS" },
       { status: 503 },
@@ -56,13 +59,16 @@ async function proxyRequest(
     const owner = process.env.SCHEDULER_OWNER_ID?.trim();
     const client = await createClient();
     if (!owner || !client) {
+      console.warn(`[scheduler-proxy] 503 ${routeLabel}: missing SCHEDULER_OWNER_ID or auth client`);
       return NextResponse.json({ error: "Scheduler owner not configured" }, { status: 503 });
     }
     const { data, error } = await client.auth.getUser();
     if (error || !data.user) {
+      console.warn(`[scheduler-proxy] 401 ${routeLabel}: sign in required`);
       return NextResponse.json({ error: "Sign in required" }, { status: 401 });
     }
     if (data.user.id !== owner) {
+      console.warn(`[scheduler-proxy] 403 ${routeLabel}: user does not match SCHEDULER_OWNER_ID`);
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
   }
@@ -108,6 +114,11 @@ async function proxyRequest(
     }
 
     const text = await upstream.text();
+    if (upstream.status >= 400) {
+      console.warn(
+        `[scheduler-proxy] ${upstream.status} ${routeLabel}: ${text.slice(0, 240).replace(/\s+/g, " ").trim()}`,
+      );
+    }
     const contentType = upstream.headers.get("content-type") || "application/json; charset=utf-8";
     return new Response(text, {
       status: upstream.status,
@@ -116,11 +127,13 @@ async function proxyRequest(
   } catch (err) {
     const isAbort = err instanceof Error && err.name === "AbortError";
     if (isAbort) {
+      console.error(`[scheduler-proxy] 504 ${routeLabel}: upstream timeout after ${REQUEST_TIMEOUT_MS}ms`);
       return NextResponse.json(
         { error: "Dịch vụ Scheduler phản hồi quá chậm hoặc đang khởi động lại" },
         { status: 504 },
       );
     }
+    console.error(`[scheduler-proxy] 502 ${routeLabel}:`, err instanceof Error ? err.message : String(err));
     return NextResponse.json(
       { error: "Không thể kết nối tới dịch vụ Scheduler" },
       { status: 502 },

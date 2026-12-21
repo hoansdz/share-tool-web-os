@@ -14,12 +14,13 @@ import { getSyncQueueSnapshot, subscribeSyncQueue, type SyncOperation } from "@/
 export interface CloudSyncStatusBadgeProps {
   userId: string;
   className?: string;
+  placement?: "top" | "bottom";
 }
 
 /**
  * Displays local-first cloud synchronization state with retry and conflict detail controls.
  */
-export function CloudSyncStatusBadge({ userId, className }: CloudSyncStatusBadgeProps) {
+export function CloudSyncStatusBadge({ userId, className, placement = "bottom" }: CloudSyncStatusBadgeProps) {
   const [status, setStatus] = useState<CloudStorageStatus>(() => getCloudStorageStatus(userId));
   const [conflicts, setConflicts] = useState<SyncOperation[]>([]);
   const [showDetails, setShowDetails] = useState(false);
@@ -100,7 +101,12 @@ export function CloudSyncStatusBadge({ userId, className }: CloudSyncStatusBadge
       ) : null}
 
       {showDetails && conflicts.length > 0 ? (
-        <div className="absolute right-0 top-full z-50 mt-1 w-72 rounded border border-[var(--os-line)] bg-[var(--os-card-bg)] p-2 shadow-lg">
+        <div
+          className={cn(
+            "absolute right-0 z-[9700] w-72 rounded border border-[var(--os-line)] bg-[var(--os-card-bg)] p-2 shadow-lg",
+            placement === "top" ? "bottom-full mb-1.5" : "top-full mt-1",
+          )}
+        >
           <div className="mb-1.5 flex items-center justify-between border-b border-[var(--os-line-soft)] pb-1">
             <span className="font-semibold">Tệp bị xung đột</span>
             <button

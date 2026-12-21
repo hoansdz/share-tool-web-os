@@ -32,6 +32,7 @@ import {
 import { listBuiltInApps, type AppDescriptor } from "@/apps/registry";
 import { AppIcon } from "@/components/shell/AppIcon";
 import { notifySystem } from "@/components/notifications/notify";
+import { CloudSyncStatusBadge } from "@/components/cloud-sync-status";
 import { listInstalls, subscribeInstalls } from "@/lib/install-repository";
 import { osFs, type FsStats } from "@/lib/os-fs";
 import {
@@ -373,6 +374,9 @@ export function SettingsApp() {
                 <div>
                   <h2 className="text-[13px] font-semibold text-[var(--os-fg)]">Đồng bộ Supabase Storage (users)</h2>
                   <p className="text-xs text-slate-600">{cloudStatus.message}</p>
+                  {auth.hydratedFromSupabase ? (
+                    <CloudSyncStatusBadge userId={auth.user.id} className="mt-1.5" />
+                  ) : null}
                 </div>
                 <input
                   type="checkbox"
