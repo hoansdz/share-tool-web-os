@@ -46,7 +46,7 @@ import {
   type CloudStorageStatus,
 } from "@/lib/supabase-storage";
 import { formatBytes } from "@/lib/format";
-import { closeAllAppWindows, openApp, switchActiveUser, uninstallApp } from "@/runtime/shell/app-host-manager";
+import { closeAllAppWindows, openApp, uninstallApp } from "@/runtime/shell/app-host-manager";
 import { useAuthStore } from "@/store/auth-store";
 import { ACCENTS, WALLPAPERS, useSettingsStore } from "@/store/settings-store";
 import { cn } from "@/lib/cn";
@@ -323,31 +323,15 @@ export function SettingsApp() {
 
             <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
               <h2 className="text-[13px] font-semibold text-[var(--os-fg)]">Tài khoản đang sử dụng</h2>
-              <div className="grid gap-1.5 @min-[780px]:grid-cols-3">
-                {auth.users.map((candidate) => {
-                  const selected = candidate.id === auth.user.id;
-                  return (
-                    <button
-                      key={candidate.id}
-                      type="button"
-                      onClick={() => void switchActiveUser(candidate.id)}
-                      className={cn(
-                        "rounded-lg border p-2 text-left transition-colors",
-                        selected
-                          ? "border-[var(--os-accent)] bg-[var(--os-accent)]/10"
-                          : "border-[var(--os-line)] hover:bg-[var(--os-line-soft)]",
-                      )}
-                    >
-                      <div className="truncate text-[13px] font-semibold text-[var(--os-fg)]">{candidate.name}</div>
-                      <div className="truncate text-xs text-slate-600">{ROLE_LABELS[candidate.role]}</div>
-                      <div className="mt-1 truncate font-mono text-[11px] text-slate-600">{candidate.id}</div>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="pt-1 text-xs text-slate-600">
-                Bộ phận: {auth.user.department} · Kho riêng: {cloudStatus.bucket}/{cloudStatus.prefix}
-              </div>
+              {auth.hydratedFromSupabase ? (
+                <div className="space-y-1">
+                  <p className="truncate text-[13px] font-semibold">{auth.user.name}</p>
+                  {auth.user.email && <p className="truncate text-xs text-slate-600">{auth.user.email}</p>}
+                  <p className="text-xs text-slate-600">{ROLE_LABELS[auth.user.role]}</p>
+                </div>
+              ) : (
+                <p className="text-[13px] text-slate-600">Chưa đăng nhập. Tệp được lưu trên thiết bị này.</p>
+              )}
             </section>
 
             <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
@@ -393,14 +377,15 @@ export function SettingsApp() {
                 <input
                   type="checkbox"
                   aria-label="Bật đồng bộ Supabase Storage"
-                  checked={auth.cloudSyncEnabled}
+                  disabled={!auth.hydratedFromSupabase}
+                  checked={auth.hydratedFromSupabase && auth.cloudSyncEnabled}
                   onChange={(event) => auth.setCloudSyncEnabled(event.target.checked)}
                   className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-slate-300 p-0.5 transition-colors before:block before:size-4 before:rounded-full before:bg-white before:shadow-sm before:transition-transform checked:bg-[var(--os-accent)] checked:before:translate-x-4 forced-colors:appearance-auto"
                 />
               </div>
               <div className="flex items-center gap-2">
                 <ToolButton
-                  disabled={syncingCloud || !auth.can("storage.sync")}
+                  disabled={!auth.hydratedFromSupabase || syncingCloud || !auth.can("storage.sync")}
                   onClick={() => {
                     setSyncingCloud(true);
                     void osFs

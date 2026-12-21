@@ -1,5 +1,7 @@
 # `src/components/shell/` — khung desktop
 
+Thanh tài khoản hiển thị tên của phiên Supabase hoặc “Thiết bị này”. Chỉ phiên đã đăng nhập có nút đăng xuất. Trang chia sẻ tải lại khi người dùng đăng xuất để bỏ phạm vi đã mở.
+
 | File | Vai trò |
 | --- | --- |
 | `DesktopShell.tsx` | Gốc: boot, chọn layout desktop/mobile theo `useMediaQuery("(max-width: 767px)")`, áp settings (`data-wallpaper`, `data-compact`, `--os-accent`), gắn `pagehide` → `shutdownAll()`, host menu desktop và quản lý icon đang chọn |

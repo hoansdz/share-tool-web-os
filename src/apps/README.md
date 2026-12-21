@@ -1,5 +1,7 @@
 # `src/apps/` — registry gói công cụ
 
+Bộ kiểm thử lấy snapshot của dự án chỉ khi phiên Supabase hiện tại khớp với phạm vi của hệ thống tệp.
+
 `registry.ts` là **điểm duy nhất** shell dùng để tìm và tải app. Có hai loại app:
 
 - **Native** (`kind: "native"`): app hệ thống tin cậy nằm trong `src/apps/native/` (Files, Editor, Terminal, Store, Settings, Diagnostics), manifest sinh từ descriptor, `supportsMobile: true`, không cần tải file.

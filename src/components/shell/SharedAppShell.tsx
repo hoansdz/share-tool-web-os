@@ -92,6 +92,11 @@ export function SharedAppShell({ appId: requestedId, initialUser = null }: Share
     const supabase = createClient();
     const subscription = supabase
       ? supabase.auth.onAuthStateChange((_event, session) => {
+          if (_event === "SIGNED_OUT") {
+            useAuthStore.getState().setSupabaseUser(null);
+            window.location.reload();
+            return;
+          }
           if (session?.user) {
             const meta = (session.user.user_metadata ?? {}) as {
               full_name?: string;

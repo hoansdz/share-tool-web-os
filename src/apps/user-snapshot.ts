@@ -41,7 +41,7 @@ export function watchUserApps() {
   async function poll() {
     try {
       const { user } = useAuthStore.getState();
-      if (user.isMock || !useAuthStore.getState().hydratedFromSupabase) return;
+      if (!useAuthStore.getState().hydratedFromSupabase) return;
       const owner = osFs.getUserScope();
       if (user.id !== owner) return;
       const request = await fetch(endpoint, { cache: "no-store", headers: { "X-WebOS-Test": "2" } });

@@ -351,7 +351,7 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
       osFs.notifyExternal(changedTarget, `sandbox:${instanceId}`);
 
       const auth = useAuthStore.getState();
-      if (auth.cloudSyncEnabled && auth.can("storage.sync")) {
+      if (auth.hydratedFromSupabase && auth.user.id === osFs.getUserScope() && auth.cloudSyncEnabled && auth.can("storage.sync")) {
         const scope = sanitizeUserScopeId(auth.user.id);
         for (const change of changes) {
           const virtualPath = joinPath(HOME, change.path);
@@ -846,27 +846,6 @@ export function minimizeAllWindows(): void {
   }
 }
 
-export async function switchActiveUser(userId: string): Promise<void> {
-  const auth = useAuthStore.getState();
-  auth.switchMockUser(userId);
-  const nextScope = sanitizeUserScopeId(useAuthStore.getState().user.id);
-
-  // Terminate active sandbox workers bound to the previous user scope.
-  for (const [instanceId, host] of [...hosts.entries()]) {
-    host.shutdown();
-    hosts.delete(instanceId);
-    sequences.delete(instanceId);
-    notifyBudget.delete(instanceId);
-    useSystemDialogStore.getState().clearForInstance(instanceId);
-    useShellStore.getState().closeWindow(instanceId);
-  }
-
-  await osFs.setUserScope(nextScope);
-  if (useAuthStore.getState().cloudSyncEnabled && useAuthStore.getState().can("storage.sync")) {
-    void osFs.syncWithSupabaseUsers().catch(() => undefined);
-  }
-}
-
 export interface BootstrapShellOptions {
   /** Mặc định tự mở Files ở lần khởi động đầu; chế độ chia sẻ tắt bước này. */
   autoOpen?: boolean;
@@ -942,6 +921,9 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
     const activeUser = useAuthStore.getState().user;
     try {
       await osFs.setUserScope(activeUser.id);
+      if (useAuthStore.getState().hydratedFromSupabase) {
+        void osFs.syncAndMergeLocalWithSupabase().catch(() => undefined);
+      }
       watchUserApps();
       const customs = await listCustomApps().catch(() => []);
       for (const manifest of customs) {

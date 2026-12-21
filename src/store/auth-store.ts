@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import {
-  MOCK_USERS,
+  LOCAL_SCOPE,
   PERMISSION_LABELS,
   resolvePermissions,
   sanitizeUserScopeId,
@@ -13,20 +13,17 @@ import {
 const AUTH_STORAGE_KEY = "webos:auth";
 
 interface PersistedAuth {
-  userId: string;
   cloudSyncEnabled: boolean;
   overridesByUser: Record<string, Partial<Record<PermissionKey, boolean>>>;
 }
 
 export interface AuthState {
   user: UserProfile;
-  users: UserProfile[];
   permissions: PermissionMap;
   overridesByUser: Record<string, Partial<Record<PermissionKey, boolean>>>;
   cloudSyncEnabled: boolean;
   hydratedFromSupabase: boolean;
 
-  switchMockUser(userId: string): void;
   setUserRole(role: UserRole): void;
   setPermissionOverride(key: PermissionKey, allowed: boolean): void;
   resetPermissions(): void;
@@ -38,7 +35,6 @@ export interface AuthState {
 
 function loadPersisted(): PersistedAuth {
   const fallback: PersistedAuth = {
-    userId: MOCK_USERS[0].id,
     cloudSyncEnabled: true,
     overridesByUser: {},
   };
@@ -48,7 +44,6 @@ function loadPersisted(): PersistedAuth {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PersistedAuth>;
     return {
-      userId: typeof parsed.userId === "string" && parsed.userId ? parsed.userId : fallback.userId,
       cloudSyncEnabled:
         typeof parsed.cloudSyncEnabled === "boolean" ? parsed.cloudSyncEnabled : fallback.cloudSyncEnabled,
       overridesByUser:
@@ -65,7 +60,6 @@ function savePersisted(state: AuthState): void {
     localStorage.setItem(
       AUTH_STORAGE_KEY,
       JSON.stringify({
-        userId: state.user.id,
         cloudSyncEnabled: state.cloudSyncEnabled,
         overridesByUser: state.overridesByUser,
       } satisfies PersistedAuth),
@@ -76,39 +70,29 @@ function savePersisted(state: AuthState): void {
 }
 
 const persisted = loadPersisted();
-const initialUsers = MOCK_USERS.map((item) => ({ ...item }));
-const initialUser = initialUsers.find((item) => item.id === persisted.userId) ?? initialUsers[0];
-const initialPermissions = resolvePermissions(initialUser.role, persisted.overridesByUser[initialUser.id]);
+const localUser: UserProfile = {
+  id: LOCAL_SCOPE,
+  name: "Thiết bị này",
+  email: "",
+  role: "editor",
+  department: "",
+  storageBucket: "users",
+};
 
 export const useAuthStore = create<AuthState>()((set, get) => ({
-  user: initialUser,
-  users: initialUsers,
-  permissions: initialPermissions,
+  user: localUser,
+  permissions: resolvePermissions(localUser.role, persisted.overridesByUser[LOCAL_SCOPE]),
   overridesByUser: persisted.overridesByUser,
   cloudSyncEnabled: persisted.cloudSyncEnabled,
   hydratedFromSupabase: false,
 
-  switchMockUser(userId) {
-    const target = get().users.find((item) => item.id === userId);
-    if (!target) return;
-    const overrides = get().overridesByUser[target.id];
-    set({
-      user: target,
-      permissions: resolvePermissions(target.role, overrides),
-      hydratedFromSupabase: !target.isMock,
-    });
-    savePersisted(get());
-  },
-
   setUserRole(role) {
     const current = get().user;
     const updatedUser: UserProfile = { ...current, role };
-    const users = get().users.map((item) => (item.id === current.id ? updatedUser : item));
     const nextOverrides = { ...get().overridesByUser };
     delete nextOverrides[current.id];
     set({
       user: updatedUser,
-      users,
       overridesByUser: nextOverrides,
       permissions: resolvePermissions(role),
     });
@@ -144,8 +128,12 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
   },
 
   setSupabaseUser(remote) {
-    if (!remote) {
-      set({ hydratedFromSupabase: false });
+    if (!remote?.id.trim()) {
+      set({
+        user: localUser,
+        permissions: resolvePermissions(localUser.role, get().overridesByUser[LOCAL_SCOPE]),
+        hydratedFromSupabase: false,
+      });
       return;
     }
     const id = sanitizeUserScopeId(remote.id);
@@ -153,17 +141,15 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     const profile: UserProfile = {
       id,
       name: remote.name?.trim() || remote.email?.split("@")[0] || "Người dùng Supabase",
-      email: remote.email || `${id}@supabase.local`,
+      email: remote.email ?? "",
       role,
       department: "Tài khoản Supabase",
       storageBucket: "users",
-      isMock: false,
     };
 
     const overrides = get().overridesByUser[id];
     set({
       user: profile,
-      users: [profile],
       permissions: resolvePermissions(role, overrides),
       hydratedFromSupabase: true,
     });

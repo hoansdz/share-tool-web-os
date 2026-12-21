@@ -1,5 +1,7 @@
 # `src/store/` — trạng thái desktop
 
+Auth store chỉ lấy danh tính từ phiên Supabase. `webos:auth` lưu tùy chọn đồng bộ và quyền tùy chỉnh. ID đã lưu ở phiên bản cũ không dùng để đăng nhập. Khi đăng xuất, store trở về phạm vi cục bộ.
+
 `shell-store.ts` (zustand, không middleware) giữ toàn bộ trạng thái UI:
 
 ```ts

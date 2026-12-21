@@ -1,12 +1,14 @@
 import { HOME, dirname, isInside, joinPath, normalizeFsPath } from "@/lib/path";
-import { sanitizeUserScopeId, seedFilesForUser, type PermissionKey } from "@/lib/permissions";
+import { LOCAL_SCOPE, sanitizeUserScopeId, type PermissionKey } from "@/lib/permissions";
 import {
   downloadFileFromSupabaseUsers,
+  flushUserSyncQueue,
   listSupabaseUserObjects,
   queueUserFileUpload,
   queueUserFileDelete,
   queueUserFileMove,
 } from "@/lib/supabase-storage";
+import { computeContentHash, setKnownRemoteHash } from "@/lib/sync-queue";
 import { useAuthStore } from "@/store/auth-store";
 
 export interface FsEntry {
@@ -137,6 +139,7 @@ interface Backend {
   mkdir(path: string): Promise<void>;
   remove(path: string, recursive: boolean): Promise<void>;
   snapshot?(): Record<string, BackendEntry>;
+  readScopeFiles?(scope: string): Promise<Array<{ path: string; text: string }>>;
 }
 
 /* ------------------------------ memory ------------------------------ */
@@ -145,7 +148,7 @@ class MemoryBackend implements Backend {
   private readonly scopedNodes = new Map<string, Map<string, BackendEntry>>();
   private nodes = new Map<string, BackendEntry>();
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
-  private userId = "usr_admin_01";
+  private userId: string = LOCAL_SCOPE;
 
   constructor() {
     this.scopedNodes.set(this.userId, this.nodes);
@@ -236,6 +239,18 @@ class MemoryBackend implements Backend {
       out[path] = node;
     }
     return out;
+  }
+
+  async readScopeFiles(scope: string): Promise<Array<{ path: string; text: string }>> {
+    const bucket = this.scopedNodes.get(sanitizeUserScopeId(scope));
+    if (!bucket) return [];
+    const files: Array<{ path: string; text: string }> = [];
+    for (const [path, node] of bucket) {
+      if (node.kind === "file") {
+        files.push({ path, text: node.text });
+      }
+    }
+    return files;
   }
 
   private async ensureDir(path: string): Promise<void> {
@@ -336,7 +351,7 @@ async function resolveDir(
 
 class OpfsBackend implements Backend {
   private root: FileSystemDirectoryHandle | null = null;
-  private userId = "usr_admin_01";
+  private userId: string = LOCAL_SCOPE;
 
   setScope(userId: string): void {
     this.userId = sanitizeUserScopeId(userId);
@@ -438,6 +453,35 @@ class OpfsBackend implements Backend {
     const name = normalized.slice(normalized.lastIndexOf("/") + 1);
     await parent.removeEntry(name, { recursive });
   }
+
+  async readScopeFiles(scope: string): Promise<Array<{ path: string; text: string }>> {
+    const targetScope = sanitizeUserScopeId(scope);
+    const storage = await navigator.storage.getDirectory();
+    const userRoot = await storage.getDirectoryHandle("storage", { create: false }).catch(() => null);
+    if (!userRoot) return [];
+    const scoped = await userRoot.getDirectoryHandle(targetScope, { create: false }).catch(() => null);
+    if (!scoped) return [];
+    const home = await scoped.getDirectoryHandle("home", { create: false }).catch(() => null);
+    if (!home) return [];
+
+    const files: Array<{ path: string; text: string }> = [];
+    const walk = async (dir: FileSystemDirectoryHandle, virtualDir: string): Promise<void> => {
+      const iterator = dir as unknown as AsyncIterableIterator<[string, FileSystemHandle]>;
+      for await (const [name, child] of iterator) {
+        const childPath = joinPath(virtualDir, name);
+        if (child.kind === "directory") {
+          await walk(child as FileSystemDirectoryHandle, childPath);
+        } else {
+          const file = await (child as FileSystemFileHandle).getFile();
+          if (file.size <= MAX_FILE_BYTES) {
+            files.push({ path: childPath, text: await file.text() });
+          }
+        }
+      }
+    };
+    await walk(home, HOME);
+    return files;
+  }
 }
 
 /* ---------------------------- service ---------------------------- */
@@ -447,13 +491,37 @@ function compareEntries(a: FsEntry, b: FsEntry): number {
   return a.name.localeCompare(b.name, "vi");
 }
 
+const MERGED_LOCAL_KEY_PREFIX = "webos:merged-local:";
+
+function loadMergedLocalHashes(userId: string): Record<string, string> {
+  if (typeof localStorage === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(`${MERGED_LOCAL_KEY_PREFIX}${sanitizeUserScopeId(userId)}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveMergedLocalHashes(userId: string, map: Record<string, string>): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(`${MERGED_LOCAL_KEY_PREFIX}${sanitizeUserScopeId(userId)}`, JSON.stringify(map));
+  } catch {
+    /* private browsing */
+  }
+}
+
 export class OsFileSystem {
   private readonly backend: Backend;
   private readonly listeners = new Set<FsListener>();
   private readonly enforcePermissions: boolean;
   private ready: Promise<void> | null = null;
   private cachedStats: FsStats | null = null;
-  private userId = "usr_admin_01";
+  private userId: string = LOCAL_SCOPE;
+  private syncPromise: Promise<{ pulled: number; merged: number }> | null = null;
 
   constructor(options: { backend?: "auto" | "memory"; enforcePermissions?: boolean } = {}) {
     this.backend = options.backend === "memory" ? new MemoryBackend() : createAutoBackend();
@@ -488,7 +556,7 @@ export class OsFileSystem {
   private shouldSyncCloud(): boolean {
     if (!this.enforcePermissions) return false;
     const auth = useAuthStore.getState();
-    return auth.cloudSyncEnabled && auth.can("storage.sync");
+    return auth.hydratedFromSupabase && auth.user.id === this.userId && auth.cloudSyncEnabled && auth.can("storage.sync");
   }
 
   init(): Promise<void> {
@@ -676,6 +744,8 @@ export class OsFileSystem {
   }
 
   async syncWithSupabaseUsers(): Promise<{ pulled: number }> {
+    const auth = useAuthStore.getState();
+    if (!auth.hydratedFromSupabase || auth.user.id !== this.userId) return { pulled: 0 };
     this.assertPermission("storage.sync");
     await this.init();
     const remoteFiles = await listSupabaseUserObjects(this.userId);
@@ -688,6 +758,7 @@ export class OsFileSystem {
           const parent = await this.backend.stat(dirname(remote.path));
           if (!parent) await this.backend.mkdir(dirname(remote.path));
           await this.backend.write(remote.path, content);
+          setKnownRemoteHash(this.userId, remote.path, computeContentHash(content));
           pulled += 1;
         }
       }
@@ -699,6 +770,75 @@ export class OsFileSystem {
     return { pulled };
   }
 
+  /**
+   * Automatically pulls older remote files from the account cloud storage and
+   * merges local-only files created before sign-in (without overwriting existing account files).
+   */
+  async syncAndMergeLocalWithSupabase(): Promise<{ pulled: number; merged: number }> {
+    const auth = useAuthStore.getState();
+    if (
+      !auth.hydratedFromSupabase ||
+      auth.user.id !== this.userId ||
+      this.userId === LOCAL_SCOPE ||
+      !auth.cloudSyncEnabled ||
+      !auth.can("storage.sync")
+    ) {
+      return { pulled: 0, merged: 0 };
+    }
+    if (this.syncPromise) return this.syncPromise;
+
+    this.syncPromise = (async () => {
+      await this.init();
+      const { pulled } = await this.syncWithSupabaseUsers();
+      const merged = await this.mergeLocalScopeFiles();
+      if (merged > 0) {
+        void flushUserSyncQueue(this.userId);
+      }
+      return { pulled, merged };
+    })().finally(() => {
+      this.syncPromise = null;
+    });
+
+    return this.syncPromise;
+  }
+
+  private async mergeLocalScopeFiles(): Promise<number> {
+    if (!this.backend.readScopeFiles || this.userId === LOCAL_SCOPE) return 0;
+    const localFiles = await this.backend.readScopeFiles(LOCAL_SCOPE).catch(() => []);
+    if (localFiles.length === 0) return 0;
+
+    const mergedHashes = loadMergedLocalHashes(this.userId);
+    let dirtyHashes = false;
+    let merged = 0;
+
+    for (const file of localFiles) {
+      if (SEED_FILES[file.path] === file.text) continue;
+      const hash = computeContentHash(file.text);
+      if (mergedHashes[file.path] === hash) continue;
+
+      const existing = await this.backend.stat(file.path);
+      if (!existing) {
+        const parent = await this.backend.stat(dirname(file.path));
+        if (parent && parent.kind === "file") continue;
+        if (!parent) await this.backend.mkdir(dirname(file.path));
+        await this.backend.write(file.path, file.text);
+        queueUserFileUpload(this.userId, file.path, file.text);
+        merged += 1;
+      }
+      mergedHashes[file.path] = hash;
+      dirtyHashes = true;
+    }
+
+    if (dirtyHashes) {
+      saveMergedLocalHashes(this.userId, mergedHashes);
+    }
+    if (merged > 0) {
+      this.cachedStats = null;
+      this.emit({ path: HOME, kind: "dir", source: "supabase" });
+    }
+    return merged;
+  }
+
   private async copyDirectory(source: string, target: string): Promise<void> {
     await this.backend.mkdir(target);
     for (const entry of await this.backend.list(source)) {
@@ -708,7 +848,7 @@ export class OsFileSystem {
   }
 
   private async seed(force = false): Promise<void> {
-    if (this.enforcePermissions && !useAuthStore.getState().user.isMock) {
+    if (this.enforcePermissions) {
       for (const dir of ["Documents", "Projects", "Downloads", "Desktop", "Apps"]) {
         const path = HOME + "/" + dir;
         if (!(await this.backend.stat(path))) await this.backend.mkdir(path);
@@ -733,9 +873,7 @@ export class OsFileSystem {
     for (const dir of dirs) {
       if (!(await this.backend.stat(dir))) await this.backend.mkdir(dir);
     }
-    const activeUser = this.enforcePermissions ? useAuthStore.getState().user : null;
-    const files = activeUser ? { ...SEED_FILES, ...seedFilesForUser(activeUser) } : SEED_FILES;
-    for (const [path, text] of Object.entries(files)) {
+    for (const [path, text] of Object.entries(SEED_FILES)) {
       if (force || !(await this.backend.stat(path))) await this.backend.write(path, text);
     }
     this.cachedStats = null;

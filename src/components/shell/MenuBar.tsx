@@ -14,6 +14,7 @@ export const MenuBar = memo(function MenuBar() {
   const { openContextMenu } = useContextMenu();
   const launcherOpen = useShellStore((state) => state.launcherOpen);
 
+  const signedIn = useAuthStore((state) => state.hydratedFromSupabase);
   const user = useAuthStore((state) => state.user);
   const notifications = useNotificationStore((state) => state.items);
   const unreadCount = notifications.filter((item) => !item.read).length;
@@ -61,7 +62,7 @@ export const MenuBar = memo(function MenuBar() {
         onSelect: () => void openApp("settings"),
       },
     ];
-    if (!user.isMock) {
+    if (signedIn) {
       items.push({
         id: "sign-out",
         label: "Đăng xuất",
@@ -86,7 +87,7 @@ export const MenuBar = memo(function MenuBar() {
       x: event.clientX,
       y: event.clientY,
       owner: event.currentTarget,
-      ariaLabel: "Chuyển tài khoản và phân quyền",
+      ariaLabel: "Tài khoản và phân quyền",
       items,
     });
   };

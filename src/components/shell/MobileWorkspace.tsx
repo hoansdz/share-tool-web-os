@@ -13,6 +13,7 @@ import { AppIcon } from "./AppIcon";
 
 export function MobileWorkspace() {
   const apps = useShellStore((state) => state.apps);
+  const signedIn = useAuthStore((state) => state.hydratedFromSupabase);
   const user = useAuthStore((state) => state.user);
 
   async function signOut() {
@@ -26,7 +27,7 @@ export function MobileWorkspace() {
 
   return (
     <div className="os-scroll absolute inset-0 overflow-y-auto px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
-      {!user.isMock && (
+      {signedIn && (
         <div className="mb-5 flex items-center justify-between gap-3 text-sm text-[var(--os-fg)]">
           <span className="truncate font-medium">{user.name}</span>
           <button type="button" onClick={signOut} className="flex shrink-0 items-center gap-2 rounded-full bg-white/60 px-3 py-2">

@@ -107,7 +107,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
   const [cloudStatus, setCloudStatus] = useState<CloudStorageStatus>(() => getCloudStorageStatus(auth.user.id));
   const canWrite = auth.can("fs.write");
   const canDelete = auth.can("fs.delete");
-  const canSync = auth.can("storage.sync");
+  const canSync = auth.hydratedFromSupabase && auth.can("storage.sync");
   const initialLaunchHandled = useRef(false);
 
   useEffect(() => {
