@@ -5,6 +5,6 @@ Studio đọc lại file đang mở khi cửa sổ lấy lại tiêu điểm ho�
 
 Đóng một tab còn nội dung chưa lưu sẽ lưu tệp trước (`saveAndCloseTab`). Nếu lưu thất bại hoặc có xung đột, tab vẫn mở để không mất bản nháp. `closeTab` chỉ dùng khi tệp đã bị xóa hoặc gỡ khỏi dự án.
 
-Khi tệp hoặc thư mục được đổi tên hay di chuyển, ở Studio, Tệp tin hoặc Terminal, sự kiện `movedTo` của `osFs` đưa tab, bản nháp và thư mục dự án sang đường dẫn mới (`moveOpenBuffers`, `movedPath` trong `studio-state.ts`).
+Khi tệp hoặc thư mục được đổi tên hay di chuyển, ở Studio, Tệp tin hoặc Terminal, sự kiện `movedTo` của `osFs` đưa tab, bản nháp và thư mục dự án sang đường dẫn mới (`moveOpenBuffers`, `movedPath` trong `studio-state.ts`). Khi tệp bị xóa từ bên ngoài, tab không có bản nháp tự đóng (`cleanBuffersUnder`), tab còn bản nháp vẫn mở.
 
 Tải lại hoặc đóng trang khi còn bản nháp chưa lưu thì trình duyệt hỏi lại. Đóng cửa sổ Studio vẫn tự lưu như trước.

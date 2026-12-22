@@ -21,7 +21,7 @@ import {
   assertStudioTextSize,
   isInsideStudioHome,
 } from "../studio-limits";
-import { moveOpenBuffers } from "../studio-state";
+import { cleanBuffersUnder, moveOpenBuffers } from "../studio-state";
 
 export interface ExternalFileConflict {
   path: string;
@@ -455,17 +455,25 @@ export function useStudioFileBuffer({
       setActiveTab((curr) => (curr === null ? curr : rename(curr)));
       setBufferRevision((v) => v + 1);
     };
+    // Deleted elsewhere: nothing to lose in a saved tab. One with unsaved text stays open.
+    const closeRemoved = async (removed: string) => {
+      for (const path of cleanBuffersUnder(draftFilesRef.current, savedFilesRef.current, removed)) {
+        if (await osFs.exists(path)) continue;
+        if (draftFilesRef.current[path] === savedFilesRef.current[path]) closeTab(path);
+      }
+    };
     const unsub = osFs.subscribe((change) => {
       if (change.movedTo !== undefined) followMove(change.path, change.movedTo);
       else if (change.path === "/home") refreshAll();
-      else if (change.kind !== "remove") refresh(change.path);
+      else if (change.kind === "remove") void closeRemoved(change.path).catch(() => undefined);
+      else refresh(change.path);
     });
     window.addEventListener("focus", refreshAll);
     return () => {
       window.removeEventListener("focus", refreshAll);
       unsub();
     };
-  }, [draftFilesRef, savedFilesRef, setActiveTab, setBufferRevision, setOpenTabs]);
+  }, [closeTab, draftFilesRef, savedFilesRef, setActiveTab, setBufferRevision, setOpenTabs]);
 
   return {
     dirtyFiles,

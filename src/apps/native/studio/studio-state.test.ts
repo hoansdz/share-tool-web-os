@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { lineColumnToOffset } from "@/components/editor/CodeSurface";
 import { HOME } from "@/lib/path";
-import { loadStudioState, movedPath, moveOpenBuffers, saveStudioState } from "./studio-state";
+import { cleanBuffersUnder, loadStudioState, movedPath, moveOpenBuffers, saveStudioState } from "./studio-state";
 
 function createMemoryStorage(): Pick<Storage, "getItem" | "setItem"> {
   const map = new Map<string, string>();
@@ -73,5 +73,12 @@ describe("following a moved or renamed file or folder", () => {
     const drafts = { "/home/a.txt": "A", "/home/b.txt": "B" };
     expect(moveOpenBuffers(drafts, { ...drafts }, "/home/a.txt", "/home/b.txt").size).toBe(0);
     expect(drafts).toEqual({ "/home/a.txt": "A", "/home/b.txt": "B" });
+  });
+
+  it("lists only saved buffers below a deleted path", () => {
+    const drafts = { "/home/a/x.txt": "x", "/home/a/y.txt": "typed", "/home/ab.txt": "z" };
+    const saved = { "/home/a/x.txt": "x", "/home/a/y.txt": "y", "/home/ab.txt": "z" };
+    expect(cleanBuffersUnder(drafts, saved, "/home/a")).toEqual(["/home/a/x.txt"]);
+    expect(cleanBuffersUnder(drafts, saved, "/home/ab.txt")).toEqual(["/home/ab.txt"]);
   });
 });

@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useRef,
   useState,
   type Dispatch,
   type MutableRefObject,
@@ -38,7 +37,6 @@ export function useStudioPersistedState({
   const [sidebarTab, setSidebarTab] = useState<StudioSidebarTab>(initialSaved.sidebarTab ?? "explorer");
   const [panelOpen, setPanelOpen] = useState(initialSaved.panelOpen);
   const [bottomTab, setBottomTab] = useState<BottomTab>(initialSaved.bottomTab);
-  const hydratedTabsRef = useRef(false);
 
   useEffect(() => {
     saveStudioState(userId, {
@@ -64,9 +62,7 @@ export function useStudioPersistedState({
   ]);
 
   useEffect(() => {
-    if (hydratedTabsRef.current) return;
-    hydratedTabsRef.current = true;
-
+    // Safe to run twice, as Strict Mode does: buffers already loaded are left alone.
     let cancelled = false;
     void (async () => {
       try {

@@ -58,6 +58,17 @@ export function moveOpenBuffers(
   return moved;
 }
 
+/** Open buffers at or below a deleted path that hold no unsaved text, so their tabs can close. */
+export function cleanBuffersUnder(
+  drafts: Record<string, string>,
+  saved: Record<string, string>,
+  removed: string,
+): string[] {
+  return Object.keys(drafts).filter(
+    (path) => (path === removed || path.startsWith(`${removed}/`)) && drafts[path] === saved[path],
+  );
+}
+
 function sanitizePath(raw: unknown, fallback: string): string {
   if (typeof raw !== "string" || !isInsideStudioHome(raw)) return fallback;
   return raw;
