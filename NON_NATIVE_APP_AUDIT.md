@@ -15,12 +15,21 @@
    - Trước đây: Bỏ qua tham số `incidentRetentionDays`, dùng giới hạn cứng `maxKept = 200` và trả `cleanedAt = runId`.
    - Đã sửa: Tính ngưỡng `cutoffMs` theo `incidentRetentionDays`, giữ nguyên mọi sự cố `OPEN`, dùng `for (r in decoded)` và trả `cleanedAt = OsTask.iso()`.
 
+### Các lỗi P0 bổ sung đã sửa trong đợt này
+4. **Chống ghi trùng `runId` và giới hạn kích thước lịch sử theo từng monitor (`schedule/checkMonitor.atl`)**
+   - Kiểm tra trùng `runId` trước khi thêm bản ghi mới để đảm bảo retry không tạo bản ghi lặp.
+   - Giới hạn tối đa 500 bản ghi gần nhất cho mỗi tệp `uptime/checks/<monitorId>.json`.
+5. **Đồng bộ đường dẫn dọn dẹp lịch sử (`schedule/cleanupHistory.atl`)**
+   - Trước đây chỉ dọn tệp cũ `uptime/checks.json` trong khi `checkMonitor.atl` ghi vào `uptime/checks/<monitorId>.json`.
+   - Đã cập nhật để dọn cả tệp cũ lẫn từng tệp trong `uptime/checks/` thông qua `OsCloud.list("uptime/checks")` (giải mã chuỗi JSON trả về), bỏ qua an toàn nếu dữ liệu hỏng.
+
 ### Trạng thái đồng bộ bundle
 - Đã chạy `npm run sync:bundles` và `npm run check:bundles` để đồng bộ `uptime-monitor.webos-project.json`.
 
 ### Hạng mục còn lại
-- Kiểm thử tích hợp với live Scheduler Server và Supabase Cloud để xác nhận xử lý cập nhật đồng thời (concurrent update) giữa nhiều tác vụ Schedule.
-- Kiểm tra phần dự án cá nhân trong `~/Apps/uptime-monitor` nếu có phiên WebOS đang đăng nhập.
+- Chưa có cơ chế atomic append / transaction phía server cho trường hợp nhiều execution cùng cập nhật đồng thời một monitor hoặc `uptime/incidents.json`.
+- Chưa kiểm thử tích hợp với live Scheduler Server và Supabase Cloud.
+- Không có phiên đăng nhập trình duyệt để đọc/sửa trực tiếp `~/Apps/calculator` và `~/Apps/focus-clock`, do đó giữ nguyên mã nguồn cá nhân và không dựng lại từ snapshot cũ.
 
 ## 2. Calculator & Focus Clock
 

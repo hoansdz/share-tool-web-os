@@ -66,3 +66,11 @@ Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studi
   - Tải lại nguyên tử: biên dịch trước; nếu lỗi biên dịch hoặc lỗi khởi tạo runtime mới thì giữ nguyên phiên đang chạy.
 - Hỗ trợ `Pop Out` / `Dock` giữa khung nhúng trong Studio và cửa sổ Desktop không cần biên dịch lại.
 - Giới hạn hiện tại: chỉ khôi phục trạng thái đi qua native binding (`OsState`, dữ liệu cô lập `OsData` và trạng thái UI phía renderer như input/checkbox/tab/scroll); chưa khôi phục biến thuần Autolang trong RAM, closure, callback, execution stack, timer hay tác vụ bất đồng bộ đang chạy.
+
+## Language Intelligence (`autolang-compiler@0.0.37`)
+
+- `autolang-check.ts` cung cấp `detectLanguageServiceCapabilities()`, phiên phân tích `analyzeProject()` / `disposeAnalysis()` và các hàm ngữ nghĩa: `getAutolangDefinitionAt`, `findAutolangReferences`, `prepareAutolangRename`, `getAutolangRenameEdits`, `getAutolangCompletionsAt`, `getAutolangSignatureHelpAt`.
+- `autolang-check.worker.ts` và `autolang-check-client.ts` chuyển toàn bộ các truy vấn ngữ nghĩa sang Web Worker.
+- `language-request-manager.ts` quản lý vòng đời độc lập cho từng loại yêu cầu (`symbols`, `hover`, `scope`, `completion`, `signature`, `definition`, `references`, `rename`), chuẩn hóa đường dẫn ảo giữ nguyên thư mục con (`resolveVirtualProjectPath`) và kiểm tra chồng lấn edit trước khi áp dụng rename (`applyNonOverlappingTextEdits`).
+- Thanh công cụ bên trái bổ sung tab **Cấu trúc** (`components/StudioOutline.tsx`) lọc biểu tượng, thu gọn/mở rộng, đánh dấu theo dòng caret và nhảy tới khai báo khi có source range.
+- Trình soạn thảo bổ sung thanh breadcrumb theo ngữ cảnh (`file / Class / method`) và nâng cấp Signature Help, Autocomplete, Hover, Go to Definition (F12), Find References (Shift+F12), Rename Symbol (F2) ưu tiên compiler metadata với fallback an toàn.

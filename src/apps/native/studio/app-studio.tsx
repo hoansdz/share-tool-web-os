@@ -32,6 +32,19 @@ import { StudioEditorTabs } from "./StudioEditorTabs";
 import { StudioExplorer } from "./StudioExplorer";
 import { StudioHeader } from "./components/StudioHeader";
 import { StudioGitPanel } from "./components/StudioGitPanel";
+import type { AScriptSymbols } from "autolang-compiler";
+import {
+  findAutolangReferencesInWorker,
+  getAutolangDefinitionInWorker,
+  getAutolangRenameEditsInWorker,
+  prepareAutolangRenameInWorker,
+} from "./autolang-check-client";
+import {
+  applyNonOverlappingTextEdits,
+  resolveVirtualProjectPath,
+} from "./language-request-manager";
+import { autolangRangeToUtf16Range, utf16OffsetToAutolangPosition } from "./source-range";
+import { StudioOutline } from "./components/StudioOutline";
 import { StudioLivePreview } from "./components/StudioLivePreview";
 import { StudioSearchPanel } from "./StudioSearchPanel";
 import { parseRuntimeErrorDiagnostic } from "./runtime-error-parser";
@@ -104,10 +117,19 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     symbol: string;
     references: ReferenceLocation[];
   } | null>(null);
+  const [outlineSymbols, setOutlineSymbols] = useState<AScriptSymbols | null>(null);
+  const [editorCursorLine, setEditorCursorLine] = useState(1);
   const [renameState, setRenameState] = useState<{
     symbol: string;
     matchCount: number;
     files: Record<string, string>;
+    semantic?: {
+      entryFile: string;
+      relFiles: Record<string, string>;
+      relToFull: Record<string, string>;
+      line: number;
+      column: number;
+    };
   } | null>(null);
   const handledLaunchRef = useRef<string | null>(null);
   const handledSeqRef = useRef(0);
@@ -624,9 +646,64 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     return merged;
   }, [activeAppContext]);
 
+  const buildRelativeProjectMaps = useCallback(
+    (files: Record<string, string>, activePath: string) => {
+      const relFiles: Record<string, string> = {};
+      const relToFull: Record<string, string> = {};
+      const prefix = activeAppContext ? `${activeAppContext.appDir}/` : "";
+      for (const [fullPath, content] of Object.entries(files)) {
+        const normFull = fullPath.replace(/\\/g, "/");
+        if (prefix && normFull.startsWith(prefix)) {
+          const rel = normFull.slice(prefix.length).replace(/^\/+/, "");
+          relFiles[rel] = content;
+          relToFull[rel] = fullPath;
+        } else {
+          const rel = normFull.replace(/^\/+/, "");
+          relFiles[rel] = content;
+          relToFull[rel] = fullPath;
+        }
+      }
+      const entryFile = resolveVirtualProjectPath(activePath, relFiles);
+      return { entryFile, relFiles, relToFull };
+    },
+    [activeAppContext],
+  );
+
   const handleGoToDefinition = useCallback(
     async (path: string, text: string, offset: number) => {
       const files = await readAllContextFiles();
+      if (path.toLowerCase().endsWith(".atl")) {
+        const { entryFile, relFiles, relToFull } = buildRelativeProjectMaps(files, path);
+        const pos = utf16OffsetToAutolangPosition(text, offset);
+        const loc = await getAutolangDefinitionInWorker({
+          entryFile,
+          files: relFiles,
+          line: pos.line,
+          column: pos.column,
+        });
+        if (loc && !loc.isBuiltin) {
+          const targetRange = loc.selectionRange ?? loc.range;
+          if (targetRange && targetRange.line > 0) {
+            const normTarget = targetRange.file.replace(/\\/g, "/").replace(/^\/+/, "");
+            const fullPath =
+              relToFull[normTarget] ??
+              (activeAppContext ? joinPath(activeAppContext.appDir, normTarget) : path);
+            const targetText = files[fullPath] ?? text;
+            const utf16 = autolangRangeToUtf16Range(targetText, {
+              startLine: targetRange.line,
+              startColumn: targetRange.col,
+              endLine: targetRange.endLine,
+              endColumn: targetRange.endCol,
+            });
+            await openFileAt(fullPath, utf16.line, utf16.column, Math.max(0, utf16.end - utf16.start));
+            return;
+          }
+        }
+        if (loc?.isBuiltin) {
+          appendOutput(`"${loc.name}" là biểu tượng tích hợp sẵn (${loc.module || loc.kind}).`);
+          return;
+        }
+      }
       const target = findDefinition(text, offset, files, path);
       if (!target) {
         appendOutput("Không tìm thấy định nghĩa cho biểu tượng đang chọn.");
@@ -634,7 +711,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
       }
       await openFileAt(target.path, target.line, target.column, target.length);
     },
-    [appendOutput, openFileAt, readAllContextFiles],
+    [activeAppContext, appendOutput, buildRelativeProjectMaps, openFileAt, readAllContextFiles],
   );
 
   const handleFindReferences = useCallback(
@@ -642,10 +719,46 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
       const token = getWordAtOffset(text, offset);
       if (!token) return;
       const files = await readAllContextFiles();
+      if (path.toLowerCase().endsWith(".atl")) {
+        const { entryFile, relFiles, relToFull } = buildRelativeProjectMaps(files, path);
+        const pos = utf16OffsetToAutolangPosition(text, offset);
+        const semRefs = await findAutolangReferencesInWorker({
+          entryFile,
+          files: relFiles,
+          line: pos.line,
+          column: pos.column,
+          includeDeclaration: true,
+        });
+        if (semRefs.length > 0) {
+          const references: ReferenceLocation[] = semRefs.map((ref) => {
+            const normFile = ref.range.file.replace(/\\/g, "/").replace(/^\/+/, "");
+            const fullPath =
+              relToFull[normFile] ??
+              (activeAppContext ? joinPath(activeAppContext.appDir, normFile) : path);
+            const targetText = files[fullPath] ?? "";
+            const utf16 = autolangRangeToUtf16Range(targetText, {
+              startLine: ref.range.line,
+              startColumn: ref.range.col,
+              endLine: ref.range.endLine,
+              endColumn: ref.range.endCol,
+            });
+            const lines = targetText.split("\n");
+            return {
+              path: fullPath,
+              line: utf16.line,
+              column: utf16.column,
+              length: Math.max(0, utf16.end - utf16.start),
+              lineText: lines[utf16.line - 1] ?? "",
+            };
+          });
+          setReferencesState({ symbol: token.word, references });
+          return;
+        }
+      }
       const references = findAllReferences(token.word, files);
       setReferencesState({ symbol: token.word, references });
     },
-    [readAllContextFiles],
+    [activeAppContext, buildRelativeProjectMaps, readAllContextFiles],
   );
 
   const handleRenameSymbol = useCallback(
@@ -657,35 +770,138 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
       const token = getWordAtOffset(text, offset);
       if (!token || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(token.word)) return;
       const files = await readAllContextFiles();
+      if (path.toLowerCase().endsWith(".atl")) {
+        const { entryFile, relFiles, relToFull } = buildRelativeProjectMaps(files, path);
+        const pos = utf16OffsetToAutolangPosition(text, offset);
+        const prep = await prepareAutolangRenameInWorker({
+          entryFile,
+          files: relFiles,
+          line: pos.line,
+          column: pos.column,
+        });
+        if (prep.canRename) {
+          const semRefs = await findAutolangReferencesInWorker({
+            entryFile,
+            files: relFiles,
+            line: pos.line,
+            column: pos.column,
+            includeDeclaration: true,
+          });
+          setRenameState({
+            symbol: prep.placeholder || token.word,
+            matchCount: Math.max(1, semRefs.length),
+            files,
+            semantic: {
+              entryFile,
+              relFiles,
+              relToFull,
+              line: pos.line,
+              column: pos.column,
+            },
+          });
+          return;
+        }
+        if (prep.reason) {
+          appendOutput(`Không thể đổi tên "${token.word}": ${prep.reason}`);
+          return;
+        }
+      }
       const references = findAllReferences(token.word, files);
       if (references.length === 0) return;
       setRenameState({ symbol: token.word, matchCount: references.length, files });
     },
-    [canWrite, readAllContextFiles],
+    [appendOutput, buildRelativeProjectMaps, canWrite, readAllContextFiles],
   );
 
   const confirmRenameSymbol = useCallback(
     async (newName: string) => {
       if (!renameState) return;
-      const { updatedFiles, changeCount } = renameSymbolAcrossFiles(
-        renameState.symbol,
-        newName,
-        renameState.files,
-      );
+      const current = renameState;
       setRenameState(null);
+
+      if (current.semantic) {
+        const editRes = await getAutolangRenameEditsInWorker({
+          entryFile: current.semantic.entryFile,
+          files: current.semantic.relFiles,
+          line: current.semantic.line,
+          column: current.semantic.column,
+          newName,
+        });
+        if (!editRes.ok || editRes.edits.length === 0) {
+          appendOutput(editRes.reason || `Không thể đổi tên "${current.symbol}".`);
+          return;
+        }
+        const editsByFile = new Map<string, Array<{ start: number; end: number; newText: string }>>();
+        for (const edit of editRes.edits) {
+          const normFile = edit.range.file.replace(/\\/g, "/").replace(/^\/+/, "");
+          const fullPath =
+            current.semantic.relToFull[normFile] ??
+            (activeAppContext ? joinPath(activeAppContext.appDir, normFile) : normFile);
+          const original = current.files[fullPath];
+          if (original === undefined) {
+            appendOutput(`Hủy đổi tên: không tìm thấy tệp đích ${normFile}.`);
+            return;
+          }
+          const utf16 = autolangRangeToUtf16Range(original, {
+            startLine: edit.range.line,
+            startColumn: edit.range.col,
+            endLine: edit.range.endLine,
+            endColumn: edit.range.endCol,
+          });
+          const bucket = editsByFile.get(fullPath) ?? [];
+          bucket.push({ start: utf16.start, end: utf16.end, newText: edit.newText });
+          editsByFile.set(fullPath, bucket);
+        }
+
+        const preparedUpdates: Array<{ fullPath: string; nextContent: string }> = [];
+        for (const [fullPath, edits] of editsByFile.entries()) {
+          const applied = applyNonOverlappingTextEdits(current.files[fullPath], edits);
+          if (!applied.ok) {
+            appendOutput(`Hủy đổi tên để bảo toàn mã nguồn: ${applied.reason}`);
+            return;
+          }
+          preparedUpdates.push({ fullPath, nextContent: applied.text });
+        }
+
+        for (const { fullPath, nextContent } of preparedUpdates) {
+          if (draftFilesRef.current[fullPath] !== undefined) {
+            recordFileSnapshot(userId, fullPath, draftFilesRef.current[fullPath], `Trước khi đổi tên ${current.symbol}`);
+            replaceFileText(fullPath, nextContent);
+          } else if (isInsideStudioHome(fullPath)) {
+            recordFileSnapshot(
+              userId,
+              fullPath,
+              await osFs.readText(fullPath).catch(() => ""),
+              `Trước khi đổi tên ${current.symbol}`,
+            );
+            await osFs.writeText(fullPath, nextContent);
+          }
+        }
+        appendOutput(
+          `Đã đổi tên "${current.symbol}" thành "${newName}" (${editRes.edits.length} vị trí, ${preparedUpdates.length} tệp).`,
+        );
+        void runDiagnostics();
+        return;
+      }
+
+      const { updatedFiles, changeCount } = renameSymbolAcrossFiles(
+        current.symbol,
+        newName,
+        current.files,
+      );
       if (changeCount === 0) return;
       for (const [filePath, nextContent] of Object.entries(updatedFiles)) {
         if (draftFilesRef.current[filePath] !== undefined) {
           replaceFileText(filePath, nextContent);
         } else if (isInsideStudioHome(filePath)) {
-          recordFileSnapshot(userId, filePath, await osFs.readText(filePath).catch(() => ""), `Trước khi đổi tên ${renameState.symbol}`);
+          recordFileSnapshot(userId, filePath, await osFs.readText(filePath).catch(() => ""), `Trước khi đổi tên ${current.symbol}`);
           await osFs.writeText(filePath, nextContent);
         }
       }
-      appendOutput(`Đã đổi tên "${renameState.symbol}" thành "${newName}" (${changeCount} vị trí).`);
+      appendOutput(`Đã đổi tên "${current.symbol}" thành "${newName}" (${changeCount} vị trí).`);
       void runDiagnostics();
     },
-    [appendOutput, renameState, replaceFileText, runDiagnostics, userId],
+    [activeAppContext, appendOutput, renameState, replaceFileText, runDiagnostics, userId],
   );
 
   const runCurrentApp = useCallback(async () => {
@@ -1097,40 +1313,53 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
             <div
               role="tablist"
               aria-label="Thanh công cụ bên trái"
-              className="grid shrink-0 grid-cols-3 border-b border-[var(--os-line-soft)] p-1 gap-1"
+              className="grid shrink-0 grid-cols-4 border-b border-[var(--os-line-soft)] p-1 gap-0.5"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={sidebarTab === "explorer"}
                 onClick={() => setSidebarTab("explorer")}
-                className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                className={`rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
                   sidebarTab === "explorer"
                     ? "bg-[var(--os-accent)]/14 text-[var(--os-accent)]"
                     : "text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
                 }`}
               >
-                Thư mục
+                Tệp
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab === "outline"}
+                onClick={() => setSidebarTab("outline")}
+                className={`rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
+                  sidebarTab === "outline"
+                    ? "bg-[var(--os-accent)]/14 text-[var(--os-accent)]"
+                    : "text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
+                }`}
+              >
+                Cấu trúc
               </button>
               <button
                 type="button"
                 role="tab"
                 aria-selected={sidebarTab === "search"}
                 onClick={openWorkspaceSearch}
-                className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                className={`rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
                   sidebarTab === "search"
                     ? "bg-[var(--os-accent)]/14 text-[var(--os-accent)]"
                     : "text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
                 }`}
               >
-                Tìm kiếm
+                Tìm
               </button>
               <button
                 type="button"
                 role="tab"
                 aria-selected={sidebarTab === "git"}
                 onClick={() => setSidebarTab("git")}
-                className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                className={`rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors ${
                   sidebarTab === "git"
                     ? "bg-[var(--os-accent)]/14 text-[var(--os-accent)]"
                     : "text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
@@ -1169,6 +1398,16 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
                   setBottomTab("terminal");
                 }}
                 onOpenWithAgy={canSyncProject ? (targetPath) => void launchAgyForProject(targetPath) : undefined}
+              />
+            ) : sidebarTab === "outline" ? (
+              <StudioOutline
+                activeFile={activeTab}
+                symbols={outlineSymbols}
+                cursorLine={editorCursorLine}
+                onJumpToRange={(line, column, length) => {
+                  if (!activeTab) return;
+                  void openFileAt(activeTab, line, column, length);
+                }}
               />
             ) : sidebarTab === "search" ? (
               <StudioSearchPanel
@@ -1215,6 +1454,8 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
             onGoToDefinition={(path, text, offset) => void handleGoToDefinition(path, text, offset)}
             onFindReferences={(path, text, offset) => void handleFindReferences(path, text, offset)}
             onRenameSymbol={(path, text, offset) => void handleRenameSymbol(path, text, offset)}
+            onSymbolsChange={(_path, syms) => setOutlineSymbols(syms)}
+            onCursorLineChange={setEditorCursorLine}
             onOpenHistory={(path) => setHistoryPath(path)}
             onSaveFile={() => void saveFile()}
             onNewFile={() => setModal({ kind: "new-file", parentDir: workspaceRoot, value: "untitled.txt" })}

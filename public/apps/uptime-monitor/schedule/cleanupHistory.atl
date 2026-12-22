@@ -20,27 +20,50 @@ OsTask.setMessage("Đang dọn dẹp dữ liệu theo chính sách lưu trữ")
 var deletedChecks: Int = 0
 var deletedIncidents: Int = 0
 
-try {
-    if (OsCloud.exists("uptime/checks.json")) {
-        val rawChecks = OsCloud.readText("uptime/checks.json")
-        if (rawChecks != "") {
-            val decodedChecks = Json.decodeArrayFromString<CheckResult>(rawChecks)
-            var keptChecks: Array<CheckResult> = []
-            for (c in decodedChecks) {
-                if (c.timestamp <= 0 || c.timestamp >= checkCutoffMs) {
-                    keptChecks.add(c)
-                } else {
-                    deletedChecks = deletedChecks + 1
+fun pruneChecksFile(path: String, cutoff: Int): Int {
+    var removed: Int = 0
+    try {
+        if (OsCloud.exists(path)) {
+            val rawChecks = OsCloud.readText(path)
+            if (rawChecks != "") {
+                val decodedChecks = Json.decodeArrayFromString<CheckResult>(rawChecks)
+                var keptChecks: Array<CheckResult> = []
+                for (c in decodedChecks) {
+                    if (c.timestamp <= 0 || c.timestamp >= cutoff) {
+                        keptChecks.add(c)
+                    } else {
+                        removed = removed + 1
+                    }
+                }
+                if (removed > 0) {
+                    val checksPayload: String = Json.encodeToString(keptChecks)
+                    OsCloud.writeText(path, checksPayload)
                 }
             }
-            if (deletedChecks > 0) {
-                val checksPayload: String = Json.encodeToString(keptChecks)
-                OsCloud.writeText("uptime/checks.json", checksPayload)
+        }
+    } catch (e) {
+        OsTask.log("Bỏ qua dọn dẹp " + path + " để giữ an toàn dữ liệu hiện có")
+    }
+    return removed
+}
+
+deletedChecks = deletedChecks + pruneChecksFile("uptime/checks.json", checkCutoffMs)
+
+if (OsCloud.exists("uptime/checks")) {
+    try {
+        val rawList: String = OsCloud.list("uptime/checks")
+        if (rawList != "") {
+            val entries = Json.decodeArrayFromString<String>(rawList)
+            for (name in entries) {
+                if (name != "") {
+                    val path = if (name.startsWith("uptime/")) name else "uptime/checks/" + name
+                    deletedChecks = deletedChecks + pruneChecksFile(path, checkCutoffMs)
+                }
             }
         }
+    } catch (e) {
+        OsTask.log("Không thể duyệt thư mục uptime/checks để dọn dẹp")
     }
-} catch (e) {
-    OsTask.log("Bỏ qua dọn dẹp uptime/checks.json để giữ an toàn dữ liệu hiện có")
 }
 
 OsTask.setProgress(60)

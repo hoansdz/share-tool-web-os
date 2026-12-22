@@ -3,10 +3,17 @@ import { ACompiler } from "autolang-compiler";
 import {
   checkAutolangSyntaxAndTypes,
   checkAutolangSyntaxAndTypesWithMetrics,
+  findAutolangReferences,
+  getAutolangCapabilities,
+  getAutolangCompletionsAt,
+  getAutolangDefinitionAt,
+  getAutolangRenameEdits,
   getAutolangScopeAt,
   getAutolangScriptSymbols,
+  getAutolangSignatureHelpAt,
   getAutolangTypeAt,
   parseAutolangCompilerMessage,
+  prepareAutolangRename,
 } from "./autolang-check";
 
 describe("Autolang Studio compile checker", () => {
@@ -184,5 +191,79 @@ class MetricsApp extends Application {
       column: 13,
     });
     expect(typeMeta === null || typeof typeMeta.name === "string").toBe(true);
+  }, 30_000);
+
+  it("exposes 0.0.37 Language Intelligence capabilities and semantic APIs", async () => {
+    const src = [
+      "fun add(a: Int, b: Int): Int {",
+      "    return a + b",
+      "}",
+      "val result: Int = add(1, 2)",
+    ].join("\n");
+
+    const caps = await getAutolangCapabilities({
+      entryFile: "main.atl",
+      files: { "main.atl": src },
+    });
+    expect(caps.diagnostics).toBe(true);
+    expect(caps.symbols).toBe(true);
+    expect(caps.symbolRanges).toBe(true);
+    expect(caps.definitions).toBe(true);
+    expect(caps.references).toBe(true);
+    expect(caps.rename).toBe(true);
+    expect(caps.signatureHelp).toBe(true);
+    expect(caps.analysisSession).toBe(true);
+
+    const def = await getAutolangDefinitionAt({
+      entryFile: "main.atl",
+      files: { "main.atl": src },
+      line: 4,
+      column: 20,
+    });
+    expect(def).not.toBeNull();
+
+    const refs = await findAutolangReferences({
+      entryFile: "main.atl",
+      files: { "main.atl": src },
+      line: 1,
+      column: 6,
+      includeDeclaration: true,
+    });
+    expect(refs.length).toBeGreaterThanOrEqual(1);
+
+    const prep = await prepareAutolangRename({
+      entryFile: "main.atl",
+      files: { "main.atl": src },
+      line: 1,
+      column: 6,
+    });
+    expect(typeof prep.canRename).toBe("boolean");
+    if (prep.canRename) {
+      const edits = await getAutolangRenameEdits({
+        entryFile: "main.atl",
+        files: { "main.atl": src },
+        line: 1,
+        column: 6,
+        newName: "sumNumbers",
+      });
+      expect(edits.ok).toBe(true);
+      expect(edits.edits.length).toBeGreaterThanOrEqual(1);
+    }
+
+    const sigHelp = await getAutolangSignatureHelpAt({
+      entryFile: "main.atl",
+      files: { "main.atl": src },
+      line: 4,
+      column: 23,
+    });
+    expect(sigHelp === null || Array.isArray(sigHelp.signatures)).toBe(true);
+
+    const completions = await getAutolangCompletionsAt({
+      entryFile: "main.atl",
+      files: { "main.atl": src },
+      line: 4,
+      column: 19,
+    });
+    expect(Array.isArray(completions)).toBe(true);
   }, 30_000);
 });

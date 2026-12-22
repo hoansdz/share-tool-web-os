@@ -6,6 +6,7 @@ import { downloadProjectBundle, serializeProjectBundle } from "@/apps/native/stu
 import { formatBytes } from "@/lib/format";
 import { osFs } from "@/lib/os-fs";
 import { basename, dirname, displayPath, HOME, isInside, joinPath, normalizeFsPath } from "@/lib/path";
+import { discoverScheduleProject } from "@/runtime/autolang/scheduler/manifest/discovery";
 import { parseManifest } from "@/runtime/contracts/manifest";
 import { openApp } from "@/runtime/shell/app-host-manager";
 import { useAuthStore } from "@/store/auth-store";
@@ -144,7 +145,7 @@ function formatHelp(): string {
     "Autolang (atl):",
     "  atl list                 Liệt kê các dự án Autolang trong ~/Apps",
     "  atl check [appId|path]   Kiểm tra lỗi biên dịch toàn bộ dự án",
-    "  atl build [appId|path]   Kiểm tra, nén gọn an toàn và xuất gói bản cuối",
+    "  atl build [appId|path] [--deploy]  Kiểm tra, nén gọn, xuất gói (thêm --deploy để đẩy schedule/)",
     "  atl bundle [appId|path]  Xuất gói dự án nguyên bản (không nén)",
     "  atl deploy [appId|path]  Triển khai các tác vụ schedule/ lên dịch vụ lập lịch",
     "  atl run [appId]          Mở và chạy ứng dụng",
@@ -197,7 +198,7 @@ async function runAtl(args: string[], ctx: LocalShellContext): Promise<LocalComm
         "Cách dùng: atl <lệnh> [tùy chọn]",
         "  list                 Liệt kê dự án trong ~/Apps",
         "  check [appId|path]   Kiểm tra lỗi biên dịch",
-        "  build [appId|path]   Kiểm tra, làm gọn an toàn và xuất <appId>.build.webos-project.json",
+        "  build [appId|path] [--deploy]  Kiểm tra, làm gọn, xuất gói (thêm --deploy để đẩy schedule/)",
         "  bundle [appId|path]  Xuất gói <appId>.webos-project.json nguyên bản",
         "  deploy [appId|path]  Triển khai schedule/ lên dịch vụ lập lịch",
         "  run [appId]          Mở ứng dụng",
@@ -228,10 +229,16 @@ async function runAtl(args: string[], ctx: LocalShellContext): Promise<LocalComm
   }
 
   if (sub === "check" || sub === "build" || sub === "bundle" || sub === "deploy") {
-    const appId = await resolveProjectIdFromArg(ctx.cwd, args[1]);
+    const rest = args.slice(1);
+    const flags = new Set(rest.filter((a) => a.startsWith("-")));
+    const positionals = rest.filter((a) => !a.startsWith("-"));
+    const targetArg = positionals[0];
+    const shouldDeployAfterBuild = sub === "build" && (flags.has("--deploy") || flags.has("-d"));
+
+    const appId = await resolveProjectIdFromArg(ctx.cwd, targetArg);
     if (!appId) {
       return {
-        output: `Không tìm thấy dự án Autolang hợp lệ${args[1] ? `: ${args[1]}` : ""}. Dùng \`atl list\` để xem danh sách hoặc cd vào ~/Apps/<appId>.`,
+        output: `Không tìm thấy dự án Autolang hợp lệ${targetArg ? `: ${targetArg}` : ""}. Dùng \`atl list\` để xem danh sách hoặc cd vào ~/Apps/<appId>.`,
         error: true,
       };
     }
@@ -298,14 +305,38 @@ async function runAtl(args: string[], ctx: LocalShellContext): Promise<LocalComm
     const outName = `${appId}.build.webos-project.json`;
     if (typeof document !== "undefined") downloadProjectBundle(outName, bundled.json);
 
+    const lines = [
+      `Build hoàn tất: ${appId}`,
+      `  Gói xuất ra: ${outName}`,
+      `  Dung lượng:  ${formatBytes(compacted.rawBytes)} -> ${formatBytes(compacted.compactBytes)} (tiết kiệm ${compacted.savedBytes} B)`,
+      `  Cảnh báo:    ${warnings.length}`,
+    ];
+
+    if (shouldDeployAfterBuild) {
+      const discovery = discoverScheduleProject(files);
+      if (discovery.schedules.length === 0) {
+        lines.push("  Schedule:    Không có tác vụ trong schedule/ (bỏ qua triển khai).");
+      } else {
+        const deployRes = await deployProjectSchedules({ projectId: appId, files });
+        if (!deployRes.ok) {
+          const details = deployRes.diagnostics.map((d) => `  [${d.severity}] ${d.file}:${d.line}:${d.column} ${d.message}`);
+          lines.push(`  Triển khai Schedule thất bại: ${deployRes.error ?? "Có lỗi cấu hình."}`);
+          lines.push(...details);
+          return {
+            output: lines.join("\n"),
+            error: true,
+          };
+        }
+        lines.push(`  Schedule:    Đã triển khai v${deployRes.version ?? "?"} (${deployRes.scheduleCount} tác vụ).`);
+      }
+    } else {
+      lines.push(
+        `  Ghi chú:     Mã nguồn gốc trong ~/Apps/${appId} được giữ nguyên. Dùng \`atl build ${appId} --deploy\` hoặc \`atl deploy ${appId}\` nếu cần đẩy Schedule.`,
+      );
+    }
+
     return {
-      output: [
-        `Build hoàn tất: ${appId}`,
-        `  Gói xuất ra: ${outName}`,
-        `  Dung lượng:  ${formatBytes(compacted.rawBytes)} -> ${formatBytes(compacted.compactBytes)} (tiết kiệm ${compacted.savedBytes} B)`,
-        `  Cảnh báo:    ${warnings.length}`,
-        `  Ghi chú:     Mã nguồn gốc trong ~/Apps/${appId} được giữ nguyên. Dùng \`atl deploy ${appId}\` nếu cần đẩy Schedule.`,
-      ].join("\n"),
+      output: lines.join("\n"),
     };
   }
 

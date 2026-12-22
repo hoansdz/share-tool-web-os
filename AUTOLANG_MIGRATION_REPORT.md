@@ -1,13 +1,28 @@
-# Báo cáo nâng cấp Autolang (`0.0.36` / Golang `v0.0.3`)
+# Báo cáo nâng cấp Autolang (`0.0.37` / Golang `v0.0.4`)
 
-## 1. Phiên bản dependency trước và sau
+## 1. Phiên bản dependency thực tế
 
 | Package | Trước | Sau | Trạng thái |
 | --- | --- | --- | --- |
-| `autolang-compiler` (NPM/WASM) | `0.0.34` | `0.0.36` (exact) | Đã nâng cấp và xác minh `npm ls autolang-compiler` |
-| `github.com/hoansdz/autolang-compiler` (Golang) | `v0.0.2` | `v0.0.3` | Đã nâng cấp và xác minh `go mod verify` |
+| `autolang-compiler` (NPM/WASM) | `0.0.36` | `0.0.37` (exact) | Đã nâng cấp, cài đặt và xác minh test |
+| `github.com/hoansdz/autolang-compiler` (Golang) | `v0.0.3` | `v0.0.4` | Đã nâng cấp, xác minh `go mod verify` và `go test ./...` |
 
-Không có đường dẫn `replace` cục bộ, không dùng pseudo-version. `tsconfig.json` giữ nguyên `strict: true` và `lib` có `esnext` nên tương thích `[Symbol.dispose](): void`.
+Không có đường dẫn `replace` cục bộ, không dùng pseudo-version. `ADiagnosticSeverity` trong `0.0.37` chuẩn hóa thành `"error" | "warning" | "info" | "hint"` (đã cập nhật `autolang-check.ts`).
+
+## 2. Ma trận khả năng thực tế
+
+| Capability | Core / NPM `0.0.37` | WebOS Worker | Editor UI |
+| --- | --- | --- | --- |
+| Diagnostics | Có (`getDiagnostics`) | Có | Có (Problems Panel + underline) |
+| Runtime Exception | Có (`getException`, `stackTrace.col`) | Có | Có |
+| Symbol Metadata & Range | Có (`analyzeProject`, `range`, `selectionRange`) | Có | Có (Outline + Breadcrumbs) |
+| Type Resolution | Có (`getTypeAtPosition`, `typeOf`) | Có | Có (Hover) |
+| Scope Completion | Có (`getCompletions`, `scopeAt`) | Có | Có (Autocomplete) |
+| Signature Help | Có (`getSignatureHelp`) | Có | Có (Signature popup) |
+| Go to Definition | Có (`getDefinitionAtPosition`) | Có | Có (F12 / Ctrl+Click) |
+| Find References | Có (`findReferences`) | Có | Có (Shift+F12) |
+| Rename Symbol | Có (`prepareRename`, `getRenameEdits`) | Có | Có (F2, kiểm tra chồng lấn edit) |
+| Analysis Session | Có (`analyzeProject`, `disposeAnalysis`) | Có | Tự dọn khi đổi/đóng project |
 
 ## 2. Các API mới đã tích hợp
 

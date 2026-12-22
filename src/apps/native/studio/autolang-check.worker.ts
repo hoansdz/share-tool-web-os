@@ -1,14 +1,32 @@
 /// <reference lib="webworker" />
 
-import type { AScriptSymbols, ATypeMeta, AVarMeta } from "autolang-compiler";
+import type {
+  ACompletionItem,
+  APrepareRenameResult,
+  AReference,
+  ARenameResult,
+  AScriptSymbols,
+  ASignatureHelp,
+  ASymbolLocation,
+  ATypeMeta,
+  AVarMeta,
+} from "autolang-compiler";
 import {
   checkAutolangSyntaxAndTypesWithMetrics,
   clearAutolangSymbolCache,
   disposeAutolangCheckCompiler,
+  findAutolangReferences,
+  getAutolangCapabilities,
+  getAutolangCompletionsAt,
+  getAutolangDefinitionAt,
+  getAutolangRenameEdits,
   getAutolangScopeAt,
   getAutolangScriptSymbols,
+  getAutolangSignatureHelpAt,
   getAutolangTypeAt,
+  prepareAutolangRename,
   type AutolangCompileMetrics,
+  type LanguageServiceCapabilities,
 } from "./autolang-check";
 import type { ProjectDiagnostic } from "./templates";
 
@@ -18,6 +36,12 @@ export type StudioCompilerWorkerRequest =
       id: number;
       entryFile: string;
       files: Record<string, string>;
+    }
+  | {
+      type: "capabilities";
+      id: number;
+      entryFile?: string;
+      files?: Record<string, string>;
     }
   | {
       type: "symbols";
@@ -42,6 +66,56 @@ export type StudioCompilerWorkerRequest =
       column: number;
     }
   | {
+      type: "definition";
+      id: number;
+      entryFile: string;
+      files: Record<string, string>;
+      line: number;
+      column: number;
+    }
+  | {
+      type: "references";
+      id: number;
+      entryFile: string;
+      files: Record<string, string>;
+      line: number;
+      column: number;
+      includeDeclaration?: boolean;
+    }
+  | {
+      type: "prepare-rename";
+      id: number;
+      entryFile: string;
+      files: Record<string, string>;
+      line: number;
+      column: number;
+    }
+  | {
+      type: "rename-edits";
+      id: number;
+      entryFile: string;
+      files: Record<string, string>;
+      line: number;
+      column: number;
+      newName: string;
+    }
+  | {
+      type: "completions";
+      id: number;
+      entryFile: string;
+      files: Record<string, string>;
+      line: number;
+      column: number;
+    }
+  | {
+      type: "signature-help";
+      id: number;
+      entryFile: string;
+      files: Record<string, string>;
+      line: number;
+      column: number;
+    }
+  | {
       type: "dispose";
     };
 
@@ -52,6 +126,12 @@ export type StudioCompilerWorkerResponse =
       ok: true;
       diagnostics: ProjectDiagnostic[];
       metrics: AutolangCompileMetrics;
+    }
+  | {
+      type: "capabilities";
+      id: number;
+      ok: true;
+      capabilities: LanguageServiceCapabilities;
     }
   | {
       type: "symbols";
@@ -72,6 +152,42 @@ export type StudioCompilerWorkerResponse =
       typeMeta: ATypeMeta | null;
     }
   | {
+      type: "definition";
+      id: number;
+      ok: true;
+      location: ASymbolLocation | null;
+    }
+  | {
+      type: "references";
+      id: number;
+      ok: true;
+      references: AReference[];
+    }
+  | {
+      type: "prepare-rename";
+      id: number;
+      ok: true;
+      result: APrepareRenameResult;
+    }
+  | {
+      type: "rename-edits";
+      id: number;
+      ok: true;
+      result: ARenameResult;
+    }
+  | {
+      type: "completions";
+      id: number;
+      ok: true;
+      items: ACompletionItem[];
+    }
+  | {
+      type: "signature-help";
+      id: number;
+      ok: true;
+      signatureHelp: ASignatureHelp | null;
+    }
+  | {
       type: "result";
       id: number;
       ok: false;
@@ -89,6 +205,34 @@ scope.onmessage = (event: MessageEvent<StudioCompilerWorkerRequest>) => {
   if (message.type === "dispose") {
     clearAutolangSymbolCache();
     disposeAutolangCheckCompiler();
+    return;
+  }
+
+  if (message.type === "capabilities") {
+    void getAutolangCapabilities({
+      entryFile: message.entryFile,
+      files: message.files,
+    })
+      .then((capabilities) => post({ type: "capabilities", id: message.id, ok: true, capabilities }))
+      .catch(() =>
+        post({
+          type: "capabilities",
+          id: message.id,
+          ok: true,
+          capabilities: {
+            diagnostics: false,
+            symbols: false,
+            symbolRanges: false,
+            typeResolution: false,
+            scopeCompletion: false,
+            definitions: false,
+            references: false,
+            rename: false,
+            signatureHelp: false,
+            analysisSession: false,
+          },
+        }),
+      );
     return;
   }
 
@@ -123,6 +267,94 @@ scope.onmessage = (event: MessageEvent<StudioCompilerWorkerRequest>) => {
     })
       .then((typeMeta) => post({ type: "type", id: message.id, ok: true, typeMeta }))
       .catch(() => post({ type: "type", id: message.id, ok: true, typeMeta: null }));
+    return;
+  }
+
+  if (message.type === "definition") {
+    void getAutolangDefinitionAt({
+      entryFile: message.entryFile,
+      files: message.files,
+      line: message.line,
+      column: message.column,
+    })
+      .then((location) => post({ type: "definition", id: message.id, ok: true, location }))
+      .catch(() => post({ type: "definition", id: message.id, ok: true, location: null }));
+    return;
+  }
+
+  if (message.type === "references") {
+    void findAutolangReferences({
+      entryFile: message.entryFile,
+      files: message.files,
+      line: message.line,
+      column: message.column,
+      includeDeclaration: message.includeDeclaration,
+    })
+      .then((references) => post({ type: "references", id: message.id, ok: true, references }))
+      .catch(() => post({ type: "references", id: message.id, ok: true, references: [] }));
+    return;
+  }
+
+  if (message.type === "prepare-rename") {
+    void prepareAutolangRename({
+      entryFile: message.entryFile,
+      files: message.files,
+      line: message.line,
+      column: message.column,
+    })
+      .then((result) => post({ type: "prepare-rename", id: message.id, ok: true, result }))
+      .catch(() =>
+        post({
+          type: "prepare-rename",
+          id: message.id,
+          ok: true,
+          result: { canRename: false, reason: "Không thể kiểm tra đổi tên." },
+        }),
+      );
+    return;
+  }
+
+  if (message.type === "rename-edits") {
+    void getAutolangRenameEdits({
+      entryFile: message.entryFile,
+      files: message.files,
+      line: message.line,
+      column: message.column,
+      newName: message.newName,
+    })
+      .then((result) => post({ type: "rename-edits", id: message.id, ok: true, result }))
+      .catch(() =>
+        post({
+          type: "rename-edits",
+          id: message.id,
+          ok: true,
+          result: { ok: false, edits: [], reason: "Không thể tạo chỉnh sửa đổi tên." },
+        }),
+      );
+    return;
+  }
+
+  if (message.type === "completions") {
+    void getAutolangCompletionsAt({
+      entryFile: message.entryFile,
+      files: message.files,
+      line: message.line,
+      column: message.column,
+    })
+      .then((items) => post({ type: "completions", id: message.id, ok: true, items }))
+      .catch(() => post({ type: "completions", id: message.id, ok: true, items: [] }));
+    return;
+  }
+
+  if (message.type === "signature-help") {
+    void getAutolangSignatureHelpAt({
+      entryFile: message.entryFile,
+      files: message.files,
+      line: message.line,
+      column: message.column,
+    })
+      .then((signatureHelp) => post({ type: "signature-help", id: message.id, ok: true, signatureHelp }))
+      .catch(() => post({ type: "signature-help", id: message.id, ok: true, signatureHelp: null }));
     return;
   }
 

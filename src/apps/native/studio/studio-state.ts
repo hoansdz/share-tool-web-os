@@ -2,7 +2,7 @@ import { HOME } from "@/lib/path";
 import { isInsideStudioHome } from "./studio-limits";
 
 export type StudioBottomTab = "terminal" | "problems" | "output" | "inspector" | "schedule" | "resources";
-export type StudioSidebarTab = "explorer" | "search" | "git";
+export type StudioSidebarTab = "explorer" | "outline" | "search" | "git";
 
 export interface StudioPersistedState {
   workspaceRoot: string;
@@ -38,7 +38,7 @@ function sanitizeTab(raw: unknown): StudioBottomTab {
 }
 
 function sanitizeSidebarTab(raw: unknown): StudioSidebarTab {
-  return raw === "search" || raw === "git" ? raw : "explorer";
+  return raw === "outline" || raw === "search" || raw === "git" ? raw : "explorer";
 }
 
 const memoryStorage = new Map<string, string>();

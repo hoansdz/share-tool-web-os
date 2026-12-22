@@ -1,7 +1,14 @@
 import type {
+  AAnalysisResult,
   ACompiler,
+  ACompletionItem,
   ADiagnostic,
+  APrepareRenameResult,
+  AReference,
+  ARenameResult,
   AScriptSymbols,
+  ASignatureHelp,
+  ASymbolLocation,
   ATypeMeta,
   AVarMeta,
   AutolangNativeFunc,
@@ -139,7 +146,70 @@ function makeSupersededResult(droppedCount: number): AutolangCheckResult {
   };
 }
 
+export interface LanguageServiceCapabilities {
+  diagnostics: boolean;
+  symbols: boolean;
+  symbolRanges: boolean;
+  typeResolution: boolean;
+  scopeCompletion: boolean;
+  definitions: boolean;
+  references: boolean;
+  rename: boolean;
+  signatureHelp: boolean;
+  analysisSession: boolean;
+}
+
+export function detectLanguageServiceCapabilities(compiler: ACompiler | null): LanguageServiceCapabilities {
+  if (!compiler) {
+    return {
+      diagnostics: false,
+      symbols: false,
+      symbolRanges: false,
+      typeResolution: false,
+      scopeCompletion: false,
+      definitions: false,
+      references: false,
+      rename: false,
+      signatureHelp: false,
+      analysisSession: false,
+    };
+  }
+  const hasAnalysisSession =
+    typeof compiler.analyzeProject === "function" && typeof compiler.disposeAnalysis === "function";
+  return {
+    diagnostics: typeof compiler.getDiagnostics === "function",
+    symbols: typeof compiler.getScriptSymbols === "function",
+    symbolRanges: hasAnalysisSession,
+    typeResolution:
+      typeof compiler.getTypeAtPosition === "function" || typeof compiler.typeOf === "function",
+    scopeCompletion:
+      typeof compiler.getCompletions === "function" || typeof compiler.scopeAt === "function",
+    definitions: typeof compiler.getDefinitionAtPosition === "function",
+    references: typeof compiler.findReferences === "function",
+    rename:
+      typeof compiler.prepareRename === "function" && typeof compiler.getRenameEdits === "function",
+    signatureHelp: typeof compiler.getSignatureHelp === "function",
+    analysisSession: hasAnalysisSession,
+  };
+}
+
+let cachedAnalysisKey = "";
+let cachedAnalysisResult: AAnalysisResult | null = null;
+
+function disposeCachedAnalysis(): void {
+  if (cachedCompiler && typeof cachedCompiler.disposeAnalysis === "function") {
+    try {
+      cachedCompiler.disposeAnalysis();
+    } catch {
+      /* ignore teardown errors */
+    }
+  }
+  cachedAnalysisKey = "";
+  cachedAnalysisResult = null;
+}
+
 export function disposeAutolangCheckCompiler(): void {
+  disposeCachedAnalysis();
   cachedCompiler?.dispose();
   cachedCompiler = null;
   cachedModules = [];
@@ -224,7 +294,7 @@ export function adaptStructuredDiagnostic(
   index: number,
 ): ProjectDiagnostic {
   const severity: ProjectDiagnostic["severity"] =
-    diag.severity === "warning" || diag.severity === "warn"
+    diag.severity === "warning"
       ? "warn"
       : diag.severity === "info" || diag.severity === "hint"
         ? "info"
@@ -431,7 +501,7 @@ async function executeCheck(
         ? ensured.compiler.getDiagnostics()
         : [];
     const hasStructuredError = structuredDiags.some(
-      (d) => d.severity !== "warning" && d.severity !== "warn" && d.severity !== "info" && d.severity !== "hint",
+      (d) => d.severity !== "warning" && d.severity !== "info" && d.severity !== "hint",
     );
     if (
       (!compiled || ensured.compiler.hasCompilerError()) &&
@@ -570,8 +640,8 @@ async function ensureCompilerForProject(
 
 /**
  * Extract script symbols (`classes`, `functions`, `globals`) from the official
- * Autolang 0.0.36 compiler reflection API. Caches by `(entryFile, source)` and
- * invalidates automatically when compiler modules change.
+ * Autolang compiler API. Prefers `analyzeProject()` (0.0.37+) to preserve
+ * `range`, `selectionRange`, and `symbolId`, falling back to `getScriptSymbols()`.
  */
 export async function getAutolangScriptSymbols(options: {
   entryFile: string;
@@ -581,16 +651,25 @@ export async function getAutolangScriptSymbols(options: {
   if (entrySource === undefined) return null;
 
   const prepared = prepareAutolangEntrySource(entrySource);
-  const cached = symbolCache.get(options.entryFile);
+  const normEntry = options.entryFile.replace(/\\/g, "/").replace(/^\/+/, "");
+  const cached = symbolCache.get(normEntry);
   if (cached && cached.source === prepared && cachedCompiler) {
     return cached.symbols;
   }
 
   try {
     const compiler = await ensureCompilerForProject(options.entryFile, options.files);
-    if (typeof compiler.getScriptSymbols !== "function") return null;
-    const symbols = await compiler.getScriptSymbols(options.entryFile, prepared);
-    symbolCache.set(options.entryFile, { source: prepared, symbols });
+    let symbols: AScriptSymbols | null = null;
+    if (typeof compiler.analyzeProject === "function" || typeof compiler.analyze === "function") {
+      const analyzed = await ensureAnalysisSession(compiler, normEntry, options.files);
+      if (analyzed?.symbols) {
+        symbols = analyzed.symbols;
+      }
+    }
+    if (!symbols && typeof compiler.getScriptSymbols === "function") {
+      symbols = await compiler.getScriptSymbols(normEntry, prepared);
+    }
+    symbolCache.set(normEntry, { source: prepared, symbols });
     if (symbolCache.size > 24) {
       const oldest = symbolCache.keys().next().value;
       if (oldest !== undefined) symbolCache.delete(oldest);
@@ -625,7 +704,8 @@ export async function getAutolangScopeAt(options: {
 
 /**
  * Query inferred type metadata at a 1-based `(line, column)` using the official
- * Autolang 0.0.36 `typeOf()` API.
+ * Autolang analysis session (`getTypeAtPosition`) when available, falling back
+ * to `typeOf()`.
  */
 export async function getAutolangTypeAt(options: {
   entryFile: string;
@@ -637,6 +717,12 @@ export async function getAutolangTypeAt(options: {
   if (entrySource === undefined) return null;
   try {
     const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+    if (typeof compiler.getTypeAtPosition === "function") {
+      const analyzed = await ensureAnalysisSession(compiler, options.entryFile, options.files);
+      if (analyzed) {
+        return await compiler.getTypeAtPosition(options.entryFile, options.line, options.column);
+      }
+    }
     if (typeof compiler.typeOf !== "function") return null;
     return await compiler.typeOf(entrySource, options.line, options.column);
   } catch {
@@ -644,6 +730,221 @@ export async function getAutolangTypeAt(options: {
   }
 }
 
+function normalizeProjectFilesMap(
+  entryFile: string,
+  files: Record<string, string>,
+): { entry: string; clientFiles: Record<string, string>; key: string } {
+  const normEntry = entryFile.replace(/\\/g, "/").replace(/^\/+/, "");
+  const clientFiles: Record<string, string> = {};
+  for (const [k, v] of Object.entries(files)) {
+    const norm = k.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (!norm.startsWith("schedule/") && norm.toLowerCase().endsWith(".atl")) {
+      clientFiles[norm] = v;
+    }
+  }
+  if (files[entryFile] !== undefined && clientFiles[normEntry] === undefined) {
+    clientFiles[normEntry] = files[entryFile];
+  }
+  const sortedKeys = Object.keys(clientFiles).sort();
+  let key = `${normEntry}\0`;
+  for (const k of sortedKeys) {
+    key += `${k}\u0001${clientFiles[k].length}\u0001${clientFiles[k]}\u0002`;
+  }
+  return { entry: normEntry, clientFiles, key };
+}
+
+async function ensureAnalysisSession(
+  compiler: ACompiler,
+  entryFile: string,
+  files: Record<string, string>,
+): Promise<AAnalysisResult | null> {
+  if (typeof compiler.analyzeProject !== "function" && typeof compiler.analyze !== "function") {
+    return null;
+  }
+  const { entry, clientFiles, key } = normalizeProjectFilesMap(entryFile, files);
+  if (cachedAnalysisKey === key && cachedAnalysisResult) {
+    return cachedAnalysisResult;
+  }
+  const entrySource = clientFiles[entry];
+  if (entrySource === undefined) return null;
+  try {
+    let result: AAnalysisResult | null = null;
+    if (typeof compiler.analyzeProject === "function" && Object.keys(clientFiles).length > 1) {
+      result = await compiler.analyzeProject({ entry, files: clientFiles });
+    } else if (typeof compiler.analyze === "function") {
+      result = await compiler.analyze(entry, entrySource);
+    } else if (typeof compiler.analyzeProject === "function") {
+      result = await compiler.analyzeProject({ entry, files: clientFiles });
+    }
+    if (result) {
+      cachedAnalysisKey = key;
+      cachedAnalysisResult = result;
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+export async function getAutolangCapabilities(options?: {
+  entryFile?: string;
+  files?: Record<string, string>;
+}): Promise<LanguageServiceCapabilities> {
+  try {
+    if (cachedCompiler) {
+      return detectLanguageServiceCapabilities(cachedCompiler);
+    }
+    if (options?.entryFile && options.files) {
+      const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+      return detectLanguageServiceCapabilities(compiler);
+    }
+    const { ACompiler: ACompilerClass } = await import("autolang-compiler");
+    const proto = ACompilerClass.prototype as Partial<ACompiler>;
+    const hasAnalysisSession =
+      typeof proto.analyzeProject === "function" && typeof proto.disposeAnalysis === "function";
+    return {
+      diagnostics: typeof proto.getDiagnostics === "function",
+      symbols: typeof proto.getScriptSymbols === "function",
+      symbolRanges: hasAnalysisSession,
+      typeResolution:
+        typeof proto.getTypeAtPosition === "function" || typeof proto.typeOf === "function",
+      scopeCompletion:
+        typeof proto.getCompletions === "function" || typeof proto.scopeAt === "function",
+      definitions: typeof proto.getDefinitionAtPosition === "function",
+      references: typeof proto.findReferences === "function",
+      rename:
+        typeof proto.prepareRename === "function" && typeof proto.getRenameEdits === "function",
+      signatureHelp: typeof proto.getSignatureHelp === "function",
+      analysisSession: hasAnalysisSession,
+    };
+  } catch {
+    return detectLanguageServiceCapabilities(null);
+  }
+}
+
+export async function getAutolangDefinitionAt(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+}): Promise<ASymbolLocation | null> {
+  try {
+    const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+    if (typeof compiler.getDefinitionAtPosition !== "function") return null;
+    const analyzed = await ensureAnalysisSession(compiler, options.entryFile, options.files);
+    if (!analyzed) return null;
+    const normEntry = options.entryFile.replace(/\\/g, "/").replace(/^\/+/, "");
+    return await compiler.getDefinitionAtPosition(normEntry, options.line, options.column);
+  } catch {
+    return null;
+  }
+}
+
+export async function findAutolangReferences(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+  includeDeclaration?: boolean;
+}): Promise<AReference[]> {
+  try {
+    const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+    if (typeof compiler.findReferences !== "function") return [];
+    const analyzed = await ensureAnalysisSession(compiler, options.entryFile, options.files);
+    if (!analyzed) return [];
+    const normEntry = options.entryFile.replace(/\\/g, "/").replace(/^\/+/, "");
+    const refs = await compiler.findReferences(normEntry, options.line, options.column, {
+      includeDeclaration: options.includeDeclaration ?? true,
+    });
+    return Array.isArray(refs) ? refs : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function prepareAutolangRename(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+}): Promise<APrepareRenameResult> {
+  try {
+    const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+    if (typeof compiler.prepareRename !== "function") {
+      return { canRename: false, reason: "Trình biên dịch hiện tại chưa hỗ trợ rename an toàn." };
+    }
+    const analyzed = await ensureAnalysisSession(compiler, options.entryFile, options.files);
+    if (!analyzed) {
+      return { canRename: false, reason: "Không thể phân tích mã nguồn để kiểm tra đổi tên." };
+    }
+    const normEntry = options.entryFile.replace(/\\/g, "/").replace(/^\/+/, "");
+    return await compiler.prepareRename(normEntry, options.line, options.column);
+  } catch {
+    return { canRename: false, reason: "Lỗi khi kiểm tra khả năng đổi tên." };
+  }
+}
+
+export async function getAutolangRenameEdits(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+  newName: string;
+}): Promise<ARenameResult> {
+  try {
+    const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+    if (typeof compiler.getRenameEdits !== "function") {
+      return { ok: false, edits: [], reason: "Trình biên dịch hiện tại chưa hỗ trợ rename an toàn." };
+    }
+    const analyzed = await ensureAnalysisSession(compiler, options.entryFile, options.files);
+    if (!analyzed) {
+      return { ok: false, edits: [], reason: "Không thể phân tích mã nguồn để tạo danh sách chỉnh sửa." };
+    }
+    const normEntry = options.entryFile.replace(/\\/g, "/").replace(/^\/+/, "");
+    return await compiler.getRenameEdits(normEntry, options.line, options.column, options.newName);
+  } catch {
+    return { ok: false, edits: [], reason: "Lỗi khi tạo danh sách chỉnh sửa đổi tên." };
+  }
+}
+
+export async function getAutolangCompletionsAt(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+}): Promise<ACompletionItem[]> {
+  try {
+    const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+    if (typeof compiler.getCompletions !== "function") return [];
+    const analyzed = await ensureAnalysisSession(compiler, options.entryFile, options.files);
+    if (!analyzed) return [];
+    const normEntry = options.entryFile.replace(/\\/g, "/").replace(/^\/+/, "");
+    const items = await compiler.getCompletions(normEntry, options.line, options.column);
+    return Array.isArray(items) ? items : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function getAutolangSignatureHelpAt(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+}): Promise<ASignatureHelp | null> {
+  try {
+    const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+    if (typeof compiler.getSignatureHelp !== "function") return null;
+    const analyzed = await ensureAnalysisSession(compiler, options.entryFile, options.files);
+    if (!analyzed) return null;
+    const normEntry = options.entryFile.replace(/\\/g, "/").replace(/^\/+/, "");
+    return await compiler.getSignatureHelp(normEntry, options.line, options.column);
+  } catch {
+    return null;
+  }
+}
+
 export function clearAutolangSymbolCache(): void {
   symbolCache.clear();
+  disposeCachedAnalysis();
 }

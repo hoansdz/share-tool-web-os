@@ -73,9 +73,27 @@ if (!testOnly) {
             OsTask.log("Bỏ qua ghi " + checksPath + " để tránh ghi đè dữ liệu hỏng")
         }
         if (canWriteChecks) {
-            existingChecks.add(statusRecord)
-            val checksPayload: String = Json.encodeToString(existingChecks)
-            OsCloud.writeText(checksPath, checksPayload)
+            var alreadyExists: Bool = false
+            for (item in existingChecks) {
+                if (runId != "" && item.runId == runId) {
+                    alreadyExists = true
+                }
+            }
+            if (!alreadyExists) {
+                existingChecks.add(statusRecord)
+                val maxPerMonitor: Int = 500
+                if (existingChecks.size() > maxPerMonitor) {
+                    var trimmed: Array<CheckResult> = []
+                    var startIdx: Int = existingChecks.size() - maxPerMonitor
+                    while (startIdx < existingChecks.size()) {
+                        trimmed.add(existingChecks[startIdx])
+                        startIdx = startIdx + 1
+                    }
+                    existingChecks = trimmed
+                }
+                val checksPayload: String = Json.encodeToString(existingChecks)
+                OsCloud.writeText(checksPath, checksPayload)
+            }
         }
     } catch (e) {
         OsTask.log("Không thể lưu kết quả kiểm tra lên OsCloud")

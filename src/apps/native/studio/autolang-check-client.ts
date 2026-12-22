@@ -1,11 +1,30 @@
-import type { AScriptSymbols, ATypeMeta, AVarMeta } from "autolang-compiler";
+import type {
+  ACompletionItem,
+  APrepareRenameResult,
+  AReference,
+  ARenameResult,
+  AScriptSymbols,
+  ASignatureHelp,
+  ASymbolLocation,
+  ATypeMeta,
+  AVarMeta,
+} from "autolang-compiler";
 import {
   checkAutolangSyntaxAndTypesWithMetrics,
+  detectLanguageServiceCapabilities,
   disposeAutolangCheckCompiler,
+  findAutolangReferences,
+  getAutolangCapabilities,
+  getAutolangCompletionsAt,
+  getAutolangDefinitionAt,
+  getAutolangRenameEdits,
   getAutolangScopeAt,
   getAutolangScriptSymbols,
+  getAutolangSignatureHelpAt,
   getAutolangTypeAt,
+  prepareAutolangRename,
   type AutolangCheckResult,
+  type LanguageServiceCapabilities,
 } from "./autolang-check";
 import type {
   StudioCompilerWorkerRequest,
@@ -280,6 +299,189 @@ export function getAutolangTypeInWorker(options: {
     });
     const payload: StudioCompilerWorkerRequest = {
       type: "type",
+      id,
+      entryFile: options.entryFile,
+      files: options.files,
+      line: options.line,
+      column: options.column,
+    };
+    instance.postMessage(payload);
+  });
+}
+
+export function getAutolangCapabilitiesInWorker(options?: {
+  entryFile?: string;
+  files?: Record<string, string>;
+}): Promise<LanguageServiceCapabilities> {
+  const instance = ensureWorker();
+  if (!instance) return getAutolangCapabilities(options);
+  const id = nextRequestId++;
+  return new Promise((resolve) => {
+    pendingMetaRequests.set(id, (resp) => {
+      resolve(resp.type === "capabilities" ? resp.capabilities : detectLanguageServiceCapabilities(null));
+    });
+    const payload: StudioCompilerWorkerRequest = {
+      type: "capabilities",
+      id,
+      entryFile: options?.entryFile,
+      files: options?.files,
+    };
+    instance.postMessage(payload);
+  });
+}
+
+export function getAutolangDefinitionInWorker(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+}): Promise<ASymbolLocation | null> {
+  const instance = ensureWorker();
+  if (!instance) return getAutolangDefinitionAt(options);
+  const id = nextRequestId++;
+  return new Promise((resolve) => {
+    pendingMetaRequests.set(id, (resp) => {
+      resolve(resp.type === "definition" ? resp.location : null);
+    });
+    const payload: StudioCompilerWorkerRequest = {
+      type: "definition",
+      id,
+      entryFile: options.entryFile,
+      files: options.files,
+      line: options.line,
+      column: options.column,
+    };
+    instance.postMessage(payload);
+  });
+}
+
+export function findAutolangReferencesInWorker(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+  includeDeclaration?: boolean;
+}): Promise<AReference[]> {
+  const instance = ensureWorker();
+  if (!instance) return findAutolangReferences(options);
+  const id = nextRequestId++;
+  return new Promise((resolve) => {
+    pendingMetaRequests.set(id, (resp) => {
+      resolve(resp.type === "references" ? resp.references : []);
+    });
+    const payload: StudioCompilerWorkerRequest = {
+      type: "references",
+      id,
+      entryFile: options.entryFile,
+      files: options.files,
+      line: options.line,
+      column: options.column,
+      includeDeclaration: options.includeDeclaration,
+    };
+    instance.postMessage(payload);
+  });
+}
+
+export function prepareAutolangRenameInWorker(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+}): Promise<APrepareRenameResult> {
+  const instance = ensureWorker();
+  if (!instance) return prepareAutolangRename(options);
+  const id = nextRequestId++;
+  return new Promise((resolve) => {
+    pendingMetaRequests.set(id, (resp) => {
+      resolve(
+        resp.type === "prepare-rename"
+          ? resp.result
+          : { canRename: false, reason: "Yêu cầu đã bị hủy." },
+      );
+    });
+    const payload: StudioCompilerWorkerRequest = {
+      type: "prepare-rename",
+      id,
+      entryFile: options.entryFile,
+      files: options.files,
+      line: options.line,
+      column: options.column,
+    };
+    instance.postMessage(payload);
+  });
+}
+
+export function getAutolangRenameEditsInWorker(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+  newName: string;
+}): Promise<ARenameResult> {
+  const instance = ensureWorker();
+  if (!instance) return getAutolangRenameEdits(options);
+  const id = nextRequestId++;
+  return new Promise((resolve) => {
+    pendingMetaRequests.set(id, (resp) => {
+      resolve(
+        resp.type === "rename-edits"
+          ? resp.result
+          : { ok: false, edits: [], reason: "Yêu cầu đã bị hủy." },
+      );
+    });
+    const payload: StudioCompilerWorkerRequest = {
+      type: "rename-edits",
+      id,
+      entryFile: options.entryFile,
+      files: options.files,
+      line: options.line,
+      column: options.column,
+      newName: options.newName,
+    };
+    instance.postMessage(payload);
+  });
+}
+
+export function getAutolangCompletionsInWorker(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+}): Promise<ACompletionItem[]> {
+  const instance = ensureWorker();
+  if (!instance) return getAutolangCompletionsAt(options);
+  const id = nextRequestId++;
+  return new Promise((resolve) => {
+    pendingMetaRequests.set(id, (resp) => {
+      resolve(resp.type === "completions" ? resp.items : []);
+    });
+    const payload: StudioCompilerWorkerRequest = {
+      type: "completions",
+      id,
+      entryFile: options.entryFile,
+      files: options.files,
+      line: options.line,
+      column: options.column,
+    };
+    instance.postMessage(payload);
+  });
+}
+
+export function getAutolangSignatureHelpInWorker(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+}): Promise<ASignatureHelp | null> {
+  const instance = ensureWorker();
+  if (!instance) return getAutolangSignatureHelpAt(options);
+  const id = nextRequestId++;
+  return new Promise((resolve) => {
+    pendingMetaRequests.set(id, (resp) => {
+      resolve(resp.type === "signature-help" ? resp.signatureHelp : null);
+    });
+    const payload: StudioCompilerWorkerRequest = {
+      type: "signature-help",
       id,
       entryFile: options.entryFile,
       files: options.files,

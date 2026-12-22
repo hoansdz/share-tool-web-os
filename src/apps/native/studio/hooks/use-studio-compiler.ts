@@ -151,7 +151,7 @@ export function useStudioCompiler({
             });
           }
         } else if (activeTab && extension(activeTab) === "atl" && draftFilesRef.current[activeTab] !== undefined) {
-          const standaloneRel = basename(activeTab);
+          const standaloneRel = activeTab.replace(/\\/g, "/").replace(/^\/+/, "");
           const result = await checkAutolangInWorker({
             entryFile: standaloneRel,
             files: { [standaloneRel]: draftFilesRef.current[activeTab] },

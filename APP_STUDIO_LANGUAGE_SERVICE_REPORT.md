@@ -28,9 +28,15 @@
 - Debounce trong `use-studio-compiler.ts` được tăng từ `350 ms` lên `500 ms` để tránh biên dịch dày đặc khi đang gõ.
 - Tái sử dụng compiler instance khi danh sách module và client scheduler SDK không đổi, gọi `clearDiagnostics()` trước mỗi lần kiểm tra.
 
-## 5. Tính năng đang chờ Autolang `0.0.37`
+## 5. Nâng cấp Language Intelligence trên Autolang `0.0.37`
 
-- Go to Definition / Find All References / Rename Symbol chính xác từ compiler AST (chờ declaration span trong `ScriptSymbols`).
-- Semantic highlighting token stream.
-- `typeOf()` đầy đủ tại mọi vị trí sử dụng biểu thức.
-- Số cột (`col`) trên stack frame runtime.
+- Đã bổ sung phát hiện khả năng động (`LanguageServiceCapabilities` / `detectLanguageServiceCapabilities`) trong [autolang-check.ts](file:///D:/code/webos/src/apps/native/studio/autolang-check.ts) và tích hợp phiên phân tích (`analyzeProject` / `disposeAnalysis`).
+- Đã tách vòng đời yêu cầu theo từng loại tác vụ (`symbols`, `hover`, `scope`, `completion`, `signature`, `definition`, `references`, `rename`) qua [language-request-manager.ts](file:///D:/code/webos/src/apps/native/studio/language-request-manager.ts), tự động tăng `sourceRev` khi sửa mã hoặc đổi tab và hủy sạch khi unmount.
+- Đã chuẩn hóa đường dẫn ảo đầy đủ (`resolveVirtualProjectPath`) cho các tệp trùng tên ở thư mục khác nhau (`models/user.atl`, `services/user.atl`, `components/user.atl`) và sửa `use-studio-compiler.ts` không còn rút gọn về `basename`.
+- Đã tích hợp bảng **Cấu trúc** (Symbol Outline) tại [StudioOutline.tsx](file:///D:/code/webos/src/apps/native/studio/components/StudioOutline.tsx), thanh breadcrumb theo caret, Signature Help ưu tiên compiler metadata (`Tham số X/Y`, `Overload`), và nâng cấp Autocomplete, Hover, Go to Definition (F12), Find References (Shift+F12), Rename Symbol (F2) kèm kiểm tra chồng lấn edit và lưu lịch sử cục bộ trước khi áp dụng.
+- Giữ fallback Language Service hiện có khi compiler trả về null hoặc chưa cung cấp thông tin cho một vị trí cụ thể.
+
+## 6. Giới hạn và hạng mục chưa xác minh trực tiếp
+
+- Phía Golang Server đã nâng cấp lên `v0.0.4` (`go mod verify` và `go test ./...` PASS).
+- Chưa chạy kiểm thử trình duyệt thực tế (Playwright/Chromium) và chưa đo benchmark P50/P95 trên trình duyệt trong phiên làm việc này.

@@ -31,9 +31,11 @@ import { detectLanguage, formatCode } from "@/lib/code-formatter";
 import { basename, displayPath } from "@/lib/path";
 import { useSettingsStore } from "@/store/settings-store";
 import { ToolButton } from "../ui";
-import type { AScriptSymbols, ATypeMeta, AVarMeta } from "autolang-compiler";
+import type { ACompletionItem, AScriptSymbols, ASignatureHelp, ATypeMeta, AVarMeta } from "autolang-compiler";
 import {
+  getAutolangCompletionsInWorker,
   getAutolangScopeInWorker,
+  getAutolangSignatureHelpInWorker,
   getAutolangSymbolsInWorker,
   getAutolangTypeInWorker,
 } from "./autolang-check-client";
@@ -45,6 +47,7 @@ import {
   type HoverInfo,
   type SignatureHelpInfo,
 } from "./autolang-language-service";
+import { LanguageRequestManager, resolveVirtualProjectPath } from "./language-request-manager";
 import { findMatchesInText, replaceAllMatchesInText, replaceMatchAt, type SearchOptions } from "./studio-search";
 import { languageLabel, type ProjectDiagnostic } from "./templates";
 
@@ -70,20 +73,68 @@ interface StudioEditorTabsProps {
   onGoToDefinition?(path: string, text: string, offset: number): void;
   onFindReferences?(path: string, text: string, offset: number): void;
   onRenameSymbol?(path: string, text: string, offset: number): void;
+  onSymbolsChange?(path: string | null, symbols: AScriptSymbols | null): void;
+  onCursorLineChange?(line: number): void;
   onOpenHistory?(path: string): void;
   onSaveFile(): void;
   onNewFile(): void;
 }
 
 function resolveEntryRelPath(activeTab: string, projectFiles: Record<string, string>): string {
-  const normTab = activeTab.replace(/\\/g, "/");
-  for (const key of Object.keys(projectFiles)) {
-    const normKey = key.replace(/\\/g, "/").replace(/^\/+/, "");
-    if (normTab === normKey || normTab.endsWith(`/${normKey}`)) {
-      return normKey;
+  return resolveVirtualProjectPath(activeTab, projectFiles);
+}
+
+function mapCompilerCompletionKind(rawKind: string): CompletionItem["kind"] {
+  const k = rawKind.toLowerCase();
+  if (k === "class") return "class";
+  if (k === "enum") return "enum";
+  if (k === "function") return "function";
+  if (k === "method") return "method";
+  if (k === "property" || k === "field") return "property";
+  if (k === "parameter" || k === "param") return "parameter";
+  if (k === "keyword") return "keyword";
+  return "variable";
+}
+
+function findActiveBreadcrumb(
+  symbols: AScriptSymbols | null,
+  activeTab: string | null,
+  cursorLine: number,
+): string[] {
+  if (!symbols || !activeTab) return [];
+  const crumbs: string[] = [];
+  const normActive = activeTab.replace(/\\/g, "/").replace(/^\/+/, "");
+  const fileMatches = (mod?: string) => {
+    if (!mod) return true;
+    const normMod = mod.replace(/\\/g, "/").replace(/^\/+/, "");
+    return normActive === normMod || normActive.endsWith(`/${normMod}`) || basename(normActive) === basename(normMod);
+  };
+  for (const cls of symbols.classes ?? []) {
+    if (cls.library || !fileMatches(cls.module)) continue;
+    const cr = cls.range;
+    if (cr && cr.line > 0 && cursorLine >= cr.line && cursorLine <= Math.max(cr.line, cr.endLine)) {
+      crumbs.push(cls.name);
+      for (const overloads of Object.values(cls.functions ?? {})) {
+        for (const fn of overloads ?? []) {
+          const fr = fn.range;
+          if (fr && fr.line > 0 && cursorLine >= fr.line && cursorLine <= Math.max(fr.line, fr.endLine)) {
+            crumbs.push(fn.name);
+            return crumbs;
+          }
+        }
+      }
+      return crumbs;
     }
   }
-  return normTab.replace(/^\/+/, "");
+  for (const fn of symbols.functions ?? []) {
+    if (fn.library || fn.ownerClassId !== null || !fileMatches(fn.module)) continue;
+    const fr = fn.range;
+    if (fr && fr.line > 0 && cursorLine >= fr.line && cursorLine <= Math.max(fr.line, fr.endLine)) {
+      crumbs.push(fn.name);
+      return crumbs;
+    }
+  }
+  return crumbs;
 }
 
 export const StudioEditorTabs = memo(function StudioEditorTabs({
@@ -108,6 +159,8 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
   onGoToDefinition,
   onFindReferences,
   onRenameSymbol,
+  onSymbolsChange,
+  onCursorLineChange,
   onOpenHistory,
   onSaveFile,
   onNewFile,
@@ -137,14 +190,17 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
     leftPx: number;
   } | null>(null);
   const [signatureHelp, setSignatureHelp] = useState<SignatureHelpInfo | null>(null);
+  const [compilerSignatureHelp, setCompilerSignatureHelp] = useState<ASignatureHelp | null>(null);
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
   const [compilerSymbols, setCompilerSymbols] = useState<AScriptSymbols | null>(null);
-  const symbolsRequestSeqRef = useRef(0);
-  const hoverRequestSeqRef = useRef(0);
-  const scopeRequestSeqRef = useRef(0);
-  const sourceRevRef = useRef(0);
+  const reqManagerRef = useRef<LanguageRequestManager | null>(null);
+  if (!reqManagerRef.current) {
+    reqManagerRef.current = new LanguageRequestManager();
+  }
   const typeHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const symbolsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const completionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const signatureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const editorInputRef = useRef<HTMLTextAreaElement>(null);
   const codeSurfaceRef = useRef<CodeSurfaceHandle>(null);
@@ -156,20 +212,41 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
   const isAutolangActive = Boolean(activeTab && detectLanguage(activeTab) === "atl");
 
   useEffect(() => {
+    const manager = reqManagerRef.current!;
+    return () => {
+      manager.dispose();
+      if (typeHoverTimerRef.current) clearTimeout(typeHoverTimerRef.current);
+      if (symbolsTimerRef.current) clearTimeout(symbolsTimerRef.current);
+      if (completionTimerRef.current) clearTimeout(completionTimerRef.current);
+      if (signatureTimerRef.current) clearTimeout(signatureTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    onCursorLineChange?.(cursor.line);
+  }, [cursor.line, onCursorLineChange]);
+
+  useEffect(() => {
+    onSymbolsChange?.(activeTab, compilerSymbols);
+  }, [activeTab, compilerSymbols, onSymbolsChange]);
+
+  useEffect(() => {
     setCompletion(null);
     setSignatureHelp(null);
+    setCompilerSignatureHelp(null);
     setHoverInfo(null);
     setCompilerSymbols(null);
-    sourceRevRef.current += 1;
+    reqManagerRef.current?.setActiveFile(activeTab ?? "");
     if (typeHoverTimerRef.current) clearTimeout(typeHoverTimerRef.current);
     if (symbolsTimerRef.current) clearTimeout(symbolsTimerRef.current);
+    if (completionTimerRef.current) clearTimeout(completionTimerRef.current);
+    if (signatureTimerRef.current) clearTimeout(signatureTimerRef.current);
   }, [activeTab]);
 
   useEffect(() => {
     if (!activeTab || !isAutolangActive) return;
     if (symbolsTimerRef.current) clearTimeout(symbolsTimerRef.current);
-    const reqSeq = ++symbolsRequestSeqRef.current;
-    const rev = sourceRevRef.current;
+    const token = reqManagerRef.current!.begin("symbols");
     symbolsTimerRef.current = setTimeout(() => {
       const files = { ...(getProjectFiles?.() ?? {}) };
       const currentText = getFileText(activeTab);
@@ -180,7 +257,7 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
       }
       relFiles[entryFile] = currentText;
       void getAutolangSymbolsInWorker({ entryFile, files: relFiles }).then((syms) => {
-        if (reqSeq === symbolsRequestSeqRef.current && rev === sourceRevRef.current && syms) {
+        if (reqManagerRef.current?.isCurrent(token) && syms) {
           setCompilerSymbols(syms);
         }
       });
@@ -327,12 +404,31 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
   const handleChangeText = useCallback(
     (next: string) => {
       if (!activeTab) return;
+      reqManagerRef.current?.bumpSourceRevision();
       onSyncText(activeTab, next);
       const nextDirty = next !== savedText;
       setLocalDirty(nextDirty);
       onDirtyChange(activeTab, nextDirty);
+      if (isAutolangActive) {
+        if (symbolsTimerRef.current) clearTimeout(symbolsTimerRef.current);
+        const token = reqManagerRef.current!.begin("symbols");
+        symbolsTimerRef.current = setTimeout(() => {
+          const files = { ...(getProjectFiles?.() ?? {}) };
+          const entryFile = resolveEntryRelPath(activeTab, files);
+          const relFiles: Record<string, string> = {};
+          for (const [k, v] of Object.entries(files)) {
+            relFiles[k.replace(/\\/g, "/").replace(/^\/+/, "")] = v;
+          }
+          relFiles[entryFile] = next;
+          void getAutolangSymbolsInWorker({ entryFile, files: relFiles }).then((syms) => {
+            if (reqManagerRef.current?.isCurrent(token) && syms) {
+              setCompilerSymbols(syms);
+            }
+          });
+        }, 700);
+      }
     },
-    [activeTab, onDirtyChange, onSyncText, savedText],
+    [activeTab, getProjectFiles, isAutolangActive, onDirtyChange, onSyncText, savedText],
   );
 
   const applyCompletionItem = useCallback(
@@ -366,6 +462,7 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
       if (!activeTab || !isAutolangActive) {
         setCompletion(null);
         setSignatureHelp(null);
+        setCompilerSignatureHelp(null);
         setHoverInfo(null);
         return;
       }
@@ -381,11 +478,28 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
         relFiles[k.replace(/\\/g, "/").replace(/^\/+/, "")] = v;
       }
       relFiles[entryFile] = info.text;
-      const rev = sourceRevRef.current;
+
+      if (signatureTimerRef.current) clearTimeout(signatureTimerRef.current);
+      if (sig || force || info.text[info.offset - 1] === "(" || info.text[info.offset - 1] === ",") {
+        const sigToken = reqManagerRef.current!.begin("signature");
+        signatureTimerRef.current = setTimeout(() => {
+          void getAutolangSignatureHelpInWorker({
+            entryFile,
+            files: relFiles,
+            line: info.line,
+            column: info.col,
+          }).then((sh: ASignatureHelp | null) => {
+            if (!reqManagerRef.current?.isCurrent(sigToken)) return;
+            setCompilerSignatureHelp(sh && sh.signatures.length > 0 ? sh : null);
+          });
+        }, 120);
+      } else {
+        setCompilerSignatureHelp(null);
+      }
 
       if (typeHoverTimerRef.current) clearTimeout(typeHoverTimerRef.current);
       if (hover) {
-        const hoverSeq = ++hoverRequestSeqRef.current;
+        const hoverToken = reqManagerRef.current!.begin("hover");
         typeHoverTimerRef.current = setTimeout(() => {
           void getAutolangTypeInWorker({
             entryFile,
@@ -393,7 +507,7 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
             line: info.line,
             column: info.col,
           }).then((meta: ATypeMeta | null) => {
-            if (hoverSeq !== hoverRequestSeqRef.current || rev !== sourceRevRef.current || !meta?.name) return;
+            if (!reqManagerRef.current?.isCurrent(hoverToken) || !meta?.name) return;
             setHoverInfo((prev) =>
               prev && prev.symbol === hover.symbol && !prev.signature.includes(meta.name)
                 ? { ...prev, signature: `${prev.signature} (kiểu: ${meta.name}${meta.nullable ? "?" : ""})` }
@@ -470,14 +584,14 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
         leftPx: nextLeft,
       });
       if (charBefore !== ".") {
-        const scopeSeq = ++scopeRequestSeqRef.current;
+        const scopeToken = reqManagerRef.current!.begin("scope");
         void getAutolangScopeInWorker({
           entryFile,
           files: relFiles,
           line: info.line,
           column: info.col,
         }).then((scopeVars: AVarMeta[]) => {
-          if (scopeSeq !== scopeRequestSeqRef.current || rev !== sourceRevRef.current || scopeVars.length === 0) return;
+          if (!reqManagerRef.current?.isCurrent(scopeToken) || scopeVars.length === 0) return;
           setCompletion((prev) => {
             if (!prev) return prev;
             const existing = new Set(prev.items.map((it) => it.label));
@@ -499,12 +613,53 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
           });
         });
       }
+      if (completionTimerRef.current) clearTimeout(completionTimerRef.current);
+      const compToken = reqManagerRef.current!.begin("completion");
+      completionTimerRef.current = setTimeout(() => {
+        void getAutolangCompletionsInWorker({
+          entryFile,
+          files: relFiles,
+          line: info.line,
+          column: info.col,
+        }).then((semanticItems: ACompletionItem[]) => {
+          if (!reqManagerRef.current?.isCurrent(compToken) || semanticItems.length === 0) return;
+          setCompletion((prev) => {
+            if (!prev) return prev;
+            const existingKeys = new Set(prev.items.map((it) => `${it.label}:${it.detail}`));
+            const added: CompletionItem[] = [];
+            for (const item of semanticItems) {
+              if (prefix && !item.label.toLowerCase().startsWith(prefix)) continue;
+              const detail = item.detail || item.kind || "compiler";
+              const key = `${item.label}:${detail}`;
+              if (existingKeys.has(key)) continue;
+              existingKeys.add(key);
+              added.push({
+                label: item.label,
+                insertText: item.insertText || item.label,
+                kind: mapCompilerCompletionKind(item.kind),
+                detail,
+                documentation: item.documentation || undefined,
+                sortKey: `0-sem-${item.label}`,
+              });
+            }
+            if (added.length === 0) return prev;
+            return { ...prev, items: [...added, ...prev.items] };
+          });
+        });
+      }, 90);
     },
     [activeTab, compilerSymbols, fontSize, getProjectFiles, isAutolangActive],
   );
 
   const handleEditorKeyIntercept = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
+      if (event.key === "Escape" && (completion || signatureHelp || compilerSignatureHelp)) {
+        event.preventDefault();
+        setCompletion(null);
+        setSignatureHelp(null);
+        setCompilerSignatureHelp(null);
+        return true;
+      }
       if (!completion) return false;
       if (event.key === "ArrowDown") {
         event.preventDefault();
@@ -535,7 +690,7 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
       }
       return false;
     },
-    [applyCompletionItem, completion],
+    [applyCompletionItem, compilerSignatureHelp, completion, signatureHelp],
   );
 
   const formatActive = useCallback(() => {
@@ -568,6 +723,11 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
   const searchRanges = useMemo(
     () => (findOpen ? searchResult.matches.map((m) => ({ start: m.start, end: m.end })) : undefined),
     [findOpen, searchResult.matches],
+  );
+
+  const activeBreadcrumbs = useMemo(
+    () => (isAutolangActive ? findActiveBreadcrumb(compilerSymbols, activeTab, cursor.line) : []),
+    [activeTab, compilerSymbols, cursor.line, isAutolangActive],
   );
 
   return (
@@ -821,6 +981,19 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
 
       {activeTab ? (
         <div className="flex min-h-0 flex-1 flex-col">
+          {isAutolangActive ? (
+            <div className="flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-[var(--os-line-soft)] bg-[var(--os-card-bg)] px-3 py-1 font-mono text-[10px] text-[var(--os-muted)]">
+              <span className="truncate text-[var(--os-fg)]">{basename(activeTab)}</span>
+              {activeBreadcrumbs.map((crumb, idx) => (
+                <span key={`${crumb}-${idx}`} className="flex items-center gap-1">
+                  <span>/</span>
+                  <span className={idx === activeBreadcrumbs.length - 1 ? "font-semibold text-[var(--os-accent)]" : ""}>
+                    {crumb}
+                  </span>
+                </span>
+              ))}
+            </div>
+          ) : null}
           <CodeSurface
             inputRef={editorInputRef}
             surfaceRef={codeSurfaceRef}
@@ -856,9 +1029,46 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
             onFindShortcut={(selected) => openFindWidget("find", selected)}
             onReplaceShortcut={(selected) => openFindWidget("replace", selected)}
             overlay={
-              isAutolangActive && (completion || signatureHelp) ? (
+              isAutolangActive && (completion || signatureHelp || compilerSignatureHelp) ? (
                 <>
-                  {signatureHelp ? (
+                  {compilerSignatureHelp && compilerSignatureHelp.signatures.length > 0 ? (() => {
+                    const activeSig =
+                      compilerSignatureHelp.signatures[
+                        Math.min(compilerSignatureHelp.activeSignature, compilerSignatureHelp.signatures.length - 1)
+                      ] ?? compilerSignatureHelp.signatures[0];
+                    const paramIdx = Math.max(
+                      0,
+                      Math.min(compilerSignatureHelp.activeParameter, Math.max(0, activeSig.parameters.length - 1)),
+                    );
+                    const activeParam = activeSig.parameters[paramIdx];
+                    return (
+                      <div
+                        className="pointer-events-none absolute right-4 top-2 z-20 max-w-[min(36rem,calc(100%-2rem))] rounded-md border border-[var(--os-line)] bg-white/95 px-2.5 py-1.5 font-mono text-[11px] text-[var(--os-fg)] shadow-sm backdrop-blur"
+                        role="status"
+                        aria-label="Chữ ký hàm"
+                      >
+                        <div className="truncate">{activeSig.label}</div>
+                        {activeSig.parameters.length > 0 ? (
+                          <div className="mt-0.5 flex items-center gap-2 text-[10px] text-[var(--os-muted)]">
+                            <span>
+                              Tham số {paramIdx + 1}/{activeSig.parameters.length}
+                            </span>
+                            {activeParam ? (
+                              <span className="font-semibold text-[var(--os-accent)]">
+                                {activeParam.label}: {activeParam.type}
+                              </span>
+                            ) : null}
+                            {compilerSignatureHelp.signatures.length > 1 ? (
+                              <span>
+                                Overload {compilerSignatureHelp.activeSignature + 1}/
+                                {compilerSignatureHelp.signatures.length}
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })() : signatureHelp ? (
                     <div
                       className="pointer-events-none absolute right-4 top-2 z-20 max-w-[min(34rem,calc(100%-2rem))] rounded-md border border-[var(--os-line)] bg-white/95 px-2.5 py-1.5 font-mono text-[11px] text-[var(--os-fg)] shadow-sm backdrop-blur"
                       role="status"
@@ -885,6 +1095,12 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
                         </span>
                       ))}
                       <span>): {signatureHelp.callable.returnType}</span>
+                      {signatureHelp.callable.params.length > 0 ? (
+                        <div className="mt-0.5 text-[10px] text-[var(--os-muted)]">
+                          Tham số {Math.min(signatureHelp.activeParamIndex + 1, signatureHelp.callable.params.length)}/
+                          {signatureHelp.callable.params.length}
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
 
