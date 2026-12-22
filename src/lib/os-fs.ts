@@ -741,7 +741,7 @@ export class OsFileSystem {
       }
     } else {
       const movedFiles = this.shouldSyncCloud() ? await this.collectFilePaths(source) : [];
-      await this.copyDirectory(source, target);
+      await this.copyWholeDirectory(source, target);
       await this.backend.remove(source, true);
       // The copies were queued as uploads. Without these deletes the old folder
       // would stay in the cloud and come back on the next sync.
@@ -766,7 +766,7 @@ export class OsFileSystem {
     if (entry.kind === "file") {
       await this.writeText(target, await this.backend.read(source));
     } else {
-      await this.copyDirectory(source, target);
+      await this.copyWholeDirectory(source, target);
     }
     this.invalidateStats();
     this.emit({ path: target, kind: "write" });
@@ -954,6 +954,20 @@ export class OsFileSystem {
       this.emit({ path: HOME, kind: "dir", source: "supabase" });
     }
     return merged;
+  }
+
+  /** A copy that fails midway is removed; otherwise trying again reports that the target exists. */
+  private async copyWholeDirectory(source: string, target: string): Promise<void> {
+    try {
+      await this.copyDirectory(source, target);
+    } catch (cause) {
+      const copied = this.shouldSyncCloud() ? await this.collectFilePaths(target) : [];
+      await this.backend.remove(target, true).catch(() => undefined);
+      for (const filePath of copied) queueUserFileDelete(this.userId, filePath);
+      this.invalidateStats();
+      this.emit({ path: target, kind: "remove" });
+      throw cause;
+    }
   }
 
   private async copyDirectory(source: string, target: string): Promise<void> {

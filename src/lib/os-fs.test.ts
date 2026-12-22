@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createMemoryFs } from "./os-fs";
 
 describe("OsFileSystem", () => {
@@ -27,6 +27,29 @@ describe("OsFileSystem", () => {
 
     await fs.remove("/home/Downloads/sao.txt");
     expect(await fs.exists("/home/Downloads/sao.txt")).toBe(false);
+  });
+
+  it("leaves nothing behind when copying or moving a folder fails midway", async () => {
+    const fs = createMemoryFs();
+    await fs.init();
+    await fs.mkdir("/home/Documents/nguon");
+    await fs.writeText("/home/Documents/nguon/a.txt", "a");
+    await fs.writeText("/home/Documents/nguon/b.txt", "b");
+    for (const run of [fs.copy.bind(fs), fs.move.bind(fs)]) {
+      const write = vi.spyOn(fs, "writeText").mockImplementation(async (path, text) => {
+        if (path.endsWith("b.txt")) throw new Error("Hết dung lượng");
+        write.mockRestore();
+        await fs.writeText(path, text);
+        vi.spyOn(fs, "writeText").mockRejectedValueOnce(new Error("Hết dung lượng"));
+      });
+      await expect(run("/home/Documents/nguon", "/home/Documents/dich")).rejects.toThrow("Hết dung lượng");
+      vi.restoreAllMocks();
+      expect(await fs.exists("/home/Documents/dich")).toBe(false);
+      expect(await fs.readText("/home/Documents/nguon/a.txt")).toBe("a");
+      expect(await fs.readText("/home/Documents/nguon/b.txt")).toBe("b");
+    }
+    await fs.move("/home/Documents/nguon", "/home/Documents/dich");
+    expect(await fs.readText("/home/Documents/dich/b.txt")).toBe("b");
   });
 
   it("creates directories and refuses to delete a non-empty one", async () => {

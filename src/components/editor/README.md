@@ -17,6 +17,10 @@ Thư mục này chứa bề mặt soạn thảo mã nguồn dùng chung (`CodeSu
 - `onCompleteShortcut` truyền đầy đủ vị trí pixel của con trỏ để popup gợi ý mở đúng chỗ.
 - `onBlur` cho phép đóng popup gợi ý khi trình soạn thảo mất tiêu điểm.
 
+## `line-endings.ts`
+
+`textarea` chỉ giữ `\n`, nên `CodeSurface` làm việc trên văn bản `\n` và trả về `onChangeText` đúng kiểu xuống dòng của tệp (`\r\n` nếu tệp dùng chủ yếu kiểu đó). Tệp trộn nhiều kiểu được đưa về kiểu dùng nhiều nhất khi sửa. `searchMatches` và vị trí truyền cho định nghĩa, tham chiếu, đổi tên tính theo văn bản gốc của tệp; `onCaretOffsetChange`, `onCompleteShortcut` và `replaceRange` dùng văn bản `\n`.
+
 ## Lịch sử hoàn tác và cột số dòng
 
 - `EditHistoryStore` giữ lịch sử theo từng tệp, nên đổi tab không mất hoàn tác. Thay thế tất cả, định dạng, đổi tên và nạp lại tệp đều hoàn tác được.

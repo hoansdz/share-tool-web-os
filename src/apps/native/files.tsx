@@ -41,6 +41,7 @@ import { useAuthStore } from "@/store/auth-store";
 import { useClipboardStore } from "@/store/clipboard-store";
 import { useShellStore } from "@/store/shell-store";
 import { cn } from "@/lib/cn";
+import { decodeTextFile } from "@/lib/decode-text";
 import styles from "./workspace-tools.module.css";
 import type { NativeAppProps } from "./index";
 import { Dialog, EmptyState, Sidebar, SidebarItem, Spinner, TextField, ToolButton, Toolbar } from "./ui";
@@ -364,7 +365,9 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
           dest = await uniqueCopyPath(targetDir, name, (path) => osFs.exists(path), source?.kind);
         }
         if (clip.mode === "cut") {
+          if (sourcePath === dest) continue;
           await osFs.move(sourcePath, dest);
+          remapQuickAccess(sourcePath, dest);
         } else {
           await osFs.copy(sourcePath, dest);
         }
@@ -577,9 +580,9 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
       const path = joinPath(cwd, file.name);
       try {
         if ((await osFs.exists(path)) && !window.confirm(`Ghi đè ${file.name}?`)) continue;
-        const text = await file.text();
-        if (text.includes("\u0000")) {
-          problems.push(`Tệp nhị phân không hỗ trợ: ${file.name}`);
+        const text = decodeTextFile(new Uint8Array(await file.arrayBuffer()));
+        if (text === null) {
+          problems.push(`${file.name}: không phải văn bản UTF-8 hoặc UTF-16. Hãy lưu lại tệp dưới dạng UTF-8 rồi tải lên.`);
           continue;
         }
         await osFs.writeText(path, text);

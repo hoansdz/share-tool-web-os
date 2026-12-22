@@ -18,7 +18,8 @@ import {
   WrapText,
   X,
 } from "lucide-react";
-import { CodeSurface } from "@/components/editor/CodeSurface";
+import { CodeSurface, type CodeSurfaceHandle } from "@/components/editor/CodeSurface";
+import { toEditorText } from "@/components/editor/line-endings";
 import { MarkdownNode } from "@/components/editor/MarkdownNode";
 import { SystemFilePicker } from "./SystemFilePicker";
 import { EditorExplorer } from "./EditorExplorer";
@@ -183,6 +184,7 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
   const [explorer, setExplorer] = useState(false);
   const [cursor, setCursor] = useState({ line: 1, col: 1, lineCount: 1 });
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const surfaceRef = useRef<CodeSurfaceHandle>(null);
   const tabsRef = useRef<Tab[]>(initialSession.tabs);
   const activeRef = useRef(initialSession.active);
   const fontSize = useSettingsStore((state) => state.editorFontSize);
@@ -435,7 +437,7 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
 
   const findMatches = useMemo(() => {
     if (!findOpen || !current) return [];
-    return findTextMatches(current.text, find);
+    return findTextMatches(toEditorText(current.text), find);
   }, [current, find, findOpen]);
 
   const jumpTo = (position: number, length: number) => {
@@ -443,7 +445,7 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
     if (!textarea) return;
     textarea.focus();
     textarea.setSelectionRange(position, position + length);
-    const before = (tabsRef.current[activeRef.current]?.text ?? "").slice(0, position);
+    const before = toEditorText(tabsRef.current[activeRef.current]?.text ?? "").slice(0, position);
     const line = countLines(before) - 1;
     const lineHeight = fontSize * 1.55;
     textarea.scrollTop = Math.max(0, line * lineHeight - textarea.clientHeight / 2);
@@ -468,9 +470,7 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
       findNext(1);
       return;
     }
-    const text = tab.text.slice(0, match) + replace + tab.text.slice(match + find.length);
-    applyExternalText(text);
-    requestAnimationFrame(() => jumpTo(match + replace.length, 0));
+    surfaceRef.current?.replaceRange(match, match + find.length, replace);
   };
 
   const replaceAll = () => {
@@ -587,11 +587,6 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
         <ToolButton title="Tăng cỡ chữ" onClick={() => setFontSize(fontSize + 1)}>
           <Plus className="size-3" aria-hidden />
         </ToolButton>
-        {notice ? (
-          <span className="ml-auto inline-flex items-center gap-1 text-[10px] text-[#0f9d63]">
-            <Check className="size-3" aria-hidden /> {notice}
-          </span>
-        ) : null}
       </Toolbar>
 
       <EditorTabsBar tabs={tabSummaries} active={active} onSelect={selectTab} onClose={closeTab} onNew={newTab} />
@@ -662,8 +657,8 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1 flex-col @min-[580px]/workspace:flex-row">
             {view !== "formatted" && (
-              <CodeSurface key={`${current.path}:${surfaceVersion}`} inputRef={textareaRef}
-                bufferKey={current.path} initialText={current.text} language={language}
+              <CodeSurface inputRef={textareaRef} surfaceRef={surfaceRef}
+                bufferKey={`${current.path}:${surfaceVersion}`} initialText={current.text} language={language}
                 className="min-w-0" readOnly={!canWrite} wrap={wrap} fontSize={fontSize}
                 ariaLabel="Nội dung gốc" onChangeText={syncLiveText} onCursorChange={setCursor}
                 onFormatShortcut={() => changeView("formatted")} />
@@ -683,6 +678,9 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
           </div>
           <footer className="flex shrink-0 items-center gap-3 border-t border-[var(--os-line)] bg-[var(--os-card-bg)] px-2 py-1 text-[11px] text-[var(--os-muted)]">
             <span title={current.path} className="min-w-0 flex-1 truncate">{current.path.replace(/^\/home/, "~")}</span>
+            <span role="status" className="inline-flex min-w-0 items-center gap-1 text-[#0f9d63]">
+              {notice ? <><Check className="size-3 shrink-0" aria-hidden /> <span className="truncate">{notice}</span></> : null}
+            </span>
             {current.text !== current.saved && <span className="text-amber-600">Chưa lưu</span>}
             {view !== "formatted" && <span>Dòng {cursor.line}, cột {cursor.col}</span>}
             <span>{source.length} ký tự</span>

@@ -7,10 +7,13 @@ Mục Cài đặt đọc phiên bản WebOS từ trường `version` trong `pack
 ## Editor
 
 - Đóng cửa sổ còn thay đổi chưa lưu sẽ hỏi lại.
+- Kiểu xuống dòng của tệp (CRLF hoặc LF) được giữ khi sửa. Đổi tab và Thay tất cả vẫn hoàn tác được. Sau khi Thay, con trỏ đứng ngay sau chữ vừa thay. Thông báo "Đã lưu", "Đã thay" hiện ở thanh trạng thái dưới cùng.
 - Khi tệp đang sửa bị thay đổi từ nơi khác, Editor hiện thanh cảnh báo với hai lựa chọn Tải lại và Ghi đè. Lưu bị chặn cho tới khi chọn. Quy tắc nằm trong `reconcileTab()` của `editor-model.ts`.
 
 ## Tệp tin
 
+- Tải lên nhận văn bản UTF-8 và UTF-16 (`src/lib/decode-text.ts`); bảng mã khác bị từ chối vì lưu lại sẽ hỏng chữ.
+- Chép hoặc chuyển thư mục bị lỗi giữa chừng thì phần đã chép được dọn đi, thư mục gốc giữ nguyên.
 - Dán nhiều lần tạo tên bản sao mới, không ghi đè. Lỗi tải lên được báo theo tệp. Phím `Delete` và `F2` tuân theo quyền giống các nút.
 
 ## Kho ứng dụng

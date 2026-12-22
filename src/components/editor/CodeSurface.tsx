@@ -4,6 +4,7 @@ import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef,
 import { detectLanguage, tokenizeLine, type CodeLanguage, type CodeToken, type TokenKind } from "@/lib/code-formatter";
 import { cn } from "@/lib/cn";
 import { applyEnterEdit, applyTabEdit, detectIndentUnit, EditHistoryStore, type EditSnapshot } from "./editing";
+import { detectLineEnding, fromEditorText, toEditorRanges, toEditorText, toFileOffset } from "./line-endings";
 
 const MAX_HIGHLIGHT_WRAP_CHARS = 80_000;
 const MAX_HIGHLIGHT_VIRTUAL_CHARS = 500_000;
@@ -270,7 +271,7 @@ export const CodeSurface = memo(function CodeSurface({
   inputRef,
   surfaceRef,
   bufferKey,
-  initialText,
+  initialText: fileText,
   language = "txt",
   fontSize = 12,
   wrap = false,
@@ -283,7 +284,7 @@ export const CodeSurface = memo(function CodeSurface({
   style,
   lineDiagnostics,
   revealTarget,
-  searchMatches,
+  searchMatches: fileSearchMatches,
   activeSearchIndex = -1,
   onChangeText,
   onCursorChange,
@@ -300,6 +301,13 @@ export const CodeSurface = memo(function CodeSurface({
   onReplaceShortcut,
   overlay,
 }: CodeSurfaceProps) {
+  // Everything in here works on `\n` text, like the textarea; callers keep the file's own line endings.
+  const initialText = useMemo(() => toEditorText(fileText), [fileText]);
+  const lineEndingRef = useRef(detectLineEnding(fileText));
+  const searchMatches = useMemo(
+    () => fileSearchMatches && toEditorRanges(fileText, fileSearchMatches),
+    [fileSearchMatches, fileText],
+  );
   const [text, setText] = useState(initialText);
   const [stateBufferKey, setStateBufferKey] = useState(bufferKey);
   const [scrollTop, setScrollTop] = useState(0);
@@ -348,9 +356,15 @@ export const CodeSurface = memo(function CodeSurface({
     const nextFileId = bufferKey.split(":")[0];
     const sameFile = nextFileId === activeFileIdRef.current;
     const shownText = lastLocalRef.current;
-    const { start, end } = lastSelectionRef.current;
+    const shownInput = textareaRef.current;
+    // A selection set by code (jump to a match) may not have reached `onSelect` yet.
+    const { start, end } =
+      shownInput && shownInput.value === shownText
+        ? { start: shownInput.selectionStart, end: shownInput.selectionEnd }
+        : lastSelectionRef.current;
     history.load(nextFileId, initialText, { text: shownText, start, end });
     activeFileIdRef.current = nextFileId;
+    lineEndingRef.current = detectLineEnding(fileText);
     lastTypingAtRef.current = 0;
     bufferKeyChangedRef.current = true;
     lastLocalRef.current = initialText;
@@ -361,10 +375,26 @@ export const CodeSurface = memo(function CodeSurface({
     if (sameFile && initialText !== shownText) {
       pendingSelectionRef.current = { start: caret, end: caret, focus: false };
     }
+    if (!sameFile) {
+      if (initialText !== shownText) pendingSelectionRef.current = { start: 0, end: 0, focus: false };
+      lastSelectionRef.current = { start: 0, end: 0 };
+      // The textarea is reused, so another file would open at the previous file's scroll position.
+      if (textareaRef.current) {
+        textareaRef.current.scrollTop = 0;
+        textareaRef.current.scrollLeft = 0;
+      }
+      setScrollTop(0);
+      setScrollLeft(0);
+    }
     const pos = caretPosition(initialText, caret);
     onCursorChange?.({ line: pos.line, col: pos.col, lineCount: initialText.split("\n").length });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bufferKey]);
+
+  useEffect(() => {
+    // Text without line breaks says nothing: clearing the file must not change its line ending.
+    if (/[\r\n]/.test(fileText)) lineEndingRef.current = detectLineEnding(fileText);
+  }, [fileText]);
 
   useEffect(() => {
     if (initialText === lastLocalRef.current) return;
@@ -553,11 +583,15 @@ export const CodeSurface = memo(function CodeSurface({
     lastSelectionRef.current = { start: caretIndex, end: caretIndex };
     lastLocalRef.current = next;
     setText(next);
-    onChangeText(next);
+    onChangeText(fromEditorText(next, lineEndingRef.current));
     const pos = caretPosition(next, caretIndex);
     onCursorChange?.({ line: pos.line, col: pos.col, lineCount: next.split("\n").length });
     emitCaretInfo(next, caretIndex, options?.emitReason ?? "edit");
   };
+
+  /** Callers look symbols up in the file's own text. */
+  const fileOffset = (offset: number) =>
+    toFileOffset(text === initialText ? fileText : fromEditorText(text, lineEndingRef.current), offset);
 
   const handleUndo = () => {
     if (readOnly) return;
@@ -729,7 +763,7 @@ export const CodeSurface = memo(function CodeSurface({
         onClick={(event) => {
           if ((event.ctrlKey || event.metaKey) && onDefinitionShortcut) {
             event.preventDefault();
-            onDefinitionShortcut(event.currentTarget.selectionStart);
+            onDefinitionShortcut(fileOffset(event.currentTarget.selectionStart));
           }
         }}
         onKeyDown={(event) => {
@@ -752,13 +786,13 @@ export const CodeSurface = memo(function CodeSurface({
             onCompleteShortcut(computeCaretInfo(text, offset));
           } else if (event.key === "F12" && event.shiftKey && onReferencesShortcut) {
             event.preventDefault();
-            onReferencesShortcut(event.currentTarget.selectionStart);
+            onReferencesShortcut(fileOffset(event.currentTarget.selectionStart));
           } else if (event.key === "F12" && onDefinitionShortcut) {
             event.preventDefault();
-            onDefinitionShortcut(event.currentTarget.selectionStart);
+            onDefinitionShortcut(fileOffset(event.currentTarget.selectionStart));
           } else if (event.key === "F2" && onRenameShortcut) {
             event.preventDefault();
-            onRenameShortcut(event.currentTarget.selectionStart);
+            onRenameShortcut(fileOffset(event.currentTarget.selectionStart));
           } else if (event.key === "Tab" && !readOnly && !isComposing) {
             event.preventDefault();
             const target = event.currentTarget;
