@@ -17,6 +17,7 @@ API:
 
 - `listBuiltInApps()` — danh sách descriptor (id, icon, accent, label, kind, engine) cho icon desktop, Spotlight launcher, dock và Settings.
 - `getDescriptor(appId)` — metadata trình bày, không tin cậy cho bảo mật.
+- `resolveAppVisual(appId, manifest?)` (`app-visual.ts`) — biểu tượng và màu của app, dùng chung cho desktop, thanh tác vụ, launcher, thanh tiêu đề, điện thoại và Kho. Thứ tự: descriptor → danh mục Kho → `icon` trong manifest → mặc định. Không tự chọn icon ở từng nơi. Giá trị `icon` hợp lệ: `notebook`, `plug`, `folder`, `editor`, `terminal`, `store`, `settings`, `monitor`, `calculator`, `timer`.
 - `nativeManifest(descriptor)` — manifest tin cậy cho app native.
 - `loadManifest(appId)` — validate + kiểm tra `manifest.id === appId`.
 - `loadApp(appId)` — trả `{ manifest, source }`.

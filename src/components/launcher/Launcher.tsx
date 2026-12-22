@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { Search, Trash2 } from "lucide-react";
+import { resolveAppVisual } from "@/apps/app-visual";
 import { isBuiltInDefaultApp, listBuiltInApps, type AppIcon as AppIconName } from "@/apps/registry";
 import { AppIcon } from "@/components/shell/AppIcon";
 import { notifySystem } from "@/components/notifications/notify";
@@ -129,10 +130,7 @@ export function Launcher() {
       .map((manifest) => ({
         id: manifest.id,
         kind: (manifest.engine === "native" ? "native" : "sandbox") as "native" | "sandbox",
-        icon: (manifest.icon === "plug" || manifest.icon === "editor" || manifest.icon === "monitor"
-          ? manifest.icon
-          : "notebook") as AppIconName,
-        accent: manifest.engine === "quickjs" ? "cyan" : "amber",
+        ...resolveAppVisual(manifest.id, manifest),
         label: manifest.name,
         description: manifest.description ?? `Ứng dụng ${manifest.engine}`,
         supportsMobile: manifestSupportsMobile(manifest),

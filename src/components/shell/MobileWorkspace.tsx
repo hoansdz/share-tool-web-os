@@ -1,7 +1,7 @@
 "use client";
 
 import { LogOut } from "lucide-react";
-import { getDescriptor } from "@/apps/registry";
+import { resolveAppVisual } from "@/apps/app-visual";
 import { notifySystem } from "@/components/notifications/notify";
 import { manifestSupportsMobile } from "@/lib/mobile-support";
 import type { ToolManifest } from "@/runtime/contracts/manifest";
@@ -45,11 +45,10 @@ export function MobileAppGrid({ apps }: { apps: ToolManifest[] }) {
     <nav aria-label="Ứng dụng trên điện thoại"
       className="grid grid-cols-3 gap-x-2 gap-y-5 min-[360px]:grid-cols-4 min-[560px]:grid-cols-6">
       {apps.filter(manifestSupportsMobile).map((app) => {
-        const descriptor = getDescriptor(app.id);
         return (
           <a key={app.id} href={buildSharedAppPath(app.id)}
             className="flex min-w-0 flex-col items-center gap-1.5 text-center active:opacity-70">
-            <AppIcon icon={descriptor?.icon ?? "notebook"} accent={descriptor?.accent} className="size-12 rounded-xl" />
+            <AppIcon {...resolveAppVisual(app.id, app)} className="size-12 rounded-xl" />
             <span className="line-clamp-2 max-w-full break-words text-[11px] font-medium text-[var(--os-fg)]">{app.name}</span>
           </a>
         );

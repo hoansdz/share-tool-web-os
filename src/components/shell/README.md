@@ -17,7 +17,7 @@ Thanh tài khoản hiển thị tên của phiên Supabase hoặc “Thiết b�
 | `AppViewport.tsx` | `.os-app-viewport` (containment); render native app component hoặc schema renderer cho app sandbox |
 | `MobileWorkspace.tsx` | Lưới ứng dụng điện thoại mở liên kết /share/<appId> trong cùng tab. Trình duyệt xử lý Back và Forward. |
 | `Taskbar.tsx` | Thanh tác vụ dành riêng cho desktop |
-| `AppIcon.tsx` | Icon gradient bo góc; glyph co theo kích thước tile (dùng lại trong desktop, dock, launcher và title bar) |
+| `AppIcon.tsx` | Icon gradient bo góc; glyph co theo kích thước tile (dùng lại trong desktop, dock, launcher và title bar); icon và màu lấy từ `resolveAppVisual` trong `src/apps/app-visual.ts` |
 
 - `SharedAppShell.tsx`: chế độ chia sẻ `/share/<appId>` / `/?shared=<appId>` — đồng bộ auth/settings, `bootstrapShell({ autoOpen: false })`, nạp manifest, báo lỗi nếu thiếu app, chặn mobile không hỗ trợ và chỉ render `AppViewport` + `Toaster` (không chrome OS)
 

@@ -3,6 +3,7 @@
 import { memo, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { Eye, EyeOff, ExternalLink, LayoutGrid, Minus, Pin, PinOff, Plus, Settings2, Trash2, X } from "lucide-react";
+import { resolveAppVisual } from "@/apps/app-visual";
 import { getDescriptor, isBuiltInDefaultApp } from "@/apps/registry";
 import { MenuBar } from "./MenuBar";
 import { AppIcon } from "@/components/shell/AppIcon";
@@ -403,8 +404,7 @@ export const Taskbar = memo(function Taskbar() {
               >
                 <span className="relative">
                   <AppIcon
-                    icon={descriptor?.icon ?? "notebook"}
-                    accent={descriptor?.accent}
+                    {...resolveAppVisual(appId, manifest)}
                     className="size-7 rounded-[7px]"
                   />
                   {count > 1 ? (

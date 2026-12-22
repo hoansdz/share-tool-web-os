@@ -12,7 +12,7 @@
   - `.os-window`: `contain: layout paint`, `will-change: transform` khi kéo/resize.
   - Node renderer: `.os-text-*`, `.os-card*`, `.os-field*`, `.os-button*`, `.os-tab*`, `.os-table*`, `.os-stat`, `.os-badge`, `.os-alert`, `.os-code`, `.os-progress`, `.os-list`, `.os-divider`.
   - Chrome: `.os-menubar`, `.os-menu-button`, `.os-traffic-*`, `.os-desktop-icons`/`.os-desktop-icon*`, `.os-dock-*`, `.os-taskbar-*` (mobile), `.os-context-menu*` (menu chuột phải), `.os-launcher-card`, `.os-boot-track`, `.os-skip-link`.
-  - `prefers-reduced-motion`: tắt animation/transition; `:focus-visible` dùng màu signal.
+  - `prefers-reduced-motion`: tắt animation/transition; `:focus-visible` dùng màu signal. Ô nhập nằm trong khung có `focus-within:ring-*` không vẽ viền riêng để tránh hai viền lồng nhau.
 
 ## Chế độ chia sẻ
 

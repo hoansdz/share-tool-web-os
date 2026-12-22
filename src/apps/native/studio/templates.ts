@@ -163,7 +163,7 @@ class BlankApp extends Application {
     mode: "hybrid", terminal: { commands: ["calculator", "calc"] },
     name: "Máy tính",
     author: "WebOS Admin",
-    version: "1.1.0",
+    version: "1.1.1",
     engine: "autolang",
     entry: "main.atl",
     description: "Máy tính chuẩn, khoa học, chuyển đổi đơn vị, lập trình viên kèm bộ nhớ, phím tắt OsKeyboard, OsClipboard và lịch sử OsDb",
@@ -187,6 +187,7 @@ class BlankApp extends Application {
 @import("ui/data")
 
 val DB_HISTORY: String = "calc_history"
+val HISTORY_LIMIT: Int = 200
 val PI_VAL: Double = 3.141592653589793
 val E_VAL: Double = 2.718281828459045
 val LN10_VAL: Double = 2.302585092994046
@@ -900,28 +901,51 @@ class CalcHistoryItem(
     var timestampMs: Int
 )
 
+// OsDb trả về bản ghi { id, value, createdAt, updatedAt }; dữ liệu của app nằm trong value.
+class CalcHistoryRecord(var id: String, var value: CalcHistoryItem)
+class CalcHistoryPage(var items: Array<CalcHistoryRecord>)
+
 fun loadCalcHistory(): Array<CalcHistoryItem> {
     try {
-        val rawJson = OsDb.list(DB_HISTORY)
-        if (rawJson == "" || rawJson == "[]") { return [] }
-        val raw = Json.decodeArrayFromString<CalcHistoryItem>(rawJson)
+        val rawJson = OsDb.query(DB_HISTORY, "", "createdAt", "desc", 0, HISTORY_LIMIT)
+        val page = Json.decodeFromString<CalcHistoryPage>(rawJson)
+        val raw = page.items
         var out: Array<CalcHistoryItem> = []
         var i: Int = 0
         while (i < raw.size()) {
-            val r = raw[i]
-            out.add(CalcHistoryItem(r.id + "", r.expr + "", r.result + "", r.mode + "", r.at + "", r.timestampMs))
+            val rec = raw[i]
+            val r = rec.value
+            val rid = r.id + ""
+            val rexpr = r.expr + ""
+            val rres = r.result + ""
+            // Bản cũ dựng lại 6 dòng "mig-" mỗi lần mở: bỏ dòng đã có bản ghi gốc.
+            var duplicate: Bool = false
+            if (rid.startsWith("mig-")) {
+                var k: Int = 0
+                while (k < raw.size() && !duplicate) {
+                    val otherRec = raw[k]
+                    val o = otherRec.value
+                    val oid = o.id + ""
+                    val oexpr = o.expr + ""
+                    val ores = o.result + ""
+                    if (!oid.startsWith("mig-") && oexpr == rexpr && ores == rres) { duplicate = true }
+                    k = k + 1
+                }
+            }
+            if (!duplicate) {
+                out.add(CalcHistoryItem(rid, rexpr, rres, r.mode + "", r.at + "", r.timestampMs))
+            }
             i = i + 1
         }
-        var a: Int = 0
+        // Dữ liệu gần như đã đúng thứ tự, nên sắp xếp chèn chỉ tốn một lượt.
+        var a: Int = 1
         while (a < out.size()) {
-            var b: Int = a + 1
-            while (b < out.size()) {
-                if (out[b].timestampMs > out[a].timestampMs) {
-                    val tmp = out[a]
-                    out[a] = out[b]
-                    out[b] = tmp
-                }
-                b = b + 1
+            var b: Int = a
+            while (b > 0 && out[b].timestampMs > out[b - 1].timestampMs) {
+                val tmp = out[b]
+                out[b] = out[b - 1]
+                out[b - 1] = tmp
+                b = b - 1
             }
             a = a + 1
         }
@@ -1072,6 +1096,11 @@ class CalculatorApp extends Application {
         val hid = "c-" + nowMs.toString() + "-" + this.history.size().toString()
         val entry = CalcHistoryItem(hid, expression, result, modeLabel, OsTime.local(), nowMs)
         val payload: String = Json.encodeToString(entry)
+        if (OsDb.count(DB_HISTORY) >= HISTORY_LIMIT && this.history.size() > 0) {
+            val oldest = this.history[this.history.size() - 1]
+            val oldestId = oldest.id + ""
+            OsDb.remove(DB_HISTORY, oldestId)
+        }
         OsDb.put(DB_HISTORY, hid, payload)
 
         var next: Array<CalcHistoryItem> = [entry]
@@ -1684,7 +1713,7 @@ class MarkdownPreviewApp extends Application {
     id: "focus-clock",
     name: "Đồng hồ tập trung",
     author: "WebOS Admin",
-    version: "1.1.0",
+    version: "1.1.1",
     engine: "autolang",
     entry: "main.atl",
     description: "Pomodoro đếm ngược thực bằng OsTimer, cấu hình OsPreferences, khôi phục phiên và thống kê theo ngày/tuần/tháng với OsDb",
@@ -1707,6 +1736,8 @@ class MarkdownPreviewApp extends Application {
 
 val LOG_FILE: String = "focus-sessions.json"
 val DB_COLLECTION: String = "focus_sessions"
+// Giới hạn của OsDb là 2000 bản ghi mỗi bộ sưu tập.
+val SESSION_LIMIT: Int = 2000
 val TIMER_ID: String = "focus.tick"
 
 enum FocusMode {
@@ -1841,16 +1872,8 @@ class FocusSession(
     var completedAuto: Bool
 )
 
-class DbListEnvelope(
-    var id: String,
-    var task: String,
-    var mode: String,
-    var modeKey: String,
-    var durationMinutes: Int,
-    var at: String,
-    var timestampMs: Int,
-    var completedAuto: Bool
-)
+// OsDb trả về bản ghi { id, value, createdAt, updatedAt }; dữ liệu của app nằm trong value.
+class FocusSessionRecord(var id: String, var value: FocusSession)
 
 fun guessDurationMinutes(modeLabel: String): Int {
     if (modeLabel.contains("50") || modeLabel.contains("sâu")) { return 50 }
@@ -1881,20 +1904,16 @@ fun cloneSessions(raw: Array<FocusSession>): Array<FocusSession> {
 
 fun sortSessionsDesc(list: Array<FocusSession>): Array<FocusSession> {
     var out = cloneSessions(list)
-    var i: Int = 0
-    while (i < out.size()) {
-        var j: Int = i + 1
-        while (j < out.size()) {
-            val a = out[i]
-            val b = out[j]
-            if (b.timestampMs > a.timestampMs) {
-                val tmp = out[i]
-                out[i] = out[j]
-                out[j] = tmp
-            }
-            j = j + 1
+    var a: Int = 1
+    while (a < out.size()) {
+        var b: Int = a
+        while (b > 0 && out[b].timestampMs > out[b - 1].timestampMs) {
+            val tmp = out[b]
+            out[b] = out[b - 1]
+            out[b - 1] = tmp
+            b = b - 1
         }
-        i = i + 1
+        a = a + 1
     }
     return out
 }
@@ -1915,11 +1934,13 @@ fun loadFromDb(): Array<FocusSession> {
     try {
         val rawJson = OsDb.list(DB_COLLECTION)
         if (rawJson == "" || rawJson == "[]") { return [] }
-        val raw = Json.decodeArrayFromString<DbListEnvelope>(rawJson)
+        val raw = Json.decodeArrayFromString<FocusSessionRecord>(rawJson)
         var out: Array<FocusSession> = []
-        var i: Int = 0
-        while (i < raw.size()) {
-            val r = raw[i]
+        // OsDb.list xếp cũ trước mới sau; đọc ngược để gần đúng thứ tự cần hiện.
+        var i: Int = raw.size() - 1
+        while (i >= 0) {
+            val rec = raw[i]
+            val r = rec.value
             val sid = r.id + ""
             val stask = r.task + ""
             val smode = r.mode + ""
@@ -1937,7 +1958,7 @@ fun loadFromDb(): Array<FocusSession> {
                     r.completedAuto
                 ))
             }
-            i = i + 1
+            i = i - 1
         }
         return sortSessionsDesc(out)
     } catch (e) {
@@ -2146,6 +2167,11 @@ class FocusClockApp extends Application {
         val sid = "fs-" + nowMs.toString() + "-" + this.sessions.size().toString()
         val entry = FocusSession(sid, title, mLabel, mKey, durMins, OsTime.local(), nowMs, autoCompleted)
         val entryJson: String = Json.encodeToString(entry)
+        if (OsDb.count(DB_COLLECTION) >= SESSION_LIMIT && this.sessions.size() > 0) {
+            val oldest = this.sessions[this.sessions.size() - 1]
+            val oldestId = oldest.id + ""
+            OsDb.remove(DB_COLLECTION, oldestId)
+        }
         OsDb.put(DB_COLLECTION, sid, entryJson)
 
         var nextList: Array<FocusSession> = [entry]
@@ -3221,8 +3247,8 @@ const DEFAULT_SEEDED_APPS = [
  */
 export const RELEASED_STARTER_HASHES: Record<string, readonly string[]> = {
   note: ["1e17e17ccc531e00", "20a939e538441081"],
-  calculator: ["ae24e744f53a3f08"],
-  "focus-clock": ["6e6e758323906c5f"],
+  calculator: ["ae24e744f53a3f08", "1493a20e4b9d722a"],
+  "focus-clock": ["6e6e758323906c5f", "149ce8e1ff51f1d5"],
 };
 
 export function markStarterAppRemoved(appId: string, removed: boolean): void {

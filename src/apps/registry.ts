@@ -1,7 +1,24 @@
 import { loadCustomApp } from "@/apps/custom-apps";
 import { parseManifest, type FileAssociation, type ToolManifest } from "@/runtime/contracts/manifest";
 
-export type AppIcon = "notebook" | "plug" | "folder" | "editor" | "terminal" | "store" | "settings" | "monitor";
+export const APP_ICONS = [
+  "notebook",
+  "plug",
+  "folder",
+  "editor",
+  "terminal",
+  "store",
+  "settings",
+  "monitor",
+  "calculator",
+  "timer",
+] as const;
+export type AppIcon = (typeof APP_ICONS)[number];
+
+export function isAppIcon(value: unknown): value is AppIcon {
+  return (APP_ICONS as readonly unknown[]).includes(value);
+}
+
 export type AppKind = "native" | "sandbox";
 export type AppEngine = "autolang" | "quickjs";
 

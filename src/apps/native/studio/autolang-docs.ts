@@ -92,6 +92,7 @@ export const AUTOLANG_DOC_SECTIONS: readonly AutolangDocSection[] = [
         kind: "table",
         columns: ["Trường", "Ý nghĩa"],
         rows: [
+          ["icon", "Biểu tượng của app: notebook, plug, folder, editor, terminal, store, settings, monitor, calculator, timer. Giá trị khác sẽ hiện notebook."],
           ["supportsMobile: true", "App hiển thị trong Launcher/App Store trên điện thoại và được phép mở."],
           ["supportsMobile: false hoặc thiếu", "Trên màn hình ≤ 767px app bị ẩn khỏi danh sách và nếu cố mở sẽ báo: “Ứng dụng <tên> không hỗ trợ điện thoại.”"],
           ["multiInstance", "Cho phép mở nhiều cửa sổ cho cùng app; mặc định true."],
@@ -536,7 +537,10 @@ OsData.writeText("sessions.json", "[]")
 
 // DB bộ sưu tập JSON có id
 OsDb.put("notes", "n1", "{\\"title\\":\\"Ghi chú\\"}")
+// get trả {"id":"n1","value":{"title":"Ghi chú"},"createdAt":...,"updatedAt":...}
 val raw = OsDb.get("notes", "n1")
+// list trả mảng bản ghi: khai báo class NoteRecord(var id: String, var value: Note) rồi đọc .value
+val rows = OsDb.list("notes")
 
 // FS ~/ theo quyền manifest (ví dụ paths: ["Documents/**"])
 val content = OsFs.readText("Documents/note.txt")
@@ -549,6 +553,7 @@ OsFs.writeText("Documents/note.txt", content + "\\nDòng mới")`,
           "Ghi FS qua open/write giữ buffer trong RAM và chỉ flush xuống OPFS khi gọi OsFs.flush; readText/writeText tiện cho tệp nhỏ.",
           "OsData (hoặc os.data trong QuickJS) luôn nằm trong thư mục dữ liệu riêng của app/người dùng nên không cần khai báo quyền fs.",
           "OsDb / os.db có thể lọc theo dot-path: OsDb.list(\"notes\", \"{\\\"meta.tag\\\":\\\"work\\\"}\"); bộ lọc tối đa 8 KB, tên collection chỉ gồm chữ, số, _, -.",
+          "OsDb.get/list/query bọc dữ liệu đã lưu trong trường value của từng bản ghi. Giải mã thẳng sang lớp dữ liệu, bỏ qua value, sẽ không đọc được gì. App ghi liên tục cần tự xóa bản ghi cũ trước khi đủ 2000.",
           "Không dùng localStorage, sessionStorage hay IndexedDB trong app sandbox — chúng không tồn tại trong Worker.",
         ],
       },

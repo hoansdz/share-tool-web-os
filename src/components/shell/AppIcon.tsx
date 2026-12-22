@@ -2,15 +2,16 @@
 
 import {
   Activity,
+  Calculator,
   FilePenLine,
   FolderOpen,
   LayoutGrid,
-  MonitorCog,
   NotebookPen,
   PlugZap,
   Settings2,
   SquareTerminal,
   Store,
+  Timer,
 } from "lucide-react";
 import type { AppIcon as AppIconName } from "@/apps/registry";
 import { cn } from "@/lib/cn";
@@ -24,6 +25,8 @@ const ICONS = {
   store: Store,
   settings: Settings2,
   monitor: Activity,
+  calculator: Calculator,
+  timer: Timer,
 } satisfies Record<AppIconName, typeof LayoutGrid>;
 
 const GRADIENTS: Record<string, string> = {
@@ -46,7 +49,7 @@ export function AppIcon({
   accent?: string;
   className?: string;
 }) {
-  const Icon = ICONS[icon] ?? (icon === "monitor" ? MonitorCog : LayoutGrid);
+  const Icon = ICONS[icon] ?? LayoutGrid;
   return (
     <span
       className={cn(

@@ -2,7 +2,7 @@
 
 import { memo, type MouseEvent as ReactMouseEvent } from "react";
 import { Columns2, Copy, Minus, PanelLeft, PanelRight, Plus, Square, X } from "lucide-react";
-import { getDescriptor } from "@/apps/registry";
+import { resolveAppVisual } from "@/apps/app-visual";
 import { cn } from "@/lib/cn";
 import { basename } from "@/lib/path";
 import type { ToolManifest } from "@/runtime/contracts/manifest";
@@ -28,9 +28,7 @@ export const TitleBar = memo(function TitleBar({
   const customTitle = useShellStore((state) => state.windows[instanceId]?.title);
   const dirty = useShellStore((state) => Boolean(state.windows[instanceId]?.dirty));
   const launchPath = useShellStore((state) => state.windows[instanceId]?.launchPath);
-  const descriptor = getDescriptor(manifest.id);
-  const icon = descriptor?.icon ?? (manifest.icon === "plug" ? "plug" : "notebook");
-  const accent = descriptor?.accent ?? (manifest.icon === "plug" ? "cyan" : "amber");
+  const { icon, accent } = resolveAppVisual(manifest.id, manifest);
   const allowsMulti = supportsMultipleInstances(manifest);
   const displayTitle = customTitle ?? (launchPath ? `${manifest.name} — ${basename(launchPath)}` : manifest.name);
 

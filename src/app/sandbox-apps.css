@@ -295,7 +295,8 @@
   border-radius: 12px;
   font-variant-numeric: tabular-nums;
 }
-[data-app="calculator"] .os-card .os-row .os-button-ghost:last-child {
+/* Operator keys: only the keypad has rows of exactly four keys. */
+[data-app="calculator"] .os-card .os-row .os-button-ghost:nth-child(4):last-child {
   background: #dbe9ff;
   color: #104b9d;
   font-size: 22px;

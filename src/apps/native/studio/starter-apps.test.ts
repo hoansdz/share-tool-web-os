@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computeFilesHash, listAppRegistryEntries } from "@/apps/app-registry";
 import { removeCustomApp, saveCustomApp } from "@/apps/custom-apps";
 import { parseManifest } from "@/runtime/contracts/manifest";
+import { dbList, dbPut } from "@/runtime/api/os-api";
 import { AutolangEngineAdapter } from "@/runtime/worker/engine/autolang/AutolangEngineAdapter";
 import { WorkerHostAPI } from "@/runtime/worker/host/WorkerHostAPI";
 import { buildProjectManifest, PROJECT_TEMPLATES, RELEASED_STARTER_HASHES } from "./templates";
@@ -21,7 +22,7 @@ function findNode(node: unknown, id: string): Node | null {
 }
 
 /** Runs a starter app through the real engine and keeps its latest screen. */
-async function startApp(templateId: string) {
+async function startApp(templateId: string, setup?: (host: WorkerHostAPI) => void) {
   const template = PROJECT_TEMPLATES.find((item) => item.id === templateId)!;
   const manifest = parseManifest(buildProjectManifest({
     id: template.id,
@@ -32,6 +33,7 @@ async function startApp(templateId: string) {
   } as Parameters<typeof buildProjectManifest>[0]));
   const host = new WorkerHostAPI({ instanceId: templateId, userId: "u1", manifest, post: () => undefined });
   await host.init();
+  setup?.(host);
   let schema: unknown = null;
   host.ui.render = (json) => { schema = JSON.parse(json); };
   host.ui.renderSchema = (next) => { schema = next; };
@@ -45,6 +47,7 @@ async function startApp(templateId: string) {
     expect(await engine.dispatchEvent({ type, nodeId, value, seq: 0 })).toMatchObject({ ok: true });
   };
   return {
+    host,
     send,
     value: (id: string) => findNode(schema, id)?.value,
     screen: () => JSON.stringify(schema),
@@ -146,4 +149,63 @@ describe("focus clock template", () => {
     await app!.send("click", "tab.timer");
     expect(app!.screen()).toContain("10:00");
   });
+});
+
+// OsDb wraps each value in { id, value, ... }; both apps used to read the
+// fields one level too high, so everything saved earlier was gone on reopen.
+describe("saved history", () => {
+  afterEach(stopApp);
+
+  it("shows calculations from earlier sessions with their own time", async () => {
+    app = await startApp("calculator", (host) => {
+      for (let i = 0; i < 12; i++) {
+        dbPut(host, "calc_history", `c-${i}`, {
+          id: `c-${i}`, expr: `${i}+100`, result: String(i + 100), mode: "Cơ bản",
+          at: `2026-01-${10 + i} 08:00`, timestampMs: 1_767_000_000_000 + i * 86_400_000,
+        });
+      }
+      // Rebuilt by the old version from a row that is still there.
+      dbPut(host, "calc_history", "mig-0", {
+        id: "mig-0", expr: "3+100", result: "103", mode: "Cơ bản",
+        at: "2026-12-23 03:25", timestampMs: 1_797_971_110_264,
+      });
+    });
+    await app.send("shortcut", "calc.mode.hist", "Alt+5");
+    const screen = app.screen();
+    expect(screen).toContain("Tìm thấy 12 phép tính");
+    expect(screen).toContain("2026-01-10 08:00");
+    expect(screen).not.toContain("2026-12-23 03:25");
+    expect(screen.indexOf("11+100")).toBeLessThan(screen.indexOf("10+100"));
+  }, 30_000);
+
+  it("drops the oldest calculation instead of growing past the limit", async () => {
+    app = await startApp("calculator", (host) => {
+      for (let i = 0; i < 200; i++) {
+        dbPut(host, "calc_history", `c-${i}`, {
+          id: `c-${i}`, expr: `${i}+1`, result: String(i + 1), mode: "Cơ bản", at: "x", timestampMs: 1_000 + i,
+        });
+      }
+    });
+    await app.send("change", "calc.expr", "2*21");
+    await app.send("shortcut", "calc.eval", "Enter");
+    const saved = dbList<{ expr: string }>(app.host, "calc_history").map((row) => row.value.expr);
+    expect(saved).toHaveLength(200);
+    expect(saved).toContain("2*21");
+    expect(saved).not.toContain("0+1");
+  }, 30_000);
+
+  it("shows focus sessions from earlier runs", async () => {
+    app = await startApp("focus-clock", (host) => {
+      for (const [i, task] of ["Viết báo cáo", "Đọc sách"].entries()) {
+        dbPut(host, "focus_sessions", `fs-${i}`, {
+          id: `fs-${i}`, task, mode: "Tập trung", modeKey: "focus", durationMinutes: 25,
+          at: `2026-01-1${i} 08:00`, timestampMs: 1_768_000_000_000 + i * 86_400_000, completedAuto: true,
+        });
+      }
+    });
+    await app.send("click", "tab.history");
+    const screen = app.screen();
+    expect(screen).toContain("Viết báo cáo");
+    expect(screen.indexOf("Đọc sách")).toBeLessThan(screen.indexOf("Viết báo cáo"));
+  }, 30_000);
 });

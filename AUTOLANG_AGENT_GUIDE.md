@@ -47,6 +47,8 @@ Các trường chính của một ứng dụng Autolang:
 }
 ```
 
+Valid `icon` values: `notebook`, `plug`, `folder`, `editor`, `terminal`, `store`, `settings`, `monitor`, `calculator`, `timer`. Any other value shows `notebook`.
+
 - Cho phép thêm `"mode": "cli" | "gui" | "hybrid"` và `"terminal": { "commands": ["ten-lenh"] }` cho ứng dụng dòng lệnh hoặc ứng dụng lai.
 - Có thể khai báo `"fileAssociations": [{ "extensions": ["txt", "md"], "label": "Mở bằng...", "role": "editor" }]` (yêu cầu `permissions.fs.read: true`).
 
@@ -199,6 +201,7 @@ Trình biên dịch Autolang 0.0.36 (NPM/WASM) và v0.0.3 (Golang) đã xác min
 
 1. **Tái tạo đối tượng sau `Json.decodeArrayFromString<T>`**:
    Sau khi giải mã JSON sang mảng lớp đối tượng, phải tạo lại từng phần tử bằng constructor của lớp đó kèm `+ ""` trên mỗi trường `String` trước khi giữ lâu qua các lượt render.
+   **`OsDb` bọc dữ liệu trong `value`**: `get` trả `{ id, value, createdAt, updatedAt }`, `list` trả mảng các bản ghi đó, `query` trả `{ items, total, offset, limit, hasMore }`. Khai báo lớp bọc, ví dụ `class NoteRecord(var id: String, var value: Note)`, rồi đọc `raw[i].value`. Giải mã thẳng sang `Note` sẽ không đọc được dữ liệu đã lưu. Mỗi bộ sưu tập tối đa 2000 bản ghi; app ghi liên tục phải tự xóa bản ghi cũ.
 2. **Gán trường đối tượng vào biến `val` cục bộ trước khi truyền vào hàm**:
    Khi đọc một trường `String` từ đối tượng trong mảng hoặc từ đối tượng JSON/DTO (ví dụ `item.title`, `entry.path`), gán ra biến `val localTitle = item.title` rồi mới truyền `localTitle` vào hàm hoặc widget.
 3. **Duyệt `Array<Class>` bằng vòng lặp `while` theo chỉ số**:

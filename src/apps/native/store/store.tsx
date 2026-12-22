@@ -14,7 +14,8 @@ import {
   type AppVersionSnapshot,
   type PublicBundleDiff,
 } from "@/apps/app-registry";
-import { isBuiltInDefaultApp, loadManifest, type AppIcon as AppIconName } from "@/apps/registry";
+import { resolveAppVisual } from "@/apps/app-visual";
+import { isBuiltInDefaultApp, loadManifest } from "@/apps/registry";
 import { saveCustomApp } from "@/apps/custom-apps";
 import { bundleToSavePayload, parseProjectBundle } from "@/apps/native/studio/studio-project-bundle";
 import { seedStarterApp } from "@/apps/native/studio/templates";
@@ -121,10 +122,7 @@ export function StoreAppView() {
         version: manifest.version,
         tagline: manifest.description ?? "Ứng dụng tạo trong App Studio",
         category: "dev",
-        icon: (manifest.icon === "editor" || manifest.icon === "plug" || manifest.icon === "monitor"
-          ? manifest.icon
-          : "notebook") as AppIconName,
-        accent: manifest.engine === "quickjs" ? "cyan" : "amber",
+        ...resolveAppVisual(manifest.id, manifest),
         available: true,
         builtIn: false,
         supportsMobile: manifestSupportsMobile(manifest),

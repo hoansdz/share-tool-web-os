@@ -3,7 +3,8 @@
 import { memo, useMemo, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { ExternalLink, Pin, PinOff, Plus, Trash2, X } from "lucide-react";
-import { isBuiltInDefaultApp, listBuiltInApps, type AppIcon as AppIconName } from "@/apps/registry";
+import { resolveAppVisual } from "@/apps/app-visual";
+import { isBuiltInDefaultApp, listBuiltInApps } from "@/apps/registry";
 import { AppIcon } from "@/components/shell/AppIcon";
 import { cn } from "@/lib/cn";
 import { requestCloseAllAppWindows, requestCloseApp, openApp, requestUninstallApp } from "@/runtime/shell/app-host-manager";
@@ -154,10 +155,7 @@ export const DesktopIcons = memo(function DesktopIcons({
       .filter((manifest) => !seen.has(manifest.id) && manifest.engine !== "native")
       .map((manifest) => ({
         id: manifest.id,
-        icon: (manifest.icon === "editor" || manifest.icon === "plug" || manifest.icon === "monitor"
-          ? manifest.icon
-          : "notebook") as AppIconName,
-        accent: manifest.id === "notepad-pro" ? "violet" : manifest.engine === "quickjs" ? "cyan" : "amber",
+        ...resolveAppVisual(manifest.id, manifest),
         label: manifest.name,
       }));
     return [...builtIns, ...customs];
