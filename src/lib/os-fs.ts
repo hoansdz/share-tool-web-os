@@ -8,7 +8,7 @@ import {
   queueUserFileDelete,
   queueUserFileMove,
 } from "@/lib/supabase-storage";
-import { computeContentHash, hydrateSyncQueue, listSyncOperations, setKnownRemoteHash } from "@/lib/sync-queue";
+import { computeContentHash, getKnownRemoteHash, hydrateSyncQueue, listSyncOperations, setKnownRemoteHash } from "@/lib/sync-queue";
 import { useAuthStore } from "@/store/auth-store";
 
 export interface FsEntry {
@@ -838,11 +838,28 @@ export class OsFileSystem {
     const pullOne = async (remote: (typeof remoteFiles)[number]): Promise<void> => {
       if (hasUnsyncedChange(remote.path)) return;
       const local = await this.backend.stat(remote.path);
-      if (local && local.modifiedAt >= remote.updatedAt) return;
+      // Edits made while sync was off are in no queue. They show up as text that
+      // differs from the version this device last synced.
+      const baseline = getKnownRemoteHash(userId, remote.path);
+      const localText =
+        local?.kind === "file" && baseline ? await this.backend.read(remote.path).catch(() => null) : null;
+      const editedOffQueue = localText !== null && computeContentHash(localText) !== baseline;
+      if (local && local.modifiedAt >= remote.updatedAt) {
+        if (editedOffQueue && this.userId === userId && !hasUnsyncedChange(remote.path)) {
+          queueUserFileUpload(userId, remote.path, localText);
+        }
+        return;
+      }
       const content = await downloadFileFromSupabaseUsers(userId, remote.path);
       // While it was downloading the user may have saved this file, or switched
       // account: another account's files must not land in the new home folder.
       if (content === null || this.userId !== userId || hasUnsyncedChange(remote.path)) return;
+      if (editedOffQueue && content !== localText) {
+        // Both sides may have changed: the upload compares with the cloud and
+        // raises a conflict for the user instead of losing either version.
+        queueUserFileUpload(userId, remote.path, localText);
+        return;
+      }
       const parent = await this.backend.stat(dirname(remote.path));
       if (!parent) await this.backend.mkdir(dirname(remote.path));
       await this.backend.write(remote.path, content);

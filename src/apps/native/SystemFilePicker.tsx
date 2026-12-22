@@ -93,7 +93,7 @@ export function SystemFilePicker({
       .catch((e) => {
         if (live) {
           setEntries([]);
-          setError(String(e));
+          setError(e instanceof Error ? e.message : String(e));
         }
       });
     return () => {

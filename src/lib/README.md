@@ -37,6 +37,8 @@ appRecordsClient chỉ gửi yêu cầu đến app_records khi phiên Supabase t
 - Liệt kê tệp đám mây đọc hết từng thư mục theo trang (`listWholeFolder`, 200 mục mỗi trang). Thư mục lớn không còn bị thiếu tệp.
 - `move()` trên thư mục xếp hàng xóa từng tệp cũ trên đám mây, nên thư mục đã đổi tên không quay lại ở lần đồng bộ sau.
 - `syncWithSupabaseUsers()` tải tối đa 6 tệp cùng lúc. Nếu người dùng đổi tài khoản giữa chừng, tệp đang tải bị bỏ để không lẫn vào tài khoản mới.
+- Tệp được sửa khi đồng bộ đang tắt sẽ được xếp hàng tải lên ở lần đồng bộ sau, dựa vào bản đồng bộ lần cuối. Nếu bản trên đám mây cũng đổi, người dùng được hỏi chọn bản nào.
+- `cloud-usage.ts` tính dung lượng `OsCloud` từ kích thước tệp và key thật, và chặn khi vượt hạn mức.
 - `describeOpfsError()` đổi lỗi OPFS của trình duyệt thành câu tiếng Việt kèm đường dẫn.
 - `stats()` đếm lại (tối đa 3 lần) khi cây tệp thay đổi trong lúc đếm.
 

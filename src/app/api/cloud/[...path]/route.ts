@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { assertWithinQuota, CloudQuotaError, collectCloudFileSizes, sumSizes } from "@/lib/cloud-usage";
 import { createClient } from "@/utils/supabase/server";
 
 export const runtime = "nodejs";
@@ -7,6 +8,7 @@ export const dynamic = "force-dynamic";
 const DEFAULT_BUCKET = "webos-app-storage";
 const DEFAULT_QUOTA_MB = 100;
 const DEFAULT_MAX_FILE_MB = 20;
+const PG_PERMISSION_DENIED = "42501";
 const APP_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
 
 function getCloudConfig() {
@@ -54,6 +56,30 @@ async function requireUser() {
   return { ok: true as const, client, userId: data.user.id };
 }
 
+type CloudClient = NonNullable<Awaited<ReturnType<typeof createClient>>>;
+
+/** Reads real sizes: nothing keeps the `webos_app_cloud_usage` counters up to date. */
+async function readUsage(client: CloudClient, bucket: string, userId: string, appId: string) {
+  const [fileSizes, kvSizes] = await Promise.all([
+    collectCloudFileSizes(`${userId}/${appId}`, async (prefix, offset, limit) => {
+      const { data, error } = await client.storage.from(bucket).list(prefix, { limit, offset });
+      if (error) throw new Error(error.message);
+      return data ?? [];
+    }),
+    client
+      .from("webos_app_cloud_kv")
+      .select("key, size_bytes")
+      .eq("owner_id", userId)
+      .eq("app_id", appId)
+      .then(({ data, error }) => {
+        // Without migration 0008 this role cannot store any key; files must keep working.
+        if (error && error.code !== PG_PERMISSION_DENIED) throw new Error(error.message);
+        return new Map((data ?? []).map((row) => [String(row.key), Number(row.size_bytes ?? 0)]));
+      }),
+  ]);
+  return { fileSizes, kvSizes, usedBytes: sumSizes(fileSizes.values()) + sumSizes(kvSizes.values()) };
+}
+
 function validateAppId(appId: string | null | undefined): string | null {
   const clean = (appId ?? "").trim().toLowerCase();
   if (!APP_ID_RE.test(clean)) return null;
@@ -77,20 +103,9 @@ export async function GET(
 
   try {
     if (route === "usage") {
-      const { data: kvRows } = await client
-        .from("webos_app_cloud_kv")
-        .select("size_bytes")
-        .eq("owner_id", userId)
-        .eq("app_id", appId);
-      const kvBytes = (kvRows ?? []).reduce((sum, r) => sum + Number(r.size_bytes ?? 0), 0);
-
-      const { data: usageRow } = await client
-        .from("webos_app_cloud_usage")
-        .select("file_bytes")
-        .eq("owner_id", userId)
-        .eq("app_id", appId)
-        .maybeSingle();
-      const fileBytes = Number(usageRow?.file_bytes ?? 0);
+      const { fileSizes, kvSizes } = await readUsage(client, bucket, userId, appId);
+      const fileBytes = sumSizes(fileSizes.values());
+      const kvBytes = sumSizes(kvSizes.values());
 
       return NextResponse.json({
         appId,
@@ -209,7 +224,7 @@ export async function POST(
   const auth = await requireUser();
   if (!auth.ok) return auth.error;
   const { client, userId } = auth;
-  const { bucket, maxFileBytes } = getCloudConfig();
+  const { bucket, maxFileBytes, quotaBytes } = getCloudConfig();
   const route = path.join("/");
 
   try {
@@ -230,6 +245,8 @@ export async function POST(
         return NextResponse.json({ error: "INVALID_PATH: valueType không hợp lệ." }, { status: 400 });
       }
       const sizeBytes = Buffer.byteLength(key, "utf8") + Buffer.byteLength(value, "utf8");
+      const usage = await readUsage(client, bucket, userId, appId);
+      assertWithinQuota(usage.usedBytes, usage.kvSizes.get(key) ?? 0, sizeBytes, quotaBytes);
       const { error } = await client.from("webos_app_cloud_kv").upsert(
         {
           owner_id: userId,
@@ -259,6 +276,8 @@ export async function POST(
         );
       }
       const storagePath = `${userId}/${appId}/${rel}`;
+      const usage = await readUsage(client, bucket, userId, appId);
+      assertWithinQuota(usage.usedBytes, usage.fileSizes.get(rel) ?? 0, buf.byteLength, quotaBytes);
       const { error } = await client.storage.from(bucket).upload(storagePath, buf, {
         upsert: true,
         contentType: encoding === "base64" ? "application/octet-stream" : "text/plain; charset=utf-8",
@@ -275,6 +294,10 @@ export async function POST(
       }
       const srcPath = `${userId}/${appId}/${src}`;
       const dstPath = `${userId}/${appId}/${dst}`;
+      if (route === "files/copy") {
+        const usage = await readUsage(client, bucket, userId, appId);
+        assertWithinQuota(usage.usedBytes, 0, usage.fileSizes.get(src) ?? 0, quotaBytes);
+      }
       const op =
         route === "files/copy"
           ? await client.storage.from(bucket).copy(srcPath, dstPath)
@@ -285,6 +308,7 @@ export async function POST(
 
     return NextResponse.json({ error: "Đường dẫn Cloud API không hợp lệ." }, { status: 404 });
   } catch (err) {
+    if (err instanceof CloudQuotaError) return NextResponse.json({ error: err.message }, { status: 413 });
     return NextResponse.json(
       { error: `STORAGE_UNAVAILABLE: ${err instanceof Error ? err.message : String(err)}` },
       { status: 500 },

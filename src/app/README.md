@@ -22,7 +22,7 @@
 
 - `api/tasks/queue`, `api/tasks/dispatch`: yêu cầu phiên Supabase của chính chủ tác vụ, hoặc header `x-dispatcher-secret`. Xem `src/lib/task-access.ts`. `queue` chỉ nhận `enqueue`, `cancel`, `run_now`.
 - `api/git/remote`: tải nội dung repo với tối đa 6 yêu cầu cùng lúc, trả `omitted` và `truncated` khi chạm giới hạn.
-- `api/cloud/[...path]`: liệt kê thư mục theo trang 500 mục.
+- `api/cloud/[...path]`: liệt kê thư mục theo trang 500 mục. `POST` ghi `kv`, ghi `files` và `files/copy` trả 413 `QUOTA_EXCEEDED` khi app vượt `WEBOS_CLOUD_QUOTA_MB` (mặc định 100 MB). Ghi bản nhỏ hơn luôn được phép. Kiểm tra và ghi không nằm trong một giao dịch, nên các lần ghi đồng thời có thể vượt nhẹ. Key-value cần migration 0008.
 - `api/apps/public-bundles`: danh sách app public có gói cập nhật.
 
 ## PWA

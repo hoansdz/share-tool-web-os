@@ -35,7 +35,8 @@ import { osFs, type FsEntry, type FsStats } from "@/lib/os-fs";
 import { getCloudStorageStatus, subscribeCloudStorageStatus, type CloudStorageStatus } from "@/lib/supabase-storage";
 import { useLazyList } from "@/lib/use-lazy-list";
 import { formatBytes } from "@/lib/format";
-import { HOME, basename, dirname, displayPath, extension, joinPath, uniqueCopyPath } from "@/lib/path";
+import { foldSearchText } from "@/lib/search-text";
+import { HOME, basename, dirname, displayPath, extension, joinPath, normalizeFsPath, uniqueCopyPath } from "@/lib/path";
 import { useAuthStore } from "@/store/auth-store";
 import { useClipboardStore } from "@/store/clipboard-store";
 import { useShellStore } from "@/store/shell-store";
@@ -162,18 +163,22 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
     });
   }, [cwd, instanceId]);
 
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    // A slow answer for the previous folder must not replace the current one.
+    const seq = ++loadSeq.current;
     setLoading(true);
     try {
       const [next, usage] = await Promise.all([osFs.list(cwd), osFs.stats()]);
+      if (seq !== loadSeq.current) return;
       setEntries(next);
       setStats(usage);
       setError(null);
       setSelected((current) => (current && next.some((entry) => entry.path === current) ? current : null));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (seq === loadSeq.current) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, [cwd]);
 
@@ -231,8 +236,8 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
   }, [auth.user.id, cwd, load]);
 
   const visible = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    const list = needle ? entries.filter((entry) => entry.name.toLowerCase().includes(needle)) : [...entries];
+    const needle = foldSearchText(query.trim());
+    const list = needle ? entries.filter((entry) => foldSearchText(entry.name).includes(needle)) : [...entries];
     const direction = ascending ? 1 : -1;
     list.sort((a, b) => {
       if (a.kind !== b.kind) return a.kind === "dir" ? -1 : 1;
@@ -473,7 +478,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
                 void osFs
                   .readText(entry.path)
                   .then((text) => downloadText(entry.path, text))
-                  .catch((cause) => setError(String(cause))),
+                  .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause))),
             },
           ]
         : []),
@@ -678,7 +683,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
             <ToolButton
               title="Đồng bộ tệp"
               disabled={!canSync}
-              onClick={() => void osFs.syncWithSupabaseUsers().catch((cause) => setError(String(cause)))}
+              onClick={() => void osFs.syncWithSupabaseUsers().catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))}
             >
               <Cloud className="size-4" aria-hidden />
             </ToolButton>
@@ -716,8 +721,11 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
                 onChange={(event) => setPathDraft(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") {
-                    const value = pathDraft.trim();
-                    go(value === "~" || value === "" ? HOME : value.startsWith("/") ? value : joinPath(cwd, value));
+                    try {
+                      go(pathDraft.trim() ? normalizeFsPath(pathDraft, cwd) : HOME);
+                    } catch (cause) {
+                      setError(cause instanceof Error ? cause.message : String(cause));
+                    }
                   }
                 }}
                 className="min-w-0 flex-1 bg-transparent py-1 font-mono text-xs text-[var(--os-fg)] outline-none"

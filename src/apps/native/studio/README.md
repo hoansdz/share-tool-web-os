@@ -100,3 +100,5 @@ Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studi
 - GitLab nhận cả dự án trong nhóm con (`nhom/nhom-con/ten-kho`).
 
 Đổi tên bằng phím tắt sẽ đóng gợi ý hoàn tất và gợi ý tham số đang mở.
+
+Khi đổi tên bằng F2, Studio ẩn gợi ý và thanh thông tin của tên cũ cho đến khi con trỏ di chuyển.

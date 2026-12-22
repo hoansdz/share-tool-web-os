@@ -23,3 +23,5 @@ Mục Cài đặt đọc phiên bản WebOS từ trường `version` trong `pack
 - "Xoá toàn bộ tệp" trong Cài đặt chỉ xóa trên thiết bị; hộp thoại nói rõ bản trên đám mây sẽ được tải về lại.
 
 `ToolButton` có màu di chuột riêng cho nút chính và nút đang bật để chữ luôn đọc được (`ui.test.ts`).
+
+Tệp tin: ô đường dẫn nhận `~`, đường dẫn tuyệt đối và tương đối. Bộ lọc không phân biệt dấu tiếng Việt. Kết quả đọc chậm của thư mục cũ không thay danh sách của thư mục đang mở.

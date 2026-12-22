@@ -29,7 +29,7 @@ vi.mock("@/lib/supabase-storage", () => ({
 
 import { OsFileSystem } from "@/lib/os-fs";
 import { downloadFileFromSupabaseUsers } from "@/lib/supabase-storage";
-import { clearSyncQueueForTests, enqueueSyncOperation } from "@/lib/sync-queue";
+import { clearSyncQueueForTests, computeContentHash, enqueueSyncOperation, setKnownRemoteHash } from "@/lib/sync-queue";
 
 describe("OsFileSystem syncAndMergeLocalWithSupabase", () => {
   const storage = new Map<string, string>();
@@ -137,6 +137,43 @@ describe("OsFileSystem syncAndMergeLocalWithSupabase", () => {
       expect(await fs.exists("/home/Documents/old/a.txt")).toBe(false);
       expect(await fs.readText("/home/Documents/older.txt")).toBe("unrelated");
       expect(flushMock).toHaveBeenCalledWith(userId);
+    } finally {
+      clearSyncQueueForTests(userId);
+    }
+  });
+
+  it("never drops an edit made while sync was off", async () => {
+    const userId = "user-off";
+    const path = "/home/Documents/note.txt";
+    const fs = new OsFileSystem({ backend: "memory", enforcePermissions: true });
+    useAuthStore.getState().setSupabaseUser({ id: userId, role: "editor" });
+    await fs.setUserScope(userId);
+    setKnownRemoteHash(userId, path, computeContentHash("synced"));
+    useAuthStore.getState().setCloudSyncEnabled(false);
+    await fs.writeText(path, "edited while off");
+    useAuthStore.getState().setCloudSyncEnabled(true);
+    queuedUploads.length = 0;
+
+    try {
+      // Another device saved later: keep the local text and let the queue raise the conflict.
+      remoteFiles.set(path, { text: "other device", updatedAt: Date.now() + 60_000 });
+      expect(await fs.syncAndMergeLocalWithSupabase()).toEqual({ pulled: 0, merged: 0 });
+      expect(await fs.readText(path)).toBe("edited while off");
+      expect(queuedUploads).toEqual([{ userId, path, text: "edited while off" }]);
+
+      // The cloud is older: the edit is simply uploaded.
+      queuedUploads.length = 0;
+      remoteFiles.set(path, { text: "synced", updatedAt: 1000 });
+      await fs.syncAndMergeLocalWithSupabase();
+      expect(queuedUploads).toEqual([{ userId, path, text: "edited while off" }]);
+
+      // No local edit: the newer cloud version is pulled as before.
+      queuedUploads.length = 0;
+      setKnownRemoteHash(userId, path, computeContentHash("edited while off"));
+      remoteFiles.set(path, { text: "newer", updatedAt: Date.now() + 60_000 });
+      expect((await fs.syncAndMergeLocalWithSupabase()).pulled).toBe(1);
+      expect(await fs.readText(path)).toBe("newer");
+      expect(queuedUploads).toEqual([]);
     } finally {
       clearSyncQueueForTests(userId);
     }

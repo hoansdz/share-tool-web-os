@@ -21,6 +21,12 @@ interface TaskWindowInfo {
   labelSuffix?: string;
 }
 
+/** Window titles often start with the app name ("Editor — a.txt"); do not repeat it. */
+function windowLabel(appLabel: string, suffix: string | undefined, index: number): string {
+  if (!suffix || suffix === appLabel) return `${appLabel} · Cửa sổ ${index + 1}`;
+  return suffix.startsWith(`${appLabel} — `) ? suffix : `${appLabel} — ${suffix}`;
+}
+
 export const Taskbar = memo(function Taskbar() {
   const { openContextMenu } = useContextMenu();
   const windowMeta = useShellStore(
@@ -97,7 +103,7 @@ export const Taskbar = memo(function Taskbar() {
     const rect = anchor.getBoundingClientRect();
     const items: ContextMenuItem[] = appWindows.map((win, index) => ({
       id: `switch-${win.instanceId}`,
-      label: win.labelSuffix ? `${baseLabel} — ${win.labelSuffix}` : `${baseLabel} · Cửa sổ ${index + 1}`,
+      label: windowLabel(baseLabel, win.labelSuffix, index),
       hint: win.instanceId === activeId && !win.minimized ? "Đang mở" : win.minimized ? "Thu nhỏ" : undefined,
       icon: ExternalLink,
       onSelect: () => useShellStore.getState().focusWindow(win.instanceId),
@@ -223,7 +229,7 @@ export const Taskbar = memo(function Taskbar() {
       appWindows.forEach((win, index) => {
         items.push({
           id: `win-${win.instanceId}`,
-          label: win.labelSuffix ? `${label} — ${win.labelSuffix}` : `${label} · Cửa sổ ${index + 1}`,
+          label: windowLabel(label, win.labelSuffix, index),
           hint: win.instanceId === activeId && !win.minimized ? "Đang mở" : win.minimized ? "Thu nhỏ" : undefined,
           icon: ExternalLink,
           onSelect: () => useShellStore.getState().focusWindow(win.instanceId),

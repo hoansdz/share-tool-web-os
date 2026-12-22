@@ -44,3 +44,5 @@ Icon app nằm trên desktop (kiểu Windows/Unix), dock đáy chỉ là nơi gh
 WebOS không tự cài template khi khởi động hoặc mở liên kết chia sẻ. Tài khoản thật chỉ được tạo các thư mục cơ bản. Các file đã lưu được giữ nguyên. Template Studio và kiểm thử riêng cho SDK không thay thế dữ liệu cá nhân.
 
 "Đóng tất cả" trên desktop và thanh tác vụ hỏi lại khi còn cửa sổ chưa lưu. "Xóa ứng dụng" luôn hỏi lại.
+
+Menu của thanh tác vụ không lặp tên app khi tiêu đề cửa sổ đã bắt đầu bằng tên đó.

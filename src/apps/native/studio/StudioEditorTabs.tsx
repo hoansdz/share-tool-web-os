@@ -1052,6 +1052,8 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
               setCompletion(null);
               setSignatureHelp(null);
               setCompilerSignatureHelp(null);
+              if (typeHoverTimerRef.current) clearTimeout(typeHoverTimerRef.current);
+              setHoverInfo(null);
               onRenameSymbol?.(activeTab, getFileText(activeTab), offset);
             }}
             onSaveShortcut={onSaveFile}
