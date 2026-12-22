@@ -100,7 +100,7 @@ export const STORE_APPS: readonly StoreApp[] = [
     id: "note",
     name: "Lịch & Tự động hóa",
     author: "WebOS Admin",
-    version: "2.0.0",
+    version: "2.0.1",
     tagline: "Ghi chú, đặt lịch hẹn và hàng đợi tác vụ Edge Function (Thông báo, Webhook, Telegram) viết bằng Autolang",
     category: "utility",
     icon: "notebook",

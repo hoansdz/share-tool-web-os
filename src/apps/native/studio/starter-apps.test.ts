@@ -38,7 +38,8 @@ async function startApp(templateId: string, setup?: (host: WorkerHostAPI) => voi
   host.ui.render = (json) => { schema = JSON.parse(json); };
   host.ui.renderSchema = (next) => { schema = next; };
   const engine = new AutolangEngineAdapter({
-    instanceId: templateId, manifest, source: template.files[template.entry], modules: {},
+    instanceId: templateId, manifest, source: template.files[template.entry],
+    modules: Object.fromEntries(Object.entries(template.files).filter(([path]) => path !== template.entry)),
     host, setEvent: (event) => host.setEvent(event),
   });
   expect(await engine.init()).toMatchObject({ ok: true });
@@ -208,4 +209,51 @@ describe("saved history", () => {
     expect(screen).toContain("Viết báo cáo");
     expect(screen.indexOf("Đọc sách")).toBeLessThan(screen.indexOf("Viết báo cáo"));
   }, 30_000);
+});
+
+// The app used to copy every record into OsDb before writing its own file, so
+// one OsDb limit (32 KB a record, 2000 records) stopped the real save.
+describe("note template saving", () => {
+  afterEach(stopApp);
+
+  it("saves a note longer than one OsDb record", async () => {
+    const long = "Nội dung dài. ".repeat(4_000);
+    app = await startApp("note", (host) => {
+      host.data.writeText("notes.json", JSON.stringify([
+        { id: "n_1", title: "Dài", category: "Công việc", pinned: false, content: long, updatedAt: "2026-01-01 08:00" },
+      ]));
+      host.state.set("seeded", "1");
+      host.state.set("note.selected", "n_1");
+    });
+    await app.send("change", "note.title.n_1", "Tên mới");
+    const saved = JSON.parse(app.host.data.readText("notes.json")) as Array<{ title: string; content: string }>;
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ title: "Tên mới", content: long });
+  }, 60_000);
+
+  it("keeps saved notes when only the first-run flag is missing", async () => {
+    app = await startApp("note", (host) => {
+      host.data.writeText("notes.json", JSON.stringify([
+        { id: "n_9", title: "Ghi chú thật", category: "Công việc", pinned: false, content: "abc", updatedAt: "2026-01-01 08:00" },
+      ]));
+    });
+    expect(app.host.data.readText("notes.json")).toContain("Ghi chú thật");
+    expect(app.host.data.exists("schedules-v2.json")).toBe(0);
+  }, 60_000);
+
+  it("keeps a copy of a notes file it cannot read", async () => {
+    app = await startApp("note", (host) => {
+      host.data.writeText("notes.json", "[{hỏng");
+      host.state.set("seeded", "1");
+    });
+    expect(app.host.data.readText("notes.json.bak")).toBe("[{hỏng");
+  }, 60_000);
+
+  it("removes the old OsDb copies", async () => {
+    app = await startApp("note", (host) => {
+      host.data.writeText("notes.json", "[]");
+      dbPut(host, "note_notes", "n_1", { id: "n_1" });
+    });
+    expect(dbList(app.host, "note_notes")).toHaveLength(0);
+  }, 60_000);
 });

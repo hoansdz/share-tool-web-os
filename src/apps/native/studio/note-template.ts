@@ -423,35 +423,30 @@ val DB_SCHEDULES: String = "note_schedules"
 val DB_TRASH: String = "note_trash"
 val DB_LOGS: String = "note_exec_logs"
 
-fun syncNotesToDb(notes: Array<NoteItem>) {
-    OsDb.clear(DB_NOTES)
-    var i: Int = 0
-    while (i < notes.size()) {
-        val n = notes[i]
-        val nid = n.id + ""
-        val payload: String = Json.encodeToString(NoteItem(nid, n.title + "", n.category + "", n.pinned, n.content + "", n.updatedAt + ""))
-        OsDb.put(DB_NOTES, nid, payload)
-        i = i + 1
+// Bản trước chép mọi bản ghi sang OsDb rồi mới ghi tệp. App không bao giờ đọc
+// bản chép đó, nhưng giới hạn của OsDb lại chặn luôn lần ghi tệp.
+fun dropOldDbCopies() {
+    try {
+        if (OsDb.count(DB_NOTES) > 0) { OsDb.clear(DB_NOTES) }
+        if (OsDb.count(DB_SCHEDULES) > 0) { OsDb.clear(DB_SCHEDULES) }
+        if (OsDb.count(DB_TRASH) > 0) { OsDb.clear(DB_TRASH) }
+        if (OsDb.count(DB_LOGS) > 0) { OsDb.clear(DB_LOGS) }
+    } catch (e) {
+        println("Không dọn được bản chép cũ trong OsDb")
     }
 }
 
-fun syncSchedulesToDb(items: Array<ScheduleItem>) {
-    OsDb.clear(DB_SCHEDULES)
-    var i: Int = 0
-    while (i < items.size()) {
-        val r = items[i]
-        val sid = r.id + ""
-        val payload: String = Json.encodeToString(ScheduleItem(
-            sid, r.title + "", r.dueAt + "", r.repeatMinutes, r.priority + "", r.noteId + "", r.done,
-            r.detail + "", r.actionType + "", r.targetUrl + "", r.payloadJson + "", r.queueStatus + "",
-            r.lastRunAt + "", r.lastRunResult + ""
-        ))
-        OsDb.put(DB_SCHEDULES, sid, payload)
-        i = i + 1
+// Giữ lại tệp không đọc được, vì lần lưu kế tiếp sẽ ghi đè lên nó.
+fun keepUnreadableFile(path: String) {
+    try {
+        OsData.writeText(path + ".bak", OsData.readText(path))
+    } catch (e) {
+        println("Không sao lưu được " + path)
     }
 }
 
 fun loadStoredNotes(): Array<NoteItem> {
+    dropOldDbCopies()
     if (!OsData.exists(NOTES_FILE)) { return [] }
     try {
         val raw = Json.decodeArrayFromString<NoteItem>(OsData.readText(NOTES_FILE))
@@ -464,26 +459,17 @@ fun loadStoredNotes(): Array<NoteItem> {
         }
         return out
     } catch (e) {
+        keepUnreadableFile(NOTES_FILE)
         return []
     }
 }
 
 fun saveStoredNotes(notes: Array<NoteItem>) {
-    syncNotesToDb(notes)
     val payload: String = Json.encodeToString(notes)
     OsData.writeText(NOTES_FILE, payload)
 }
 
 fun saveTrashedNotesList(items: Array<TrashedNoteItem>) {
-    OsDb.clear(DB_TRASH)
-    var i: Int = 0
-    while (i < items.size()) {
-        val r = items[i]
-        val tid = r.id + ""
-        val recPayload: String = Json.encodeToString(TrashedNoteItem(tid, r.title + "", r.category + "", r.pinned, r.content + "", r.updatedAt + "", r.deletedAt + ""))
-        OsDb.put(DB_TRASH, tid, recPayload)
-        i = i + 1
-    }
     val payload: String = Json.encodeToString(items)
     OsData.writeText(TRASH_FILE, payload)
 }
@@ -507,8 +493,6 @@ fun loadTrashedNotes(): Array<TrashedNoteItem> {
 
 fun saveTrashedNote(item: TrashedNoteItem) {
     val tid = item.id + ""
-    val payload: String = Json.encodeToString(item)
-    OsDb.put(DB_TRASH, tid, payload)
     var next: Array<TrashedNoteItem> = [item]
     val existing = loadTrashedNotes()
     var i: Int = 0
@@ -524,7 +508,6 @@ fun saveTrashedNote(item: TrashedNoteItem) {
 }
 
 fun removeTrashedNote(id: String) {
-    OsDb.remove(DB_TRASH, id)
     val existing = loadTrashedNotes()
     var kept: Array<TrashedNoteItem> = []
     var i: Int = 0
@@ -540,7 +523,6 @@ fun removeTrashedNote(id: String) {
 }
 
 fun clearTrashedNotes() {
-    OsDb.clear(DB_TRASH)
     OsData.writeText(TRASH_FILE, "[]")
 }
 
@@ -580,9 +562,6 @@ fun loadExecLogs(): Array<ExecLogItem> {
 }
 
 fun appendExecLog(item: ExecLogItem) {
-    val lid = item.id + ""
-    val payload: String = Json.encodeToString(item)
-    OsDb.put(DB_LOGS, lid, payload)
     var next: Array<ExecLogItem> = [item]
     val existing = loadExecLogs()
     var i: Int = 0
@@ -595,7 +574,6 @@ fun appendExecLog(item: ExecLogItem) {
 }
 
 fun clearExecLogs() {
-    OsDb.clear(DB_LOGS)
     OsData.writeText(LOGS_FILE, "[]")
 }
 
@@ -665,11 +643,9 @@ fun loadStoredSchedules(): Array<ScheduleItem> {
                 )
                 i = i + 1
             }
-            if (out.size() > 0) {
-                syncSchedulesToDb(out)
-            }
             return out
         } catch (e) {
+            keepUnreadableFile(SCHEDULES_FILE)
             return []
         }
     }
@@ -681,7 +657,6 @@ fun loadStoredSchedules(): Array<ScheduleItem> {
 }
 
 fun saveStoredSchedules(items: Array<ScheduleItem>) {
-    syncSchedulesToDb(items)
     val payload: String = Json.encodeToString(items)
     OsData.writeText(SCHEDULES_FILE, payload)
 }
@@ -964,7 +939,9 @@ class NoteWorkspace {
         this.draftPayloadJson = OsState.get("sched.draftPayloadJson", "{}")
         this.draftPayloadError = validateJsonText(this.draftPayloadJson)
 
-        if (OsState.get("seeded") != "1") {
+        // Cờ "seeded" nằm ở tệp khác với dữ liệu. Chỉ tạo mẫu khi thật sự chưa có gì.
+        val hasSavedData = OsData.exists(NOTES_FILE) || OsData.exists(SCHEDULES_FILE) || OsData.exists(LEGACY_SCHEDULES_FILE)
+        if (OsState.get("seeded") != "1" && !hasSavedData) {
             val now = OsTime.local()
             val sample1 = NoteItem(
                 "n_1",
@@ -3793,7 +3770,7 @@ export const NOTE_STUDIO_TEMPLATE: ProjectTemplate = {
   id: "note",
   name: "Lịch & Tự động hóa",
   author: "WebOS Admin",
-  version: "2.0.0",
+  version: "2.0.1",
   engine: "autolang",
   entry: "main.atl",
   description: "Ứng dụng Lịch & Tự động hóa kèm ghi chú nhiều mục và hàng đợi tác vụ Edge Function (Thông báo, Webhook, Telegram), viết 100% bằng Autolang Design System.",
