@@ -913,8 +913,8 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
     z.object({
       type: z.literal("statusbar"),
       id: OPTIONAL_ID,
-      items: z.array(z.string().max(160)).max(16),
-      rightItems: z.array(z.string().max(160)).max(16).optional(),
+      items: z.array(z.string().max(500)).max(16),
+      rightItems: z.array(z.string().max(500)).max(16).optional(),
       dotColor: paint.optional(),
       contextMenu: CONTEXT_MENU,
       rightClick: z.boolean().optional(),

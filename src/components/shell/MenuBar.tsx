@@ -129,7 +129,7 @@ export const MenuBar = memo(function MenuBar() {
           <div
             role="dialog"
             aria-label="Trung tâm thông báo"
-            className="absolute right-1 bottom-full mb-2 z-[9600] w-80 max-w-[calc(100vw-24px)] rounded-xl border border-[var(--os-line)] bg-[var(--os-surface-strong)] p-2.5 shadow-lg"
+            className="absolute right-1 bottom-full mb-2 z-[9600] w-[480px] max-w-[calc(100vw-24px)] rounded-xl border border-[var(--os-line)] bg-[var(--os-surface-strong)] p-3.5 shadow-lg"
           >
             <div className="mb-2 flex items-center justify-between border-b border-[var(--os-line-soft)] pb-1.5">
               <span className="text-[12px] font-semibold text-[var(--os-fg)]">Thông báo ({notifications.length})</span>
@@ -143,9 +143,9 @@ export const MenuBar = memo(function MenuBar() {
               </button>
             </div>
             {notifications.length === 0 ? (
-              <p className="py-6 text-center text-[11px] text-[var(--os-muted)]">Chưa có thông báo nào.</p>
+              <p className="py-9 text-center text-[11px] text-[var(--os-muted)]">Chưa có thông báo nào.</p>
             ) : (
-              <ul className="os-scroll max-h-[min(18rem,60dvh)] space-y-1.5 overflow-y-auto">
+              <ul className="os-scroll max-h-[min(27rem,75dvh)] space-y-1.5 overflow-y-auto">
                 {notifications.map((item) => (
                   <li
                     key={item.id}

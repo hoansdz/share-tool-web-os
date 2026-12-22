@@ -22,7 +22,8 @@ class MonitorConfig(
     var lastError: String,
     var consecutiveFailures: Int,
     var createdAt: Int,
-    var updatedAt: Int
+    var updatedAt: Int,
+    var syncStatus: String = "SYNCED"
 )
 
 class CheckResult(
@@ -114,6 +115,7 @@ fun statusLabel(status: String): String {
         "DEGRADED" -> "DEGRADED"
         "PAUSED" -> "PAUSED"
         "PENDING" -> "PENDING"
+        "PENDING_DELETE" -> "PENDING_DELETE"
         else -> "UNKNOWN"
     }
 }

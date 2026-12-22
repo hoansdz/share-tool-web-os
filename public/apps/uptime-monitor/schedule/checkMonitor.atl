@@ -58,6 +58,25 @@ if (!testOnly) {
     try {
         OsCloud.writeText(statusPath, statusJson)
         updateIncidentForCheck(monitorId, monitorName, check.status, check.errorType, checkedAtMs, runId)
+        val checksPath = "uptime/checks/" + monitorId + ".json"
+        var canWriteChecks: Bool = true
+        var existingChecks: Array<CheckResult> = []
+        try {
+            if (OsCloud.exists(checksPath)) {
+                val rawChecks = OsCloud.readText(checksPath)
+                if (rawChecks != "") {
+                    existingChecks = Json.decodeArrayFromString<CheckResult>(rawChecks)
+                }
+            }
+        } catch (readErr) {
+            canWriteChecks = false
+            OsTask.log("Bỏ qua ghi " + checksPath + " để tránh ghi đè dữ liệu hỏng")
+        }
+        if (canWriteChecks) {
+            existingChecks.add(statusRecord)
+            val checksPayload: String = Json.encodeToString(existingChecks)
+            OsCloud.writeText(checksPath, checksPayload)
+        }
     } catch (e) {
         OsTask.log("Không thể lưu kết quả kiểm tra lên OsCloud")
     }

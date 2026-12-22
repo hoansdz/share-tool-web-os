@@ -11,6 +11,9 @@ val SETTINGS_FILE = "settings.json"
 val MAX_LOCAL_HISTORY = 2000
 
 fun cloneMonitor(r: MonitorConfig): MonitorConfig {
+    val rawStatus = r.lastStatus + ""
+    val rawSync = r.syncStatus + ""
+    val resolvedSync = if (rawSync != "") rawSync else if (rawStatus == "PENDING_DELETE") "PENDING_DELETE" else "SYNCED"
     return MonitorConfig(
         r.id + "",
         r.name + "",
@@ -26,14 +29,15 @@ fun cloneMonitor(r: MonitorConfig): MonitorConfig {
         r.notifyDown,
         r.notifyRecovery,
         r.taskName + "",
-        r.lastStatus + "",
+        rawStatus,
         r.lastHttpStatus,
         r.lastDurationMs,
         r.lastCheckedAt,
         r.lastError + "",
         r.consecutiveFailures,
         r.createdAt,
-        r.updatedAt
+        r.updatedAt,
+        resolvedSync
     )
 }
 

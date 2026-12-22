@@ -31,6 +31,12 @@ import { detectLanguage, formatCode } from "@/lib/code-formatter";
 import { basename, displayPath } from "@/lib/path";
 import { useSettingsStore } from "@/store/settings-store";
 import { ToolButton } from "../ui";
+import type { AScriptSymbols, ATypeMeta, AVarMeta } from "autolang-compiler";
+import {
+  getAutolangScopeInWorker,
+  getAutolangSymbolsInWorker,
+  getAutolangTypeInWorker,
+} from "./autolang-check-client";
 import {
   getCompletions,
   getHoverInfo,
@@ -67,6 +73,17 @@ interface StudioEditorTabsProps {
   onOpenHistory?(path: string): void;
   onSaveFile(): void;
   onNewFile(): void;
+}
+
+function resolveEntryRelPath(activeTab: string, projectFiles: Record<string, string>): string {
+  const normTab = activeTab.replace(/\\/g, "/");
+  for (const key of Object.keys(projectFiles)) {
+    const normKey = key.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (normTab === normKey || normTab.endsWith(`/${normKey}`)) {
+      return normKey;
+    }
+  }
+  return normTab.replace(/^\/+/, "");
 }
 
 export const StudioEditorTabs = memo(function StudioEditorTabs({
@@ -121,6 +138,13 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
   } | null>(null);
   const [signatureHelp, setSignatureHelp] = useState<SignatureHelpInfo | null>(null);
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
+  const [compilerSymbols, setCompilerSymbols] = useState<AScriptSymbols | null>(null);
+  const symbolsRequestSeqRef = useRef(0);
+  const hoverRequestSeqRef = useRef(0);
+  const scopeRequestSeqRef = useRef(0);
+  const sourceRevRef = useRef(0);
+  const typeHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const symbolsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const editorInputRef = useRef<HTMLTextAreaElement>(null);
   const codeSurfaceRef = useRef<CodeSurfaceHandle>(null);
@@ -135,7 +159,36 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
     setCompletion(null);
     setSignatureHelp(null);
     setHoverInfo(null);
+    setCompilerSymbols(null);
+    sourceRevRef.current += 1;
+    if (typeHoverTimerRef.current) clearTimeout(typeHoverTimerRef.current);
+    if (symbolsTimerRef.current) clearTimeout(symbolsTimerRef.current);
   }, [activeTab]);
+
+  useEffect(() => {
+    if (!activeTab || !isAutolangActive) return;
+    if (symbolsTimerRef.current) clearTimeout(symbolsTimerRef.current);
+    const reqSeq = ++symbolsRequestSeqRef.current;
+    const rev = sourceRevRef.current;
+    symbolsTimerRef.current = setTimeout(() => {
+      const files = { ...(getProjectFiles?.() ?? {}) };
+      const currentText = getFileText(activeTab);
+      const entryFile = resolveEntryRelPath(activeTab, files);
+      const relFiles: Record<string, string> = {};
+      for (const [k, v] of Object.entries(files)) {
+        relFiles[k.replace(/\\/g, "/").replace(/^\/+/, "")] = v;
+      }
+      relFiles[entryFile] = currentText;
+      void getAutolangSymbolsInWorker({ entryFile, files: relFiles }).then((syms) => {
+        if (reqSeq === symbolsRequestSeqRef.current && rev === sourceRevRef.current && syms) {
+          setCompilerSymbols(syms);
+        }
+      });
+    }, 600);
+    return () => {
+      if (symbolsTimerRef.current) clearTimeout(symbolsTimerRef.current);
+    };
+  }, [activeTab, getFileText, getProjectFiles, isAutolangActive]);
 
   useEffect(() => {
     if (!completion) return;
@@ -322,6 +375,34 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
       const hover = getHoverInfo(info.text, info.offset, projectFiles, activeTab);
       setHoverInfo(hover);
 
+      const relFiles: Record<string, string> = {};
+      const entryFile = resolveEntryRelPath(activeTab, projectFiles);
+      for (const [k, v] of Object.entries(projectFiles)) {
+        relFiles[k.replace(/\\/g, "/").replace(/^\/+/, "")] = v;
+      }
+      relFiles[entryFile] = info.text;
+      const rev = sourceRevRef.current;
+
+      if (typeHoverTimerRef.current) clearTimeout(typeHoverTimerRef.current);
+      if (hover) {
+        const hoverSeq = ++hoverRequestSeqRef.current;
+        typeHoverTimerRef.current = setTimeout(() => {
+          void getAutolangTypeInWorker({
+            entryFile,
+            files: relFiles,
+            line: info.line,
+            column: info.col,
+          }).then((meta: ATypeMeta | null) => {
+            if (hoverSeq !== hoverRequestSeqRef.current || rev !== sourceRevRef.current || !meta?.name) return;
+            setHoverInfo((prev) =>
+              prev && prev.symbol === hover.symbol && !prev.signature.includes(meta.name)
+                ? { ...prev, signature: `${prev.signature} (kiểu: ${meta.name}${meta.nullable ? "?" : ""})` }
+                : prev,
+            );
+          });
+        }, 350);
+      }
+
       const charBefore = info.offset > 0 ? info.text[info.offset - 1] : "";
       const wordMatch = info.text.slice(0, info.offset).match(/[A-Za-z0-9_@]+$/);
       const shouldShow = force || charBefore === "." || (wordMatch !== null && wordMatch[0].length >= 2);
@@ -329,8 +410,39 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
         setCompletion(null);
         return;
       }
+      const prefix = (wordMatch?.[0] ?? "").toLowerCase();
       const result = getCompletions(info.text, info.offset, projectFiles, activeTab);
-      if (result.items.length === 0) {
+      const mergedItems: CompletionItem[] = [...result.items];
+      const seenLabels = new Set(mergedItems.map((it) => it.label));
+      if (compilerSymbols && charBefore !== ".") {
+        for (const cls of compilerSymbols.classes) {
+          if (!seenLabels.has(cls.name) && (!prefix || cls.name.toLowerCase().startsWith(prefix))) {
+            seenLabels.add(cls.name);
+            mergedItems.push({
+              label: cls.name,
+              insertText: cls.name,
+              kind: "class",
+              detail: cls.library || "compiler",
+              documentation: cls.description || undefined,
+              sortKey: `1-cls-${cls.name}`,
+            });
+          }
+        }
+        for (const fn of compilerSymbols.functions) {
+          if (fn.ownerClassId === null && !seenLabels.has(fn.name) && (!prefix || fn.name.toLowerCase().startsWith(prefix))) {
+            seenLabels.add(fn.name);
+            mergedItems.push({
+              label: fn.name,
+              insertText: `${fn.name}()`,
+              kind: "function",
+              detail: fn.returnType?.name || "Void",
+              documentation: fn.description || undefined,
+              sortKey: `2-fn-${fn.name}`,
+            });
+          }
+        }
+      }
+      if (mergedItems.length === 0) {
         setCompletion(null);
         return;
       }
@@ -350,15 +462,45 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
         nextLeft = Math.max(8, Math.min(rect.left + info.leftPx, window.innerWidth - popupWidth - 8));
       }
       setCompletion({
-        items: result.items,
+        items: mergedItems,
         replaceStart: result.replaceStart,
         replaceEnd: result.replaceEnd,
         activeIndex: 0,
         topPx: nextTop,
         leftPx: nextLeft,
       });
+      if (charBefore !== ".") {
+        const scopeSeq = ++scopeRequestSeqRef.current;
+        void getAutolangScopeInWorker({
+          entryFile,
+          files: relFiles,
+          line: info.line,
+          column: info.col,
+        }).then((scopeVars: AVarMeta[]) => {
+          if (scopeSeq !== scopeRequestSeqRef.current || rev !== sourceRevRef.current || scopeVars.length === 0) return;
+          setCompletion((prev) => {
+            if (!prev) return prev;
+            const existing = new Set(prev.items.map((it) => it.label));
+            const extra: CompletionItem[] = [];
+            for (const v of scopeVars) {
+              if (!existing.has(v.name) && (!prefix || v.name.toLowerCase().startsWith(prefix))) {
+                existing.add(v.name);
+                extra.push({
+                  label: v.name,
+                  insertText: v.name,
+                  kind: "variable",
+                  detail: v.type?.name ? `${v.type.name}${v.type.nullable ? "?" : ""}` : "scope",
+                  sortKey: `0-scope-${v.name}`,
+                });
+              }
+            }
+            if (extra.length === 0) return prev;
+            return { ...prev, items: [...extra, ...prev.items] };
+          });
+        });
+      }
     },
-    [activeTab, fontSize, getProjectFiles, isAutolangActive],
+    [activeTab, compilerSymbols, fontSize, getProjectFiles, isAutolangActive],
   );
 
   const handleEditorKeyIntercept = useCallback(

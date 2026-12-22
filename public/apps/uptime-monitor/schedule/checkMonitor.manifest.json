@@ -19,7 +19,7 @@
   },
   "output": {
     "type": "object",
-    "required": ["monitorId", "status", "statusCode", "durationMs", "checkedAt", "attempts", "errorType", "error"],
+    "required": ["monitorId", "status", "statusCode", "durationMs", "checkedAt", "attempts", "errorType", "error", "runId", "checkedAtMs"],
     "properties": {
       "monitorId": { "type": "string" },
       "status": { "type": "string" },

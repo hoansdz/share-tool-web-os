@@ -706,7 +706,7 @@ https://<host>/?shared=calculator`,
       {
         kind: "bullets",
         items: [
-          "Đã xác minh trên 0.0.36: Json.decodeArrayFromString<T> và Json.encodeToString hoạt động trực tiếp với lớp @json (hoặc lớp dữ liệu chuẩn), không cần sao chép từng trường bằng + \"\".",
+          "Đã xác minh trên 0.0.36: Json.decodeArrayFromString<T> hoạt động trực tiếp với lớp @json (hoặc lớp dữ liệu chuẩn), không cần sao chép từng trường bằng + \"\". Riêng khi truyền kết quả Json.encodeToString(...) vào hàm/method native có overload (như OsCloud.writeText), vẫn phải gán val payload: String = Json.encodeToString(items) trước.",
           "Đã hỗ trợ for (x in arr) trên Array<Class>, truyền trực tiếp thuộc tính đối tượng vào hàm và lambda / higher-order function.",
           "Dùng OsFs.treeNodes(\"\") để lấy các nút cho Tree và giảm cấp phát trong WASM. Native DTO từ OsFs vẫn được SDK sao chép an toàn phía trong.",
           "s[i] trả về Char. So sánh ký tự với '0' và '9', tránh dùng > hoặc < giữa hai String.",
@@ -736,7 +736,8 @@ fun loadTodos(): Array<TodoItem> {
 }
 
 fun saveTodos(items: Array<TodoItem>) {
-    OsData.writeText("todos.json", Json.encodeToString(items))
+    val payload: String = Json.encodeToString(items)
+    OsData.writeText("todos.json", payload)
 }`,
       },
     ],

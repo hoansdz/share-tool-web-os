@@ -1600,25 +1600,25 @@ function renderNode(
     case "statusbar": {
       const dotBg = resolvePaint(node.dotColor);
       return (
-        <div className="os-widget-status flex min-w-0 flex-wrap items-center gap-3 rounded-md border border-[var(--os-line-soft)] bg-[var(--os-card-bg)] px-2.5 py-1 font-mono text-[10px] text-[var(--os-muted)]">
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="os-widget-status flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-[var(--os-line-soft)] bg-[var(--os-card-bg)] px-3 py-2 font-mono text-xs leading-relaxed text-[var(--os-muted)]">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             {dotBg ? (
               <span
                 className="os-statusbar-dot shrink-0 rounded-full"
-                style={{ width: 7, height: 7, background: dotBg }}
+                style={{ width: 8, height: 8, background: dotBg }}
                 aria-hidden
               />
             ) : null}
             {node.items.map((item, index) => (
-              <span key={index} className="truncate">
+              <span key={index} className="break-words">
                 {item}
               </span>
             ))}
           </div>
           {node.rightItems && node.rightItems.length > 0 ? (
-            <div className="ml-auto flex min-w-0 items-center gap-3">
+            <div className="ml-auto flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
               {node.rightItems.map((item, index) => (
-                <span key={index} className="truncate">
+                <span key={index} className="break-words">
                   {item}
                 </span>
               ))}

@@ -27,7 +27,8 @@ fun loadServerIncidents(): LoadIncidentsResult {
 
 fun saveServerIncidents(items: Array<IncidentRecord>): Void {
     try {
-        OsCloud.writeText("uptime/incidents.json", Json.encodeToString(items))
+        val payload: String = Json.encodeToString(items)
+        OsCloud.writeText("uptime/incidents.json", payload)
     } catch (e) {
         OsTask.log("Không thể lưu incident lên OsCloud")
     }

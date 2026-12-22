@@ -34,7 +34,8 @@ try {
                 }
             }
             if (deletedChecks > 0) {
-                OsCloud.writeText("uptime/checks.json", Json.encodeToString(keptChecks))
+                val checksPayload: String = Json.encodeToString(keptChecks)
+                OsCloud.writeText("uptime/checks.json", checksPayload)
             }
         }
     }
@@ -59,7 +60,8 @@ try {
                 }
             }
             if (deletedIncidents > 0) {
-                OsCloud.writeText("uptime/incidents.json", Json.encodeToString(kept))
+                val incidentsPayload: String = Json.encodeToString(kept)
+                OsCloud.writeText("uptime/incidents.json", incidentsPayload)
             }
         }
     }
