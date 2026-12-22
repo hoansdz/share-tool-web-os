@@ -63,22 +63,55 @@ type StreamEvent struct {
 // EventEmitter receives streaming events during execution.
 type EventEmitter func(ev StreamEvent)
 
+// DiagnosticEntry represents a structured compiler diagnostic emitted by Autolang.
+type DiagnosticEntry struct {
+	File     string `json:"file"`
+	Line     uint32 `json:"line"`
+	Col      uint32 `json:"col"`
+	EndLine  uint32 `json:"endLine,omitempty"`
+	EndCol   uint32 `json:"endCol,omitempty"`
+	Code     string `json:"code,omitempty"`
+	Severity string `json:"severity"`
+	Message  string `json:"message"`
+}
+
+// StackFrameEntry represents a single call stack frame from a runtime exception.
+type StackFrameEntry struct {
+	FunctionName string `json:"functionName"`
+	File         string `json:"file,omitempty"`
+	Line         uint32 `json:"line,omitempty"`
+	Col          uint32 `json:"col,omitempty"`
+	Native       bool   `json:"native,omitempty"`
+}
+
+// ExceptionDetail represents a structured runtime exception with stack trace.
+type ExceptionDetail struct {
+	Message    string            `json:"message"`
+	Type       string            `json:"type,omitempty"`
+	File       string            `json:"file,omitempty"`
+	Line       uint32            `json:"line,omitempty"`
+	Col        uint32            `json:"col,omitempty"`
+	StackTrace []StackFrameEntry `json:"stackTrace,omitempty"`
+}
+
 // ExecutionResult is the final outcome of a Schedule script run.
 type ExecutionResult struct {
-	TaskID       string     `json:"taskId"`
-	RunID        string     `json:"runId"`
-	ScriptName   string     `json:"scriptName"`
-	TaskName     string     `json:"taskName"`
-	Status       string     `json:"status"` // COMPLETED | FAILED | CANCELLED | TIMEOUT | WAITING_CHILDREN
-	WaitMode     string     `json:"waitMode,omitempty"`
-	WaitTargetID string     `json:"waitTargetId,omitempty"`
-	Progress     int        `json:"progress"`
-	Message      string     `json:"message"`
-	OutputJSON   string     `json:"outputJson,omitempty"`
-	HasOutput    bool       `json:"hasOutput"`
-	Error        string     `json:"error,omitempty"`
-	Checkpoint   string     `json:"checkpoint,omitempty"`
-	Logs         []LogEntry `json:"logs"`
-	CompileMs    int64      `json:"compileMs,omitempty"`
-	DurationMs   int64      `json:"durationMs"`
+	TaskID       string            `json:"taskId"`
+	RunID        string            `json:"runId"`
+	ScriptName   string            `json:"scriptName"`
+	TaskName     string            `json:"taskName"`
+	Status       string            `json:"status"` // COMPLETED | FAILED | CANCELLED | TIMEOUT | WAITING_CHILDREN
+	WaitMode     string            `json:"waitMode,omitempty"`
+	WaitTargetID string            `json:"waitTargetId,omitempty"`
+	Progress     int               `json:"progress"`
+	Message      string            `json:"message"`
+	OutputJSON   string            `json:"outputJson,omitempty"`
+	HasOutput    bool              `json:"hasOutput"`
+	Error        string            `json:"error,omitempty"`
+	Diagnostics  []DiagnosticEntry `json:"diagnostics,omitempty"`
+	Exception    *ExceptionDetail  `json:"exception,omitempty"`
+	Checkpoint   string            `json:"checkpoint,omitempty"`
+	Logs         []LogEntry        `json:"logs"`
+	CompileMs    int64             `json:"compileMs,omitempty"`
+	DurationMs   int64             `json:"durationMs"`
 }

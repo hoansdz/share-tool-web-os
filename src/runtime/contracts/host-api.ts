@@ -59,8 +59,21 @@ export interface HostAPI {
     openWith?(filePath: string, appId?: string): void;
   };
   window?: {
-    setTitle(title: string): void;
+    setTitle(title: string, windowId?: string): void;
     setDirty(dirty: boolean): void;
+    create?(windowId: string, title?: string, kind?: string, width?: number, height?: number, alwaysOnTop?: boolean): boolean;
+    show?(windowId: string): void;
+    hide?(windowId: string): void;
+    close?(windowId: string): void;
+    focus?(windowId: string): void;
+    render?(windowId: string, schemaJson: string): void;
+    getCurrent?(): string;
+    getAll?(): string[];
+    setSize?(windowId: string, width: number, height: number): void;
+    minimize?(windowId: string): void;
+    maximize?(windowId: string): void;
+    restore?(windowId: string): void;
+    setAlwaysOnTop?(windowId: string, alwaysOnTop: boolean): void;
   };
   dialog?: {
     open(request: HostDialogRequest): void;

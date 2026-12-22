@@ -28,7 +28,9 @@
       "checkedAt": { "type": "string" },
       "attempts": { "type": "integer" },
       "errorType": { "type": "string" },
-      "error": { "type": "string" }
+      "error": { "type": "string" },
+      "runId": { "type": "string" },
+      "checkedAtMs": { "type": "integer" }
     }
   },
   "execution": {

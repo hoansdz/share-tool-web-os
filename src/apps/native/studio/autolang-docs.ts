@@ -565,7 +565,7 @@ OsFs.writeText("Documents/note.txt", content + "\\nDòng mới")`,
         rows: [
           ["Os","Os.notify(message: String, level: Tone = Tone.INFO): Void\nOs.log(line: String): Void\nOs.warn(line: String): Void\nOs.error(line: String): Void\nOs.debug(line: String): Void","Thông báo cần quyền notifications"],
           ["OsUi","OsUi.render(schemaJson: String): Void\nOsUi.toast(message: String, level: Tone = Tone.INFO, durationMs: Int = 0): Void\nOsUi.event(): EventInfo\nOsUi.clicked(id: String): Bool\nOsUi.changed(id: String): Bool\nOsUi.rightClicked(id: String): Bool\nOsUi.resized(): Bool\nOsUi.viewport(): Viewport\nOsUi.value(): String","toast cần quyền notifications"],
-          ["OsWindow","OsWindow.setTitle(title: String): Void\nOsWindow.setDirty(dirty: Bool): Void","Cập nhật tiêu đề cửa sổ và chỉ báo chưa lưu"],
+          ["OsWindow","OsWindow.setTitle(title: String, windowId: String = \"\"): Void\nOsWindow.setDirty(dirty: Bool): Void\nOsWindow.create(windowId: String, title: String = \"\", kind: String = \"secondary\", width: Int = 520, height: Int = 420, alwaysOnTop: Bool = false): Bool\nOsWindow.show(windowId: String): Void\nOsWindow.hide(windowId: String): Void\nOsWindow.close(windowId: String): Void\nOsWindow.focus(windowId: String): Void\nOsWindow.render(windowId: String, schemaJson: String): Void\nOsWindow.getCurrent(): String\nOsWindow.getAll(): String[]\nOsWindow.setSize(windowId: String, width: Int, height: Int): Void\nOsWindow.minimize(windowId: String): Void\nOsWindow.maximize(windowId: String): Void\nOsWindow.restore(windowId: String): Void\nOsWindow.setAlwaysOnTop(windowId: String, alwaysOnTop: Bool): Void","Quản lý cửa sổ chính/phụ trong cùng phiên chạy và chỉ báo chưa lưu"],
           ["OsDialog","OsDialog.openFile(requestId: String = \"dialog.open\", startDir: String = \"\", title: String = \"\"): Void\nOsDialog.saveFile(requestId: String = \"dialog.save\", initialPath: String = \"\", startDir: String = \"\", title: String = \"\"): Void\nOsDialog.selectFolder(requestId: String = \"dialog.folder\", startDir: String = \"\", title: String = \"\"): Void\nOsDialog.confirm(requestId: String = \"dialog.confirm\", title: String = \"Xác nhận\", message: String = \"\", confirmLabel: String = \"Xác nhận\", cancelLabel: String = \"Hủy\", danger: Bool = false): Void\nOsDialog.responded(requestId: String): Bool\nOsDialog.result(requestId: String): String\nOsDialog.confirmed(requestId: String): Bool","Hộp thoại hệ thống dùng chung (kiểm tra quyền fs / ui)"],
           ["OsState","OsState.get(key: String, fallback: String = \"\"): String\nOsState.getOrNull(key: String): String?\nOsState.has(key: String): Bool\nOsState.keys(): String[]\nOsState.set(key: String, value: String): Void\nOsState.remove(key: String): Void\nOsState.clear(): Void","Lưu trạng thái theo phiên ứng dụng"],
           ["OsData","OsData.exists(path: String): Bool\nOsData.readText(path: String): String\nOsData.writeText(path: String, data: String): Void\nOsData.remove(path: String): Bool\nOsData.mkdir(path: String): Bool\nOsData.list(dir: String = \"\"): String\nOsData.listEntries(dir: String = \"\"): Array<FsEntry>\nOsData.stat(path: String): String\nOsData.statEntry(path: String): FsEntry?\nOsData.clear(): Void\nOsData.usage(): Int","Kho riêng của ứng dụng, không cần quyền fs"],
@@ -701,18 +701,17 @@ https://<host>/?shared=calculator`,
   {
     id: "compiler",
     title: "Quy tắc biên dịch và JSON",
-    summary: "Các lưu ý khi dùng autolang-compiler 0.0.34 với mảng đối tượng, chuỗi và biểu thức điều kiện.",
+    summary: "Các lưu ý khi dùng autolang-compiler 0.0.36 (Golang v0.0.3) với JSON, mảng đối tượng, chẩn đoán có cấu trúc và ngoại lệ runtime.",
     blocks: [
       {
         kind: "bullets",
         items: [
-          'Sau Json.decodeArrayFromString<T>, tạo lại từng đối tượng bằng constructor và nối + "" vào từng trường String trước khi giữ qua nhiều lượt render.',
-          "Gán trường String của đối tượng hoặc DTO vào biến cục bộ, ví dụ val title = item.title rồi gọi Text(title).",
-          "Duyệt Array<Class> bằng while theo chỉ số. Có thể dùng for với String[].",
-          "Gán val payload: String = Json.encodeToString(items) trước khi gọi OsData.writeText.",
+          "Đã xác minh trên 0.0.36: Json.decodeArrayFromString<T> và Json.encodeToString hoạt động trực tiếp với lớp @json (hoặc lớp dữ liệu chuẩn), không cần sao chép từng trường bằng + \"\".",
+          "Đã hỗ trợ for (x in arr) trên Array<Class>, truyền trực tiếp thuộc tính đối tượng vào hàm và lambda / higher-order function.",
+          "Dùng OsFs.treeNodes(\"\") để lấy các nút cho Tree và giảm cấp phát trong WASM. Native DTO từ OsFs vẫn được SDK sao chép an toàn phía trong.",
           "s[i] trả về Char. So sánh ký tự với '0' và '9', tránh dùng > hoặc < giữa hai String.",
           "Khi dùng when để trả về giá trị, thêm nhánh else. Bọc điều kiện có && trong ngoặc hoặc dùng when { cond -> ... }. Sau khi kiểm tra khác null, truy cập trực tiếp để tránh cảnh báo về ?.",
-          'Dùng OsFs.treeNodes("") để lấy các nút cho Tree và giảm cấp phát trong WASM.',
+          "Compiler 0.0.36 / Go v0.0.3 cung cấp structured diagnostics (file, line, col, endLine, endCol, code, severity) và runtime exception kèm stack trace.",
         ],
       },
       {
@@ -724,28 +723,20 @@ https://<host>/?shared=calculator`,
         language: "autolang",
         code: `@import("std/json")
 
+@json
 class TodoItem(var id: String, var title: String, var done: Bool)
 
 fun loadTodos(): Array<TodoItem> {
     if (!OsData.exists("todos.json")) { return [] }
     try {
-        val raw = Json.decodeArrayFromString<TodoItem>(OsData.readText("todos.json"))
-        var out: Array<TodoItem> = []
-        var i: Int = 0
-        while (i < raw.size()) {
-            val r = raw[i]
-            out.add(TodoItem(r.id + "", r.title + "", r.done))
-            i = i + 1
-        }
-        return out
+        return Json.decodeArrayFromString<TodoItem>(OsData.readText("todos.json"))
     } catch (e) {
         return []
     }
 }
 
 fun saveTodos(items: Array<TodoItem>) {
-    val payload: String = Json.encodeToString(items)
-    OsData.writeText("todos.json", payload)
+    OsData.writeText("todos.json", Json.encodeToString(items))
 }`,
       },
     ],

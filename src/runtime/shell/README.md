@@ -50,3 +50,9 @@ Khi cập nhật bằng AI, sửa đúng dự án đang chạy. `~/Apps/<id>` đ
 Shell kiểm tra lại app GUI sandbox sau khi ghi file (gom thay đổi trong 500 ms), khi mở lại hoặc quay về tab, và mỗi 10 giây khi tab hiển thị. Khi manifest, mã chính hoặc module thay đổi, shell chờ Worker rảnh, cửa sổ đã lưu và hộp thoại đã đóng rồi thay Worker, giữ cửa sổ và file đang mở. App có bản nháp cần báo `OsWindow.setDirty(true)` và đặt lại `false` khi đã lưu. Dữ liệu đã lưu vẫn còn. Trạng thái chỉ giữ trong RAM sẽ khởi tạo lại. Lệnh CLI đọc bản mới ở lần chạy tiếp theo.
 
 Khi khôi phục cài đặt, shell bỏ qua các app đã đăng ký và chỉ tải manifest của ID còn tồn tại trong danh sách /api/apps/public-ids. Không xóa lịch sử khi một manifest bị thiếu.
+
+## Đa cửa sổ & Xem trước trực tiếp
+
+- `app-host-manager.ts` xử lý `window.action` có kiểm tra ranh giới `instanceId` (ứng dụng chỉ điều khiển được cửa sổ do chính phiên chạy đó sở hữu), định tuyến `ui.render`/`ui.patch` theo `windowId`, chỉ tắt Worker khi đóng cửa sổ chính hoặc cửa sổ cuối cùng (`closeWindowOnly`).
+- `registerExternalEventHandler` cho phép khung nhúng `EmbeddedAppHost` chuyển tiếp sự kiện từ `SchemaRenderer` thực tế thẳng về phiên Preview mà không sửa mã renderer.
+- `AppHost` hỗ trợ `runtimeMode` (`production` | `preview`), `previewConfig` và `requestStateSnapshot()` có timeout an toàn.

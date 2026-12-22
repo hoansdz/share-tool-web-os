@@ -12,9 +12,32 @@ export interface RuntimeContext {
   setEvent(event: ToolEvent | null): void;
 }
 
+export interface RuntimeStackFrame {
+  functionName: string;
+  file?: string;
+  line?: number;
+  col?: number;
+  native?: boolean;
+}
+
+export interface RuntimeExceptionInfo {
+  message: string;
+  code?: string;
+  type?: string;
+  file?: string;
+  line?: number;
+  col?: number;
+  stackTrace?: RuntimeStackFrame[];
+}
+
 export interface RunError {
   kind: "compile" | "runtime" | "limit" | "internal";
   message: string;
+  code?: string;
+  file?: string;
+  line?: number;
+  col?: number;
+  exception?: RuntimeExceptionInfo;
 }
 
 export interface RunResult {

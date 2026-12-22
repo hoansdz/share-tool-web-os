@@ -1,8 +1,13 @@
 /// <reference lib="webworker" />
 
+import type { AScriptSymbols, ATypeMeta, AVarMeta } from "autolang-compiler";
 import {
   checkAutolangSyntaxAndTypesWithMetrics,
+  clearAutolangSymbolCache,
   disposeAutolangCheckCompiler,
+  getAutolangScopeAt,
+  getAutolangScriptSymbols,
+  getAutolangTypeAt,
   type AutolangCompileMetrics,
 } from "./autolang-check";
 import type { ProjectDiagnostic } from "./templates";
@@ -15,6 +20,28 @@ export type StudioCompilerWorkerRequest =
       files: Record<string, string>;
     }
   | {
+      type: "symbols";
+      id: number;
+      entryFile: string;
+      files: Record<string, string>;
+    }
+  | {
+      type: "scope";
+      id: number;
+      entryFile: string;
+      files: Record<string, string>;
+      line: number;
+      column: number;
+    }
+  | {
+      type: "type";
+      id: number;
+      entryFile: string;
+      files: Record<string, string>;
+      line: number;
+      column: number;
+    }
+  | {
       type: "dispose";
     };
 
@@ -25,6 +52,24 @@ export type StudioCompilerWorkerResponse =
       ok: true;
       diagnostics: ProjectDiagnostic[];
       metrics: AutolangCompileMetrics;
+    }
+  | {
+      type: "symbols";
+      id: number;
+      ok: true;
+      symbols: AScriptSymbols | null;
+    }
+  | {
+      type: "scope";
+      id: number;
+      ok: true;
+      scope: AVarMeta[];
+    }
+  | {
+      type: "type";
+      id: number;
+      ok: true;
+      typeMeta: ATypeMeta | null;
     }
   | {
       type: "result";
@@ -42,7 +87,42 @@ function post(message: StudioCompilerWorkerResponse): void {
 scope.onmessage = (event: MessageEvent<StudioCompilerWorkerRequest>) => {
   const message = event.data;
   if (message.type === "dispose") {
+    clearAutolangSymbolCache();
     disposeAutolangCheckCompiler();
+    return;
+  }
+
+  if (message.type === "symbols") {
+    void getAutolangScriptSymbols({
+      entryFile: message.entryFile,
+      files: message.files,
+    })
+      .then((symbols) => post({ type: "symbols", id: message.id, ok: true, symbols }))
+      .catch(() => post({ type: "symbols", id: message.id, ok: true, symbols: null }));
+    return;
+  }
+
+  if (message.type === "scope") {
+    void getAutolangScopeAt({
+      entryFile: message.entryFile,
+      files: message.files,
+      line: message.line,
+      column: message.column,
+    })
+      .then((items) => post({ type: "scope", id: message.id, ok: true, scope: items }))
+      .catch(() => post({ type: "scope", id: message.id, ok: true, scope: [] }));
+    return;
+  }
+
+  if (message.type === "type") {
+    void getAutolangTypeAt({
+      entryFile: message.entryFile,
+      files: message.files,
+      line: message.line,
+      column: message.column,
+    })
+      .then((typeMeta) => post({ type: "type", id: message.id, ok: true, typeMeta }))
+      .catch(() => post({ type: "type", id: message.id, ok: true, typeMeta: null }));
     return;
   }
 

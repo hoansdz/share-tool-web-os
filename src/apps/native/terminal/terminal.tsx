@@ -17,6 +17,7 @@ import {
   type TerminalControlMessage,
 } from "./client";
 import { useTerminalBridge } from "./use-terminal-bridge";
+import { LocalTerminalPane } from "./LocalTerminalPane";
 
 type ConnectionState = "idle" | "connecting" | "connected" | "disconnected" | "error";
 
@@ -101,11 +102,69 @@ interface XtermHandle {
 
 export function TerminalApp(props: TerminalProps) {
   const userId = useAuthStore((state) => state.user.id);
-  useTerminalBridge(userId === TERMINAL_OWNER_ID);
-  if (userId !== TERMINAL_OWNER_ID) {
-    return <div className="p-4 text-sm">Cloud Terminal chỉ dành cho chủ hệ thống.</div>;
-  }
-  return <TerminalWorkspace key={userId} {...props} />;
+  const fontSize = useSettingsStore((state) => state.terminalFontSize);
+  const isOwner = userId === TERMINAL_OWNER_ID;
+  useTerminalBridge(isOwner);
+
+  const [mode, setMode] = useState<"local" | "cloud">(() => (props.agentLaunchRequest && isOwner ? "cloud" : "local"));
+  const [cloudActivated, setCloudActivated] = useState(() => Boolean(props.agentLaunchRequest && isOwner));
+  const [cloudNotice, setCloudNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (props.agentLaunchRequest && isOwner) {
+      setCloudActivated(true);
+      setMode("cloud");
+    }
+  }, [isOwner, props.agentLaunchRequest]);
+
+  const openCloud = useCallback(() => {
+    if (!isOwner) {
+      setCloudNotice("Cloud Terminal chỉ dành cho chủ hệ thống.");
+      return;
+    }
+    setCloudNotice(null);
+    setCloudActivated(true);
+    setMode("cloud");
+  }, [isOwner]);
+
+  return (
+    <div className="relative flex h-full min-h-0 flex-1 flex-col bg-[#0f172a]">
+      {cloudNotice ? (
+        <div className="shrink-0 border-b border-amber-500/30 bg-amber-950/60 px-3 py-1.5 text-[11px] text-amber-200">
+          {cloudNotice}
+        </div>
+      ) : null}
+
+      {mode === "cloud" && cloudActivated && isOwner ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-slate-900 px-3 py-1 text-[11px] text-slate-300">
+            <span>Chế độ Cloud Terminal</span>
+            <button
+              type="button"
+              onClick={() => {
+                setCloudNotice(null);
+                setMode("local");
+              }}
+              className="rounded px-2 py-0.5 text-[11px] hover:bg-slate-800 hover:text-white"
+            >
+              Về Local
+            </button>
+          </div>
+          <div className="min-h-0 flex-1">
+            <TerminalWorkspace key={userId} {...props} />
+          </div>
+        </div>
+      ) : (
+        <LocalTerminalPane
+          initialDir={props.directory}
+          fontSize={fontSize}
+          onDirectory={props.onDirectory}
+          onOpenFile={props.onOpenFile}
+          onOpenCloud={openCloud}
+        />
+      )}
+    </div>
+  );
 }
 
 function TerminalWorkspace({ directory, agentLaunchRequest }: TerminalProps) {

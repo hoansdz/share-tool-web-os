@@ -32,6 +32,7 @@ import { StudioEditorTabs } from "./StudioEditorTabs";
 import { StudioExplorer } from "./StudioExplorer";
 import { StudioHeader } from "./components/StudioHeader";
 import { StudioGitPanel } from "./components/StudioGitPanel";
+import { StudioLivePreview } from "./components/StudioLivePreview";
 import { StudioSearchPanel } from "./StudioSearchPanel";
 import { parseRuntimeErrorDiagnostic } from "./runtime-error-parser";
 import {
@@ -53,6 +54,7 @@ import type { AgentLaunchRequest } from "../terminal/terminal";
 import { recordFileSnapshot } from "./studio-local-history";
 import { PROJECT_TEMPLATES, markStarterAppRemoved, type ProjectDiagnostic } from "./templates";
 import { isInsideStudioHome } from "./studio-limits";
+import { compactProjectFiles } from "./studio-build";
 import {
   MAX_BUNDLE_JSON_BYTES,
   bundleToSavePayload,
@@ -82,6 +84,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
   const [searchFocusSeq, setSearchFocusSeq] = useState(0);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [building, setBuilding] = useState(false);
   const [deploying, setDeploying] = useState(false);
   const [deployVersion, setDeployVersion] = useState<number | null>(null);
   const [runScheduleState, setRunScheduleState] = useState<{
@@ -92,6 +95,8 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<ExternalFileConflict | null>(null);
   const [historyPath, setHistoryPath] = useState<string | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewSaveRevision, setPreviewSaveRevision] = useState(0);
   const [agentLaunchRequest, setAgentLaunchRequest] = useState<AgentLaunchRequest | null>(null);
   const agentLaunchSeqRef = useRef(0);
   const syncPushRef = useRef<(path: string, content: string) => void>(() => {});
@@ -236,7 +241,18 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
   });
   syncPushRef.current = (path, content) => {
     workspaceSync.schedulePush(path, content);
+    setPreviewSaveRevision((v) => v + 1);
   };
+
+  useEffect(() => {
+    if (!activeAppContext) return;
+    const prefix = `${activeAppContext.appDir}/`;
+    return osFs.subscribe((change) => {
+      if (change.path === activeAppContext.appDir || change.path.startsWith(prefix)) {
+        setPreviewSaveRevision((v) => v + 1);
+      }
+    });
+  }, [activeAppContext]);
 
   const launchAgyForProject = useCallback(
     async (contextPath?: string) => {
@@ -781,6 +797,77 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     return merged;
   }, []);
 
+  const handleBuildProject = useCallback(async () => {
+    if (!activeAppContext) {
+      setError("Hãy mở một ứng dụng trong thư mục ~/Apps trước khi Build.");
+      return;
+    }
+    setBuilding(true);
+    setError(null);
+    setPanelOpen(true);
+    try {
+      appendOutput(`Bắt đầu Build dự án ${activeAppContext.appId}...`);
+      const issues = await runDiagnostics({ forceCompile: true });
+      const errors = issues.filter((item) => item.severity === "error");
+      if (errors.length > 0) {
+        setBottomTab("problems");
+        const msg = `Build thất bại: còn ${errors.length} lỗi cần sửa trước khi xuất bản cuối.`;
+        setError(msg);
+        appendOutput(msg);
+        notifySystem("error", msg);
+        return;
+      }
+
+      const files = await readProjectFilesWithDrafts(activeAppContext.appDir);
+      const discovery = discoverScheduleProject(files);
+      if (discovery.schedules.length > 0) {
+        appendOutput(`Đang triển khai ${discovery.schedules.length} tác vụ Schedule...`);
+        const deployRes = await deployProjectSchedules({
+          projectId: activeAppContext.appId,
+          files,
+        });
+        if (!deployRes.ok) {
+          appendOutput(`Cảnh báo triển khai Schedule: ${deployRes.error ?? "Không thể triển khai."}`);
+          for (const d of deployRes.diagnostics) {
+            appendOutput(`[${d.severity}] ${d.code} ${d.file}:${d.line}:${d.column} — ${d.message}`);
+          }
+          notifySystem("error", `Triển khai Schedule thất bại khi Build: ${deployRes.error ?? "Lỗi cấu hình"}`);
+          return;
+        }
+        setDeployVersion(deployRes.version ?? null);
+        appendOutput(`Đã triển khai Schedule v${deployRes.version ?? "?"}.`);
+      }
+
+      const rawManifest = files["manifest.json"];
+      if (!rawManifest) {
+        throw new Error("Không tìm thấy manifest.json trong dự án.");
+      }
+      const manifest = parseManifest(JSON.parse(rawManifest), activeAppContext.appId);
+      const compacted = compactProjectFiles(files);
+      const bundled = serializeProjectBundle({ manifest, files: compacted.files });
+      if (!bundled.ok) {
+        throw new Error(bundled.error);
+      }
+
+      const fileName = `${activeAppContext.appId}.build.webos-project.json`;
+      downloadProjectBundle(fileName, bundled.json);
+      appendOutput(
+        `Build hoàn tất: ${fileName} (${compacted.rawBytes} B → ${compacted.compactBytes} B, tiết kiệm ${compacted.savedBytes} B).`,
+      );
+      notifySystem(
+        "info",
+        `Build xong ${manifest.name} (tiết kiệm ${compacted.savedBytes} B).`,
+      );
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : String(cause);
+      setError(msg);
+      appendOutput(`Build thất bại: ${msg}`);
+      notifySystem("error", `Build thất bại: ${msg}`);
+    } finally {
+      setBuilding(false);
+    }
+  }, [activeAppContext, appendOutput, readProjectFilesWithDrafts, runDiagnostics, setBottomTab, setPanelOpen]);
+
   const handleDeploySchedule = useCallback(async (options?: { silent?: boolean }) => {
     if (!activeAppContext) return;
     const silent = options?.silent === true;
@@ -937,6 +1024,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
         explorerOpen={explorerOpen}
         sidebarTab={sidebarTab}
         panelOpen={panelOpen}
+        previewOpen={previewOpen}
         workspaceRoot={workspaceRoot}
         canWrite={canWrite}
         dirtyCount={dirtyFiles.size}
@@ -945,6 +1033,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
         checking={checking}
         activeAppContext={activeAppContext}
         busy={busy}
+        building={building}
         deploying={deploying}
         deployVersion={deployVersion}
         onToggleExplorer={() => setExplorerOpen((v) => !v)}
@@ -956,6 +1045,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
           }
         }}
         onTogglePanel={() => setPanelOpen((v) => !v)}
+        onTogglePreview={() => setPreviewOpen((v) => !v)}
         onOpenFolder={() => void openFolderPicker()}
         onQuickOpen={() => setModal({ kind: "quick-open" })}
         onOpenSettings={() => setModal({ kind: "settings" })}
@@ -973,6 +1063,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
         }
         onSaveAll={() => void saveAllFiles()}
         onCheckErrors={() => void checkProjectErrors()}
+        onBuild={() => void handleBuildProject()}
         onDeploySchedule={() => void handleDeploySchedule()}
         onRunSchedule={() => void handleOpenRunSchedule()}
         onRun={() => void runCurrentApp()}
@@ -1152,6 +1243,16 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
             onClearOutput={clearOutput}
           />
         </section>
+
+        {previewOpen ? (
+          <StudioLivePreview
+            activeAppContext={activeAppContext}
+            saveRevision={previewSaveRevision}
+            getProjectFiles={getOpenProjectFiles}
+            appendOutput={appendOutput}
+            onClose={() => setPreviewOpen(false)}
+          />
+        ) : null}
       </div>
 
       {modal?.kind === "command-palette" ? (

@@ -93,7 +93,7 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 | --- | --- | --- |
 | `Os` | `notify(message: String, level: Tone = Tone.INFO): Void`, `log(line: String): Void` | Thông báo cần quyền `notifications` |
 | `OsUi` | `render(schemaJson: String)`, `toast(message: String, level: Tone = Tone.INFO, durationMs: Int = 0)`, `event(): EventInfo`, `clicked(id: String): Bool`, `changed(id: String): Bool`, `rightClicked(id: String): Bool`, `resized(): Bool`, `viewport(): Viewport`, `value(): String` | `toast` cần quyền `notifications` |
-| `OsWindow` | `setTitle(title: String): Void`, `setDirty(dirty: Bool): Void` | Cập nhật tiêu đề cửa sổ và chỉ báo chưa lưu |
+| `OsWindow` | `setTitle(title, windowId = "")`, `setDirty(dirty: Bool)`, `create(windowId, title = "", kind = "secondary", width = 520, height = 420, alwaysOnTop = false): Bool`, `show(windowId)`, `hide(windowId)`, `close(windowId)`, `focus(windowId)`, `render(windowId, schemaJson)`, `getCurrent(): String`, `getAll(): String[]`, `setSize(windowId, width, height)`, `minimize(windowId)`, `maximize(windowId)`, `restore(windowId)`, `setAlwaysOnTop(windowId, alwaysOnTop: Bool)` | Quản lý cửa sổ chính/phụ trong cùng phiên chạy (giới hạn an toàn theo `instanceId`) và chỉ báo chưa lưu |
 | `OsDialog` | `openFile(requestId = "dialog.open", startDir = "", title = "")`, `saveFile(requestId = "dialog.save", initialPath = "", startDir = "", title = "")`, `selectFolder(requestId = "dialog.folder", startDir = "", title = "")`, `confirm(requestId, title, message, confirmLabel = "Xác nhận", cancelLabel = "Hủy", danger = false)`, `responded(requestId): Bool`, `result(requestId): String`, `confirmed(requestId): Bool` | Hộp thoại hệ thống dùng chung (kiểm tra quyền `fs` / `ui`) |
 | `OsState` | `get(key: String, fallback: String = ""): String`, `getOrNull(key: String): String?`, `has(key: String): Bool`, `keys(): String[]`, `set(key: String, value: String)`, `remove(key: String)`, `clear()` | Lưu trạng thái theo phiên ứng dụng; phân biệt khóa không tồn tại với chuỗi rỗng |
 | `OsData` | `exists(path: String): Bool`, `readText(path: String): String`, `writeText(path: String, data: String)`, `remove(path: String): Bool`, `mkdir(path: String): Bool`, `list(dir: String = ""): String`, `listEntries(dir: String = ""): Array<FsEntry>`, `stat(path: String): String`, `usage(): Int`, `clear(): Void` | Kho riêng của ứng dụng, không cần quyền `fs` |
@@ -113,7 +113,7 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 | `OsClipboard` | `get(): String`, `set(text: String)`, `clear(): Void`, `hasText(): Bool` | Bộ nhớ tạm |
 | `OsTimer` | `setTimeout(id: String, delayMs: Int): Bool`, `setInterval(id: String, intervalMs: Int): Bool`, `cancel(id: String): Void`, `cancelAll(): Void` | Hẹn giờ trong phiên chạy; gọi callback `@override fun onTimer(id: String)` |
 | `OsPreferences` | `setString/getString`, `setInt/getInt`, `setBool/getBool`, `has(key): Bool`, `remove(key): Void`, `clear(): Void` | Cấu hình bền vững theo ứng dụng (lưu trong `preferences.json`) |
-| `OsKeyboard` | `register(id: String, shortcut: String): Void`, `unregister(id: String): Void`, `clear(): Void`, `listJson(): String` | Đăng ký phím tắt cục bộ; gọi callback `@override fun onShortcut(id: String)` |
+| `OsKeyboard` | `register(id: String, shortcut: String): Void`, `unregister(id: String): Void`, `clear(): Void`, `listJson(): String` | Đăng ký phím tắt cục bộ (tối đa 64 mục); tự động đồng bộ lên cửa sổ đang focus và gọi `@override fun onShortcut(id: String)` (bỏ qua khi đang gõ bộ gõ IME hoặc nhấn phím đơn không kèm `Ctrl`/`Alt`/`Meta` trong ô nhập liệu) |
 | `OsTheme` | `isDark(): Bool`, `mode(): String`, `primary(): String`, `background(): String`, `foreground(): String`, `accent(): String` | Đọc chủ đề giao diện; cập nhật qua `@override fun onThemeChanged()` |
 
 ---
@@ -194,7 +194,7 @@ Các hàm và overload dưới đây **sẽ báo lỗi biên dịch**, tuyệt �
 
 ## 5. Quy tắc bắt buộc cho `autolang-compiler` 0.0.34
 
-Trình biên dịch Autolang 0.0.34 có các đặc điểm quản lý kiểu và bộ nhớ sau; Agent **bắt buộc** tuân thủ để tránh lỗi biên dịch hoặc lỗi bộ nhớ lúc chạy:
+Trình biên dịch Autolang 0.0.36 (NPM/WASM) và v0.0.3 (Golang) đã xác minh hỗ trợ structured diagnostics, runtime exception kèm stack trace, reflection symbols, @json, or (x in arr) trên mảng lớp đối tượng, truyền trực tiếp thuộc tính đối tượng, và lambda / higher-order function:
 
 1. **Tái tạo đối tượng sau `Json.decodeArrayFromString<T>`**:
    Sau khi giải mã JSON sang mảng lớp đối tượng, phải tạo lại từng phần tử bằng constructor của lớp đó kèm `+ ""` trên mỗi trường `String` trước khi giữ lâu qua các lượt render.

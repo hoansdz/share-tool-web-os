@@ -1,6 +1,10 @@
+import type { AScriptSymbols, ATypeMeta, AVarMeta } from "autolang-compiler";
 import {
   checkAutolangSyntaxAndTypesWithMetrics,
   disposeAutolangCheckCompiler,
+  getAutolangScopeAt,
+  getAutolangScriptSymbols,
+  getAutolangTypeAt,
   type AutolangCheckResult,
 } from "./autolang-check";
 import type {
@@ -22,6 +26,7 @@ let nextRequestId = 1;
 let activeRequest: PendingRequest | null = null;
 let queuedRequest: PendingRequest | null = null;
 let droppedBeforeSend = 0;
+const pendingMetaRequests = new Map<number, (response: StudioCompilerWorkerResponse) => void>();
 
 function makeSupersededClientResult(droppedCount: number, inWorker: boolean): AutolangCheckResult {
   return {
@@ -74,7 +79,14 @@ function ensureWorker(): Worker | null {
 
     instance.onmessage = (event: MessageEvent<StudioCompilerWorkerResponse>) => {
       const response = event.data;
-      if (response.type !== "result") return;
+      if (response.type !== "result") {
+        const resolver = pendingMetaRequests.get(response.id);
+        if (resolver) {
+          pendingMetaRequests.delete(response.id);
+          resolver(response);
+        }
+        return;
+      }
       const current = activeRequest;
       if (!current || current.id !== response.id) return;
 
@@ -181,6 +193,10 @@ export function releaseAutolangCheckWorker(): void {
 }
 
 export function disposeAutolangCheckWorker(): void {
+  for (const [, resolve] of pendingMetaRequests) {
+    resolve({ type: "symbols", id: -1, ok: true, symbols: null });
+  }
+  pendingMetaRequests.clear();
   if (queuedRequest) {
     const stale = queuedRequest;
     queuedRequest = null;
@@ -201,4 +217,75 @@ export function disposeAutolangCheckWorker(): void {
   } else {
     disposeAutolangCheckCompiler();
   }
+}
+
+export function getAutolangSymbolsInWorker(options: {
+  entryFile: string;
+  files: Record<string, string>;
+}): Promise<AScriptSymbols | null> {
+  const instance = ensureWorker();
+  if (!instance) return getAutolangScriptSymbols(options);
+  const id = nextRequestId++;
+  return new Promise((resolve) => {
+    pendingMetaRequests.set(id, (resp) => {
+      resolve(resp.type === "symbols" ? resp.symbols : null);
+    });
+    const payload: StudioCompilerWorkerRequest = {
+      type: "symbols",
+      id,
+      entryFile: options.entryFile,
+      files: options.files,
+    };
+    instance.postMessage(payload);
+  });
+}
+
+export function getAutolangScopeInWorker(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+}): Promise<AVarMeta[]> {
+  const instance = ensureWorker();
+  if (!instance) return getAutolangScopeAt(options);
+  const id = nextRequestId++;
+  return new Promise((resolve) => {
+    pendingMetaRequests.set(id, (resp) => {
+      resolve(resp.type === "scope" ? resp.scope : []);
+    });
+    const payload: StudioCompilerWorkerRequest = {
+      type: "scope",
+      id,
+      entryFile: options.entryFile,
+      files: options.files,
+      line: options.line,
+      column: options.column,
+    };
+    instance.postMessage(payload);
+  });
+}
+
+export function getAutolangTypeInWorker(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+}): Promise<ATypeMeta | null> {
+  const instance = ensureWorker();
+  if (!instance) return getAutolangTypeAt(options);
+  const id = nextRequestId++;
+  return new Promise((resolve) => {
+    pendingMetaRequests.set(id, (resp) => {
+      resolve(resp.type === "type" ? resp.typeMeta : null);
+    });
+    const payload: StudioCompilerWorkerRequest = {
+      type: "type",
+      id,
+      entryFile: options.entryFile,
+      files: options.files,
+      line: options.line,
+      column: options.column,
+    };
+    instance.postMessage(payload);
+  });
 }

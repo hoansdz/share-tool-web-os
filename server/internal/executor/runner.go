@@ -20,6 +20,12 @@ fun __task_get_name(): String
 @native("__task_get_run_id")
 fun __task_get_run_id(): String
 
+@native("__task_now_ms")
+fun __task_now_ms(): Int
+
+@native("__task_now_iso")
+fun __task_now_iso(): String
+
 @native("__task_log")
 fun __task_log(message: String): Void
 
@@ -90,6 +96,12 @@ class OsTask {
     }
     static fun getRunId(): String {
         return __task_get_run_id()
+    }
+    static fun now(): Int {
+        return __task_now_ms()
+    }
+    static fun iso(): String {
+        return __task_now_iso()
     }
     static fun parentId(): String {
         return __task_parent_id()
@@ -235,6 +247,8 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 		"__task_get_id":     func() string { return req.TaskID },
 		"__task_get_name":   func() string { return req.TaskName },
 		"__task_get_run_id": func() string { return req.RunID },
+		"__task_now_ms":     func() int64 { return time.Now().UTC().UnixMilli() },
+		"__task_now_iso":    func() string { return time.Now().UTC().Format(time.RFC3339) },
 		"__task_log": func(msg string) {
 			pushLog("info", msg)
 		},
@@ -527,11 +541,39 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 		sourcePath = "schedule/" + req.ScriptName + ".atl"
 	}
 
+	compiler.ClearDiagnostics()
+	compiler.ClearOutput()
 	compileStarted := time.Now()
 	compiled := compiler.Compile(sourcePath, req.Source)
 	res.CompileMs = time.Since(compileStarted).Milliseconds()
+	if rawDiags, diagErr := compiler.GetDiagnostics(); diagErr == nil && len(rawDiags) > 0 {
+		res.Diagnostics = make([]DiagnosticEntry, 0, len(rawDiags))
+		for _, d := range rawDiags {
+			file := d.File
+			if file == "" {
+				file = sourcePath
+			}
+			res.Diagnostics = append(res.Diagnostics, DiagnosticEntry{
+				File:     file,
+				Line:     d.Line,
+				Col:      d.Col,
+				EndLine:  d.EndLine,
+				EndCol:   d.EndCol,
+				Code:     d.Code,
+				Severity: d.Severity,
+				Message:  d.Message,
+			})
+		}
+	}
 	if !compiled || compiler.HasCompilerError() {
 		errMsg := strings.Join(compileErrors, "\n")
+		if errMsg == "" && len(res.Diagnostics) > 0 {
+			parts := make([]string, 0, len(res.Diagnostics))
+			for _, d := range res.Diagnostics {
+				parts = append(parts, d.Message)
+			}
+			errMsg = strings.Join(parts, "\n")
+		}
 		if errMsg == "" {
 			errMsg = "Biên dịch Schedule thất bại."
 		}
@@ -557,9 +599,35 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 	}
 
 	if !ok || compiler.HasException() {
+		if excInfo, hasInfo := compiler.GetExceptionInfo(); hasInfo && excInfo != nil {
+			detail := &ExceptionDetail{
+				Message: excInfo.Message,
+				Type:    excInfo.Type,
+				File:    excInfo.File,
+				Line:    excInfo.Line,
+				Col:     excInfo.Col,
+			}
+			if len(excInfo.StackTrace) > 0 {
+				detail.StackTrace = make([]StackFrameEntry, 0, len(excInfo.StackTrace))
+				for _, f := range excInfo.StackTrace {
+					detail.StackTrace = append(detail.StackTrace, StackFrameEntry{
+						FunctionName: f.FunctionName,
+						File:         f.File,
+						Line:         f.Line,
+						Col:          f.Col,
+						Native:       f.Native,
+					})
+				}
+			}
+			res.Exception = detail
+		}
 		excMsg, hasExc := compiler.GetException()
 		if !hasExc || excMsg == "" {
-			excMsg = "Lỗi thực thi Schedule."
+			if res.Exception != nil && res.Exception.Message != "" {
+				excMsg = res.Exception.Message
+			} else {
+				excMsg = "Lỗi thực thi Schedule."
+			}
 		}
 		pushLog("error", excMsg)
 		res.Status = "FAILED"

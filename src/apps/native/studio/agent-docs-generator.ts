@@ -35,8 +35,9 @@ export function buildDefaultProjectAgentsMd(engine: "autolang" | "quickjs" = "au
           "- Use `os.*` services declared in `manifest.json` permissions.",
         ]
       : [
-          "- This project uses the Autolang engine (`main.atl`).",
+          "- This project uses the Autolang engine (`main.atl`, `autolang-compiler` 0.0.36 / Go `v0.0.3`).",
           "- Use static `Os*` services and supported UI enums (`Tone`, `ButtonTone`, `SplitDirection`, etc.).",
+          "- Use `@json` with `std/json` directly; `for (x in arr)`, property passing, and lambdas are supported.",
           "- Do not use removed legacy flat APIs (`os_fs_*`, `ui_*`, `os.fs.*`).",
           "- Validate edits with `atl check .` or `webos project validate`.",
         ];

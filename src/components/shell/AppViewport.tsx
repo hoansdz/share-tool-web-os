@@ -4,6 +4,7 @@ import { Component, Suspense, memo, useEffect, useRef, type ErrorInfo, type Reac
 import { TriangleAlert } from "lucide-react";
 import { getNativeApp } from "@/apps/native";
 import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
+import { findMatchingShortcut } from "@/runtime/shell/keyboard-shortcuts";
 import { useShellStore } from "@/store/shell-store";
 import { useErrorStore } from "@/store/error-store";
 import { SchemaRenderer } from "@/components/ui-renderer/SchemaRenderer";
@@ -58,17 +59,47 @@ class AppErrorBoundary extends Component<BoundaryProps, BoundaryState> {
 }
 
 export const AppViewport = memo(function AppViewport({ instanceId }: { instanceId: string }) {
-  const status = useShellStore((state) => state.instances[instanceId]?.status ?? "booting");
-  const schema = useShellStore((state) => state.instances[instanceId]?.schema ?? null);
-  const error = useShellStore((state) => state.instances[instanceId]?.error ?? null);
-  const appId = useShellStore((state) => state.instances[instanceId]?.appId ?? "");
+  const win = useShellStore((state) => state.windows[instanceId]);
+  const ownerInstanceId = win?.instanceId ?? instanceId;
+  const status = useShellStore((state) => state.instances[ownerInstanceId]?.status ?? "booting");
+  const schema = useShellStore((state) => {
+    const inst = state.instances[ownerInstanceId];
+    if (!inst) return null;
+    return inst.windowSchemas[instanceId] ?? inst.schema ?? null;
+  });
+  const error = useShellStore((state) => state.instances[ownerInstanceId]?.error ?? null);
+  const appId = useShellStore((state) => state.instances[ownerInstanceId]?.appId ?? "");
   const launchPath = useShellStore((state) => state.windows[instanceId]?.launchPath);
   const allowedOrigins = useShellStore((state) =>
     appId ? state.apps[appId]?.permissions.net?.allowedOrigins : undefined,
   );
   const cli = useShellStore((state) => state.apps[appId]?.mode === "cli");
+  const shortcuts = useShellStore((state) => state.instances[ownerInstanceId]?.shortcuts);
+  const isActive = useShellStore(
+    (state) =>
+      state.activeId === instanceId &&
+      !state.launcherOpen &&
+      !state.windows[instanceId]?.minimized &&
+      state.windows[instanceId]?.visible !== false,
+  );
   const NativeApp = getNativeApp(cli ? "terminal" : appId);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (NativeApp || status !== "ready" || !isActive || !shortcuts || shortcuts.length === 0) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const matched = findMatchingShortcut(event, shortcuts);
+      if (!matched) return;
+      event.preventDefault();
+      dispatchToolEvent(instanceId, "shortcut", matched.id, matched.shortcut);
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [NativeApp, status, isActive, shortcuts, instanceId]);
 
   useEffect(() => {
     const el = containerRef.current;

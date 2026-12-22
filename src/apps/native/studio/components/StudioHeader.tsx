@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Clock, CloudUpload, Ellipsis, Files, BookOpen, Download, FolderOpen, PanelBottom, PanelLeft, Play, Plus, Save, Search, Settings2, ShieldCheck, Upload } from "lucide-react";
+import { Clock, CloudUpload, Ellipsis, Files, BookOpen, Download, FolderOpen, PackageCheck, PanelBottom, PanelLeft, PanelRight, Play, Plus, Save, Search, Settings2, ShieldCheck, Upload } from "lucide-react";
 import { displayPath } from "@/lib/path";
 import { ToolButton } from "../../ui";
 import type { ActiveAppContext } from "../hooks/use-studio-compiler";
@@ -11,6 +11,7 @@ interface StudioHeaderProps {
   explorerOpen: boolean;
   sidebarTab: StudioSidebarTab;
   panelOpen: boolean;
+  previewOpen?: boolean;
   workspaceRoot: string;
   canWrite: boolean;
   dirtyCount: number;
@@ -19,11 +20,13 @@ interface StudioHeaderProps {
   checking: boolean;
   activeAppContext: ActiveAppContext | null;
   busy: boolean;
+  building?: boolean;
   deploying?: boolean;
   deployVersion?: number | null;
   onToggleExplorer(): void;
   onToggleSearch(): void;
   onTogglePanel(): void;
+  onTogglePreview?(): void;
   onOpenFolder(): void;
   onQuickOpen(): void;
   onOpenSettings(): void;
@@ -31,6 +34,7 @@ interface StudioHeaderProps {
   onNewApp(): void;
   onSaveAll(): void;
   onCheckErrors(): void;
+  onBuild?(): void;
   onDeploySchedule?(): void;
   onRunSchedule?(): void;
   onRun(): void;
@@ -42,6 +46,7 @@ export function StudioHeader({
   explorerOpen,
   sidebarTab,
   panelOpen,
+  previewOpen = false,
   workspaceRoot,
   canWrite,
   dirtyCount,
@@ -50,11 +55,13 @@ export function StudioHeader({
   checking,
   activeAppContext,
   busy,
+  building = false,
   deploying = false,
   deployVersion = null,
   onToggleExplorer,
   onToggleSearch,
   onTogglePanel,
+  onTogglePreview,
   onOpenFolder,
   onQuickOpen,
   onOpenSettings,
@@ -62,6 +69,7 @@ export function StudioHeader({
   onNewApp,
   onSaveAll,
   onCheckErrors,
+  onBuild,
   onDeploySchedule,
   onRunSchedule,
   onRun,
@@ -80,7 +88,36 @@ export function StudioHeader({
     { label: "Mở thư mục", icon: FolderOpen, action: onOpenFolder },
     { label: "Mở nhanh tệp", icon: Files, action: onQuickOpen },
     { label: "Tìm trong dự án", icon: Search, action: onToggleSearch },
-    { label: "Kiểm tra lỗi", icon: ShieldCheck, action: onCheckErrors, disabled: busy || checking },
+    {
+      label: checking ? "Đang kiểm tra lỗi..." : "Kiểm tra lỗi",
+      icon: ShieldCheck,
+      action: onCheckErrors,
+      disabled: busy || checking,
+    },
+    ...(activeAppContext && onDeploySchedule
+      ? [
+          {
+            label: deploying
+              ? "Đang triển khai Schedule..."
+              : deployVersion
+                ? `Triển khai Schedule (v${deployVersion})`
+                : "Triển khai Schedule lên máy chủ",
+            icon: CloudUpload,
+            action: onDeploySchedule,
+            disabled: busy || deploying,
+          },
+        ]
+      : []),
+    ...(activeAppContext && onRunSchedule
+      ? [
+          {
+            label: "Chạy tác vụ Schedule",
+            icon: Clock,
+            action: onRunSchedule,
+            disabled: busy,
+          },
+        ]
+      : []),
     { label: "Tạo ứng dụng từ mẫu", icon: Plus, action: onNewApp, disabled: !canWrite },
     { label: "Nhập dự án", icon: Upload, action: onImportProject, disabled: !canWrite },
     { label: "Xuất dự án", icon: Download, action: onExportProject, disabled: !activeAppContext },
@@ -97,6 +134,11 @@ export function StudioHeader({
         <ToolButton title="Bật tắt bảng dưới (Ctrl+J)" active={panelOpen} onClick={onTogglePanel}>
           <PanelBottom className="size-4" aria-hidden />
         </ToolButton>
+        {onTogglePreview ? (
+          <ToolButton title="Bật tắt xem trước trực tiếp" active={previewOpen} onClick={onTogglePreview}>
+            <PanelRight className="size-4" aria-hidden />
+          </ToolButton>
+        ) : null}
         <button type="button" title={displayPath(workspaceRoot)} onClick={onOpenFolder}
           className="hidden min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium hover:bg-[var(--os-line-soft)] @xl:flex">
           <FolderOpen className="size-4 shrink-0 text-[var(--os-accent)]" aria-hidden />
@@ -119,52 +161,24 @@ export function StudioHeader({
             <Save className="size-3.5" aria-hidden /> {dirtyCount}
           </ToolButton>
         )}
-        <ToolButton
-          tone={errorCount > 0 ? "danger" : "ghost"}
-          title={
-            activeAppContext
-              ? `Kiểm tra lỗi dự án ${activeAppContext.appId}`
-              : "Kiểm tra lỗi (đang ngoài dự án)"
-          }
-          disabled={busy || checking}
-          onClick={onCheckErrors}
-        >
-          <ShieldCheck className="size-3.5" aria-hidden />
-          <span className="hidden @lg:inline">{checking ? "Đang kiểm tra" : "Kiểm tra"}</span>
-          {errorCount > 0 ? (
-            <span className="rounded-full bg-[#e11d48] px-1 text-[9px] font-semibold leading-4 text-white">
-              {errorCount}
-            </span>
-          ) : warningCount > 0 ? (
-            <span className="rounded-full bg-[#d97706] px-1 text-[9px] font-semibold leading-4 text-white">
-              {warningCount}
-            </span>
-          ) : null}
-        </ToolButton>
-        {activeAppContext && onDeploySchedule ? (
+        {activeAppContext && onBuild ? (
           <ToolButton
-            title={
-              deployVersion
-                ? `Triển khai Schedule (phiên bản hiện tại v${deployVersion})`
-                : "Triển khai Schedule lên máy chủ"
-            }
-            disabled={busy || deploying}
-            onClick={onDeploySchedule}
+            tone={errorCount > 0 ? "danger" : "ghost"}
+            title="Kiểm tra biên dịch, làm gọn mã nguồn, đồng bộ Schedule và xuất gói bản cuối"
+            disabled={busy || building || checking}
+            onClick={onBuild}
           >
-            <CloudUpload className="size-3.5" aria-hidden />
-            <span className="hidden @xl:inline">
-              {deploying ? "Đang triển khai" : deployVersion ? `Triển khai v${deployVersion}` : "Triển khai"}
-            </span>
-          </ToolButton>
-        ) : null}
-        {activeAppContext && onRunSchedule ? (
-          <ToolButton
-            title="Chạy tác vụ Schedule"
-            disabled={busy}
-            onClick={onRunSchedule}
-          >
-            <Clock className="size-3.5" aria-hidden />
-            <span className="hidden @2xl:inline">Chạy lịch</span>
+            <PackageCheck className="size-3.5" aria-hidden />
+            <span className="hidden @lg:inline">{building ? "Đang Build..." : "Build"}</span>
+            {errorCount > 0 ? (
+              <span className="rounded-full bg-[#e11d48] px-1 text-[9px] font-semibold leading-4 text-white">
+                {errorCount}
+              </span>
+            ) : warningCount > 0 ? (
+              <span className="rounded-full bg-[#d97706] px-1 text-[9px] font-semibold leading-4 text-white">
+                {warningCount}
+              </span>
+            ) : null}
           </ToolButton>
         ) : null}
         {activeAppContext ? (

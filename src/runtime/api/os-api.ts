@@ -98,8 +98,21 @@ export interface OsApi {
     openWith(filePath: string, appId?: string): void;
   };
   window: {
-    setTitle(title: string): void;
+    setTitle(title: string, windowId?: string): void;
     setDirty(dirty: boolean): void;
+    create(windowId: string, title?: string, kind?: string, width?: number, height?: number, alwaysOnTop?: boolean): boolean;
+    show(windowId: string): void;
+    hide(windowId: string): void;
+    close(windowId: string): void;
+    focus(windowId: string): void;
+    render(windowId: string, schemaJson: string): void;
+    getCurrent(): string;
+    getAll(): string[];
+    setSize(windowId: string, width: number, height: number): void;
+    minimize(windowId: string): void;
+    maximize(windowId: string): void;
+    restore(windowId: string): void;
+    setAlwaysOnTop(windowId: string, alwaysOnTop: boolean): void;
   };
   dialog: {
     openFile(requestId?: string, startDir?: string, title?: string): void;
@@ -881,8 +894,29 @@ export function createOsApi(host: HostAPI, appInfo: AppRuntimeInfo = DEFAULT_APP
       openWith: (filePath, appId = "") => appOpenWith(host, asString(filePath), asString(appId)),
     },
     window: {
-      setTitle: (title) => host.window?.setTitle(asString(title)),
+      setTitle: (title, windowId = "") => host.window?.setTitle(asString(title), asString(windowId)),
       setDirty: (dirty) => host.window?.setDirty(Boolean(dirty)),
+      create: (windowId, title = "", kind = "secondary", width = 520, height = 420, alwaysOnTop = false) =>
+        host.window?.create?.(
+          asString(windowId),
+          asString(title),
+          asString(kind) || "secondary",
+          asNumber(width) || 520,
+          asNumber(height) || 420,
+          Boolean(alwaysOnTop),
+        ) ?? false,
+      show: (windowId) => host.window?.show?.(asString(windowId)),
+      hide: (windowId) => host.window?.hide?.(asString(windowId)),
+      close: (windowId) => host.window?.close?.(asString(windowId)),
+      focus: (windowId) => host.window?.focus?.(asString(windowId)),
+      render: (windowId, schemaJson) => host.window?.render?.(asString(windowId), asString(schemaJson)),
+      getCurrent: () => host.window?.getCurrent?.() ?? "main",
+      getAll: () => host.window?.getAll?.() ?? ["main"],
+      setSize: (windowId, width, height) => host.window?.setSize?.(asString(windowId), asNumber(width), asNumber(height)),
+      minimize: (windowId) => host.window?.minimize?.(asString(windowId)),
+      maximize: (windowId) => host.window?.maximize?.(asString(windowId)),
+      restore: (windowId) => host.window?.restore?.(asString(windowId)),
+      setAlwaysOnTop: (windowId, alwaysOnTop) => host.window?.setAlwaysOnTop?.(asString(windowId), Boolean(alwaysOnTop)),
     },
     dialog: {
       openFile: (requestId = "dialog.open", startDir = "", title = "") => {

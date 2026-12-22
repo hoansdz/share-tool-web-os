@@ -81,6 +81,8 @@ export class WorkerHostAPI implements HostAPI {
   private notifyTimes: number[] = [];
   private toastTimes: number[] = [];
   private logTimes: number[] = [];
+  private readonly knownWindows = new Set<string>();
+  private currentWindowId = "main";
 
   constructor(options: WorkerHostOptions) {
     this.manifest = options.manifest;
@@ -156,14 +158,113 @@ export class WorkerHostAPI implements HostAPI {
       },
     };
 
+    this.knownWindows.add("main");
     this.window = {
-      setTitle: (title: string) => {
+      setTitle: (title: string, windowId = "") => {
         const raw = String(title ?? "");
         const clean = raw.trim() === "" ? "" : sanitizeToolMessage(raw).slice(0, 160);
+        const winId = String(windowId ?? "").trim();
+        if (winId && winId !== "main") {
+          this.post({ kind: "window.action", payload: { action: "setTitle", windowId: winId, title: clean } });
+          return;
+        }
         this.post({ kind: "window.meta", title: clean });
       },
       setDirty: (dirty: boolean) => {
         this.post({ kind: "window.meta", dirty: Boolean(dirty) });
+      },
+      create: (windowId: string, title = "", kind = "secondary", width = 520, height = 420, alwaysOnTop = false) => {
+        const cleanId = String(windowId ?? "").trim().replace(/[^A-Za-z0-9_.:-]/g, "").slice(0, 64);
+        if (!cleanId || cleanId === "main") return false;
+        if (this.knownWindows.size >= 8 && !this.knownWindows.has(cleanId)) return false;
+        const allowedKinds = new Set(["secondary", "dialog", "modal", "tool", "popup"]);
+        const safeKind = (allowedKinds.has(String(kind)) ? String(kind) : "secondary") as "secondary" | "dialog" | "modal" | "tool" | "popup";
+        const safeW = Math.max(240, Math.min(Number(width) || 520, 1400));
+        const safeH = Math.max(180, Math.min(Number(height) || 420, 1000));
+        const safeTitle = title ? sanitizeToolMessage(String(title)).slice(0, 160) : undefined;
+        this.knownWindows.add(cleanId);
+        this.post({
+          kind: "window.action",
+          payload: {
+            action: "create",
+            windowId: cleanId,
+            kind: safeKind,
+            width: safeW,
+            height: safeH,
+            alwaysOnTop: Boolean(alwaysOnTop),
+            ...(safeTitle ? { title: safeTitle } : {}),
+          },
+        });
+        return true;
+      },
+      show: (windowId: string) => {
+        const cleanId = String(windowId ?? "").trim();
+        if (!cleanId) return;
+        this.post({ kind: "window.action", payload: { action: "show", windowId: cleanId } });
+      },
+      hide: (windowId: string) => {
+        const cleanId = String(windowId ?? "").trim();
+        if (!cleanId) return;
+        this.post({ kind: "window.action", payload: { action: "hide", windowId: cleanId } });
+      },
+      close: (windowId: string) => {
+        const cleanId = String(windowId ?? "").trim();
+        if (!cleanId) return;
+        if (cleanId !== "main") this.knownWindows.delete(cleanId);
+        this.post({ kind: "window.action", payload: { action: "close", windowId: cleanId } });
+      },
+      focus: (windowId: string) => {
+        const cleanId = String(windowId ?? "").trim();
+        if (!cleanId) return;
+        this.post({ kind: "window.action", payload: { action: "focus", windowId: cleanId } });
+      },
+      render: (windowId: string, schemaJson: string) => {
+        if (!this.manifest.permissions.ui) throw new Error("ui permission denied");
+        if (typeof schemaJson !== "string" || schemaJson.length > 512 * 1024) {
+          throw new Error("ui schema too large");
+        }
+        const cleanId = String(windowId ?? "").trim();
+        const validated = validateUiJson(schemaJson);
+        if (!validated.ok) throw new Error(`invalid ui schema: ${validated.error}`);
+        this.post({ kind: "ui.render", schemaJson, ...(cleanId && cleanId !== "main" ? { windowId: cleanId } : {}) });
+      },
+      getCurrent: () => this.currentWindowId,
+      getAll: () => Array.from(this.knownWindows),
+      setSize: (windowId: string, width: number, height: number) => {
+        const cleanId = String(windowId ?? "").trim();
+        if (!cleanId) return;
+        this.post({
+          kind: "window.action",
+          payload: {
+            action: "setSize",
+            windowId: cleanId,
+            width: Math.max(240, Math.min(Number(width) || 520, 1600)),
+            height: Math.max(180, Math.min(Number(height) || 420, 1200)),
+          },
+        });
+      },
+      minimize: (windowId: string) => {
+        const cleanId = String(windowId ?? "").trim();
+        if (!cleanId) return;
+        this.post({ kind: "window.action", payload: { action: "minimize", windowId: cleanId } });
+      },
+      maximize: (windowId: string) => {
+        const cleanId = String(windowId ?? "").trim();
+        if (!cleanId) return;
+        this.post({ kind: "window.action", payload: { action: "maximize", windowId: cleanId } });
+      },
+      restore: (windowId: string) => {
+        const cleanId = String(windowId ?? "").trim();
+        if (!cleanId) return;
+        this.post({ kind: "window.action", payload: { action: "restore", windowId: cleanId } });
+      },
+      setAlwaysOnTop: (windowId: string, alwaysOnTop: boolean) => {
+        const cleanId = String(windowId ?? "").trim();
+        if (!cleanId) return;
+        this.post({
+          kind: "window.action",
+          payload: { action: "setAlwaysOnTop", windowId: cleanId, alwaysOnTop: Boolean(alwaysOnTop) },
+        });
       },
     };
 
@@ -386,20 +487,29 @@ export class WorkerHostAPI implements HostAPI {
       },
     };
 
+    const emitShortcuts = () => {
+      const shortcuts = [...this.shortcuts.entries()].map(([id, shortcut]) => ({ id, shortcut }));
+      this.post({ kind: "keyboard.shortcuts", shortcuts });
+    };
+
     this.keyboard = {
       register: (id: string, shortcut: string) => {
         const cleanId = String(id ?? "").trim().slice(0, 80);
         const cleanShortcut = String(shortcut ?? "").trim().slice(0, 64);
         if (!cleanId || !cleanShortcut) return;
         if (!this.shortcuts.has(cleanId) && this.shortcuts.size >= 64) return;
+        if (this.shortcuts.get(cleanId) === cleanShortcut) return;
         this.shortcuts.set(cleanId, cleanShortcut);
+        emitShortcuts();
       },
       unregister: (id: string) => {
         const cleanId = String(id ?? "").trim().slice(0, 80);
-        this.shortcuts.delete(cleanId);
+        if (this.shortcuts.delete(cleanId)) emitShortcuts();
       },
       clear: () => {
+        if (this.shortcuts.size === 0) return;
         this.shortcuts.clear();
+        emitShortcuts();
       },
       listJson: () =>
         JSON.stringify(
@@ -516,6 +626,17 @@ export class WorkerHostAPI implements HostAPI {
 
   setEvent(event: ToolEvent | null): void {
     this.event = event;
+    if (event?.windowId) {
+      const prefix = `${this.instanceId}:`;
+      this.currentWindowId =
+        event.windowId === this.instanceId || event.windowId === "main"
+          ? "main"
+          : event.windowId.startsWith(prefix)
+            ? event.windowId.slice(prefix.length)
+            : event.windowId;
+    } else if (event) {
+      this.currentWindowId = "main";
+    }
   }
 
   setLaunchPath(filePath: string): void {

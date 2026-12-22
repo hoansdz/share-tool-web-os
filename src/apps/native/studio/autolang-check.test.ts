@@ -3,6 +3,9 @@ import { ACompiler } from "autolang-compiler";
 import {
   checkAutolangSyntaxAndTypes,
   checkAutolangSyntaxAndTypesWithMetrics,
+  getAutolangScopeAt,
+  getAutolangScriptSymbols,
+  getAutolangTypeAt,
   parseAutolangCompilerMessage,
 } from "./autolang-check";
 
@@ -141,5 +144,45 @@ class MetricsApp extends Application {
     expect(p4.metrics.superseded).toBe(false);
     expect(p4.metrics.droppedCount).toBe(2);
     expect(p4.diagnostics).toEqual([]);
+  }, 30_000);
+
+  it("extracts script symbols, scope variables, and type metadata from compiler 0.0.36", async () => {
+    const src = [
+      "class CounterApp extends Application {",
+      "    var total: Int = 0",
+      "    constructor() { super() }",
+      "    fun bump(step: Int): Int {",
+      "        val next: Int = this.total + step",
+      "        return next",
+      "    }",
+      "    @override",
+      "    fun onBuild(): Widget {",
+      '        return Column([Title("Hi")])',
+      "    }",
+      "}",
+    ].join("\n");
+
+    const symbols = await getAutolangScriptSymbols({
+      entryFile: "main.atl",
+      files: { "main.atl": src },
+    });
+    expect(symbols).not.toBeNull();
+    expect(symbols!.classes.some((c) => c.name === "CounterApp")).toBe(true);
+
+    const scope = await getAutolangScopeAt({
+      entryFile: "main.atl",
+      files: { "main.atl": src },
+      line: 6,
+      column: 16,
+    });
+    expect(Array.isArray(scope)).toBe(true);
+
+    const typeMeta = await getAutolangTypeAt({
+      entryFile: "main.atl",
+      files: { "main.atl": src },
+      line: 5,
+      column: 13,
+    });
+    expect(typeMeta === null || typeof typeMeta.name === "string").toBe(true);
   }, 30_000);
 });

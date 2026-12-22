@@ -1,8 +1,11 @@
 import { create } from "zustand";
+import type { RuntimeExceptionInfo } from "@/runtime/contracts/engine";
 import type { ToolManifest } from "@/runtime/contracts/manifest";
 import type { UISchema } from "@/runtime/contracts/ui";
 
 export type InstanceStatus = "booting" | "ready" | "error" | "terminated";
+
+export type WindowKind = "main" | "secondary" | "dialog" | "modal" | "tool" | "popup" | "embedded";
 
 export interface WindowRect {
   x: number;
@@ -12,11 +15,19 @@ export interface WindowRect {
 }
 
 export interface WindowRecord {
+  /** Định danh cửa sổ (với cửa sổ chính mặc định trùng `instanceId` để tương thích ngược). */
+  windowId: string;
+  /** Định danh phiên chạy sở hữu cửa sổ này. */
   instanceId: string;
   appId: string;
+  kind: WindowKind;
+  parentWindowId?: string;
   z: number;
   minimized: boolean;
   maximized: boolean;
+  visible: boolean;
+  alwaysOnTop: boolean;
+  embedded?: boolean;
   rect: WindowRect;
   createdAt: number;
   launchPath?: string;
@@ -28,24 +39,49 @@ export interface InstanceRecord {
   instanceId: string;
   appId: string;
   status: InstanceStatus;
+  mainWindowId: string;
+  windowIds: string[];
+  windowSchemas: Record<string, UISchema>;
   schema: UISchema | null;
   error: string | null;
+  exception?: RuntimeExceptionInfo | null;
   memoryBytes: number;
   durationMs: number;
   logs: string[];
+  shortcuts: Array<{ id: string; shortcut: string }>;
   lastSyncAt: number;
   syncCount: number;
 }
 
 interface OpenWindowInput {
   instanceId: string;
+  windowId?: string;
   appId: string;
+  kind?: WindowKind;
+  parentWindowId?: string;
   rect: WindowRect;
   launchPath?: string;
   title?: string;
+  alwaysOnTop?: boolean;
+  visible?: boolean;
+  embedded?: boolean;
+}
+
+interface OpenSecondaryWindowInput {
+  instanceId: string;
+  windowId: string;
+  appId: string;
+  kind?: Exclude<WindowKind, "main">;
+  parentWindowId?: string;
+  rect: WindowRect;
+  title?: string;
+  alwaysOnTop?: boolean;
+  visible?: boolean;
 }
 
 export type WindowSnapZone = "left" | "right" | "center";
+
+const ALWAYS_ON_TOP_Z_OFFSET = 10_000;
 
 interface ShellState {
   apps: Record<string, ToolManifest>;
@@ -59,20 +95,28 @@ interface ShellState {
   registerApp(manifest: ToolManifest): void;
   unregisterApp(appId: string): void;
   openWindow(input: OpenWindowInput): void;
-  closeWindow(instanceId: string): void;
-  focusWindow(instanceId: string): void;
-  minimizeWindow(instanceId: string): void;
-  restoreWindow(instanceId: string): void;
-  toggleMaximize(instanceId: string): void;
-  snapWindow(instanceId: string, zone: WindowSnapZone): void;
+  openSecondaryWindow(input: OpenSecondaryWindowInput): void;
+  closeWindow(windowOrInstanceId: string): void;
+  closeWindowOnly(windowId: string): { closedInstance: boolean; instanceId: string | null; closedWindowIds: string[] };
+  focusWindow(windowId: string): void;
+  cycleFocusWindow(direction?: 1 | -1): void;
+  minimizeWindow(windowId: string): void;
+  restoreWindow(windowId: string): void;
+  toggleMaximize(windowId: string): void;
+  setWindowVisibility(windowId: string, visible: boolean): void;
+  setWindowAlwaysOnTop(windowId: string, alwaysOnTop: boolean): void;
+  setWindowEmbedded(windowId: string, embedded: boolean): void;
+  snapWindow(windowId: string, zone: WindowSnapZone): void;
   clampWindowsToViewport(): void;
-  setRect(instanceId: string, rect: WindowRect): void;
-  setWindowMeta(instanceId: string, meta: { launchPath?: string; title?: string; dirty?: boolean }): void;
-  setActive(instanceId: string | null): void;
-  setStatus(instanceId: string, status: InstanceStatus, error?: string | null): void;
+  setRect(windowId: string, rect: WindowRect): void;
+  setWindowMeta(windowId: string, meta: { launchPath?: string; title?: string; dirty?: boolean }): void;
+  setActive(windowId: string | null): void;
+  setStatus(instanceId: string, status: InstanceStatus, error?: string | null, exception?: RuntimeExceptionInfo | null): void;
   setSchema(instanceId: string, schema: UISchema): void;
+  setWindowSchema(windowId: string, schema: UISchema): void;
   setMetrics(instanceId: string, metrics: { memoryBytes: number; durationMs: number }): void;
   appendLog(instanceId: string, line: string): void;
+  setInstanceShortcuts(instanceId: string, shortcuts: Array<{ id: string; shortcut: string }>): void;
   markSync(instanceId: string, count: number): void;
   setLauncherOpen(open: boolean): void;
 }
@@ -81,10 +125,15 @@ function topVisible(windows: Record<string, WindowRecord>, order: readonly strin
   let best: WindowRecord | null = null;
   for (const id of order) {
     const win = windows[id];
-    if (!win || win.minimized) continue;
+    if (!win || win.minimized || !win.visible || win.embedded) continue;
     if (!best || win.z > best.z) best = win;
   }
-  return best?.instanceId ?? null;
+  return best?.windowId ?? null;
+}
+
+function nextZ(zCounter: number, alwaysOnTop: boolean): number {
+  const base = zCounter + 1;
+  return alwaysOnTop ? base + ALWAYS_ON_TOP_Z_OFFSET : base;
 }
 
 export const useShellStore = create<ShellState>()((set, get) => ({
@@ -108,19 +157,38 @@ export const useShellStore = create<ShellState>()((set, get) => ({
     });
   },
 
-  openWindow({ instanceId, appId, rect, launchPath, title }) {
+  openWindow({
+    instanceId,
+    windowId = instanceId,
+    appId,
+    kind = "main",
+    parentWindowId,
+    rect,
+    launchPath,
+    title,
+    alwaysOnTop = false,
+    visible = true,
+    embedded = false,
+  }) {
     set((state) => {
-      if (state.windows[instanceId]) return state;
-      const z = state.zCounter + 1;
+      if (state.windows[windowId]) return state;
+      const baseZ = state.zCounter + 1;
+      const z = nextZ(state.zCounter, alwaysOnTop);
       return {
         windows: {
           ...state.windows,
-          [instanceId]: {
+          [windowId]: {
+            windowId,
             instanceId,
             appId,
+            kind,
+            ...(parentWindowId ? { parentWindowId } : {}),
             z,
             minimized: false,
             maximized: false,
+            visible,
+            alwaysOnTop,
+            ...(embedded ? { embedded: true } : {}),
             rect,
             createdAt: Date.now(),
             ...(launchPath ? { launchPath } : {}),
@@ -133,51 +201,198 @@ export const useShellStore = create<ShellState>()((set, get) => ({
             instanceId,
             appId,
             status: "booting",
+            mainWindowId: windowId,
+            windowIds: [windowId],
+            windowSchemas: {},
             schema: null,
             error: null,
             memoryBytes: 0,
             durationMs: 0,
             logs: [],
+            shortcuts: [],
             lastSyncAt: 0,
             syncCount: 0,
           },
         },
-        order: [...state.order, instanceId],
-        activeId: instanceId,
-        zCounter: z,
-        launcherOpen: false,
+        order: [...state.order, windowId],
+        activeId: visible && !embedded ? windowId : state.activeId,
+        zCounter: baseZ,
+        launcherOpen: visible && !embedded ? false : state.launcherOpen,
       };
     });
   },
 
-  closeWindow(instanceId) {
+  openSecondaryWindow({
+    instanceId,
+    windowId,
+    appId,
+    kind = "secondary",
+    parentWindowId,
+    rect,
+    title,
+    alwaysOnTop = false,
+    visible = true,
+  }) {
     set((state) => {
-      const { [instanceId]: _win, ...windows } = state.windows;
-      const { [instanceId]: _inst, ...instances } = state.instances;
-      const order = state.order.filter((id) => id !== instanceId);
+      const inst = state.instances[instanceId];
+      if (!inst || state.windows[windowId]) return state;
+      const baseZ = state.zCounter + 1;
+      const z = nextZ(state.zCounter, alwaysOnTop);
       return {
-        windows,
-        instances,
-        order,
-        activeId: state.activeId === instanceId ? topVisible(windows, order) : state.activeId,
+        windows: {
+          ...state.windows,
+          [windowId]: {
+            windowId,
+            instanceId,
+            appId,
+            kind,
+            ...(parentWindowId ? { parentWindowId } : {}),
+            z,
+            minimized: false,
+            maximized: false,
+            visible,
+            alwaysOnTop,
+            rect,
+            createdAt: Date.now(),
+            ...(title ? { title } : {}),
+          },
+        },
+        instances: {
+          ...state.instances,
+          [instanceId]: {
+            ...inst,
+            windowIds: inst.windowIds.includes(windowId) ? inst.windowIds : [...inst.windowIds, windowId],
+          },
+        },
+        order: [...state.order, windowId],
+        activeId: visible ? windowId : state.activeId,
+        zCounter: baseZ,
+        launcherOpen: visible ? false : state.launcherOpen,
       };
     });
   },
 
-  focusWindow(instanceId) {
+  closeWindow(windowOrInstanceId) {
+    get().closeWindowOnly(windowOrInstanceId);
+  },
+
+  closeWindowOnly(windowId) {
+    const current = get();
+    const target = current.windows[windowId];
+    if (!target) {
+      // Fall back to closing all windows owned by an instanceId.
+      const inst = current.instances[windowId];
+      if (!inst) return { closedInstance: false, instanceId: null, closedWindowIds: [] };
+      const closedIds = [...inst.windowIds];
+      set((state) => {
+        const windows = { ...state.windows };
+        for (const id of closedIds) delete windows[id];
+        const { [windowId]: _inst, ...instances } = state.instances;
+        const order = state.order.filter((id) => !closedIds.includes(id));
+        const activeId = state.activeId && closedIds.includes(state.activeId) ? topVisible(windows, order) : state.activeId;
+        return { windows, instances, order, activeId };
+      });
+      return { closedInstance: true, instanceId: windowId, closedWindowIds: closedIds };
+    }
+
+    const inst = current.instances[target.instanceId];
+    const remainingIds = inst ? inst.windowIds.filter((id) => id !== windowId) : [];
+    const shouldCloseInstance = !inst || target.kind === "main" || remainingIds.length === 0;
+    const closedIds = shouldCloseInstance && inst ? [...inst.windowIds] : [windowId];
+
     set((state) => {
-      const win = state.windows[instanceId];
+      const windows = { ...state.windows };
+      for (const id of closedIds) delete windows[id];
+      const instances = { ...state.instances };
+      if (shouldCloseInstance) {
+        delete instances[target.instanceId];
+      } else if (instances[target.instanceId]) {
+        const curInst = instances[target.instanceId];
+        const nextSchemas = { ...curInst.windowSchemas };
+        delete nextSchemas[windowId];
+        instances[target.instanceId] = {
+          ...curInst,
+          windowIds: remainingIds,
+          windowSchemas: nextSchemas,
+        };
+      }
+      const order = state.order.filter((id) => !closedIds.includes(id));
+      const activeId = state.activeId && closedIds.includes(state.activeId) ? topVisible(windows, order) : state.activeId;
+      return { windows, instances, order, activeId };
+    });
+
+    return { closedInstance: shouldCloseInstance, instanceId: target.instanceId, closedWindowIds: closedIds };
+  },
+
+  focusWindow(windowId) {
+    set((state) => {
+      const win = state.windows[windowId];
       if (!win) return state;
       // Avoid a store write (and a re-render of every window) when the user
       // simply clicks inside the already active window.
-      if (state.activeId === instanceId && !win.minimized && !state.launcherOpen) return state;
-      const z = state.zCounter + 1;
+      if (state.activeId === windowId && !win.minimized && win.visible && !state.launcherOpen) return state;
+      const baseZ = state.zCounter + 1;
+      const z = nextZ(state.zCounter, win.alwaysOnTop);
       return {
-        windows: { ...state.windows, [instanceId]: { ...win, minimized: false, z } },
-        activeId: instanceId,
-        zCounter: z,
+        windows: { ...state.windows, [windowId]: { ...win, minimized: false, visible: true, z } },
+        activeId: windowId,
+        zCounter: baseZ,
         launcherOpen: false,
       };
+    });
+  },
+
+  cycleFocusWindow(direction = 1) {
+    const state = get();
+    const candidates = state.order
+      .map((id) => state.windows[id])
+      .filter((win): win is WindowRecord => Boolean(win && win.visible && !win.embedded))
+      .sort((a, b) => b.z - a.z);
+    if (candidates.length === 0) return;
+    if (candidates.length === 1) {
+      get().focusWindow(candidates[0].windowId);
+      return;
+    }
+    const idx = candidates.findIndex((win) => win.windowId === state.activeId);
+    const nextIndex = idx < 0 ? 0 : (idx + direction + candidates.length) % candidates.length;
+    get().focusWindow(candidates[nextIndex].windowId);
+  },
+
+  setWindowVisibility(windowId, visible) {
+    set((state) => {
+      const win = state.windows[windowId];
+      if (!win || win.visible === visible) return state;
+      const windows = { ...state.windows, [windowId]: { ...win, visible, ...(visible ? { minimized: false } : {}) } };
+      const activeId = visible ? windowId : state.activeId === windowId ? topVisible(windows, state.order) : state.activeId;
+      return { windows, activeId };
+    });
+  },
+
+  setWindowAlwaysOnTop(windowId, alwaysOnTop) {
+    set((state) => {
+      const win = state.windows[windowId];
+      if (!win || win.alwaysOnTop === alwaysOnTop) return state;
+      const baseZ = state.zCounter + 1;
+      const z = nextZ(state.zCounter, alwaysOnTop);
+      return {
+        windows: { ...state.windows, [windowId]: { ...win, alwaysOnTop, z } },
+        zCounter: baseZ,
+      };
+    });
+  },
+
+  setWindowEmbedded(windowId, embedded) {
+    set((state) => {
+      const win = state.windows[windowId];
+      if (!win || Boolean(win.embedded) === embedded) return state;
+      const baseZ = state.zCounter + 1;
+      const z = embedded ? win.z : nextZ(state.zCounter, win.alwaysOnTop);
+      const nextWin: WindowRecord = { ...win, embedded, ...(embedded ? {} : { visible: true, minimized: false, z }) };
+      const windows = { ...state.windows, [windowId]: nextWin };
+      const activeId = embedded
+        ? state.activeId === windowId ? topVisible(windows, state.order) : state.activeId
+        : windowId;
+      return { windows, activeId, ...(embedded ? {} : { zCounter: baseZ }) };
     });
   },
 
@@ -303,7 +518,7 @@ export const useShellStore = create<ShellState>()((set, get) => ({
     set({ activeId: instanceId });
   },
 
-  setStatus(instanceId, status, error = null) {
+  setStatus(instanceId, status, error = null, exception = null) {
     set((state) => {
       const inst = state.instances[instanceId];
       if (!inst) return state;
@@ -311,8 +526,13 @@ export const useShellStore = create<ShellState>()((set, get) => ({
         instances: {
           ...state.instances,
           [instanceId]: status === "booting"
-            ? { ...inst, status, schema: null, error: null, memoryBytes: 0, durationMs: 0 }
-            : { ...inst, status, error: status === "error" ? error : inst.error },
+            ? { ...inst, status, schema: null, error: null, exception: null, memoryBytes: 0, durationMs: 0 }
+            : {
+                ...inst,
+                status,
+                error: status === "error" ? error : inst.error,
+                exception: status === "error" ? exception : null,
+              },
         },
       };
     });
@@ -325,7 +545,35 @@ export const useShellStore = create<ShellState>()((set, get) => ({
       return {
         instances: {
           ...state.instances,
-          [instanceId]: { ...inst, schema, status: inst.status === "booting" ? "ready" : inst.status, error: null },
+          [instanceId]: {
+            ...inst,
+            schema,
+            windowSchemas: { ...inst.windowSchemas, [inst.mainWindowId]: schema },
+            status: inst.status === "booting" ? "ready" : inst.status,
+            error: null,
+          },
+        },
+      };
+    });
+  },
+
+  setWindowSchema(windowId, schema) {
+    set((state) => {
+      const win = state.windows[windowId];
+      if (!win) return state;
+      const inst = state.instances[win.instanceId];
+      if (!inst) return state;
+      const isMain = windowId === inst.mainWindowId;
+      return {
+        instances: {
+          ...state.instances,
+          [win.instanceId]: {
+            ...inst,
+            windowSchemas: { ...inst.windowSchemas, [windowId]: schema },
+            ...(isMain ? { schema } : {}),
+            status: inst.status === "booting" ? "ready" : inst.status,
+            error: null,
+          },
         },
       };
     });
@@ -347,6 +595,14 @@ export const useShellStore = create<ShellState>()((set, get) => ({
       if (!inst) return state;
       const logs = [...inst.logs, line].slice(-100);
       return { instances: { ...state.instances, [instanceId]: { ...inst, logs } } };
+    });
+  },
+
+  setInstanceShortcuts(instanceId, shortcuts) {
+    set((state) => {
+      const inst = state.instances[instanceId];
+      if (!inst) return state;
+      return { instances: { ...state.instances, [instanceId]: { ...inst, shortcuts } } };
     });
   },
 

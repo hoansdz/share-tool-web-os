@@ -2,6 +2,7 @@ import type { RunResult } from "./engine";
 import type { FsChange } from "./fs";
 import type { EngineId, ToolManifest } from "./manifest";
 import type { NotifyLevel, TaskActionType, HostDialogRequest } from "./host-api";
+import type { PreviewBackendConfig, RuntimeMode } from "./runtime-mode";
 import type { ToolEvent } from "./ui";
 import type { UIPatch } from "./ui-patch";
 
@@ -22,19 +23,35 @@ export type ShellToWorker =
       launchPath?: string;
       terminal?: TerminalLaunch;
       permissions?: Record<string, boolean>;
+      runtimeMode?: RuntimeMode;
+      previewConfig?: PreviewBackendConfig;
     }
   | { kind: "event"; event: ToolEvent }
   | { kind: "launch"; filePath: string }
   | { kind: "run" }
   | { kind: "fs.reload"; paths?: string[] }
   | { kind: "schedule.sync"; tasksJson: string }
+  | { kind: "state.snapshot"; requestId: string }
   | { kind: "shutdown" };
+
+export type WindowActionPayload =
+  | { action: "create"; windowId: string; title?: string; kind?: "main" | "secondary" | "dialog" | "modal" | "tool" | "popup"; width?: number; height?: number; alwaysOnTop?: boolean }
+  | { action: "show"; windowId: string }
+  | { action: "hide"; windowId: string }
+  | { action: "close"; windowId: string }
+  | { action: "focus"; windowId: string }
+  | { action: "minimize"; windowId: string }
+  | { action: "maximize"; windowId: string }
+  | { action: "restore"; windowId: string }
+  | { action: "setTitle"; windowId: string; title: string }
+  | { action: "setSize"; windowId: string; width: number; height: number }
+  | { action: "setAlwaysOnTop"; windowId: string; alwaysOnTop: boolean };
 
 export type WorkerToShell =
   | { kind: "terminal"; output: TerminalOutput }
   | { kind: "ready"; engine: EngineId }
-  | { kind: "ui.render"; schemaJson: string }
-  | { kind: "ui.patch"; patch: UIPatch }
+  | { kind: "ui.render"; schemaJson: string; windowId?: string }
+  | { kind: "ui.patch"; patch: UIPatch; windowId?: string }
   | { kind: "notify"; level: NotifyLevel; message: string }
   | { kind: "log"; line: string }
   | { kind: "run.result"; result: RunResult }
@@ -55,7 +72,10 @@ export type WorkerToShell =
   | { kind: "ui.toast"; level: NotifyLevel; message: string; durationMs: number }
   | { kind: "app.open"; appId: string; filePath?: string }
   | { kind: "app.open_with"; filePath: string; appId?: string }
-  | { kind: "window.meta"; title?: string; dirty?: boolean }
+  | { kind: "window.meta"; title?: string; dirty?: boolean; windowId?: string }
+  | { kind: "window.action"; payload: WindowActionPayload }
+  | { kind: "keyboard.shortcuts"; shortcuts: Array<{ id: string; shortcut: string }> }
+  | { kind: "state.snapshot.result"; requestId: string; state: Record<string, string>; data?: Record<string, string> }
   | { kind: "dialog.open"; request: HostDialogRequest }
   | { kind: "shutdown.ack" };
 
@@ -75,6 +95,9 @@ export const WORKER_KINDS: ReadonlyArray<WorkerToShell["kind"]> = [
   "app.open",
   "app.open_with",
   "window.meta",
+  "window.action",
+  "keyboard.shortcuts",
+  "state.snapshot.result",
   "dialog.open",
   "shutdown.ack",
 ];

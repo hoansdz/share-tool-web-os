@@ -14,6 +14,12 @@ fun __task_get_name(): String
 @native("__task_get_run_id")
 fun __task_get_run_id(): String
 
+@native("__task_now_ms")
+fun __task_now_ms(): Int
+
+@native("__task_now_iso")
+fun __task_now_iso(): String
+
 @native("__task_log")
 fun __task_log(message: String): Void
 
@@ -84,6 +90,12 @@ class OsTask {
     }
     static fun getRunId(): String {
         return __task_get_run_id()
+    }
+    static fun now(): Int {
+        return __task_now_ms()
+    }
+    static fun iso(): String {
+        return __task_now_iso()
     }
     static fun parentId(): String {
         return __task_parent_id()
@@ -161,6 +173,8 @@ export function createServerTaskNativeMethods(
     __task_get_id: () => bindings.getId(),
     __task_get_name: () => bindings.getName(),
     __task_get_run_id: () => bindings.getRunId(),
+    __task_now_ms: () => Date.now(),
+    __task_now_iso: () => new Date().toISOString(),
     __task_log: (msg) => {
       bindings.log(String(msg ?? ""));
       return undefined;

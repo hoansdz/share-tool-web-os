@@ -43,3 +43,26 @@ Tab Schedule lưu lựa chọn giữa các phiên. Khi lưu tệp trong `schedul
 Đồng bộ workspace của Studio yêu cầu đăng nhập Supabase. API cấp token tự xác định tài khoản từ phiên đăng nhập.
 
 Nút AGY chỉ xuất hiện với chủ hệ thống trong dự án ~/Apps/<appId>. Studio đợi lưu và đồng bộ thành công trước khi chạy AGY. Terminal chỉ mount sau khi mở tab lần đầu.
+
+## Lệnh Build và thanh tiêu đề rút gọn
+
+Thanh tiêu đề (`StudioHeader.tsx`) hiển thị gọn hai nút chính khi mở dự án: **Build** và **Chạy**. Các thao tác kiểm tra lỗi, triển khai Schedule thủ công và chạy tác vụ Schedule được đưa vào menu mở rộng (`...`).
+
+Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studio.tsx`):
+1. Bắt buộc kiểm tra biên dịch toàn bộ dự án; dừng lại nếu còn lỗi.
+2. Nếu dự án có thư mục `schedule/`, tự động triển khai bản cập nhật lên dịch vụ lập lịch.
+3. Làm gọn mã nguồn an toàn (bỏ chú thích dòng/khối ngoài chuỗi ký tự, khoảng trắng và dòng trống thừa, nén tệp JSON) mà không đổi tên biến hay đường dẫn để giữ nguyên an toàn chuyển đổi dữ liệu và liên kết giao diện.
+4. Xuất riêng tệp `<appId>.build.webos-project.json` và giữ nguyên mã nguồn gốc trong `~/Apps/<appId>`.
+
+## Xem trước trực tiếp (Live Preview)
+
+- `StudioLivePreview.tsx` dùng chung khung nhúng `EmbeddedAppHost` và `SchemaRenderer` thực tế của WebOS (kèm ErrorBoundary cô lập lỗi khỏi Studio).
+- Quản lý phiên chạy qua `src/runtime/preview/preview-manager.ts` và backend `src/runtime/worker/host/runtime-backend.ts` với `RuntimeMode = "preview"`:
+  - Dùng chung SDK Autolang với Production, không nhân bản SDK.
+  - Cô lập `OsData` trong bộ nhớ, chặn mặc định request mạng ghi (`POST`/`PUT`/`PATCH`/`DELETE`), giả lập/chặn tác vụ `schedule`/`scheduler` và chuyển `notify`/`toast` sang Output của Studio.
+- Lưu và khôi phục trạng thái qua `src/runtime/preview/state-persistence.ts`:
+  - Khóa tách biệt theo `userId/projectId/sessionId`, có phiên bản (`version: 1`), giới hạn 256 KB / tối đa 20 snapshot, tự lọc khóa nhạy cảm (`token`, `password`, `secret`, `apiKey`).
+  - Không lưu trong mã nguồn dự án, Git, gói bundle hoặc đồng bộ đám mây.
+  - Tải lại nguyên tử: biên dịch trước; nếu lỗi biên dịch hoặc lỗi khởi tạo runtime mới thì giữ nguyên phiên đang chạy.
+- Hỗ trợ `Pop Out` / `Dock` giữa khung nhúng trong Studio và cửa sổ Desktop không cần biên dịch lại.
+- Giới hạn hiện tại: chỉ khôi phục trạng thái đi qua native binding (`OsState`, dữ liệu cô lập `OsData` và trạng thái UI phía renderer như input/checkbox/tab/scroll); chưa khôi phục biến thuần Autolang trong RAM, closure, callback, execution stack, timer hay tác vụ bất đồng bộ đang chạy.

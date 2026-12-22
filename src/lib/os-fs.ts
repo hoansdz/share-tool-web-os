@@ -648,16 +648,39 @@ export class OsFileSystem {
     this.emit({ path: normalized, kind: "dir" });
   }
 
+  private async collectFilePaths(dir: string, out: string[] = []): Promise<string[]> {
+    const entries = await this.backend.list(dir).catch(() => []);
+    for (const entry of entries) {
+      if (entry.kind === "dir") {
+        await this.collectFilePaths(entry.path, out);
+      } else {
+        out.push(entry.path);
+      }
+    }
+    return out;
+  }
+
   async remove(path: string, options: { recursive?: boolean } = {}): Promise<void> {
     this.assertPermission("fs.delete");
     await this.init();
     const normalized = this.resolve(path);
     if (normalized === HOME) throw new Error("Không thể xoá thư mục gốc");
+    const shouldSync = this.shouldSyncCloud();
+    let cloudDeletePaths: string[] = [normalized];
+    if (shouldSync) {
+      const target = await this.backend.stat(normalized);
+      if (target?.kind === "dir") {
+        const nestedFiles = await this.collectFilePaths(normalized);
+        cloudDeletePaths = [...nestedFiles, normalized];
+      }
+    }
     await this.backend.remove(normalized, Boolean(options.recursive));
     this.cachedStats = null;
     this.emit({ path: normalized, kind: "remove" });
-    if (this.shouldSyncCloud()) {
-      queueUserFileDelete(this.userId, normalized);
+    if (shouldSync) {
+      for (const filePath of cloudDeletePaths) {
+        queueUserFileDelete(this.userId, filePath);
+      }
     }
   }
 

@@ -81,7 +81,7 @@ function Shell({ initialUser }: { initialUser: InitialUserPayload | null }) {
       : null;
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isMobileViewport()) return;
+      if (isMobileViewport() || event.defaultPrevented) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         const shell = useShellStore.getState();
@@ -111,6 +111,9 @@ function Shell({ initialUser }: { initialUser: InitialUserPayload | null }) {
           event.preventDefault();
           useShellStore.getState().toggleMaximize(activeId);
         }
+      } else if (event.altKey && event.key === "Tab") {
+        event.preventDefault();
+        useShellStore.getState().cycleFocusWindow(event.shiftKey ? -1 : 1);
       } else if (event.altKey && event.key === "Enter") {
         event.preventDefault();
         if (document.fullscreenElement) {

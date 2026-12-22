@@ -176,12 +176,13 @@ class UptimeMonitorApp extends Application {
                 val rawOut = OsScheduler.getOutput("checkMonitor", tName)
                 if (rawOut != "") {
                     val out = Json.decodeFromString<ScheduleCheckOutput>(rawOut)
-                    val outRunId = out.checkedAt + ""
-                    val outStatus = out.status + ""
-                    val outErr = out.errorType + ""
-                    val outErrMsg = out.error + ""
+                    val outRunId = if (out.runId != "") out.runId else out.checkedAt
+                    val outCheckedAtMs = if (out.checkedAtMs > 0) out.checkedAtMs else nowMs
+                    val outStatus = out.status
+                    val outErr = out.errorType
+                    val outErrMsg = out.error
                     if (outRunId != "" && !this.hasHistoryRun(m.id, outRunId)) {
-                        this.applyCheckResult(i, outRunId, outStatus, out.statusCode, out.durationMs, out.attempts, outErr, outErrMsg, nowMs)
+                        this.applyCheckResult(i, outRunId, outStatus, out.statusCode, out.durationMs, out.attempts, outErr, outErrMsg, outCheckedAtMs)
                         changed = true
                     }
                 }
@@ -540,17 +541,19 @@ class UptimeMonitorApp extends Application {
             ).start { res ->
                 val targetIdx = self.findMonitorIndex(monitorId)
                 if (targetIdx >= 0) {
-                    val runId = if (res.checkedAt != "") res.checkedAt + "" else "manual-" + OsTime.now().toString()
+                    val syncedAtMs = OsTime.now()
+                    val runId = if (res.runId != "") res.runId else if (res.checkedAt != "") res.checkedAt else "manual-" + syncedAtMs.toString()
+                    val checkedAtMs = if (res.checkedAtMs > 0) res.checkedAtMs else syncedAtMs
                     self.applyCheckResult(
                         targetIdx,
                         runId,
-                        res.status + "",
+                        res.status,
                         res.statusCode,
                         res.durationMs,
                         res.attempts,
-                        res.errorType + "",
-                        res.error + "",
-                        OsTime.now()
+                        res.errorType,
+                        res.error,
+                        checkedAtMs
                     )
                     saveMonitors(self.monitors)
                     saveHistory(self.history)
@@ -574,17 +577,28 @@ class UptimeMonitorApp extends Application {
             return
         }
         val m = this.monitors[idx]
-        m.enabled = !m.enabled
-        m.updatedAt = OsTime.now()
-        if (!m.enabled) {
+        if (m.enabled) {
+            val paused = pauseMonitorTask(m.taskName)
+            if (!paused) {
+                this.statusNotice = "Không thể tạm dừng " + m.name + " trên Scheduler. Vui lòng thử lại."
+                Os.notify(this.statusNotice, Tone.WARN)
+                return
+            }
+            m.enabled = false
             m.lastStatus = "PAUSED"
-            pauseMonitorTask(m.taskName)
             this.statusNotice = "Đã tạm dừng " + m.name + "."
         } else {
+            val resumed = resumeMonitorTask(m.taskName)
+            if (!resumed) {
+                this.statusNotice = "Không thể tiếp tục " + m.name + " trên Scheduler. Vui lòng thử lại."
+                Os.notify(this.statusNotice, Tone.WARN)
+                return
+            }
+            m.enabled = true
             m.lastStatus = "PENDING"
-            resumeMonitorTask(m.taskName)
             this.statusNotice = "Đã tiếp tục giám sát " + m.name + "."
         }
+        m.updatedAt = OsTime.now()
         this.monitors[idx] = m
         saveMonitors(this.monitors)
     }
@@ -595,7 +609,7 @@ class UptimeMonitorApp extends Application {
             return
         }
         val removed = this.monitors[idx]
-        removeMonitorTask(removed.taskName)
+        val removedRemote = removeMonitorTask(removed.taskName)
 
         var nextMonitors: Array<MonitorConfig> = []
         var i: Int = 0
@@ -614,7 +628,12 @@ class UptimeMonitorApp extends Application {
             this.selectedMonitorId = ""
             this.activeTab = "overview"
         }
-        this.statusNotice = "Đã xóa monitor " + removed.name + "."
+        if (removedRemote) {
+            this.statusNotice = "Đã xóa monitor " + removed.name + "."
+        } else {
+            this.statusNotice = "Đã xóa cục bộ " + removed.name + ", nhưng chưa xóa được lịch trên Scheduler Server."
+            Os.notify(this.statusNotice, Tone.WARN)
+        }
     }
 
     fun reconcileScheduler(): Void {

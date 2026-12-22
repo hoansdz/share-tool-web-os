@@ -42,7 +42,19 @@ export interface OpenAppOptions {
 }
 
 const hosts = new Map<string, AppHost>();
+const externalEventHandlers = new Map<string, (type: ToolEvent["type"], nodeId: string, value?: string) => void>();
 const sequences = new Map<string, number>();
+
+export function registerExternalEventHandler(
+  instanceId: string,
+  handler: ((type: ToolEvent["type"], nodeId: string, value?: string) => void) | null,
+): void {
+  if (!handler) {
+    externalEventHandlers.delete(instanceId);
+    return;
+  }
+  externalEventHandlers.set(instanceId, handler);
+}
 const notifyBudget = new Map<string, number[]>();
 const installed = new Set<string>();
 let openCounter = 0;
@@ -183,9 +195,98 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
     },
 
     onWindowMeta(meta) {
-      useShellStore.getState().setWindowMeta(instanceId, meta);
+      const targetWindowId = meta.windowId ?? instanceId;
+      const store = useShellStore.getState();
+      const targetWin = store.windows[targetWindowId];
+      if (!targetWin || targetWin.instanceId !== instanceId) return;
+      store.setWindowMeta(targetWindowId, {
+        ...(meta.title !== undefined ? { title: meta.title } : {}),
+        ...(meta.dirty !== undefined ? { dirty: meta.dirty } : {}),
+      });
       const host = hosts.get(instanceId);
       if (meta.dirty === false && host && deferred.has(host)) scheduleRefresh(manifest.id);
+    },
+
+    onWindowAction(payload) {
+      const store = useShellStore.getState();
+      const scopedWindowId =
+        payload.windowId === instanceId || payload.windowId === "main"
+          ? instanceId
+          : payload.windowId.startsWith(`${instanceId}:`)
+            ? payload.windowId
+            : `${instanceId}:${payload.windowId}`;
+
+      if (payload.action === "create") {
+        if (store.windows[scopedWindowId]) {
+          store.focusWindow(scopedWindowId);
+          return;
+        }
+        const inst = store.instances[instanceId];
+        if (!inst) return;
+        const count = inst.windowIds.length;
+        if (count >= 8) {
+          useErrorStore.getState().report({
+            source: "app",
+            message: `${manifest.name}: Vượt quá giới hạn số cửa sổ phụ (8)`,
+          });
+          return;
+        }
+        const width = Math.max(240, Math.min(payload.width ?? manifest.ui.width ?? 520, 1400));
+        const height = Math.max(180, Math.min(payload.height ?? manifest.ui.height ?? 420, 1000));
+        const kind = payload.kind && payload.kind !== "main" ? payload.kind : "secondary";
+        store.openSecondaryWindow({
+          instanceId,
+          windowId: scopedWindowId,
+          appId: manifest.id,
+          kind,
+          parentWindowId: instanceId,
+          title: payload.title,
+          alwaysOnTop: Boolean(payload.alwaysOnTop),
+          rect: centeredRect(width, height, openCounter + count),
+        });
+        return;
+      }
+
+      // Security boundary: an app may only control windows owned by its own instance.
+      const targetWin = store.windows[scopedWindowId];
+      if (!targetWin || targetWin.instanceId !== instanceId) return;
+
+      switch (payload.action) {
+        case "show":
+          store.setWindowVisibility(scopedWindowId, true);
+          break;
+        case "hide":
+          store.setWindowVisibility(scopedWindowId, false);
+          break;
+        case "close":
+          closeApp(scopedWindowId);
+          break;
+        case "focus":
+          store.focusWindow(scopedWindowId);
+          break;
+        case "minimize":
+          store.minimizeWindow(scopedWindowId);
+          break;
+        case "maximize":
+          if (!targetWin.maximized) store.toggleMaximize(scopedWindowId);
+          break;
+        case "restore":
+          if (targetWin.maximized) store.toggleMaximize(scopedWindowId);
+          store.restoreWindow(scopedWindowId);
+          break;
+        case "setTitle":
+          store.setWindowMeta(scopedWindowId, { title: payload.title });
+          break;
+        case "setSize": {
+          const w = Math.max(manifest.ui.minWidth ?? 240, Math.min(payload.width, 1600));
+          const h = Math.max(manifest.ui.minHeight ?? 180, Math.min(payload.height, 1200));
+          store.setRect(scopedWindowId, { ...targetWin.rect, width: w, height: h });
+          break;
+        }
+        case "setAlwaysOnTop":
+          store.setWindowAlwaysOnTop(scopedWindowId, payload.alwaysOnTop);
+          break;
+      }
     },
 
     onDialogOpen(request) {
@@ -198,13 +299,17 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
       });
     },
 
+    onShortcuts(shortcuts) {
+      useShellStore.getState().setInstanceShortcuts(instanceId, shortcuts);
+    },
+
     onReady() {
       useShellStore.getState().setStatus(instanceId, "ready");
       const userId = sanitizeUserScopeId(useAuthStore.getState().user.id);
       void syncQueueToHost(instanceId, userId, manifest.id);
     },
 
-    onSchema(schemaJson) {
+    onSchema(schemaJson, windowId) {
       let validated: ReturnType<typeof validateUiJson>;
       try {
         validated = validateUiJson(schemaJson);
@@ -223,12 +328,28 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
       }
       const store = useShellStore.getState();
       if (store.instances[instanceId]?.status === "error") store.setStatus(instanceId, "ready");
-      startTransition(() => useShellStore.getState().setSchema(instanceId, validated.schema));
+      const scopedWindowId =
+        windowId && windowId !== "main" && windowId !== instanceId
+          ? windowId.startsWith(`${instanceId}:`) ? windowId : `${instanceId}:${windowId}`
+          : null;
+      startTransition(() => {
+        const nextStore = useShellStore.getState();
+        if (scopedWindowId && nextStore.windows[scopedWindowId]?.instanceId === instanceId) {
+          nextStore.setWindowSchema(scopedWindowId, validated.schema);
+        } else {
+          nextStore.setSchema(instanceId, validated.schema);
+        }
+      });
     },
 
-    onSchemaPatch(patch) {
+    onSchemaPatch(patch, windowId) {
       const store = useShellStore.getState();
-      const prev = store.instances[instanceId]?.schema;
+      const scopedWindowId =
+        windowId && windowId !== "main" && windowId !== instanceId
+          ? windowId.startsWith(`${instanceId}:`) ? windowId : `${instanceId}:${windowId}`
+          : null;
+      const inst = store.instances[instanceId];
+      const prev = scopedWindowId ? inst?.windowSchemas[scopedWindowId] : inst?.schema;
       if (!prev) return;
       let validated: ReturnType<typeof validateUiSchema>;
       try {
@@ -250,7 +371,14 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
         return;
       }
       if (store.instances[instanceId]?.status === "error") store.setStatus(instanceId, "ready");
-      startTransition(() => useShellStore.getState().setSchema(instanceId, validated.schema));
+      startTransition(() => {
+        const nextStore = useShellStore.getState();
+        if (scopedWindowId && nextStore.windows[scopedWindowId]?.instanceId === instanceId) {
+          nextStore.setWindowSchema(scopedWindowId, validated.schema);
+        } else {
+          nextStore.setSchema(instanceId, validated.schema);
+        }
+      });
     },
 
     onNotify(level, message) {
@@ -276,7 +404,7 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
       }
       if (!result.error) return;
 
-      store.setStatus(instanceId, "error", result.error.message);
+      store.setStatus(instanceId, "error", result.error.message, result.error.exception ?? null);
       useErrorStore.getState().report({
         source: "runtime",
         message: `${manifest.name}: ${result.error.message}`,
@@ -736,14 +864,16 @@ export async function openFileWithDefault(filePath: string): Promise<boolean> {
   return openFileWithApp(normalizedPath, chosen.id);
 }
 
-export function closeApp(instanceId: string): void {
-  const host = hosts.get(instanceId);
-  hosts.delete(instanceId);
-  sequences.delete(instanceId);
-  notifyBudget.delete(instanceId);
-  useSystemDialogStore.getState().clearForInstance(instanceId);
-  host?.shutdown();
-  useShellStore.getState().closeWindow(instanceId);
+export function closeApp(windowOrInstanceId: string): void {
+  const result = useShellStore.getState().closeWindowOnly(windowOrInstanceId);
+  if (result.closedInstance && result.instanceId) {
+    const host = hosts.get(result.instanceId);
+    hosts.delete(result.instanceId);
+    sequences.delete(result.instanceId);
+    notifyBudget.delete(result.instanceId);
+    useSystemDialogStore.getState().clearForInstance(result.instanceId);
+    host?.shutdown();
+  }
 }
 
 export function requestCloseApp(instanceId: string): void {
@@ -826,17 +956,30 @@ export async function uninstallApp(appId: string): Promise<boolean> {
 }
 
 export function dispatchToolEvent(
-  instanceId: string,
+  windowOrInstanceId: string,
   type: ToolEvent["type"],
   nodeId: string,
   value?: string,
 ): void {
+  const external = externalEventHandlers.get(windowOrInstanceId);
+  if (external) {
+    external(type, nodeId, value);
+    return;
+  }
+  const win = useShellStore.getState().windows[windowOrInstanceId];
+  const instanceId = win?.instanceId ?? windowOrInstanceId;
+  const externalOwner = externalEventHandlers.get(instanceId);
+  if (externalOwner) {
+    externalOwner(type, nodeId, value);
+    return;
+  }
+  const windowId = win?.windowId ?? windowOrInstanceId;
   const host = hosts.get(instanceId);
   if (!host) return;
   if (type === "click" || type === "contextmenu") editorChanges.flush(instanceId);
   const seq = (sequences.get(instanceId) ?? 0) + 1;
   sequences.set(instanceId, seq);
-  host.sendEvent({ type, nodeId, value, seq });
+  host.sendEvent({ type, nodeId, value, windowId, seq });
 }
 
 export function shutdownAll(): void {

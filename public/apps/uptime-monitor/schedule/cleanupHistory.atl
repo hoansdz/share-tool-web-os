@@ -8,7 +8,12 @@ class CleanupOutput(
 )
 
 val inp = getInput()
-val runId: String = OsTask.getRunId()
+val checkRetentionDays: Int = if (inp.retentionDays > 0) inp.retentionDays else 7
+val incidentRetentionDays: Int = if (inp.incidentRetentionDays > 0) inp.incidentRetentionDays else 90
+val nowMs: Int = OsTask.now()
+val cleanedAtIso: String = OsTask.iso()
+val checkCutoffMs: Int = nowMs - (checkRetentionDays * 86400000)
+val cutoffMs: Int = nowMs - (incidentRetentionDays * 86400000)
 OsTask.setProgress(20)
 OsTask.setMessage("Đang dọn dẹp dữ liệu theo chính sách lưu trữ")
 
@@ -16,43 +21,53 @@ var deletedChecks: Int = 0
 var deletedIncidents: Int = 0
 
 try {
+    if (OsCloud.exists("uptime/checks.json")) {
+        val rawChecks = OsCloud.readText("uptime/checks.json")
+        if (rawChecks != "") {
+            val decodedChecks = Json.decodeArrayFromString<CheckResult>(rawChecks)
+            var keptChecks: Array<CheckResult> = []
+            for (c in decodedChecks) {
+                if (c.timestamp <= 0 || c.timestamp >= checkCutoffMs) {
+                    keptChecks.add(c)
+                } else {
+                    deletedChecks = deletedChecks + 1
+                }
+            }
+            if (deletedChecks > 0) {
+                OsCloud.writeText("uptime/checks.json", Json.encodeToString(keptChecks))
+            }
+        }
+    }
+} catch (e) {
+    OsTask.log("Bỏ qua dọn dẹp uptime/checks.json để giữ an toàn dữ liệu hiện có")
+}
+
+OsTask.setProgress(60)
+
+try {
     if (OsCloud.exists("uptime/incidents.json")) {
         val raw = OsCloud.readText("uptime/incidents.json")
         if (raw != "") {
             val decoded = Json.decodeArrayFromString<IncidentRecord>(raw)
             var kept: Array<IncidentRecord> = []
-            var maxKept: Int = 200
-            var i: Int = 0
-            while (i < decoded.size()) {
-                val r = decoded[i]
-                val st = r.status + ""
-                if (st == "OPEN" || kept.size() < maxKept) {
-                    kept.add(IncidentRecord(
-                        r.id + "",
-                        r.monitorId + "",
-                        r.monitorName + "",
-                        r.startedAt,
-                        r.resolvedAt,
-                        r.failureCount,
-                        r.reason + "",
-                        st
-                    ))
+            for (r in decoded) {
+                val refTs = if (r.resolvedAt > 0) r.resolvedAt else r.startedAt
+                if (r.status == "OPEN" || refTs <= 0 || refTs >= cutoffMs) {
+                    kept.add(r)
                 } else {
                     deletedIncidents = deletedIncidents + 1
                 }
-                i = i + 1
             }
             if (deletedIncidents > 0) {
-                val payload: String = Json.encodeToString(kept)
-                OsCloud.writeText("uptime/incidents.json", payload)
+                OsCloud.writeText("uptime/incidents.json", Json.encodeToString(kept))
             }
         }
     }
 } catch (e) {
-    OsTask.log("Bỏ qua dọn dẹp OsCloud vì dịch vụ chưa sẵn sàng")
+    OsTask.log("Bỏ qua dọn dẹp OsCloud để giữ an toàn dữ liệu hiện có")
 }
 
 OsTask.setProgress(100)
 OsTask.setMessage("Hoàn tất dọn dẹp dữ liệu")
 
-setOutput(deletedChecks, deletedIncidents, runId)
+setOutput(deletedChecks, deletedIncidents, cleanedAtIso)

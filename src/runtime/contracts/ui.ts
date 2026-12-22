@@ -1744,6 +1744,8 @@ export type ToolEvent = {
     | "dialogresult";
   nodeId: string;
   value?: string;
+  /** Cửa sổ phát sinh sự kiện (tùy chọn để tương thích ngược). */
+  windowId?: string;
   seq: number;
 };
 
@@ -1766,6 +1768,7 @@ export const toolEventSchema = z.object({
   ]),
   nodeId: z.string().min(1).max(64),
   value: z.string().max(100_000).optional(),
+  windowId: z.string().min(1).max(128).optional(),
   seq: z.number().int().nonnegative(),
 });
 

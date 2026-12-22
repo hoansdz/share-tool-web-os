@@ -50,8 +50,18 @@ export function lineColumnToOffset(text: string, targetLine: number, targetColum
 
 export interface CodeLineDiagnostic {
   line: number;
-  severity: "error" | "warn";
+  column?: number;
+  endLine?: number;
+  endColumn?: number;
+  code?: string;
+  severity: "error" | "warn" | "info";
   message: string;
+}
+
+interface CodeDiagnosticRange {
+  start: number;
+  end: number;
+  severity: "error" | "warn" | "info";
 }
 
 export interface CodeRevealTarget {
@@ -93,14 +103,49 @@ function findFirstMatchIndex(matches: readonly CodeSearchRange[], offset: number
   return lo;
 }
 
+function findDiagnosticSeverity(
+  diagRanges: readonly CodeDiagnosticRange[] | undefined,
+  offset: number,
+): "error" | "warn" | "info" | null {
+  if (!diagRanges || diagRanges.length === 0) return null;
+  let best: "error" | "warn" | "info" | null = null;
+  const rank: Record<"error" | "warn" | "info", number> = { info: 1, warn: 2, error: 3 };
+  for (let i = 0; i < diagRanges.length; i += 1) {
+    const d = diagRanges[i];
+    if (d.start <= offset && offset < d.end) {
+      if (!best || rank[d.severity] > rank[best]) {
+        best = d.severity;
+      }
+    }
+  }
+  return best;
+}
+
+function diagnosticUnderlineClass(severity: "error" | "warn" | "info" | null): string {
+  if (severity === "error") return "underline decoration-wavy decoration-[#e11d48] underline-offset-2";
+  if (severity === "warn") return "underline decoration-wavy decoration-[#d97706] underline-offset-2";
+  if (severity === "info") return "underline decoration-wavy decoration-[#2563eb] underline-offset-2";
+  return "";
+}
+
 function renderLineTokens(
   tokens: readonly CodeToken[],
   lineStart: number,
   lineEnd: number,
   searchMatches: readonly CodeSearchRange[] | undefined,
   activeSearchIndex: number,
+  diagRanges?: readonly CodeDiagnosticRange[],
 ): ReactNode {
-  if (!searchMatches || searchMatches.length === 0) {
+  const hasDiagOnLine = Boolean(
+    diagRanges && diagRanges.some((d) => d.end > lineStart && d.start < lineEnd),
+  );
+  const hasSearchOnLine = (() => {
+    if (!searchMatches || searchMatches.length === 0) return false;
+    const matchIdx = findFirstMatchIndex(searchMatches, lineStart);
+    return matchIdx < searchMatches.length && searchMatches[matchIdx].start < lineEnd;
+  })();
+
+  if (!hasSearchOnLine && !hasDiagOnLine) {
     return tokens.map((tok, tokIdx) => (
       <span key={tokIdx} className={TOKEN_CLASS[tok.kind]}>
         {tok.text}
@@ -108,15 +153,11 @@ function renderLineTokens(
     ));
   }
 
-  let matchIdx = findFirstMatchIndex(searchMatches, lineStart);
-  if (matchIdx >= searchMatches.length || searchMatches[matchIdx].start >= lineEnd) {
-    return tokens.map((tok, tokIdx) => (
-      <span key={tokIdx} className={TOKEN_CLASS[tok.kind]}>
-        {tok.text}
-      </span>
-    ));
-  }
+  const lineDiags = hasDiagOnLine
+    ? diagRanges!.filter((d) => d.end > lineStart && d.start < lineEnd)
+    : undefined;
 
+  let matchIdx = searchMatches ? findFirstMatchIndex(searchMatches, lineStart) : 0;
   const nodes: ReactNode[] = [];
   let cursor = lineStart;
 
@@ -125,50 +166,50 @@ function renderLineTokens(
     const tokEnd = cursor + tok.text.length;
     let segStart = cursor;
 
-    while (segStart < tokEnd && matchIdx < searchMatches.length) {
-      const m = searchMatches[matchIdx];
-      if (m.end <= segStart) {
-        matchIdx += 1;
-        continue;
-      }
-      if (m.start >= tokEnd) break;
+    while (segStart < tokEnd) {
+      let nextCut = tokEnd;
+      let isMatch = false;
+      let isActive = false;
 
-      if (m.start > segStart) {
-        const slice = tok.text.slice(segStart - cursor, m.start - cursor);
-        nodes.push(
-          <span key={`${tokIdx}-${segStart}`} className={TOKEN_CLASS[tok.kind]}>
-            {slice}
-          </span>,
-        );
-        segStart = m.start;
+      if (searchMatches && matchIdx < searchMatches.length) {
+        while (matchIdx < searchMatches.length && searchMatches[matchIdx].end <= segStart) {
+          matchIdx += 1;
+        }
+        if (matchIdx < searchMatches.length) {
+          const m = searchMatches[matchIdx];
+          if (m.start <= segStart && m.end > segStart) {
+            nextCut = Math.min(nextCut, m.end);
+            isMatch = true;
+            isActive = matchIdx === activeSearchIndex;
+          } else if (m.start < nextCut) {
+            nextCut = m.start;
+          }
+        }
       }
 
-      const hiEnd = Math.min(tokEnd, m.end);
-      const hiSlice = tok.text.slice(segStart - cursor, hiEnd - cursor);
-      const isActive = matchIdx === activeSearchIndex;
+      if (lineDiags) {
+        for (let dIdx = 0; dIdx < lineDiags.length; dIdx += 1) {
+          const d = lineDiags[dIdx];
+          if (d.start > segStart && d.start < nextCut) nextCut = d.start;
+          if (d.end > segStart && d.end < nextCut) nextCut = d.end;
+        }
+      }
+
+      const slice = tok.text.slice(segStart - cursor, nextCut - cursor);
+      const sev = findDiagnosticSeverity(lineDiags, segStart);
       nodes.push(
         <span
-          key={`${tokIdx}-${segStart}-hi`}
+          key={`${tokIdx}-${segStart}`}
           className={cn(
             TOKEN_CLASS[tok.kind],
-            isActive ? "rounded-[2px] bg-[#fb923c]/55 ring-1 ring-[#ea580c]" : "rounded-[2px] bg-[#fde047]/45",
+            isMatch && (isActive ? "rounded-[2px] bg-[#fb923c]/55 ring-1 ring-[#ea580c]" : "rounded-[2px] bg-[#fde047]/45"),
+            diagnosticUnderlineClass(sev),
           )}
         >
-          {hiSlice}
+          {slice}
         </span>,
       );
-      segStart = hiEnd;
-      if (m.end <= tokEnd) {
-        matchIdx += 1;
-      }
-    }
-
-    if (segStart < tokEnd) {
-      nodes.push(
-        <span key={`${tokIdx}-${segStart}`} className={TOKEN_CLASS[tok.kind]}>
-          {tok.text.slice(segStart - cursor)}
-        </span>,
-      );
+      segStart = nextCut;
     }
 
     cursor = tokEnd;
@@ -344,12 +385,33 @@ export const CodeSurface = memo(function CodeSurface({
   const hasSearchHighlights = Boolean(searchMatches && searchMatches.length > 0 && text.length <= maxHighlightChars);
   const lineHeightPx = Math.round(fontSize * 1.6 * 10) / 10;
 
+  const diagnosticRanges = useMemo<CodeDiagnosticRange[]>(() => {
+    if (!lineDiagnostics || lineDiagnostics.length === 0) return [];
+    const ranges: CodeDiagnosticRange[] = [];
+    for (const item of lineDiagnostics) {
+      if (item.column === undefined) continue;
+      const start = lineColumnToOffset(text, item.line, item.column);
+      let end = start;
+      if (item.endLine !== undefined && item.endColumn !== undefined) {
+        end = lineColumnToOffset(text, item.endLine, item.endColumn);
+      }
+      if (end <= start) {
+        end = Math.min(text.length, start + 1);
+      }
+      if (end > start) {
+        ranges.push({ start, end, severity: item.severity });
+      }
+    }
+    return ranges;
+  }, [lineDiagnostics, text]);
+
   const diagnosticByLine = useMemo(() => {
-    const map = new Map<number, "error" | "warn">();
+    const map = new Map<number, "error" | "warn" | "info">();
     if (!lineDiagnostics) return map;
+    const rank: Record<"error" | "warn" | "info", number> = { info: 1, warn: 2, error: 3 };
     for (const item of lineDiagnostics) {
       const existing = map.get(item.line);
-      if (existing !== "error") {
+      if (!existing || rank[item.severity] > rank[existing]) {
         map.set(item.line, item.severity);
       }
     }
@@ -598,7 +660,7 @@ export const CodeSurface = memo(function CodeSurface({
                 >
                   {tokens.length === 0
                     ? "\u00a0"
-                    : renderLineTokens(tokens, lineStart, lineEnd, searchMatches, activeSearchIndex)}
+                    : renderLineTokens(tokens, lineStart, lineEnd, searchMatches, activeSearchIndex, diagnosticRanges)}
                 </div>
               );
             })}

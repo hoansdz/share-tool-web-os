@@ -3,6 +3,7 @@
 import type { RunResult, RuntimeEngine } from "../contracts/engine";
 import type { ShellToWorker, WorkerToShell } from "../contracts/messages";
 import { createEngine } from "./engine/factory";
+import { createRuntimeBackend, type RuntimeBackendHandle } from "./host/runtime-backend";
 import { WorkerHostAPI } from "./host/WorkerHostAPI";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -22,6 +23,7 @@ function internalResult(error: unknown): RunResult {
 
 let engine: RuntimeEngine | null = null;
 let host: WorkerHostAPI | null = null;
+let backend: RuntimeBackendHandle | null = null;
 let outputBudget = 0;
 let booted = false;
 let shuttingDown = false;
@@ -52,13 +54,14 @@ async function boot(message: Extract<ShellToWorker, { kind: "boot" }>): Promise<
       };
     }
     await host.init();
+    backend = createRuntimeBackend(host, message.runtimeMode ?? "production", message.previewConfig);
 
     engine = createEngine({
       instanceId: message.instanceId,
       manifest: message.manifest,
       source: message.source,
       modules: message.modules,
-      host,
+      host: backend.host,
       setEvent: (event) => host?.setEvent(event),
     });
 
@@ -155,6 +158,14 @@ scope.onmessage = (event: MessageEvent<ShellToWorker>) => {
       break;
     case "schedule.sync":
       host?.setScheduleSnapshot(message.tasksJson);
+      break;
+    case "state.snapshot":
+      post({
+        kind: "state.snapshot.result",
+        requestId: message.requestId,
+        state: backend?.getStateSnapshot() ?? {},
+        ...(backend && backend.mode !== "production" ? { data: backend.getDataSnapshot() } : {}),
+      });
       break;
     case "shutdown":
       void shutdown();

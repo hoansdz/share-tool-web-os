@@ -31,10 +31,14 @@ export interface ProjectTemplate {
 
 export interface ProjectDiagnostic {
   id: string;
-  severity: "error" | "warn";
+  source?: string;
+  code?: string;
+  severity: "error" | "warn" | "info";
   file: string;
   line?: number;
   column?: number;
+  endLine?: number;
+  endColumn?: number;
   message: string;
 }
 

@@ -253,7 +253,15 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
     const list = diagnosticsByFile.get(activeTab)?.list ?? [];
     return list
       .filter((item): item is ProjectDiagnostic & { line: number } => item.line !== undefined)
-      .map((item) => ({ line: item.line, severity: item.severity, message: item.message }));
+      .map((item) => ({
+        line: item.line,
+        ...(item.column !== undefined ? { column: item.column } : {}),
+        ...(item.endLine !== undefined ? { endLine: item.endLine } : {}),
+        ...(item.endColumn !== undefined ? { endColumn: item.endColumn } : {}),
+        ...(item.code ? { code: item.code } : {}),
+        severity: item.severity,
+        message: item.message,
+      }));
   }, [activeTab, diagnosticsByFile]);
 
   const activeIssueBanner = useMemo(() => {

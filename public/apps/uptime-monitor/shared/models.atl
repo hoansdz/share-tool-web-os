@@ -88,7 +88,9 @@ class ScheduleCheckOutput(
     var checkedAt: String,
     var attempts: Int,
     var errorType: String,
-    var error: String
+    var error: String,
+    var runId: String = "",
+    var checkedAtMs: Int = 0
 )
 
 class MonitorStatsSnapshot(

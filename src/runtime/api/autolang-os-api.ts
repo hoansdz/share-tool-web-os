@@ -600,10 +600,56 @@ class OsApp {
 @no_constructor
 class OsWindow {
     @native("__os_oop_window_set_title")
-    static fun setTitle(title: String): Void
+    static fun setTitle(title: String, windowId: String = ""): Void
 
     @native("__os_oop_window_set_dirty")
     static fun setDirty(dirty: Bool): Void
+
+    @native("__os_oop_window_create")
+    static fun create(
+        windowId: String,
+        title: String = "",
+        kind: String = "secondary",
+        width: Int = 520,
+        height: Int = 420,
+        alwaysOnTop: Bool = false
+    ): Bool
+
+    @native("__os_oop_window_show")
+    static fun show(windowId: String): Void
+
+    @native("__os_oop_window_hide")
+    static fun hide(windowId: String): Void
+
+    @native("__os_oop_window_close")
+    static fun close(windowId: String): Void
+
+    @native("__os_oop_window_focus")
+    static fun focus(windowId: String): Void
+
+    @native("__os_oop_window_render")
+    static fun render(windowId: String, schemaJson: String): Void
+
+    @native("__os_oop_window_get_current")
+    static fun getCurrent(): String
+
+    @native("__os_oop_window_get_all")
+    static fun getAll(): String[]
+
+    @native("__os_oop_window_set_size")
+    static fun setSize(windowId: String, width: Int, height: Int): Void
+
+    @native("__os_oop_window_minimize")
+    static fun minimize(windowId: String): Void
+
+    @native("__os_oop_window_maximize")
+    static fun maximize(windowId: String): Void
+
+    @native("__os_oop_window_restore")
+    static fun restore(windowId: String): Void
+
+    @native("__os_oop_window_set_always_on_top")
+    static fun setAlwaysOnTop(windowId: String, alwaysOnTop: Bool): Void
 }
 
 @no_constructor
@@ -1464,11 +1510,52 @@ export function createAutolangOsMethods(
     },
 
     // OsWindow
-    __os_oop_window_set_title: (title) => {
-      api.window.setTitle(asString(title));
+    __os_oop_window_set_title: (title, windowId) => {
+      api.window.setTitle(asString(title), asString(windowId));
     },
     __os_oop_window_set_dirty: (dirty) => {
       api.window.setDirty(Boolean(dirty));
+    },
+    __os_oop_window_create: (windowId, title, kind, width, height, alwaysOnTop) =>
+      api.window.create(
+        asString(windowId),
+        asString(title),
+        asString(kind) || "secondary",
+        asNumber(width) || 520,
+        asNumber(height) || 420,
+        Boolean(alwaysOnTop),
+      ),
+    __os_oop_window_show: (windowId) => {
+      api.window.show(asString(windowId));
+    },
+    __os_oop_window_hide: (windowId) => {
+      api.window.hide(asString(windowId));
+    },
+    __os_oop_window_close: (windowId) => {
+      api.window.close(asString(windowId));
+    },
+    __os_oop_window_focus: (windowId) => {
+      api.window.focus(asString(windowId));
+    },
+    __os_oop_window_render: (windowId, schemaJson) => {
+      api.window.render(asString(windowId), asString(schemaJson));
+    },
+    __os_oop_window_get_current: () => api.window.getCurrent(),
+    __os_oop_window_get_all: () => api.window.getAll(),
+    __os_oop_window_set_size: (windowId, width, height) => {
+      api.window.setSize(asString(windowId), asNumber(width), asNumber(height));
+    },
+    __os_oop_window_minimize: (windowId) => {
+      api.window.minimize(asString(windowId));
+    },
+    __os_oop_window_maximize: (windowId) => {
+      api.window.maximize(asString(windowId));
+    },
+    __os_oop_window_restore: (windowId) => {
+      api.window.restore(asString(windowId));
+    },
+    __os_oop_window_set_always_on_top: (windowId, alwaysOnTop) => {
+      api.window.setAlwaysOnTop(asString(windowId), Boolean(alwaysOnTop));
     },
 
     // OsDialog

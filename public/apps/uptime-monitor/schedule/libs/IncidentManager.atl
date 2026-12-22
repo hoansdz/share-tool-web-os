@@ -2,43 +2,32 @@
 @import("std/json")
 @import("shared/models")
 
-fun loadServerIncidents(): Array<IncidentRecord> {
+class LoadIncidentsResult(
+    var ok: Bool,
+    var items: Array<IncidentRecord>,
+    var error: String
+)
+
+fun loadServerIncidents(): LoadIncidentsResult {
     val path = "uptime/incidents.json"
     try {
         if (!OsCloud.exists(path)) {
-            return []
+            return LoadIncidentsResult(true, [], "")
         }
         val raw = OsCloud.readText(path)
         if (raw == "") {
-            return []
+            return LoadIncidentsResult(true, [], "")
         }
         val decoded = Json.decodeArrayFromString<IncidentRecord>(raw)
-        var out: Array<IncidentRecord> = []
-        var i: Int = 0
-        while (i < decoded.size()) {
-            val r = decoded[i]
-            out.add(IncidentRecord(
-                r.id + "",
-                r.monitorId + "",
-                r.monitorName + "",
-                r.startedAt,
-                r.resolvedAt,
-                r.failureCount,
-                r.reason + "",
-                r.status + ""
-            ))
-            i = i + 1
-        }
-        return out
+        return LoadIncidentsResult(true, decoded, "")
     } catch (e) {
-        return []
+        return LoadIncidentsResult(false, [], "Không thể đọc hoặc giải mã dữ liệu sự cố")
     }
 }
 
 fun saveServerIncidents(items: Array<IncidentRecord>): Void {
     try {
-        val payload: String = Json.encodeToString(items)
-        OsCloud.writeText("uptime/incidents.json", payload)
+        OsCloud.writeText("uptime/incidents.json", Json.encodeToString(items))
     } catch (e) {
         OsTask.log("Không thể lưu incident lên OsCloud")
     }
@@ -49,16 +38,20 @@ fun updateIncidentForCheck(
     monitorName: String,
     status: String,
     reason: String,
-    timestampMs: Int
+    timestampMs: Int,
+    runId: String = ""
 ): Void {
-    var incidents = loadServerIncidents()
+    val loaded = loadServerIncidents()
+    if (!loaded.ok) {
+        OsTask.log("Bỏ qua cập nhật sự cố để tránh ghi đè dữ liệu hiện có: " + loaded.error)
+        return
+    }
+    var incidents = loaded.items
     var openIndex: Int = -1
     var i: Int = 0
     while (i < incidents.size()) {
         val item = incidents[i]
-        val mid = item.monitorId
-        val st = item.status
-        if (mid == monitorId && st == "OPEN") {
+        if (item.monitorId == monitorId && item.status == "OPEN") {
             openIndex = i
         }
         i = i + 1
@@ -73,7 +66,8 @@ fun updateIncidentForCheck(
             }
             incidents[openIndex] = existing
         } else {
-            val incId = "inc-" + monitorId + "-" + timestampMs.toString()
+            val suffix = if (runId != "") "-" + runId else ""
+            val incId = "inc-" + monitorId + "-" + timestampMs.toString() + suffix
             val incReason = if (reason != "") reason else "DOWN"
             incidents.add(IncidentRecord(incId, monitorId, monitorName, timestampMs, 0, 1, incReason, "OPEN"))
         }

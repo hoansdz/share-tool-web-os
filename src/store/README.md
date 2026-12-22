@@ -26,3 +26,9 @@ Logs/metrics hiện chưa có UI riêng; đây là chỗ để gắn bảng "Pro
 
 `settings-store.ts` lưu localStorage (`webos:settings`): wallpaper, accent, cỡ chữ Editor/Terminal, `compact`, `showWidgets`, `showDesktopIcons`, `pinnedApps`. `pinnedApps` được lọc theo id app built-in, không trùng; mặc định ghim `files` và `terminal`. Action: `setWallpaper`, `setAccent`, `setEditorFontSize`, `setTerminalFontSize`, `setCompact`, `setShowWidgets`, `setShowDesktopIcons`, `setPinnedApps`, `togglePinnedApp`, `reset`.
 `setStatus(id, "booting")` xóa schema, lỗi và chỉ số của Worker cũ khi tải lại. ID và vị trí cửa sổ được giữ nguyên.
+
+## Đa cửa sổ (Phase 1)
+
+`WindowRecord` tách biệt `windowId`, `instanceId` và `appId`, bổ sung `kind` (`main | secondary | dialog | modal | tool | popup | embedded`), `parentWindowId`, `visible`, `alwaysOnTop` và `embedded`. `InstanceRecord` giữ `mainWindowId`, `windowIds` và `windowSchemas` để các cửa sổ cùng phiên dùng chung runtime nhưng có cây giao diện riêng.
+
+Các action mới: `openSecondaryWindow`, `closeWindowOnly`, `setWindowVisibility`, `setWindowAlwaysOnTop`, `setWindowEmbedded`, `setWindowSchema`, `cycleFocusWindow` (hỗ trợ `Alt+Tab` / `Alt+Shift+Tab`).

@@ -129,11 +129,26 @@ export class AutolangEngineAdapter implements RuntimeEngine {
       const entrySource = prepareAutolangEntrySource(this.ctx.source, !!this.ctx.host.terminal);
       const compiled = await compiler.compile(this.ctx.manifest.entry, entrySource);
       if (!compiled || compiler.hasCompilerError()) {
-        const detail = this.diagnostics.join("\n").slice(0, 4000);
+        const structuredErrors = typeof compiler.getErrors === "function" ? compiler.getErrors() : [];
+        const firstErr = structuredErrors[0];
+        const detail =
+          structuredErrors.length > 0
+            ? structuredErrors
+                .map((d) => `${d.file || this.ctx.manifest.entry}:${d.line}:${d.col}: ${d.code ? `[${d.code}] ` : ""}${d.message}`)
+                .join("\n")
+                .slice(0, 4000)
+            : this.diagnostics.join("\n").slice(0, 4000);
         compiler.dispose();
         return {
           ok: false,
-          error: { kind: "compile", message: detail || "Compilation failed" },
+          error: {
+            kind: "compile",
+            message: detail || "Compilation failed",
+            ...(firstErr?.code ? { code: firstErr.code } : {}),
+            ...(firstErr?.file ? { file: firstErr.file } : {}),
+            ...(firstErr?.line ? { line: firstErr.line } : {}),
+            ...(firstErr?.col ? { col: firstErr.col } : {}),
+          },
           durationMs: performance.now() - started,
           memoryBytes: 0,
         };
@@ -181,9 +196,38 @@ export class AutolangEngineAdapter implements RuntimeEngine {
 
       let error: RunResult["error"];
       if (!ok || compiler.hasException()) {
+        const exc = compiler.getException();
+        const message = exc?.message ?? "Runtime execution failed";
         error = {
           kind: "runtime",
-          message: compiler.getException()?.message ?? "Runtime execution failed",
+          message,
+          ...(exc?.code ? { code: exc.code } : {}),
+          ...(exc?.file ? { file: exc.file } : {}),
+          ...(exc?.line ? { line: exc.line } : {}),
+          ...(exc?.col ? { col: exc.col } : {}),
+          ...(exc
+            ? {
+                exception: {
+                  message,
+                  ...(exc.code ? { code: exc.code } : {}),
+                  ...(exc.type ? { type: exc.type } : {}),
+                  ...(exc.file ? { file: exc.file } : {}),
+                  ...(exc.line !== undefined ? { line: exc.line } : {}),
+                  ...(exc.col !== undefined ? { col: exc.col } : {}),
+                  ...(Array.isArray(exc.stackTrace) && exc.stackTrace.length > 0
+                    ? {
+                        stackTrace: exc.stackTrace.map((frame) => ({
+                          functionName: frame.functionName,
+                          ...(frame.file ? { file: frame.file } : {}),
+                          ...(frame.line !== undefined ? { line: frame.line } : {}),
+                          ...(frame.col !== undefined ? { col: frame.col } : {}),
+                          ...(frame.native !== undefined ? { native: frame.native } : {}),
+                        })),
+                      }
+                    : {}),
+                },
+              }
+            : {}),
         };
       }
 

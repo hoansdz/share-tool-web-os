@@ -3,15 +3,16 @@ import type { RunResult } from "@/runtime/contracts/engine";
 import type { FsChange } from "@/runtime/contracts/fs";
 import type { HostDialogRequest, NotifyLevel, TaskActionType } from "@/runtime/contracts/host-api";
 import type { ToolManifest } from "@/runtime/contracts/manifest";
-import { isWorkerToShell, type ShellToWorker } from "@/runtime/contracts/messages";
+import { isWorkerToShell, type ShellToWorker, type WindowActionPayload } from "@/runtime/contracts/messages";
+import type { PreviewBackendConfig, RuntimeMode } from "@/runtime/contracts/runtime-mode";
 import type { ToolEvent } from "@/runtime/contracts/ui";
 import type { UIPatch } from "@/runtime/contracts/ui-patch";
 
 export interface AppHostCallbacks {
   onTerminal?(output: TerminalOutput): void;
   onReady(): void;
-  onSchema(schemaJson: string): void;
-  onSchemaPatch?(patch: UIPatch): void;
+  onSchema(schemaJson: string, windowId?: string): void;
+  onSchemaPatch?(patch: UIPatch, windowId?: string): void;
   onNotify(level: NotifyLevel, message: string): void;
   onLog(line: string): void;
   onResult(result: RunResult): void;
@@ -31,7 +32,9 @@ export interface AppHostCallbacks {
   onToast?(level: NotifyLevel, message: string, durationMs: number): void;
   onAppOpen?(appId: string, filePath?: string): void;
   onAppOpenWith?(filePath: string, appId?: string): void;
-  onWindowMeta?(meta: { title?: string; dirty?: boolean }): void;
+  onWindowMeta?(meta: { title?: string; dirty?: boolean; windowId?: string }): void;
+  onWindowAction?(payload: WindowActionPayload): void;
+  onShortcuts?(shortcuts: Array<{ id: string; shortcut: string }>): void;
   onDialogOpen?(request: HostDialogRequest): void;
 }
 
@@ -58,6 +61,8 @@ export class AppHost {
   private ready = false;
   private inFlight = false;
   private pendingEvents: ToolEvent[] = [];
+  private snapshotSeq = 0;
+  private readonly pendingSnapshots = new Map<string, { resolve: (snap: { state: Record<string, string>; data?: Record<string, string> }) => void; timer: ReturnType<typeof setTimeout> }>();
 
   constructor(
     private readonly instanceId: string,
@@ -65,6 +70,8 @@ export class AppHost {
     private readonly source: string,
     private readonly callbacks: AppHostCallbacks,
     private readonly modules?: Record<string, string>,
+    private readonly runtimeMode: RuntimeMode = "production",
+    private readonly previewConfig?: PreviewBackendConfig,
   ) {}
 
   start(userId = "local", launchPath?: string, permissions?: Record<string, boolean>, terminal?: TerminalLaunch): void {
@@ -91,6 +98,23 @@ export class AppHost {
       launchPath,
       terminal,
       ...(permissions ? { permissions } : {}),
+      ...(this.runtimeMode !== "production" ? { runtimeMode: this.runtimeMode } : {}),
+      ...(this.previewConfig ? { previewConfig: this.previewConfig } : {}),
+    });
+  }
+
+  requestStateSnapshot(timeoutMs = 1500): Promise<{ state: Record<string, string>; data?: Record<string, string> }> {
+    if (!this.worker || this.closed || !this.ready) {
+      return Promise.resolve({ state: {} });
+    }
+    const requestId = `snap-${++this.snapshotSeq}`;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingSnapshots.delete(requestId);
+        resolve({ state: {} });
+      }, timeoutMs);
+      this.pendingSnapshots.set(requestId, { resolve, timer });
+      this.post({ kind: "state.snapshot", requestId });
     });
   }
 
@@ -174,10 +198,10 @@ export class AppHost {
         this.begin({ kind: "run" });
         break;
       case "ui.render":
-        this.callbacks.onSchema(raw.schemaJson);
+        this.callbacks.onSchema(raw.schemaJson, raw.windowId);
         break;
       case "ui.patch":
-        this.callbacks.onSchemaPatch?.(raw.patch);
+        this.callbacks.onSchemaPatch?.(raw.patch, raw.windowId);
         break;
       case "notify":
         this.callbacks.onNotify(raw.level, raw.message);
@@ -232,8 +256,27 @@ export class AppHost {
         this.callbacks.onWindowMeta?.({
           ...(raw.title !== undefined ? { title: raw.title } : {}),
           ...(raw.dirty !== undefined ? { dirty: raw.dirty } : {}),
+          ...(raw.windowId !== undefined ? { windowId: raw.windowId } : {}),
         });
         break;
+      case "window.action":
+        this.callbacks.onWindowAction?.(raw.payload);
+        break;
+      case "keyboard.shortcuts":
+        this.callbacks.onShortcuts?.(raw.shortcuts);
+        break;
+      case "state.snapshot.result": {
+        const pending = this.pendingSnapshots.get(raw.requestId);
+        if (pending) {
+          clearTimeout(pending.timer);
+          this.pendingSnapshots.delete(raw.requestId);
+          pending.resolve({
+            state: raw.state,
+            ...(raw.data ? { data: raw.data } : {}),
+          });
+        }
+        break;
+      }
       case "dialog.open":
         this.callbacks.onDialogOpen?.(raw.request);
         break;
@@ -277,6 +320,11 @@ export class AppHost {
     this.clearTimer("run");
     this.pendingEvents = [];
     this.inFlight = false;
+    for (const pending of this.pendingSnapshots.values()) {
+      clearTimeout(pending.timer);
+      pending.resolve({ state: {} });
+    }
+    this.pendingSnapshots.clear();
     if (this.shutdownTimer !== null) {
       clearTimeout(this.shutdownTimer);
       this.shutdownTimer = null;

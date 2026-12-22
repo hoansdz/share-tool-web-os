@@ -39,7 +39,7 @@ export const WindowFrame = memo(function WindowFrame({ instanceId }: { instanceI
     useShellStore.getState().focusWindow(instanceId);
   }, [instanceId]);
 
-  if (!win || !manifest || win.minimized) return null;
+  if (!win || !manifest || win.minimized || !win.visible || win.embedded) return null;
   const chrome = <WindowChrome instanceId={instanceId} manifest={manifest} />;
 
   if (win.maximized) {

@@ -191,19 +191,57 @@ export async function downloadFileFromSupabaseUsers(userId: string, virtualPath:
   return data.text();
 }
 
+async function collectRemoteKeysUnderPrefix(
+  supabase: NonNullable<ReturnType<typeof createClient>>,
+  prefix: string,
+): Promise<string[]> {
+  const bucket = supabase.storage.from(SUPABASE_USERS_BUCKET);
+  if (typeof bucket.list !== "function") return [];
+  const keys: string[] = [];
+  const walk = async (dir: string): Promise<void> => {
+    try {
+      const { data, error } = await bucket.list(dir, {
+        limit: 200,
+        sortBy: { column: "name", order: "asc" },
+      });
+      if (error || !data) return;
+      for (const entry of data) {
+        if (!entry.name) continue;
+        const child = `${dir}/${entry.name}`;
+        if (entry.id === null) {
+          await walk(child);
+        } else {
+          keys.push(child);
+        }
+      }
+    } catch {
+      /* fall back to direct key deletion */
+    }
+  };
+  await walk(prefix);
+  return keys;
+}
+
 export async function removeFileFromSupabaseUsers(userId: string, virtualPath: string): Promise<boolean> {
   const supabase = createClient();
   const scope = sanitizeUserScopeId(userId);
   if (!supabase) return false;
 
   const key = toUsersBucketKey(scope, virtualPath);
-  const { error } = await supabase.storage.from(SUPABASE_USERS_BUCKET).remove([key]);
-  if (error) {
-    setStatus(scope, {
-      state: "local-only",
-      message: classifyStorageError(error.message),
-    });
-    return false;
+  const nestedKeys = await collectRemoteKeysUnderPrefix(supabase, key);
+  const targets = nestedKeys.length > 0 ? [...nestedKeys, key] : [key];
+
+  // Delete in batches to avoid exceeding storage API request limits.
+  for (let i = 0; i < targets.length; i += 100) {
+    const chunk = targets.slice(i, i + 100);
+    const { error } = await supabase.storage.from(SUPABASE_USERS_BUCKET).remove(chunk);
+    if (error) {
+      setStatus(scope, {
+        state: "local-only",
+        message: classifyStorageError(error.message),
+      });
+      return false;
+    }
   }
   setStatus(scope, {
     state: "synced",

@@ -1,4 +1,11 @@
-import type { ACompiler, AutolangNativeFunc } from "autolang-compiler";
+import type {
+  ACompiler,
+  ADiagnostic,
+  AScriptSymbols,
+  ATypeMeta,
+  AVarMeta,
+  AutolangNativeFunc,
+} from "autolang-compiler";
 import { AUTOLANG_OS_NATIVE_NAMES } from "@/runtime/api/autolang-os-api";
 import { OS_SDK_SPECS } from "@/runtime/api/os-sdk";
 import {
@@ -12,6 +19,7 @@ import {
   createClientSchedulerStubs,
   OS_SCHEDULER_CLIENT_SDK_SOURCE,
 } from "@/runtime/autolang/scheduler";
+import { autolangRangeToUtf16Range } from "./source-range";
 import type { ProjectDiagnostic } from "./templates";
 
 const DIAG_LOC_RE = /^([^\n:]+?):(\d+)(?::(\d+))?:\s*([\s\S]+)$/;
@@ -136,6 +144,7 @@ export function disposeAutolangCheckCompiler(): void {
   cachedCompiler = null;
   cachedModules = [];
   cachedClientSchedulerSource = "";
+  symbolCache.clear();
 }
 
 async function ensureCompiler(
@@ -190,6 +199,78 @@ async function ensureCompiler(
   cachedModules = modules;
   cachedClientSchedulerSource = clientSchedulerSource;
   return { compiler, reused: false };
+}
+
+function resolveDiagnosticFile(
+  rawFile: string,
+  entryFile: string,
+  relFiles: Record<string, string>,
+): string {
+  const cleaned = rawFile.trim().replace(/\\/g, "/");
+  if (!cleaned || cleaned === "input.al" || cleaned === "os_sdk" || cleaned === "app_framework") {
+    return entryFile;
+  }
+  if (relFiles[cleaned] !== undefined) return cleaned;
+  if (!cleaned.toLowerCase().endsWith(".atl") && relFiles[`${cleaned}.atl`] !== undefined) {
+    return `${cleaned}.atl`;
+  }
+  return cleaned;
+}
+
+export function adaptStructuredDiagnostic(
+  diag: ADiagnostic,
+  entryFile: string,
+  relFiles: Record<string, string>,
+  index: number,
+): ProjectDiagnostic {
+  const severity: ProjectDiagnostic["severity"] =
+    diag.severity === "warning" || diag.severity === "warn"
+      ? "warn"
+      : diag.severity === "info" || diag.severity === "hint"
+        ? "info"
+        : "error";
+  const resolvedFile = resolveDiagnosticFile(diag.file ?? "", entryFile, relFiles);
+  const targetSource = relFiles[resolvedFile];
+
+  const startLine = Number.isFinite(diag.line) && diag.line > 0 ? diag.line : 1;
+  const startCol = Number.isFinite(diag.col) && diag.col > 0 ? diag.col : 1;
+  const hasEnd =
+    Number.isFinite(diag.endLine) &&
+    diag.endLine > 0 &&
+    Number.isFinite(diag.endCol) &&
+    diag.endCol > 0;
+
+  let line: number | undefined = diag.line > 0 ? diag.line : undefined;
+  let column: number | undefined = diag.col > 0 ? diag.col : undefined;
+  let endLine: number | undefined = hasEnd ? diag.endLine : undefined;
+  let endColumn: number | undefined = hasEnd ? diag.endCol : undefined;
+
+  if (targetSource !== undefined && diag.line > 0) {
+    const converted = autolangRangeToUtf16Range(targetSource, {
+      startLine,
+      startColumn: startCol,
+      ...(hasEnd ? { endLine: diag.endLine, endColumn: diag.endCol } : {}),
+    });
+    line = converted.line;
+    column = converted.column;
+    if (hasEnd) {
+      endLine = converted.endLine;
+      endColumn = converted.endColumn;
+    }
+  }
+
+  return {
+    id: `atl-${severity}-${diag.code || "diag"}-${resolvedFile}-${line ?? 0}-${column ?? 0}-${index}`,
+    source: "autolang-compiler",
+    ...(diag.code ? { code: diag.code } : {}),
+    severity,
+    file: resolvedFile,
+    ...(line !== undefined ? { line } : {}),
+    ...(column !== undefined ? { column } : {}),
+    ...(endLine !== undefined ? { endLine } : {}),
+    ...(endColumn !== undefined ? { endColumn } : {}),
+    message: (diag.message || "").trim(),
+  };
 }
 
 /**
@@ -339,22 +420,37 @@ async function executeCheck(
     reusedCompiler = ensured.reused;
 
     collectedMessages = [];
+    if (typeof ensured.compiler.clearDiagnostics === "function") {
+      ensured.compiler.clearDiagnostics();
+    }
     const prepared = prepareAutolangEntrySource(entrySource);
     const compileStarted = performance.now();
     const compiled = await ensured.compiler.compile(entryFile, prepared);
-    if ((!compiled || ensured.compiler.hasCompilerError()) &&
-        !collectedMessages.some(item => item.severity === "error")) {
+    const structuredDiags =
+      typeof ensured.compiler.getDiagnostics === "function"
+        ? ensured.compiler.getDiagnostics()
+        : [];
+    const hasStructuredError = structuredDiags.some(
+      (d) => d.severity !== "warning" && d.severity !== "warn" && d.severity !== "info" && d.severity !== "hint",
+    );
+    if (
+      (!compiled || ensured.compiler.hasCompilerError()) &&
+      !hasStructuredError &&
+      !collectedMessages.some((item) => item.severity === "error")
+    ) {
       collectedMessages.push({ severity: "error", text: "Compilation failed" });
     }
     compileMs = Math.round((performance.now() - compileStarted) * 100) / 100;
     memoryBytes = ensured.compiler.getCurrentManagedMemory();
 
-    const diagnostics = [
-      ...extraDiagnostics,
-      ...collectedMessages.map((item, idx) =>
-        parseAutolangCompilerMessage(item.text, entryFile, files, item.severity, idx),
-      ),
-    ];
+    const compilerDiagnostics: ProjectDiagnostic[] =
+      structuredDiags.length > 0
+        ? structuredDiags.map((diag, idx) => adaptStructuredDiagnostic(diag, entryFile, files, idx))
+        : collectedMessages.map((item, idx) =>
+            parseAutolangCompilerMessage(item.text, entryFile, files, item.severity, idx),
+          );
+
+    const diagnostics = [...extraDiagnostics, ...compilerDiagnostics];
 
     return {
       diagnostics,
@@ -453,4 +549,101 @@ export async function checkAutolangSyntaxAndTypes(options: {
 }): Promise<ProjectDiagnostic[]> {
   const result = await checkAutolangSyntaxAndTypesWithMetrics(options);
   return result.diagnostics;
+}
+
+const symbolCache = new Map<string, { source: string; symbols: AScriptSymbols | null }>();
+
+async function ensureCompilerForProject(
+  entryFile: string,
+  files: Record<string, string>,
+): Promise<ACompiler> {
+  const clientOnlyFiles: Record<string, string> = {};
+  for (const [k, v] of Object.entries(files)) {
+    if (!k.replace(/\\/g, "/").startsWith("schedule/")) {
+      clientOnlyFiles[k] = v;
+    }
+  }
+  const modules = sortAutolangModules(clientOnlyFiles, entryFile);
+  const ensured = await ensureCompiler(modules, "");
+  return ensured.compiler;
+}
+
+/**
+ * Extract script symbols (`classes`, `functions`, `globals`) from the official
+ * Autolang 0.0.36 compiler reflection API. Caches by `(entryFile, source)` and
+ * invalidates automatically when compiler modules change.
+ */
+export async function getAutolangScriptSymbols(options: {
+  entryFile: string;
+  files: Record<string, string>;
+}): Promise<AScriptSymbols | null> {
+  const entrySource = options.files[options.entryFile];
+  if (entrySource === undefined) return null;
+
+  const prepared = prepareAutolangEntrySource(entrySource);
+  const cached = symbolCache.get(options.entryFile);
+  if (cached && cached.source === prepared && cachedCompiler) {
+    return cached.symbols;
+  }
+
+  try {
+    const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+    if (typeof compiler.getScriptSymbols !== "function") return null;
+    const symbols = await compiler.getScriptSymbols(options.entryFile, prepared);
+    symbolCache.set(options.entryFile, { source: prepared, symbols });
+    if (symbolCache.size > 24) {
+      const oldest = symbolCache.keys().next().value;
+      if (oldest !== undefined) symbolCache.delete(oldest);
+    }
+    return symbols;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Query visible local/global variables in scope at a 1-based `(line, column)`
+ * using the official Autolang 0.0.36 `scopeAt()` API.
+ */
+export async function getAutolangScopeAt(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+}): Promise<AVarMeta[]> {
+  const entrySource = options.files[options.entryFile];
+  if (entrySource === undefined) return [];
+  try {
+    const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+    if (typeof compiler.scopeAt !== "function") return [];
+    const scope = await compiler.scopeAt(entrySource, options.line, options.column);
+    return Array.isArray(scope) ? scope : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Query inferred type metadata at a 1-based `(line, column)` using the official
+ * Autolang 0.0.36 `typeOf()` API.
+ */
+export async function getAutolangTypeAt(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+}): Promise<ATypeMeta | null> {
+  const entrySource = options.files[options.entryFile];
+  if (entrySource === undefined) return null;
+  try {
+    const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+    if (typeof compiler.typeOf !== "function") return null;
+    return await compiler.typeOf(entrySource, options.line, options.column);
+  } catch {
+    return null;
+  }
+}
+
+export function clearAutolangSymbolCache(): void {
+  symbolCache.clear();
 }

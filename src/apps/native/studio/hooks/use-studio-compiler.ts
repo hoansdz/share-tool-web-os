@@ -185,7 +185,7 @@ export function useStudioCompiler({
     compileTimerRef.current = setTimeout(() => {
       compileTimerRef.current = null;
       void runDiagnostics();
-    }, 350);
+    }, 500);
   }, [runDiagnostics, studioAutoCompile]);
 
   useEffect(() => {

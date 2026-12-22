@@ -3,7 +3,7 @@
 import { memo, useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, ExternalLink, Trash2 } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { displayPath } from "@/lib/path";
+import { displayPath, joinPath } from "@/lib/path";
 import { openApp } from "@/runtime/shell/app-host-manager";
 import { useShellStore } from "@/store/shell-store";
 import { TerminalApp, type AgentLaunchRequest } from "../terminal/terminal";
@@ -17,6 +17,26 @@ import { parseRuntimeErrorDiagnostic } from "./runtime-error-parser";
 import type { ProjectDiagnostic } from "./templates";
 
 export type BottomTab = "terminal" | "problems" | "schedule" | "resources" | "output" | "inspector";
+type ProblemSeverityFilter = "all" | "error" | "warn";
+
+function formatStackTraceText(
+  message: string,
+  stackTrace?: ReadonlyArray<{ functionName: string; file?: string; line?: number; native?: boolean }>,
+): string {
+  const lines = ["Runtime Exception", message];
+  if (stackTrace && stackTrace.length > 0) {
+    lines.push("", "Call Stack");
+    for (const frame of stackTrace) {
+      const loc = frame.native
+        ? "Native"
+        : frame.file
+          ? `${frame.file}${frame.line !== undefined ? `:${frame.line}` : ""}`
+          : "unknown";
+      lines.push(`  ${frame.functionName.padEnd(28, " ")} ${loc}`);
+    }
+  }
+  return lines.join("\n");
+}
 
 function formatCompileSummary(metrics: AutolangCompileMetrics): string {
   const parts = [`Kiểm tra: ${metrics.durationMs.toFixed(1)} ms`];
@@ -75,9 +95,18 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
   onClearOutput,
 }: StudioBottomPanelProps) {
   const [terminalOpened, setTerminalOpened] = useState(false);
+  const [severityFilter, setSeverityFilter] = useState<ProblemSeverityFilter>("all");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   useEffect(() => {
     if (open && tab === "terminal") setTerminalOpened(true);
   }, [open, tab]);
+  const copyText = (key: string, text: string) => {
+    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1200);
+    });
+  };
   const runningInstance = useShellStore((state) => {
     if (!activeAppId) return null;
     for (let i = state.order.length - 1; i >= 0; i -= 1) {
@@ -88,18 +117,41 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
     return null;
   });
 
+  const runtimeException = runningInstance?.status === "error" ? runningInstance.exception ?? null : null;
   const runtimeProblem: ProjectDiagnostic[] =
     runningInstance?.status === "error" && runningInstance.error
       ? [
-          parseRuntimeErrorDiagnostic(runningInstance.error, {
-            appId: activeAppId,
-            appDir: activeAppDir,
-            appEntry: activeAppEntry,
-          }),
+          runtimeException && (runtimeException.file || runtimeException.line !== undefined)
+            ? {
+                id: "runtime-err",
+                source: "autolang-runtime",
+                ...(runtimeException.code ? { code: runtimeException.code } : {}),
+                severity: "error",
+                file: runtimeException.file
+                  ? activeAppDir && !runtimeException.file.startsWith("/")
+                    ? joinPath(activeAppDir, runtimeException.file)
+                    : runtimeException.file
+                  : activeAppDir && activeAppEntry
+                    ? joinPath(activeAppDir, activeAppEntry)
+                    : activeAppId ?? "runtime",
+                ...(runtimeException.line !== undefined ? { line: runtimeException.line } : {}),
+                message: runtimeException.message,
+              }
+            : parseRuntimeErrorDiagnostic(runningInstance.error, {
+                appId: activeAppId,
+                appDir: activeAppDir,
+                appEntry: activeAppEntry,
+              }),
         ]
       : [];
 
   const allProblems: ProjectDiagnostic[] = [...diagnostics, ...runtimeProblem];
+  const filteredProblems =
+    severityFilter === "all"
+      ? allProblems
+      : allProblems.filter((issue) => issue.severity === severityFilter);
+  const errorCount = allProblems.filter((p) => p.severity === "error").length;
+  const warnCount = allProblems.filter((p) => p.severity === "warn").length;
 
   return (
     <section
@@ -298,47 +350,173 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
                   </p>
                 )
               ) : (
-                <div className="space-y-1">
-                  {allProblems.map((issue) => (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 px-0.5 text-[10px]">
                     <button
-                      key={issue.id}
                       type="button"
-                      onClick={() => {
-                        if (onOpenDiagnostic) {
-                          onOpenDiagnostic(issue);
-                        } else if (issue.file.startsWith("/")) {
-                          onOpenFile(issue.file);
-                        }
-                      }}
+                      onClick={() => setSeverityFilter("all")}
+                      className={cn(
+                        "rounded border px-1.5 py-0.5",
+                        severityFilter === "all"
+                          ? "border-[var(--os-accent)] bg-[var(--os-accent)]/10 font-semibold text-[var(--os-accent)]"
+                          : "border-[var(--os-line-soft)] text-[var(--os-muted)]",
+                      )}
+                    >
+                      Tất cả ({allProblems.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSeverityFilter("error")}
+                      className={cn(
+                        "rounded border px-1.5 py-0.5",
+                        severityFilter === "error"
+                          ? "border-[#be123c] bg-[#fff1f2] font-semibold text-[#be123c]"
+                          : "border-[var(--os-line-soft)] text-[var(--os-muted)]",
+                      )}
+                    >
+                      Lỗi ({errorCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSeverityFilter("warn")}
+                      className={cn(
+                        "rounded border px-1.5 py-0.5",
+                        severityFilter === "warn"
+                          ? "border-[#b45309] bg-[#fffbeb] font-semibold text-[#b45309]"
+                          : "border-[var(--os-line-soft)] text-[var(--os-muted)]",
+                      )}
+                    >
+                      Cảnh báo ({warnCount})
+                    </button>
+                  </div>
+                  {runtimeException && runtimeException.stackTrace && runtimeException.stackTrace.length > 0 ? (
+                    <div className="rounded border border-[#fb7185]/40 bg-[#fff1f2]/70 p-2 text-[11px] text-[#881337]">
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <span className="font-semibold">Runtime Exception</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyText(
+                              "stacktrace",
+                              formatStackTraceText(runtimeException.message, runtimeException.stackTrace),
+                            )
+                          }
+                          className="rounded border border-[#fb7185]/40 px-1.5 py-0.5 text-[10px] font-medium hover:bg-[#ffe4e6]"
+                        >
+                          {copiedKey === "stacktrace" ? "Đã sao chép" : "Sao chép stack trace"}
+                        </button>
+                      </div>
+                      <div className="mb-1.5 font-mono text-[11px] break-words">{runtimeException.message}</div>
+                      <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-80">Call Stack</div>
+                      <div className="space-y-0.5 font-mono text-[10px]">
+                        {runtimeException.stackTrace.map((frame, frameIdx) => {
+                          const canJump = Boolean(!frame.native && frame.file && frame.line !== undefined);
+                          const frameFile = frame.file
+                            ? activeAppDir && !frame.file.startsWith("/")
+                              ? joinPath(activeAppDir, frame.file)
+                              : frame.file
+                            : "";
+                          return (
+                            <button
+                              key={`${frame.functionName}-${frameIdx}`}
+                              type="button"
+                              disabled={!canJump}
+                              onClick={() => {
+                                if (!canJump) return;
+                                if (onOpenDiagnostic) {
+                                  onOpenDiagnostic({
+                                    id: `stack-${frameIdx}`,
+                                    severity: "error",
+                                    file: frameFile,
+                                    line: frame.line,
+                                    message: runtimeException.message,
+                                  });
+                                } else if (frameFile.startsWith("/")) {
+                                  onOpenFile(frameFile);
+                                }
+                              }}
+                              className={cn(
+                                "flex w-full items-center justify-between gap-3 rounded px-1.5 py-0.5 text-left",
+                                canJump ? "hover:bg-[#ffe4e6] cursor-pointer" : "opacity-75 cursor-default",
+                              )}
+                            >
+                              <span className="truncate">{frame.functionName}</span>
+                              <span className="shrink-0 opacity-80">
+                                {frame.native
+                                  ? "Native"
+                                  : frame.file
+                                    ? `${frame.file}${frame.line !== undefined ? `:${frame.line}` : ""}`
+                                    : "unknown"}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+                  {filteredProblems.map((issue) => (
+                    <div
+                      key={issue.id}
                       className={cn(
                         "flex w-full items-start gap-2 rounded border px-2.5 py-1.5 text-left text-[11px]",
                         issue.severity === "warn"
                           ? "border-[#f59e0b]/40 bg-[#fffbeb] hover:border-[#f59e0b]"
-                          : "border-[#fb7185]/30 bg-[#fff1f2] hover:border-[#fb7185]",
+                          : issue.severity === "info"
+                            ? "border-[var(--os-line)] bg-[var(--os-field-bg)]"
+                            : "border-[#fb7185]/30 bg-[#fff1f2] hover:border-[#fb7185]",
                       )}
                     >
-                      <span
-                        className={cn(
-                          "shrink-0 font-mono font-semibold",
-                          issue.severity === "warn" ? "text-[#b45309]" : "text-[#be123c]",
-                        )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onOpenDiagnostic) {
+                            onOpenDiagnostic(issue);
+                          } else if (issue.file.startsWith("/")) {
+                            onOpenFile(issue.file);
+                          }
+                        }}
+                        className="flex min-w-0 flex-1 items-start gap-2 text-left"
                       >
-                        {displayPath(issue.file)}
-                        {issue.line !== undefined ? `:${issue.line}` : ""}
-                        {issue.column !== undefined ? `:${issue.column}` : ""}
-                      </span>
-                      <span
-                        className={cn(
-                          "min-w-0 flex-1 break-words",
-                          issue.severity === "warn" ? "text-[#92400e]" : "text-[#881337]",
-                        )}
+                        <span
+                          className={cn(
+                            "shrink-0 font-mono font-semibold",
+                            issue.severity === "warn"
+                              ? "text-[#b45309]"
+                              : issue.severity === "info"
+                                ? "text-[var(--os-muted)]"
+                                : "text-[#be123c]",
+                          )}
+                        >
+                          {displayPath(issue.file)}
+                          {issue.line !== undefined ? `:${issue.line}` : ""}
+                          {issue.column !== undefined ? `:${issue.column}` : ""}
+                        </span>
+                        {issue.code ? (
+                          <span className="shrink-0 rounded bg-black/5 px-1 font-mono text-[10px] opacity-80">
+                            {issue.code}
+                          </span>
+                        ) : null}
+                        <span
+                          className={cn(
+                            "min-w-0 flex-1 break-words",
+                            issue.severity === "warn"
+                              ? "text-[#92400e]"
+                              : issue.severity === "info"
+                                ? "text-[var(--os-fg)]"
+                                : "text-[#881337]",
+                          )}
+                        >
+                          {issue.message}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyText(issue.id, `${issue.code ? `[${issue.code}] ` : ""}${issue.message}`)}
+                        className="shrink-0 rounded px-1 py-0.5 text-[10px] opacity-75 hover:bg-black/5 hover:opacity-100"
                       >
-                        {issue.message}
-                      </span>
-                      {issue.line !== undefined ? (
-                        <span className="shrink-0 text-[10px] font-medium underline opacity-80">Đi tới dòng</span>
-                      ) : null}
-                    </button>
+                        {copiedKey === issue.id ? "Đã chép" : "Chép"}
+                      </button>
+                    </div>
                   ))}
                 </div>
               )

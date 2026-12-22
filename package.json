@@ -24,7 +24,7 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-search": "^0.16.0",
     "@xterm/xterm": "^6.0.0",
-    "autolang-compiler": "^0.0.34",
+    "autolang-compiler": "0.0.36",
     "clsx": "2.1.1",
     "idb": "8.0.4",
     "lucide-react": "1.92.0",
