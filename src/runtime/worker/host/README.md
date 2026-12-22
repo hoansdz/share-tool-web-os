@@ -25,3 +25,5 @@
 - Path tuyệt đối bị ép về tương đối; `..`, `\0`, segment lạ, path > 256 ký tự hay > 16 cấp đều bị chặn.
 
 Test: `VirtualFileSystem.test.ts`, `PathSandbox.test.ts`.
+
+`AppDataStorage`: một tệp không đọc được không làm cả app chuyển sang bộ nhớ tạm. Tệp đó vẫn có trong `exists()`/`list()`, `readText()` báo lỗi, và bản cũ được cố giữ ở `<tên>.bak` trước khi app ghi đè. `state.json` hỏng cũng được giữ ở `state.json.bak`.

@@ -53,6 +53,19 @@ async function removeEntryByPath(root: FileSystemDirectoryHandle, path: string):
   await dir.removeEntry(name, { recursive: true });
 }
 
+/** Best effort: keep the bytes on disk as `<path>.bak` before they are replaced. */
+async function backupFile(root: FileSystemDirectoryHandle, path: string): Promise<void> {
+  try {
+    const source = await (await resolveFileHandle(root, path, false)).getFile();
+    const bytes = await source.arrayBuffer();
+    const writable = await (await resolveFileHandle(root, `${path}.bak`, true)).createWritable();
+    await writable.write(bytes);
+    await writable.close();
+  } catch {
+    /* missing or still unreadable */
+  }
+}
+
 /**
  * Isolated per-app persistent storage under `storage/<userId>/appdata/<appId>/`.
  *
@@ -72,6 +85,9 @@ export class AppDataStorage {
   private readonly stateMap = new Map<string, string>();
   private readonly files = new Map<string, DataEntry>();
   private readonly dirs = new Set<string>();
+  /** Files that exist on disk but could not be read when the app started. */
+  private readonly unreadable = new Set<string>();
+  private stateNeedsBackup = false;
 
   private stateTimer: ReturnType<typeof setTimeout> | null = null;
   private stateDirty = false;
@@ -153,13 +169,13 @@ export class AppDataStorage {
 
   exists(rawPath: string): boolean {
     const path = normalizeVirtualPath(rawPath);
-    return this.files.has(path) || this.dirs.has(path);
+    return this.files.has(path) || this.dirs.has(path) || this.unreadable.has(path);
   }
 
   readText(rawPath: string): string {
     const path = normalizeVirtualPath(rawPath);
     const entry = this.files.get(path);
-    if (!entry) throw new Error(`no such app data file: ${path}`);
+    if (!entry) throw this.missingFileError(path);
     if (entry.decodedText === undefined) {
       entry.decodedText = TEXT_DECODER.decode(entry.buffer);
     }
@@ -187,7 +203,7 @@ export class AppDataStorage {
   readBytes(rawPath: string): Uint8Array {
     const path = normalizeVirtualPath(rawPath);
     const entry = this.files.get(path);
-    if (!entry) throw new Error(`no such app data file: ${path}`);
+    if (!entry) throw this.missingFileError(path);
     return entry.buffer.slice();
   }
 
@@ -209,7 +225,8 @@ export class AppDataStorage {
   }
 
   clear(): void {
-    const allPaths = [...this.files.keys()];
+    const allPaths = [...this.files.keys(), ...this.unreadable];
+    this.unreadable.clear();
     this.files.clear();
     this.dirs.clear();
     if (allPaths.length === 0) return;
@@ -237,7 +254,7 @@ export class AppDataStorage {
 
   mkdir(rawPath: string): number {
     const path = normalizeVirtualPath(rawPath);
-    if (this.files.has(path)) throw new Error(`file exists at path: ${path}`);
+    if (this.files.has(path) || this.unreadable.has(path)) throw new Error(`file exists at path: ${path}`);
     if (this.dirs.has(path)) return 0;
     this.ensureParentDirs(path);
     this.dirs.add(path);
@@ -255,6 +272,11 @@ export class AppDataStorage {
     let removed = false;
     if (this.files.delete(path)) removed = true;
     const prefix = `${path}/`;
+    for (const filePath of [...this.unreadable]) {
+      if (filePath !== path && !filePath.startsWith(prefix)) continue;
+      this.unreadable.delete(filePath);
+      removed = true;
+    }
     for (const filePath of [...this.files.keys()]) {
       if (filePath.startsWith(prefix)) {
         this.files.delete(filePath);
@@ -292,6 +314,11 @@ export class AppDataStorage {
       out.set(d, { path: d, kind: "dir", size: 0, updatedAt: 0 });
     }
 
+    for (const path of this.unreadable) {
+      const rest = path.slice(prefix.length);
+      if (path.startsWith(prefix) && !rest.includes("/")) out.set(path, { path, kind: "file", size: 0, updatedAt: 0 });
+    }
+
     for (const entry of this.files.values()) {
       if (!entry.path.startsWith(prefix)) continue;
       const rest = entry.path.slice(prefix.length);
@@ -326,6 +353,9 @@ export class AppDataStorage {
         updatedAt: file.updatedAt,
       });
     }
+    if (this.unreadable.has(path)) {
+      return JSON.stringify({ path, kind: "file", size: 0, updatedAt: 0 });
+    }
     if (this.dirs.has(path)) {
       return JSON.stringify({ path, kind: "dir", size: 0, updatedAt: 0 });
     }
@@ -345,6 +375,12 @@ export class AppDataStorage {
 
   /* ----------------------------- internals ----------------------------- */
 
+  private missingFileError(path: string): Error {
+    return new Error(this.unreadable.has(path)
+      ? `app data file could not be read: ${path}`
+      : `no such app data file: ${path}`);
+  }
+
   private async loadPersistedState(): Promise<void> {
     if (!this.appRoot) return;
     try {
@@ -353,14 +389,17 @@ export class AppDataStorage {
       const raw = await file.text();
       if (!raw.trim()) return;
       const parsed = JSON.parse(raw) as unknown;
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid state.json");
       for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
         if (STATE_KEY.test(k) && typeof v === "string" && v.length <= MAX_STATE_VALUE) {
           this.stateMap.set(k, v);
         }
       }
-    } catch {
-      /* state.json does not exist yet on first launch */
+    } catch (error) {
+      // state.json does not exist yet on first launch.
+      if ((error as Error)?.name === "NotFoundError") return;
+      this.stateNeedsBackup = true;
+      this.onLog?.(`Không đọc được state.json, sẽ giữ bản cũ ở state.json.bak: ${String(error)}`);
     }
   }
 
@@ -370,17 +409,27 @@ export class AppDataStorage {
       const path = prefix ? `${prefix}/${name}` : name;
       if (handle.kind === "directory") {
         this.dirs.add(path);
-        await this.preloadFiles(handle as FileSystemDirectoryHandle, path);
+        try {
+          await this.preloadFiles(handle as FileSystemDirectoryHandle, path);
+        } catch (error) {
+          this.onLog?.(`Không đọc được thư mục dữ liệu ${path}: ${String(error)}`);
+        }
         continue;
       }
-      const file = await (handle as FileSystemFileHandle).getFile();
-      if (file.size > MAX_DATA_FILE_BYTES) continue;
-      const buffer = new Uint8Array(await file.arrayBuffer());
-      this.files.set(path, {
-        path,
-        buffer,
-        updatedAt: file.lastModified,
-      });
+      // One bad file must not switch the whole app to temporary memory.
+      try {
+        const file = await (handle as FileSystemFileHandle).getFile();
+        if (file.size > MAX_DATA_FILE_BYTES) continue;
+        const buffer = new Uint8Array(await file.arrayBuffer());
+        this.files.set(path, {
+          path,
+          buffer,
+          updatedAt: file.lastModified,
+        });
+      } catch (error) {
+        this.unreadable.add(path);
+        this.onLog?.(`Không đọc được tệp dữ liệu ${path}: ${String(error)}`);
+      }
     }
   }
 
@@ -402,6 +451,10 @@ export class AppDataStorage {
     const serialized = JSON.stringify(obj, null, 2);
     this.writeQueue = this.writeQueue.then(async () => {
       if (!this.appRoot) return;
+      if (this.stateNeedsBackup) {
+        this.stateNeedsBackup = false;
+        await backupFile(this.appRoot, STATE_FILENAME);
+      }
       try {
         const handle = await this.appRoot.getFileHandle(STATE_FILENAME, { create: true });
         const writable = await handle.createWritable();
@@ -424,7 +477,9 @@ export class AppDataStorage {
   }
 
   private enqueueFileWrite(path: string, bytes: Uint8Array): void {
+    const needsBackup = this.unreadable.delete(path);
     this.enqueueOp(async (root) => {
+      if (needsBackup) await backupFile(root, path);
       const handle = await resolveFileHandle(root, path, true);
       const writable = await handle.createWritable();
       const copy = new Uint8Array(bytes.byteLength);

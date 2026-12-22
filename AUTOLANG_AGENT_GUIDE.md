@@ -62,6 +62,7 @@ Valid `icon` values: `notebook`, `plug`, `folder`, `editor`, `terminal`, `store`
 - Trường `var` thường trở về giá trị khởi tạo ở mỗi sự kiện. Dữ liệu cần giữ giữa hai lần bấm phải dùng `rememberSaveable`, `OsState` hoặc `OsPreferences`. `rememberSaveable` dùng được cả trong app tự quản lý một phần trạng thái.
 - Chỉ lưu mỗi dữ liệu ở một nơi. `OsDb.put` báo lỗi khi vượt 32 KB mỗi bản ghi hoặc 2000 bản ghi, nên chép sang `OsDb` trước khi ghi `OsData` có thể làm mất dữ liệu. Chỉ tạo dữ liệu mẫu khi tệp dữ liệu chưa tồn tại, không chỉ dựa vào cờ trong `OsState`.
 - Gọi `OsWindow.setDirty(true)` khi còn nội dung chưa lưu và `setDirty(false)` sau khi lưu. WebOS dựa vào đó để hỏi lại khi người dùng đóng cửa sổ hoặc tải lại trang.
+- `OsData.readText` có thể báo lỗi dù `OsData.exists` trả về `true` (tệp tạm thời không đọc được). Bọc trong `try/catch` và đừng ghi dữ liệu mẫu đè lên trong trường hợp này.
 
 ### 2.3. Vòng đời Terminal (`class ... extends TerminalApplication`)
 

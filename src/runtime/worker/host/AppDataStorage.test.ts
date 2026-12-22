@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AppDataStorage } from "./AppDataStorage";
 
-function createMemoryDirHandle() {
+function createMemoryDirHandle(broken = new Set<string>()) {
   const dirs = new Map<string, ReturnType<typeof createMemoryDirHandle>>();
   const files = new Map<string, string>();
 
@@ -12,16 +12,17 @@ function createMemoryDirHandle() {
       const existing = dirs.get(name);
       if (existing) return existing;
       if (!opts?.create) throw new Error(`missing dir: ${name}`);
-      const next = createMemoryDirHandle();
+      const next = createMemoryDirHandle(broken);
       dirs.set(name, next);
       return next;
     },
     async getFileHandle(name: string, opts?: { create?: boolean }) {
-      if (!files.has(name) && !opts?.create) throw new Error(`missing file: ${name}`);
+      if (!files.has(name) && !opts?.create) throw new DOMException(`missing file: ${name}`, "NotFoundError");
       return {
         kind: "file" as const,
         name,
         async getFile() {
+          if (broken.has(name)) throw new DOMException("busy", "NotReadableError");
           const text = files.get(name) ?? "";
           const bytes = new TextEncoder().encode(text);
           return {
@@ -38,7 +39,7 @@ function createMemoryDirHandle() {
         async createWritable() {
           let buf = "";
           return {
-            async write(chunk: string | Uint8Array) {
+            async write(chunk: string | Uint8Array | ArrayBuffer) {
               buf = typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
             },
             async close() {
@@ -94,5 +95,52 @@ describe("AppDataStorage", () => {
     await otherApp.init();
     expect(otherApp.getState("draft")).toBe("");
     expect(otherApp.exists("prefs.json")).toBe(false);
+  });
+
+  it("keeps saving when one file cannot be read, and backs that file up before replacing it", async () => {
+    const broken = new Set<string>();
+    const root = createMemoryDirHandle(broken);
+    const open = async () => {
+      const data = new AppDataStorage({ userId: "alice", appId: "note", getRootDir: async () => root });
+      await data.init();
+      return data;
+    };
+    const first = await open();
+    first.writeText("good.json", "good");
+    first.writeText("bad.json", "precious");
+    await first.drain();
+
+    broken.add("bad.json");
+    const second = await open();
+    expect(second.readText("good.json")).toBe("good");
+    expect(second.exists("bad.json")).toBe(true);
+    expect(second.list("").map((entry) => entry.path)).toEqual(["bad.json", "good.json"]);
+    expect(() => second.readText("bad.json")).toThrow("could not be read");
+    broken.clear();
+    second.writeText("good.json", "newer");
+    second.writeText("bad.json", "defaults");
+    await second.drain();
+
+    const third = await open();
+    expect(third.readText("good.json")).toBe("newer");
+    expect(third.readText("bad.json")).toBe("defaults");
+    expect(third.readText("bad.json.bak")).toBe("precious");
+  });
+
+  it("keeps a damaged state.json as a backup", async () => {
+    const root = createMemoryDirHandle();
+    let dir = root;
+    for (const part of ["storage", "alice", "appdata", "note"]) dir = await dir.getDirectoryHandle(part, { create: true });
+    const writable = await (await dir.getFileHandle("state.json", { create: true })).createWritable();
+    await writable.write('{"draft":"half');
+    await writable.close();
+
+    const data = new AppDataStorage({ userId: "alice", appId: "note", getRootDir: async () => root });
+    await data.init();
+    data.setState("draft", "new");
+    await data.drain();
+    const text = async (name: string) => (await (await dir.getFileHandle(name)).getFile()).text();
+    expect(await text("state.json.bak")).toBe('{"draft":"half');
+    expect(JSON.parse(await text("state.json"))).toEqual({ draft: "new" });
   });
 });
