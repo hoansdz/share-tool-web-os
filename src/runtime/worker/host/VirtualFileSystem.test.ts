@@ -150,3 +150,66 @@ describe("VirtualFileSystem", () => {
     expect(fs.readText("docs/b.txt")).toBe("beta");
   });
 });
+
+describe("VirtualFileSystem on OPFS", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Flat fake home folder: every directory lookup resolves to the same folder. */
+  function stubHome(disk: Map<string, Uint8Array>, broken: Set<string>) {
+    const file = (name: string) => ({
+      kind: "file",
+      async getFile() {
+        if (broken.has(name)) throw new DOMException("busy", "NotReadableError");
+        const bytes = disk.get(name)!;
+        return { size: bytes.byteLength, lastModified: 1, arrayBuffer: async () => bytes.slice().buffer };
+      },
+      async createWritable() {
+        return { async write(bytes: Uint8Array) { disk.set(name, bytes.slice()); }, async close() {} };
+      },
+    });
+    const home = {
+      kind: "directory",
+      getDirectoryHandle: async () => home,
+      async getFileHandle(name: string, opts?: { create?: boolean }) {
+        if (!disk.has(name) && !opts?.create) throw new DOMException("missing", "NotFoundError");
+        return file(name);
+      },
+      async *[Symbol.asyncIterator]() { for (const name of disk.keys()) yield [name, file(name)]; },
+    };
+    vi.stubGlobal("navigator", { storage: { getDirectory: async () => home } });
+  }
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  const text = (data?: Uint8Array) => new TextDecoder().decode(data);
+
+  it("reads back a 3 MB file and never truncates a larger one when appending", async () => {
+    const disk = new Map([["log.txt", bytes("a".repeat(3 << 20))], ["huge.txt", bytes("b".repeat(5 << 20))]]);
+    stubHome(disk, new Set());
+    const { fs } = await createFs();
+    fs.appendText("log.txt", "end");
+    expect(() => fs.appendText("huge.txt", "end")).toThrow(/too large/);
+    await fs.drain();
+    expect(disk.get("log.txt")!.byteLength).toBe((3 << 20) + 3);
+    expect(disk.get("huge.txt")!.byteLength).toBe(5 << 20);
+
+    fs.writeText("huge.txt", "short");
+    expect(fs.readText("huge.txt")).toBe("short");
+  });
+
+  it("keeps saving to disk and protects a file that cannot be read", async () => {
+    const disk = new Map([["bad.txt", bytes("precious")], ["good.txt", bytes("old")]]);
+    const broken = new Set(["bad.txt"]);
+    stubHome(disk, broken);
+    const { fs } = await createFs();
+    fs.writeText("good.txt", "new");
+    expect(fs.exists("bad.txt")).toBe(true);
+    expect(() => fs.readText("bad.txt")).toThrow(/could not be read/);
+    expect(() => fs.writeText("bad.txt", "sample")).toThrow(/could not be read/);
+    await fs.drain();
+    expect(text(disk.get("good.txt"))).toBe("new");
+    expect(text(disk.get("bad.txt"))).toBe("precious");
+
+    broken.clear();
+    await fs.syncPaths(["bad.txt"]);
+    expect(fs.readText("bad.txt")).toBe("precious");
+  });
+});

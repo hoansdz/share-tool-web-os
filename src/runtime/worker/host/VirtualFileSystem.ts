@@ -5,7 +5,8 @@ const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
-const MAX_PRELOAD_BYTES = 2 * 1024 * 1024;
+// Same as the write limit, so an app can always read back what it saved.
+const MAX_PRELOAD_BYTES = MAX_FILE_BYTES;
 const MAX_TOTAL_PRELOAD_BYTES = 16 * 1024 * 1024;
 const AUTO_FLUSH_MS = 2_000;
 const AUTO_FLUSH_BYTES = 2 * 1024 * 1024;
@@ -17,6 +18,13 @@ interface Entry {
   updatedAt: number;
   dirty: boolean;
   oversize: boolean;
+  /** Exists on disk but could not be read. Never overwrite it with guesses. */
+  unreadable?: boolean;
+}
+
+function assertLoaded(entry: Entry): void {
+  if (entry.unreadable) throw new Error(`file could not be read: ${entry.path}`);
+  if (entry.oversize) throw new Error(`file too large for buffered read: ${entry.path}`);
 }
 
 interface OpenFd {
@@ -139,18 +147,32 @@ export class VirtualFileSystem {
       const path = prefix ? `${prefix}/${name}` : name;
       if (handle.kind === "directory") {
         this.dirs.add(path);
-        await this.preload(handle as FileSystemDirectoryHandle, path, counter);
+        try {
+          await this.preload(handle as FileSystemDirectoryHandle, path, counter);
+        } catch (error) {
+          this.onLog?.(`Không đọc được thư mục ${path}: ${String(error)}`);
+        }
         continue;
       }
-      const file = await (handle as FileSystemFileHandle).getFile();
-      if (file.size > MAX_PRELOAD_BYTES || counter.total + file.size > MAX_TOTAL_PRELOAD_BYTES) {
-        this.files.set(path, { path, buffer: new Uint8Array(0), updatedAt: file.lastModified, dirty: false, oversize: true });
-        continue;
+      // One bad file must not switch the whole home folder to temporary memory.
+      try {
+        const file = await (handle as FileSystemFileHandle).getFile();
+        if (file.size > MAX_PRELOAD_BYTES || counter.total + file.size > MAX_TOTAL_PRELOAD_BYTES) {
+          this.files.set(path, { path, buffer: new Uint8Array(0), updatedAt: file.lastModified, dirty: false, oversize: true });
+          continue;
+        }
+        const buffer = new Uint8Array(await file.arrayBuffer());
+        counter.total += buffer.byteLength;
+        this.files.set(path, { path, buffer, updatedAt: file.lastModified, dirty: false, oversize: false });
+      } catch (error) {
+        this.markUnreadable(path, error);
       }
-      const buffer = new Uint8Array(await file.arrayBuffer());
-      counter.total += buffer.byteLength;
-      this.files.set(path, { path, buffer, updatedAt: file.lastModified, dirty: false, oversize: false });
     }
+  }
+
+  private markUnreadable(path: string, error: unknown): void {
+    this.files.set(path, { path, buffer: new Uint8Array(0), updatedAt: 0, dirty: false, oversize: false, unreadable: true });
+    this.onLog?.(`Không đọc được tệp ${path}: ${String(error)}`);
   }
 
   /**
@@ -201,7 +223,11 @@ export class VirtualFileSystem {
             oversize: false,
           });
         }
-      } catch {
+      } catch (error) {
+        if ((error as Error)?.name === "NotReadableError") {
+          this.markUnreadable(path, error);
+          continue;
+        }
         // Missing as a file: check if it exists as a directory or was deleted.
         try {
           const dirHandle = await resolveDirHandle(this.root, path, false);
@@ -266,7 +292,7 @@ export class VirtualFileSystem {
       entry = { path, buffer: new Uint8Array(0), updatedAt: Date.now(), dirty: false, oversize: false };
       this.files.set(path, entry);
     }
-    if (entry.oversize && requiresRead) throw new Error(`file too large for buffered MVP: ${path}`);
+    if (requiresRead || entry.unreadable) assertLoaded(entry);
 
     const fd = this.nextFd++;
     this.fds.set(fd, { path, mode });
@@ -280,7 +306,7 @@ export class VirtualFileSystem {
     if (open.mode === "w") throw new Error("file opened write-only");
     if (!this.policy.canRead(open.path)) throw new Error(`read denied: ${open.path}`);
     const entry = this.entryForFd(fd);
-    if (entry.oversize) throw new Error(`file too large for buffered read: ${entry.path}`);
+    assertLoaded(entry);
     if (entry.decodedText === undefined) {
       entry.decodedText = TEXT_DECODER.decode(entry.buffer);
     }
@@ -301,6 +327,7 @@ export class VirtualFileSystem {
     entry.buffer = encoded;
     entry.decodedText = data;
     entry.dirty = true;
+    entry.oversize = false;
     entry.updatedAt = Date.now();
 
     if (encoded.byteLength >= AUTO_FLUSH_BYTES) {
@@ -335,7 +362,7 @@ export class VirtualFileSystem {
     if (!this.policy.canRead(path)) throw new Error(`read denied: ${path}`);
     const entry = this.files.get(path);
     if (!entry) throw new Error(`no such file: ${path}`);
-    if (entry.oversize) throw new Error(`file too large for buffered read: ${path}`);
+    assertLoaded(entry);
     if (entry.decodedText === undefined) {
       entry.decodedText = TEXT_DECODER.decode(entry.buffer);
     }
@@ -357,7 +384,7 @@ export class VirtualFileSystem {
     if (!this.policy.canRead(path)) throw new Error(`read denied: ${path}`);
     const entry = this.files.get(path);
     if (!entry) throw new Error(`no such file: ${path}`);
-    if (entry.oversize) throw new Error(`file too large for buffered read: ${path}`);
+    assertLoaded(entry);
     return entry.buffer.slice();
   }
 
@@ -368,6 +395,7 @@ export class VirtualFileSystem {
     if (bytes.byteLength > MAX_FILE_BYTES) throw new Error("file exceeds 4MB limit");
     const copy = bytes.slice();
     const existing = this.files.get(path);
+    if (existing?.unreadable) assertLoaded(existing);
     const entry: Entry = existing ?? {
       path,
       buffer: copy,
@@ -390,6 +418,8 @@ export class VirtualFileSystem {
     if (!this.policy.canWrite(path)) throw new Error(`write denied: ${path}`);
     const existing = this.files.get(path);
     if (existing && !this.policy.canRead(path)) throw new Error(`read denied: ${path}`);
+    // Without the current content, appending would replace the whole file.
+    if (existing) assertLoaded(existing);
     const current = existing ? (existing.decodedText ?? TEXT_DECODER.decode(existing.buffer)) : "";
     this.writeText(path, current + data);
   }

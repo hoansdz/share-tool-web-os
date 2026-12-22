@@ -16,12 +16,13 @@
 
 ## `VirtualFileSystem`
 
-- Gốc OPFS: `storage/<userId>/<appId>`; preload file nhỏ (≤ 2 MB/file, ≤ 16 MB tổng) vào RAM.
+- Gốc OPFS: `storage/<userId>/<appId>`; preload file nhỏ (≤ 4 MB/file, ≤ 16 MB tổng) vào RAM.
 - `open(path, mode)`: kiểm tra path + quyền, cấp fd tăng dần, một fd cho mỗi path.
 - `write()`: chỉ đổi buffer RAM, set `dirty`; file ≥ 2 MB flush ngay, còn lại hẹn auto-flush 2 s.
 - `flush()` / `close()` / `flushAll()`: đẩy snapshot vào hàng đợi ghi OPFS (fire-and-forget, tuần tự), sau khi ghi xong phát `onSync` → `fs.sync`.
 - `drain()`: chờ hàng đợi — gọi trong `shutdown` để không mất dữ liệu.
-- File > 4 MB bị từ chối (MVP dùng buffer RAM); file > 2 MB lúc preload chỉ giữ metadata (`oversize`), mở sẽ báo lỗi rõ ràng.
+- File > 4 MB bị từ chối (MVP dùng buffer RAM); file > 4 MB hoặc vượt tổng 16 MB lúc preload chỉ giữ metadata (`oversize`): đọc và `appendText` báo lỗi, ghi đè toàn bộ vẫn được.
+- Một tệp không đọc được chỉ làm hỏng chính tệp đó, không chuyển cả `~` sang RAM. Tệp vẫn có trong `exists()`/`list()`, còn đọc và ghi đều báo lỗi để không đè mất nội dung.
 - Path tuyệt đối bị ép về tương đối; `..`, `\0`, segment lạ, path > 256 ký tự hay > 16 cấp đều bị chặn.
 
 Test: `VirtualFileSystem.test.ts`, `PathSandbox.test.ts`.
