@@ -6,8 +6,8 @@
 
 ## Cấu trúc
 
-- `local-shell.ts`: Bộ lệnh Local Terminal (`ls`, `cd`, `pwd`, `tree`, `cat`, `head`, `tail`, `wc`, `touch`, `mkdir`, `rm`, `cp`, `mv`, `stat`, `du`, `find`, `grep`, `echo` hỗ trợ `>`/`>>`, `apps`, `open`, `sync`, `cloud`, `help`, `history`, `clear` và nhóm lệnh `atl`). Nối lệnh bằng `&&` hoặc `;`; dấu nháy giữ nguyên ký tự đặc biệt. `|`, `||`, `&` bị từ chối trước khi chạy bất kỳ lệnh nào. `cp`/`mv` không ghi đè tệp có sẵn. `atl list` nêu lý do với dự án có manifest hỏng.
-- `LocalTerminalPane.tsx`: Giao diện Local Terminal hỗ trợ lịch sử phím mũi tên, tự hoàn tất `Tab`, `Ctrl+L` và `Ctrl+C`.
+- `local-shell.ts`: Bộ lệnh Local Terminal (`ls`, `cd`, `pwd`, `tree`, `cat`, `head`, `tail`, `wc`, `touch`, `mkdir`, `rm`, `cp`, `mv`, `stat`, `du`, `find`, `grep`, `echo` hỗ trợ `>`/`>>`, `apps`, `open`, `sync`, `cloud`, `help`, `history`, `clear` và nhóm lệnh `atl`). Nối lệnh bằng `&&` hoặc `;`; dấu nháy giữ nguyên ký tự đặc biệt. `|`, `||`, `&` bị từ chối trước khi chạy bất kỳ lệnh nào. `*` và `?` không nằm trong nháy được thay bằng tên khớp ở `ls`, `cat`, `wc`, `rm`, `cp`, `mv`, `grep` (chỉ ở phần tên cuối; không khớp thì giữ nguyên chữ); `rm -r` từ chối khi mẫu bao trùm toàn bộ `~`. `cp`/`mv` nhận nhiều nguồn khi đích là thư mục và không ghi đè tệp có sẵn. `atl list` nêu lý do với dự án có manifest hỏng.
+- `LocalTerminalPane.tsx`: Giao diện Local Terminal hỗ trợ lịch sử phím mũi tên, tự hoàn tất `Tab` (tên có dấu cách hoặc ký tự đặc biệt được thêm `\`), `Ctrl+L` và `Ctrl+C`.
 - `local-shell.test.ts`: Kiểm thử bộ lệnh Local Terminal và chuyển sang Cloud theo yêu cầu.
 - `terminal.tsx`: Quản lý chuyển tab giữa Local (mặc định) và Cloud (chỉ gắn khi được kích hoạt). Giao diện Cloud dùng `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-search`. Hỗ trợ nhiều tab độc lập, tìm kiếm, điều chỉnh cỡ chữ, thanh phím hỗ trợ di động (`ESC`, `CTRL`, `ALT`, `TAB`, mũi tên, `|`, `/`, `~`), trạng thái kết nối và nút kết nối lại.
 - `client.ts`: REST và WebSocket client gọi `/api/terminal/session` để lấy token ngắn hạn, sau đó kết nối tới `/v1/terminal/sessions` và `WS /v1/terminal/sessions/{id}/ws`.

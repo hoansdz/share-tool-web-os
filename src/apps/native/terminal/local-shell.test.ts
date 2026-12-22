@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { osFs } from "@/lib/os-fs";
 import { HOME } from "@/lib/path";
-import { executeLocalCommand, tokenizeCommand, type LocalShellContext } from "./local-shell";
+import { autocompleteLocalInput, executeLocalCommand, tokenizeCommand, type LocalShellContext } from "./local-shell";
 
 function createCtx(overrides?: Partial<LocalShellContext>) {
   let cwd = HOME;
@@ -104,6 +104,55 @@ describe("local-shell", () => {
     ]);
     expect((await executeLocalCommand("mv a.txt box", ctx)).error).toBe(true);
     expect((await executeLocalCommand("cat a.txt box/b.txt", ctx)).output).toBe("1\n2");
+  });
+
+  it("completes a name with spaces as one word", async () => {
+    const { ctx, getCwd } = createCtx();
+    await executeLocalCommand("mkdir tab-demo && cd tab-demo && touch ghi 'ghi chú.txt' && mkdir 'du an'", ctx);
+    const complete = (input: string) => autocompleteLocalInput(input, getCwd());
+    expect(await complete("rm ghi\\ ")).toBe("rm ghi\\ chú.txt");
+    expect(await complete("cat 'ghi c")).toBe("cat ghi\\ chú.txt");
+    expect(await complete("cd ~/tab-demo/d")).toBe("cd ~/tab-demo/du\\ an/");
+    expect(await complete("pw")).toBe("pwd ");
+    expect(await complete("cat ../../../x")).toBeNull();
+
+    await executeLocalCommand((await complete("rm ghi\\ "))!, ctx);
+    expect((await executeLocalCommand("ls", ctx)).output).toBe("du an/  ghi");
+  });
+
+  it("accepts several files and expands unquoted wildcards", async () => {
+    const { ctx } = createCtx();
+    const run = async (line: string) => (await executeLocalCommand(line, ctx)).output;
+    await run("mkdir globs && cd globs && mkdir out");
+    await run("touch a.txt b.txt c.md .hidden.txt -rf");
+    await run("echo hello > a.txt; echo hello > b.txt");
+    expect(await run("ls *.txt")).toBe("a.txt  b.txt");
+    expect(await run("ls ?.md")).toBe("c.md");
+    expect(await run('ls "*.txt"')).toContain("không tìm thấy");
+    expect(await run("echo *.txt")).toBe("*.txt");
+    expect(await run("grep hello *")).toBe("a.txt:1: hello\nb.txt:1: hello");
+    expect((await run("wc *.txt")).split("\n")).toHaveLength(2);
+    await run("cp *.txt out");
+    expect(await run("ls out")).toBe("a.txt  b.txt");
+    expect((await executeLocalCommand("mv a.txt b.txt c.md", ctx)).error).toBe(true);
+    // The file named `-rf` must not turn into an option that deletes the folder.
+    expect((await executeLocalCommand("rm *", ctx)).error).toBe(true);
+    expect(await run("ls out")).toBe("a.txt  b.txt");
+    expect((await executeLocalCommand("rm */a.txt", ctx)).output).toContain("phần tên cuối");
+  });
+
+  it("refuses to wipe the whole home folder with a wildcard", async () => {
+    const { ctx } = createCtx();
+    await executeLocalCommand("mkdir keep1 keep2", ctx);
+    expect((await executeLocalCommand("rm -rf *", ctx)).output).toContain("không xóa toàn bộ ~");
+    expect((await executeLocalCommand("ls keep1", ctx)).error).toBeFalsy();
+  });
+
+  it("reports a failed redirect instead of throwing", async () => {
+    const { ctx } = createCtx();
+    const result = await executeLocalCommand("echo x > ../../outside.txt; pwd", ctx);
+    expect(result.output).toContain("Nằm ngoài thư mục ~");
+    expect(result.output).toContain("\n~");
   });
 
   it("does not count the empty line after a trailing newline", async () => {

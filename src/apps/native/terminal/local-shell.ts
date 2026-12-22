@@ -65,60 +65,79 @@ interface ShellToken {
   text: string;
   /** An unquoted `&&`, `||`, `;`, `|`, `&`, `>` or `>>`. */
   operator: boolean;
+  /** Same as `text`, but unquoted `*` and `?` are ANY_TEXT and ANY_CHAR. */
+  pattern: string;
+  start: number;
+  end: number;
 }
+
+const ANY_TEXT = "\u0001";
+const ANY_CHAR = "\u0002";
+
+/** Commands that take several files, so an unquoted `*` or `?` lists the matching names. */
+const GLOB_COMMANDS: ReadonlySet<string> = new Set(["ls", "dir", "cat", "wc", "rm", "cp", "mv", "grep"]);
 
 /** Splits a line into words and operators; quoted or escaped characters are always text. */
 function lexCommand(input: string): ShellToken[] {
   const tokens: ShellToken[] = [];
   let current = "";
-  let started = false;
+  let pattern = "";
+  let start = -1;
   let quote: '"' | "'" | null = null;
-  const flush = () => {
-    if (started) tokens.push({ text: current, operator: false });
+  const begin = (at: number) => {
+    if (start < 0) start = at;
+  };
+  const add = (ch: string, marker = ch) => {
+    current += ch;
+    pattern += marker;
+  };
+  const flush = (end: number) => {
+    if (start >= 0) tokens.push({ text: current, operator: false, pattern, start, end });
     current = "";
-    started = false;
+    pattern = "";
+    start = -1;
   };
 
   for (let i = 0; i < input.length; i += 1) {
     const ch = input[i];
     if (quote) {
       if (ch === "\\" && quote === '"' && (input[i + 1] === '"' || input[i + 1] === "\\")) {
-        current += input[i + 1];
+        add(input[i + 1]);
         i += 1;
       } else if (ch === quote) {
         quote = null;
       } else {
-        current += ch;
+        add(ch);
       }
       continue;
     }
     if (ch === '"' || ch === "'") {
       quote = ch;
-      started = true;
+      begin(i);
       continue;
     }
     if (ch === "\\" && i + 1 < input.length) {
-      started = true;
-      current += input[i + 1];
+      begin(i);
+      add(input[i + 1]);
       i += 1;
       continue;
     }
     if (/\s/.test(ch)) {
-      flush();
+      flush(i);
       continue;
     }
     const operator = /^(&&|\|\||>>|[;|>&])/.exec(input.slice(i, i + 2))?.[0];
     if (operator) {
-      flush();
-      tokens.push({ text: operator, operator: true });
+      flush(i);
+      tokens.push({ text: operator, operator: true, pattern: operator, start: i, end: i + operator.length });
       i += operator.length - 1;
       continue;
     }
-    current += ch;
-    started = true;
+    begin(i);
+    add(ch, ch === "*" ? ANY_TEXT : ch === "?" ? ANY_CHAR : ch);
   }
   if (quote) throw new Error(`Thiếu dấu ${quote} đóng.`);
-  flush();
+  flush(input.length);
   return tokens;
 }
 
@@ -128,7 +147,7 @@ export function tokenizeCommand(input: string): string[] {
 }
 
 interface ParsedCommand {
-  words: string[];
+  words: Array<Pick<ShellToken, "text" | "pattern">>;
   redirect: { path: string; append: boolean } | null;
   /** Skip this command when the previous one failed (`&&`). */
   needsSuccess: boolean;
@@ -139,9 +158,9 @@ function parseCommandLine(line: string): ParsedCommand[] {
   let current: ParsedCommand = { words: [], redirect: null, needsSuccess: false };
   const tokens = lexCommand(line);
   for (let i = 0; i < tokens.length; i += 1) {
-    const { text, operator } = tokens[i];
+    const { text, pattern, operator } = tokens[i];
     if (!operator) {
-      current.words.push(text);
+      current.words.push({ text, pattern });
     } else if (text === ">" || text === ">>") {
       const target = tokens[i + 1];
       if (!target || target.operator || !target.text) throw new Error(`Thiếu tên tệp sau ${text}.`);
@@ -169,6 +188,61 @@ function resolveUserPath(cwd: string, raw: string | undefined): string {
   // Falling back to home here would run the command on the wrong folder.
   if (!isInside(target, HOME)) throw new Error(`Nằm ngoài thư mục ~: ${raw}`);
   return target;
+}
+
+/** Existing names for a word with an unquoted `*` or `?`; the word itself when nothing matches. */
+async function expandWord(cwd: string, word: ParsedCommand["words"][number]): Promise<string[]> {
+  if (word.text === word.pattern) return [word.text];
+  const slash = word.pattern.lastIndexOf("/");
+  const dirPattern = word.pattern.slice(0, slash + 1);
+  const namePattern = word.pattern.slice(slash + 1);
+  if (dirPattern.includes(ANY_TEXT) || dirPattern.includes(ANY_CHAR)) {
+    throw new Error(`Chỉ dùng được * và ? ở phần tên cuối: ${word.text}`);
+  }
+  const source = namePattern
+    .replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
+    .replaceAll(ANY_TEXT, ".*")
+    .replaceAll(ANY_CHAR, ".");
+  const regex = new RegExp(`^${source}$`, "su");
+  const dir = resolveUserPath(cwd, dirPattern || ".");
+  if ((await osFs.stat(dir))?.kind !== "dir") return [word.text];
+  const names = (await osFs.list(dir))
+    .map((entry) => entry.name)
+    .filter((name) => regex.test(name) && (!name.startsWith(".") || namePattern.startsWith(".")))
+    .sort((a, b) => a.localeCompare(b));
+  // `./` keeps a file named like an option from being read as one.
+  return names.length > 0 ? names.map((name) => `${dirPattern || (name.startsWith("-") ? "./" : "")}${name}`) : [word.text];
+}
+
+async function expandArgs(cwd: string, cmd: string, words: ParsedCommand["words"]): Promise<string[]> {
+  if (!GLOB_COMMANDS.has(cmd)) return words.map((word) => word.text);
+  // The first plain word of grep is the text to look for.
+  const literal = cmd === "grep" ? words.findIndex((word) => !word.text.startsWith("-")) : -1;
+  const args: string[] = [];
+  for (let i = 0; i < words.length; i += 1) {
+    args.push(...(i === literal ? [words[i].text] : await expandWord(cwd, words[i])));
+  }
+  return args;
+}
+
+/** `cp` and `mv`: one source to a new name, or several into an existing folder. */
+async function transfer(cmd: "cp" | "mv", args: string[], cwd: string): Promise<LocalCommandResult> {
+  const paths = args.filter((a) => !a.startsWith("-"));
+  if (paths.length < 2) {
+    return { output: `Cách dùng: ${cmd}${cmd === "cp" ? " [-r]" : ""} <nguồn...> <đích>`, error: true };
+  }
+  const rawTarget = paths.pop()!;
+  const target = resolveUserPath(cwd, rawTarget);
+  if (paths.length > 1 && (await osFs.stat(target))?.kind !== "dir") {
+    return { output: `${cmd}: đích phải là thư mục có sẵn khi có nhiều nguồn: ${rawTarget}`, error: true };
+  }
+  for (const raw of paths) {
+    const source = resolveUserPath(cwd, raw);
+    const destination = await resolveDestination(source, target);
+    if (cmd === "cp") await osFs.copy(source, destination);
+    else await osFs.move(source, destination);
+  }
+  return { output: "" };
 }
 
 /** Like the Unix tools: copying or moving onto a folder places the item inside it. */
@@ -223,8 +297,9 @@ function formatHelp(): string {
     "Tệp tin & thư mục:",
     "  pwd, ls [-l|-a], cd [dir], tree [dir], stat <path>, du [dir]",
     "  cat <file>, head [-n N] <file>, tail [-n N] <file>, wc <file>",
-    "  touch <file>, mkdir [-p] <dir>, rm [-r|-f] <path>, cp [-r] <src> <dst>, mv <src> <dst>",
-    "  find [dir] [từ-khóa | -name \"*.txt\"], grep [-i] <mẫu> <file>, echo <text> [>|>> file]",
+    "  touch <file>, mkdir [-p] <dir>, rm [-r|-f] <path>, cp [-r] <src...> <dst>, mv <src...> <dst>",
+    "  find [dir] [từ-khóa | -name \"*.txt\"], grep [-i] <mẫu> <file...>, echo <text> [>|>> file]",
+    "  Ký tự đại diện * và ? dùng được với ls, cat, wc, rm, cp, mv, grep",
     "  Nối lệnh: a && b (chạy b khi a thành công), a ; b (luôn chạy b)",
     "",
     "Autolang (atl):",
@@ -474,7 +549,8 @@ export async function executeLocalCommand(rawLine: string, ctx: LocalShellContex
 
 async function executeParsedCommand(command: ParsedCommand, ctx: LocalShellContext): Promise<LocalCommandResult> {
   const { redirect } = command;
-  const [cmd = "", ...args] = command.words;
+  const [first, ...words] = command.words;
+  const cmd = first?.text ?? "";
 
   const finalize = async (result: LocalCommandResult): Promise<LocalCommandResult> => {
     if (!redirect || result.error) return result;
@@ -488,28 +564,29 @@ async function executeParsedCommand(command: ParsedCommand, ctx: LocalShellConte
   };
 
   try {
+    const args = await expandArgs(ctx.cwd, cmd, words);
     switch (cmd) {
       case "help":
-        return finalize({ output: formatHelp() });
+        return await finalize({ output: formatHelp() });
       case "clear":
       case "cls":
         ctx.clear();
         return { output: "" };
       case "pwd":
-        return finalize({ output: displayPath(ctx.cwd) });
+        return await finalize({ output: displayPath(ctx.cwd) });
       case "whoami":
-        return finalize({ output: useAuthStore.getState().user.name || "local" });
+        return await finalize({ output: useAuthStore.getState().user.name || "local" });
       case "uname":
-        return finalize({ output: "WebOS LocalShell (browser)" });
+        return await finalize({ output: "WebOS LocalShell (browser)" });
       case "date":
-        return finalize({ output: new Date().toLocaleString("vi-VN") });
+        return await finalize({ output: new Date().toLocaleString("vi-VN") });
       case "history":
-        return finalize({
+        return await finalize({
           output: ctx.history.map((item, i) => `${String(i + 1).padStart(4)}  ${item}`).join("\n"),
         });
       case "env": {
         const user = useAuthStore.getState().user;
-        return finalize({
+        return await finalize({
           output: [
             `HOME=${displayPath(HOME)}`,
             `PWD=${displayPath(ctx.cwd)}`,
@@ -522,7 +599,7 @@ async function executeParsedCommand(command: ParsedCommand, ctx: LocalShellConte
       case "which": {
         const name = args[0];
         if (!name) return { output: "Cách dùng: which <lệnh>", error: true };
-        return finalize({
+        return await finalize({
           output: (LOCAL_COMMAND_NAMES as readonly string[]).includes(name)
             ? `local-builtin:${name}`
             : `Không tìm thấy lệnh: ${name}`,
@@ -530,7 +607,7 @@ async function executeParsedCommand(command: ParsedCommand, ctx: LocalShellConte
         });
       }
       case "echo":
-        return finalize({ output: args.join(" ") });
+        return await finalize({ output: args.join(" ") });
       case "cd": {
         const target = resolveUserPath(ctx.cwd, args[0]);
         const stat = await osFs.stat(target);
@@ -545,46 +622,45 @@ async function executeParsedCommand(command: ParsedCommand, ctx: LocalShellConte
         const flags = args.filter((a) => a.startsWith("-")).join("");
         const longFmt = flags.includes("l");
         const showAll = flags.includes("a");
-        const pathArg = args.find((a) => !a.startsWith("-"));
-        const target = resolveUserPath(ctx.cwd, pathArg ?? ".");
-        const stat = await osFs.stat(target);
-        if (!stat) return { output: `ls: không tìm thấy: ${pathArg}`, error: true };
-        if (stat.kind === "file") {
-          return finalize({
-            output: longFmt ? `${formatBytes(stat.size).padStart(9)}  ${basename(target)}` : basename(target),
+        const paths = args.filter((a) => !a.startsWith("-"));
+        if (paths.length === 0) paths.push(".");
+        const files: string[] = [];
+        const folders: string[] = [];
+        for (const raw of paths) {
+          const target = resolveUserPath(ctx.cwd, raw);
+          const stat = await osFs.stat(target);
+          if (!stat) return { output: `ls: không tìm thấy: ${raw}`, error: true };
+          if (stat.kind === "file") {
+            files.push(longFmt ? `${formatBytes(stat.size).padStart(9)}  ${basename(target)}` : basename(target));
+            continue;
+          }
+          const entries = (await osFs.list(target)).filter((e) => showAll || !e.name.startsWith("."));
+          const rows = entries.map((e) => {
+            const name = e.kind === "dir" ? `${e.name}/` : e.name;
+            if (!longFmt) return name;
+            const size = (e.kind === "dir" ? "-" : formatBytes(e.size)).padStart(9);
+            const when = e.modifiedAt ? new Date(e.modifiedAt).toLocaleDateString("vi-VN") : "—";
+            return `${e.kind === "dir" ? "d" : "-"}  ${size}  ${when.padEnd(10)}  ${name}`;
           });
+          const listing = rows.join(longFmt ? "\n" : "  ");
+          folders.push(paths.length > 1 ? `${raw}:\n${listing}` : listing);
         }
-        const entries = (await osFs.list(target)).filter((e) => showAll || !e.name.startsWith("."));
-        if (entries.length === 0) return finalize({ output: "" });
-        if (!longFmt) {
-          return finalize({
-            output: entries.map((e) => (e.kind === "dir" ? `${e.name}/` : e.name)).join("  "),
-          });
-        }
-        return finalize({
-          output: entries
-            .map((e) => {
-              const kind = e.kind === "dir" ? "d" : "-";
-              const size = e.kind === "dir" ? "-".padStart(9) : formatBytes(e.size).padStart(9);
-              const when = e.modifiedAt ? new Date(e.modifiedAt).toLocaleDateString("vi-VN") : "—";
-              return `${kind}  ${size}  ${when.padEnd(10)}  ${e.name}${e.kind === "dir" ? "/" : ""}`;
-            })
-            .join("\n"),
-        });
+        const fileRows = files.length > 0 ? [files.join(longFmt ? "\n" : "  ")] : [];
+        return await finalize({ output: [...fileRows, ...folders].join("\n") });
       }
       case "tree": {
         const target = resolveUserPath(ctx.cwd, args[0] ?? ".");
         const stat = await osFs.stat(target);
         if (!stat || stat.kind !== "dir") return { output: `tree: không phải thư mục: ${args[0]}`, error: true };
         const lines = await runTree(target);
-        return finalize({ output: [displayPath(target), ...lines].join("\n") });
+        return await finalize({ output: [displayPath(target), ...lines].join("\n") });
       }
       case "stat": {
         if (!args[0]) return { output: "Cách dùng: stat <đường-dẫn>", error: true };
         const target = resolveUserPath(ctx.cwd, args[0]);
         const stat = await osFs.stat(target);
         if (!stat) return { output: `stat: không tìm thấy: ${args[0]}`, error: true };
-        return finalize({
+        return await finalize({
           output: [
             `Đường dẫn: ${displayPath(target)}`,
             `Loại:      ${stat.kind === "dir" ? "Thư mục" : "Tệp"}`,
@@ -595,7 +671,7 @@ async function executeParsedCommand(command: ParsedCommand, ctx: LocalShellConte
       }
       case "du": {
         const stats = await osFs.stats();
-        return finalize({
+        return await finalize({
           output: `${formatBytes(stats.bytes)} (${stats.files} tệp, ${stats.dirs} thư mục)`,
         });
       }
@@ -603,7 +679,7 @@ async function executeParsedCommand(command: ParsedCommand, ctx: LocalShellConte
         if (!args[0]) return { output: "Cách dùng: cat <tệp>", error: true };
         const texts: string[] = [];
         for (const arg of args) texts.push(await osFs.readText(resolveUserPath(ctx.cwd, arg)));
-        return finalize({
+        return await finalize({
           output: texts.reduce((all, text) => (all && !all.endsWith("\n") ? `${all}\n${text}` : all + text)),
         });
       }
@@ -623,22 +699,29 @@ async function executeParsedCommand(command: ParsedCommand, ctx: LocalShellConte
         }
         if (!fileArg) return { output: `Cách dùng: ${cmd} [-n N] <tệp>`, error: true };
         const lines = textLines(await osFs.readText(resolveUserPath(ctx.cwd, fileArg)));
-        return finalize({
+        return await finalize({
           output: (cmd === "head" ? lines.slice(0, count) : lines.slice(-count)).join("\n"),
         });
       }
       case "wc": {
         if (!args[0]) return { output: "Cách dùng: wc <tệp>", error: true };
-        const text = await osFs.readText(resolveUserPath(ctx.cwd, args[0]));
-        const lines = textLines(text).length;
-        const words = text.trim() ? text.trim().split(/\s+/).length : 0;
-        const bytes = new TextEncoder().encode(text).byteLength;
-        return finalize({ output: `${lines} dòng  ${words} từ  ${bytes} byte  ${args[0]}` });
+        const rows: string[] = [];
+        for (const arg of args) {
+          const target = resolveUserPath(ctx.cwd, arg);
+          if (args.length > 1 && (await osFs.stat(target))?.kind === "dir") continue;
+          const text = await osFs.readText(target);
+          const wordCount = text.trim() ? text.trim().split(/\s+/).length : 0;
+          const bytes = new TextEncoder().encode(text).byteLength;
+          rows.push(`${textLines(text).length} dòng  ${wordCount} từ  ${bytes} byte  ${arg}`);
+        }
+        return await finalize({ output: rows.join("\n") });
       }
       case "touch": {
         if (!args[0]) return { output: "Cách dùng: touch <tệp>", error: true };
-        const target = resolveUserPath(ctx.cwd, args[0]);
-        if (!(await osFs.exists(target))) await osFs.writeText(target, "");
+        for (const arg of args) {
+          const target = resolveUserPath(ctx.cwd, arg);
+          if (!(await osFs.exists(target))) await osFs.writeText(target, "");
+        }
         return { output: "" };
       }
       case "mkdir": {
@@ -656,6 +739,15 @@ async function executeParsedCommand(command: ParsedCommand, ctx: LocalShellConte
         const flags = args.filter((a) => a.startsWith("-")).join("");
         const targets = args.filter((a) => !a.startsWith("-"));
         if (targets.length === 0) return { output: "Cách dùng: rm [-r|-f] <đường-dẫn>", error: true };
+        const recursive = /r/i.test(flags);
+        if (recursive && words.some((word) => word.text !== word.pattern)) {
+          // `rm -r *` in the wrong folder would wipe the whole account.
+          const chosen = new Set(targets.map((raw) => resolveUserPath(ctx.cwd, raw)));
+          const top = (await osFs.list(HOME)).filter((entry) => !entry.name.startsWith("."));
+          if (top.length > 1 && top.every((entry) => chosen.has(entry.path))) {
+            return { output: "rm: không xóa toàn bộ ~ bằng ký tự đại diện. Hãy ghi rõ từng thư mục.", error: true };
+          }
+        }
         for (const raw of targets) {
           const target = resolveUserPath(ctx.cwd, raw);
           if (target === HOME) return { output: "rm: không thể xóa thư mục gốc ~", error: true };
@@ -663,24 +755,13 @@ async function executeParsedCommand(command: ParsedCommand, ctx: LocalShellConte
             if (!flags.includes("f")) return { output: `rm: không tìm thấy: ${raw}`, error: true };
             continue;
           }
-          await osFs.remove(target, { recursive: flags.includes("r") || flags.includes("R") });
+          await osFs.remove(target, { recursive });
         }
         return { output: "" };
       }
-      case "cp": {
-        const targets = args.filter((a) => !a.startsWith("-"));
-        if (targets.length !== 2) return { output: "Cách dùng: cp [-r] <nguồn> <đích>", error: true };
-        const source = resolveUserPath(ctx.cwd, targets[0]);
-        await osFs.copy(source, await resolveDestination(source, resolveUserPath(ctx.cwd, targets[1])));
-        return { output: "" };
-      }
-      case "mv": {
-        const targets = args.filter((a) => !a.startsWith("-"));
-        if (targets.length !== 2) return { output: "Cách dùng: mv <nguồn> <đích>", error: true };
-        const source = resolveUserPath(ctx.cwd, targets[0]);
-        await osFs.move(source, await resolveDestination(source, resolveUserPath(ctx.cwd, targets[1])));
-        return { output: "" };
-      }
+      case "cp":
+      case "mv":
+        return await transfer(cmd, args, ctx.cwd);
       case "find": {
         const usage = { output: 'Cách dùng: find [thư-mục] [từ-khóa | -name "*.txt"]', error: true };
         const hasDir = args.length > 0 && !args[0].startsWith("-");
@@ -697,29 +778,30 @@ async function executeParsedCommand(command: ParsedCommand, ctx: LocalShellConte
         }
         const found: string[] = [];
         await runFind(dir, matches, found);
-        return finalize({ output: found.join("\n") });
+        return await finalize({ output: found.join("\n") });
       }
       case "grep": {
         const flags = args.filter((a) => a.startsWith("-")).join("");
         const rest = args.filter((a) => !a.startsWith("-"));
-        if (rest.length < 2) return { output: "Cách dùng: grep [-i] <mẫu> <tệp>", error: true };
-        const [pattern, fileArg] = rest;
-        const target = resolveUserPath(ctx.cwd, fileArg);
-        const text = await osFs.readText(target);
+        if (rest.length < 2) return { output: "Cách dùng: grep [-i] <mẫu> <tệp...>", error: true };
+        const [pattern, ...fileArgs] = rest;
         const insensitive = flags.includes("i");
         const needle = insensitive ? pattern.toLowerCase() : pattern;
-        const matches = text
-          .replace(/\r\n/g, "\n")
-          .split("\n")
-          .map((row, idx) => ({ row, num: idx + 1 }))
-          .filter(({ row }) => (insensitive ? row.toLowerCase() : row).includes(needle))
-          .map(({ row, num }) => `${num}: ${row}`);
-        return finalize({ output: matches.join("\n") });
+        const matches: string[] = [];
+        for (const fileArg of fileArgs) {
+          const target = resolveUserPath(ctx.cwd, fileArg);
+          if (fileArgs.length > 1 && (await osFs.stat(target))?.kind === "dir") continue;
+          const prefix = fileArgs.length > 1 ? `${fileArg}:` : "";
+          textLines(await osFs.readText(target)).forEach((row, idx) => {
+            if ((insensitive ? row.toLowerCase() : row).includes(needle)) matches.push(`${prefix}${idx + 1}: ${row}`);
+          });
+        }
+        return await finalize({ output: matches.join("\n") });
       }
       case "apps": {
         const apps = Object.values(useShellStore.getState().apps);
         apps.sort((a, b) => a.id.localeCompare(b.id));
-        return finalize({
+        return await finalize({
           output: apps.map((a) => `${a.id.padEnd(22)} [${a.engine.padEnd(8)}]  ${a.name}`).join("\n"),
         });
       }
@@ -729,25 +811,25 @@ async function executeParsedCommand(command: ParsedCommand, ctx: LocalShellConte
         const registered = useShellStore.getState().apps[target];
         if (registered) {
           await openApp(target);
-          return finalize({ output: `Đã mở ứng dụng: ${target}` });
+          return await finalize({ output: `Đã mở ứng dụng: ${target}` });
         }
         const resolved = resolveUserPath(ctx.cwd, target);
         if (await osFs.exists(resolved)) {
           ctx.openFile?.(resolved);
           const stat = await osFs.stat(resolved);
           await openApp(stat?.kind === "dir" ? "files" : "editor", { filePath: resolved });
-          return finalize({ output: `Đã mở: ${displayPath(resolved)}` });
+          return await finalize({ output: `Đã mở: ${displayPath(resolved)}` });
         }
         return { output: `Không tìm thấy ứng dụng hoặc đường dẫn: ${target}`, error: true };
       }
       case "sync": {
         const res = await osFs.syncAndMergeLocalWithSupabase();
-        return finalize({
+        return await finalize({
           output: `Đã đồng bộ đám mây: tải về ${res.pulled} tệp, gộp ${res.merged} tệp cục bộ.`,
         });
       }
       case "atl":
-        return finalize(await runAtl(args, ctx));
+        return await finalize(await runAtl(args, ctx));
       case "terminal": {
         const flag = args[0] ?? "--status";
         if (flag === "--cloud" || flag === "-c" || flag === "cloud") {
@@ -779,26 +861,45 @@ async function executeParsedCommand(command: ParsedCommand, ctx: LocalShellConte
   }
 }
 
+/** The word being typed, with quotes and escapes resolved. */
+function lastWord(input: string): { text: string; start: number; first: boolean } | null {
+  // The word may still have an open quote.
+  for (const closing of ["", '"', "'"]) {
+    try {
+      const tokens = lexCommand(input + closing);
+      const last = tokens.at(-1);
+      if (!last || last.operator || last.end < input.length) {
+        return { text: "", start: input.length, first: tokens.length === 0 };
+      }
+      return { text: last.text, start: last.start, first: tokens.length === 1 };
+    } catch {
+      // Try the next quote.
+    }
+  }
+  return null;
+}
+
 export async function autocompleteLocalInput(input: string, cwd: string): Promise<string | null> {
-  const parts = input.split(/\s+/);
-  if (parts.length <= 1) {
-    const prefix = parts[0] ?? "";
+  const word = lastWord(input);
+  if (!word) return null;
+  if (word.first) {
+    const prefix = word.text;
     const matches = LOCAL_COMMAND_NAMES.filter((name) => name.startsWith(prefix));
     return matches.length === 1 ? `${matches[0]} ` : null;
   }
-  const last = parts[parts.length - 1] ?? "";
+  const last = word.text;
   const slashIdx = last.lastIndexOf("/");
   const dirPart = slashIdx >= 0 ? last.slice(0, slashIdx) || "/" : "";
   const namePrefix = slashIdx >= 0 ? last.slice(slashIdx + 1) : last;
-  const searchDir = dirPart ? resolveUserPath(cwd, dirPart) : cwd;
   try {
+    const searchDir = dirPart ? resolveUserPath(cwd, dirPart) : cwd;
     const entries = await osFs.list(searchDir);
     const matches = entries.filter((entry) => entry.name.startsWith(namePrefix));
     if (matches.length !== 1) return null;
     const match = matches[0];
     const completed = `${dirPart ? `${dirPart}${dirPart.endsWith("/") ? "" : "/"}` : ""}${match.name}${match.kind === "dir" ? "/" : ""}`;
-    parts[parts.length - 1] = completed;
-    return parts.join(" ");
+    // Without escaping, `rm my file` would act on `my` and `file`.
+    return input.slice(0, word.start) + completed.replace(/[\s"'\\&|;<>*?]/g, "\\$&");
   } catch {
     return null;
   }
