@@ -148,7 +148,8 @@ export function Dialog({
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      // A dialog in a minimized window is not on screen, so Escape is not meant for it.
+      if (event.key === "Escape" && panelRef.current?.getClientRects().length) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

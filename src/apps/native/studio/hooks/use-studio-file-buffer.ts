@@ -21,6 +21,7 @@ import {
   assertStudioTextSize,
   isInsideStudioHome,
 } from "../studio-limits";
+import { moveOpenBuffers } from "../studio-state";
 
 export interface ExternalFileConflict {
   path: string;
@@ -443,8 +444,20 @@ export function useStudioFileBuffer({
         .catch(() => undefined);
     };
     const refreshAll = () => Object.keys(draftFilesRef.current).forEach(refresh);
+    const followMove = (from: string, to: string) => {
+      const moved = moveOpenBuffers(draftFilesRef.current, savedFilesRef.current, from, to);
+      if (moved.size === 0) return;
+      const rename = (path: string) => moved.get(path) ?? path;
+      // Autosave may run before the next render, so the ref cannot wait for it.
+      dirtyFilesRef.current = new Set([...dirtyFilesRef.current].map(rename));
+      setDirtyFiles((prev) => new Set([...prev].map(rename)));
+      setOpenTabs((prev) => prev.map(rename));
+      setActiveTab((curr) => (curr === null ? curr : rename(curr)));
+      setBufferRevision((v) => v + 1);
+    };
     const unsub = osFs.subscribe((change) => {
-      if (change.path === "/home") refreshAll();
+      if (change.movedTo !== undefined) followMove(change.path, change.movedTo);
+      else if (change.path === "/home") refreshAll();
       else if (change.kind !== "remove") refresh(change.path);
     });
     window.addEventListener("focus", refreshAll);
@@ -452,7 +465,7 @@ export function useStudioFileBuffer({
       window.removeEventListener("focus", refreshAll);
       unsub();
     };
-  }, [draftFilesRef, savedFilesRef, setBufferRevision]);
+  }, [draftFilesRef, savedFilesRef, setActiveTab, setBufferRevision, setOpenTabs]);
 
   return {
     dirtyFiles,

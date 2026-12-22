@@ -1,7 +1,8 @@
 "use client";
 
-import { memo, useCallback } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type FocusEvent } from "react";
 import { Rnd } from "react-rnd";
+import { cn } from "@/lib/cn";
 import { useSettingsStore } from "@/store/settings-store";
 import { useShellStore } from "@/store/shell-store";
 import { WindowChrome } from "./WindowChrome";
@@ -30,7 +31,37 @@ export const WindowFrame = memo(function WindowFrame({ instanceId }: { instanceI
   const manifest = useShellStore((state) => (win ? state.apps[win.appId] : undefined));
   const autoHideTaskbar = useSettingsStore((state) => state.autoHideTaskbar);
 
+  const shown = Boolean(win && !win.minimized && win.visible && !win.embedded);
+  const active = useShellStore((state) => state.activeId === instanceId) && shown;
+  // A window that starts hidden is only rendered once it is first shown. After that it stays
+  // mounted while minimized: unmounting would throw away what the app holds in memory.
+  const [mounted, setMounted] = useState(shown);
+  if (shown && !mounted) setMounted(true);
+
+  const contentRef = useRef<HTMLDivElement>(null);
+  const lastFocusRef = useRef<HTMLElement | null>(null);
+  const pointerActivatedRef = useRef(false);
+
+  const rememberFocus = useCallback((event: FocusEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || !event.currentTarget.contains(target)) return;
+    if (!target.closest(".os-titlebar-surface")) lastFocusRef.current = target;
+  }, []);
+
+  // Coming back from the taskbar or Alt+Tab, typing should go to the app again, not to the taskbar button.
+  useEffect(() => {
+    if (!active) return;
+    const byPointer = pointerActivatedRef.current;
+    pointerActivatedRef.current = false;
+    const last = lastFocusRef.current;
+    const focused = document.activeElement;
+    if (byPointer || !last?.isConnected) return;
+    if (contentRef.current?.contains(focused) || focused?.closest("[aria-modal='true']")) return;
+    last.focus({ preventScroll: true });
+  }, [active]);
+
   const onFocus = useCallback(() => {
+    pointerActivatedRef.current = useShellStore.getState().activeId !== instanceId;
     useShellStore.getState().focusWindow(instanceId);
   }, [instanceId]);
 
@@ -39,28 +70,25 @@ export const WindowFrame = memo(function WindowFrame({ instanceId }: { instanceI
     useShellStore.getState().focusWindow(instanceId);
   }, [instanceId]);
 
-  if (!win || !manifest || win.minimized || !win.visible || win.embedded) return null;
-  const chrome = <WindowChrome instanceId={instanceId} manifest={manifest} />;
-
-  if (win.maximized) {
-    return (
-      <div
-        className={`pointer-events-auto absolute inset-x-0 top-0 ${autoHideTaskbar ? "bottom-0" : "bottom-11"}`}
-        style={{ zIndex: win.z }}
-      >
-        {chrome}
-      </div>
-    );
-  }
+  if (!win || !manifest || !mounted || win.embedded) return null;
+  const maximized = win.maximized;
 
   return (
     <Rnd
-      className="os-window pointer-events-auto"
+      // Same element in every state: swapping the wrapper when maximizing would remount the app.
+      className={cn(
+        "os-window pointer-events-auto",
+        maximized && "inset-x-0! top-0! w-full! transform-none!",
+        maximized && (autoHideTaskbar ? "h-full!" : "h-[calc(100%-2.75rem)]!"),
+        !shown && "hidden!",
+      )}
       style={{ zIndex: win.z }}
       size={{ width: win.rect.width, height: win.rect.height }}
       position={{ x: win.rect.x, y: win.rect.y }}
-      minWidth={manifest.ui.minWidth}
-      minHeight={manifest.ui.minHeight}
+      minWidth={maximized ? undefined : manifest.ui.minWidth}
+      minHeight={maximized ? undefined : manifest.ui.minHeight}
+      disableDragging={maximized}
+      enableResizing={!maximized}
       dragHandleClassName="os-drag-handle"
       onPointerDownCapture={onFocus}
       onDragStart={onInteractionStart}
@@ -81,7 +109,9 @@ export const WindowFrame = memo(function WindowFrame({ instanceId }: { instanceI
         });
       }}
     >
-      {chrome}
+      <div ref={contentRef} className="h-full" onFocusCapture={rememberFocus}>
+        <WindowChrome instanceId={instanceId} manifest={manifest} />
+      </div>
     </Rnd>
   );
 });

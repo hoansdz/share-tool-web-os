@@ -11,7 +11,7 @@ Thanh tài khoản hiển thị tên của phiên Supabase hoặc “Thiết b�
 | `DesktopWindows.tsx` | Vùng hiển thị các cửa sổ trên desktop |
 | `DesktopWidgets.tsx` | Widget bên phải: lời chào + đồng hồ, thống kê bộ nhớ OS, lối tắt Chẩn đoán. Menu chuột phải có lệnh đồng bộ, luôn báo kết quả hoặc lỗi |
 | `ContextMenu.tsx` | Menu chuột phải dùng chung: portal vào `body`, clamp trong viewport, điều khiển bằng `↑`/`↓`/`Home`/`End`/`Enter`/`Esc`, đóng khi click ngoài |
-| `WindowFrame.tsx` | `react-rnd`: kéo, resize, min/max; lưu rect vào store khi thả tay |
+| `WindowFrame.tsx` | `react-rnd`: kéo, resize, min/max; lưu rect vào store khi thả tay. App được giữ nguyên khi thu nhỏ (chỉ ẩn bằng CSS) và khi phóng to (cùng một phần tử `Rnd`), nên không mất trạng thái trong bộ nhớ. Cửa sổ mở ở trạng thái ẩn chỉ render khi hiện lần đầu. Khi cửa sổ được chọn lại từ thanh tác vụ hoặc bàn phím, tiêu điểm trở về ô dùng gần nhất trong app |
 | `WindowChrome.tsx` | Khung kính mờ bo góc nền sáng; shadow/viền đổi theo cửa sổ active |
 | `TitleBar.tsx` | Ba traffic light bên trái, tên app + author + trạng thái căn giữa, badge sandbox/native bên phải; chuột phải mở menu cửa sổ |
 | `AppViewport.tsx` | `.os-app-viewport` (containment); render native app component hoặc schema renderer cho app sandbox |
@@ -30,6 +30,7 @@ Thanh tài khoản hiển thị tên của phiên Supabase hoặc “Thiết b�
 - Dock không liệt kê mọi app: chỉ giữ launcher, app đã ghim và app đang chạy. Ghim/bỏ ghim từ menu chuột phải của icon desktop/dock hoặc trang Ứng dụng trong Cài đặt.
 - Chuột phải: nền desktop (launcher, Terminal, ẩn/hiện widget/icon, chế độ gọn, Cài đặt), icon desktop (Mở/Ghim/Đóng), dock (Mở/Thu nhỏ/Ghim/Đóng), title bar (Thu nhỏ/Phóng to/Đóng). Nội dung app giữ menu native của trình duyệt để phục vụ sửa văn bản.
 - `ContextMenuProvider` đặt ở gốc shell; mọi menu là portal, focus item đầu, `Escape` trả focus cho control đã mở menu.
+- Cửa sổ thu nhỏ vẫn chạy: app native nghe phím trên `window` phải tự kiểm tra cửa sổ của mình đang được dùng, và `ResizeObserver` phải bỏ qua kích thước 0.
 - `focusWindow` bỏ qua khi cửa sổ đã active và launcher đóng → không ghi store (tránh re-render toàn desktop).
 - Mobile: mỗi cửa sổ là card `w-full snap-center`; vuốt ngang đổi app, thanh đáy phản ánh `activeId`.
 

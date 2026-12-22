@@ -211,13 +211,9 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
   const { modal, setModal, openFolderPicker, confirmModal, duplicateEntry } = useStudioModals({
     workspaceRoot,
     openTabs,
-    draftFilesRef,
-    savedFilesRef,
     canWrite,
     setWorkspaceRoot,
     setTerminalCwd,
-    setOpenTabs,
-    setActiveTab,
     setError,
     openFile,
     closeTab,

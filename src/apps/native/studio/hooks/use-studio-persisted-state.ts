@@ -9,7 +9,7 @@ import {
 import { osFs } from "@/lib/os-fs";
 import { HOME } from "@/lib/path";
 import type { BottomTab } from "../StudioBottomPanel";
-import { loadStudioState, saveStudioState, type StudioSidebarTab } from "../studio-state";
+import { loadStudioState, movedPath, saveStudioState, type StudioSidebarTab } from "../studio-state";
 import { isInsideStudioHome, MAX_STUDIO_FILE_BYTES } from "../studio-limits";
 
 interface UseStudioPersistedStateOptions {
@@ -123,6 +123,17 @@ export function useStudioPersistedState({
       cancelled = true;
     };
   }, [draftFilesRef, initialSaved, savedFilesRef, setBufferRevision]);
+
+  // Renaming the open folder, or one above it, must not leave Studio in a folder that is gone.
+  useEffect(
+    () =>
+      osFs.subscribe(({ path: from, movedTo }) => {
+        if (movedTo === undefined || !isInsideStudioHome(movedTo)) return;
+        setWorkspaceRoot((dir) => movedPath(dir, from, movedTo));
+        setTerminalCwd((dir) => movedPath(dir, from, movedTo));
+      }),
+    [],
+  );
 
   return {
     workspaceRoot,

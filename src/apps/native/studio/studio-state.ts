@@ -28,6 +28,36 @@ const DEFAULT_STATE: StudioPersistedState = {
   bottomTab: "terminal",
 };
 
+/** Where `path` is after `from` (a file or folder) was moved or renamed to `to`. */
+export function movedPath(path: string, from: string, to: string): string {
+  return path === from || path.startsWith(`${from}/`) ? to + path.slice(from.length) : path;
+}
+
+/**
+ * Moves open buffers to their new paths, keeping unsaved text, and returns old path -> new path.
+ * A buffer whose new path is already open stays as it is: two tabs may not share one path.
+ */
+export function moveOpenBuffers(
+  drafts: Record<string, string>,
+  saved: Record<string, string>,
+  from: string,
+  to: string,
+): Map<string, string> {
+  const moved = new Map<string, string>();
+  for (const path of Object.keys(drafts)) {
+    const next = movedPath(path, from, to);
+    if (next === path || drafts[next] !== undefined || !isInsideStudioHome(next)) continue;
+    drafts[next] = drafts[path];
+    delete drafts[path];
+    if (saved[path] !== undefined) {
+      saved[next] = saved[path];
+      delete saved[path];
+    }
+    moved.set(path, next);
+  }
+  return moved;
+}
+
 function sanitizePath(raw: unknown, fallback: string): string {
   if (typeof raw !== "string" || !isInsideStudioHome(raw)) return fallback;
   return raw;

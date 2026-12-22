@@ -1,4 +1,4 @@
-import { useCallback, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { useCallback, useState, type Dispatch, type SetStateAction } from "react";
 import { CUSTOM_APPS_DIR, saveCustomApp } from "@/apps/custom-apps";
 import { notifySystem } from "@/components/notifications/notify";
 import { osFs, type FsEntry } from "@/lib/os-fs";
@@ -25,13 +25,9 @@ export type ModalState =
 interface UseStudioModalsOptions {
   workspaceRoot: string;
   openTabs: readonly string[];
-  draftFilesRef: MutableRefObject<Record<string, string>>;
-  savedFilesRef: MutableRefObject<Record<string, string>>;
   canWrite: boolean;
   setWorkspaceRoot: Dispatch<SetStateAction<string>>;
   setTerminalCwd: Dispatch<SetStateAction<string>>;
-  setOpenTabs: Dispatch<SetStateAction<string[]>>;
-  setActiveTab: Dispatch<SetStateAction<string | null>>;
   setError: Dispatch<SetStateAction<string | null>>;
   openFile: (path: string) => Promise<void>;
   closeTab: (path: string) => void;
@@ -49,13 +45,9 @@ function validateName(name: string): string | null {
 export function useStudioModals({
   workspaceRoot,
   openTabs,
-  draftFilesRef,
-  savedFilesRef,
   canWrite,
   setWorkspaceRoot,
   setTerminalCwd,
-  setOpenTabs,
-  setActiveTab,
   setError,
   openFile,
   closeTab,
@@ -132,14 +124,6 @@ export function useStudioModals({
         if (target === modal.entry.path) return setModal(null);
         if (await osFs.exists(target)) return setError(`Đích đã tồn tại: ${name}`);
         await osFs.move(modal.entry.path, target);
-        if (modal.entry.kind === "file" && draftFilesRef.current[modal.entry.path] !== undefined) {
-          draftFilesRef.current[target] = draftFilesRef.current[modal.entry.path];
-          savedFilesRef.current[target] = savedFilesRef.current[modal.entry.path];
-          delete draftFilesRef.current[modal.entry.path];
-          delete savedFilesRef.current[modal.entry.path];
-          setOpenTabs((prev) => prev.map((p) => (p === modal.entry.path ? target : p)));
-          setActiveTab((curr) => (curr === modal.entry.path ? target : curr));
-        }
       } else if (modal.kind === "delete") {
         assertInsideStudioHome(modal.entry.path);
         const isRootAppFolder =
@@ -204,14 +188,10 @@ export function useStudioModals({
     }
   }, [
     closeTab,
-    draftFilesRef,
     modal,
     openFile,
     openTabs,
-    savedFilesRef,
-    setActiveTab,
     setError,
-    setOpenTabs,
     setTerminalCwd,
     setWorkspaceRoot,
   ]);

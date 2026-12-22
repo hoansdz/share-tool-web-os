@@ -182,6 +182,7 @@ function TerminalWorkspace({ directory, agentLaunchRequest }: TerminalProps) {
   const [reconnectNonce, setReconnectNonce] = useState(0);
 
   const tabCounterRef = useRef(1);
+  const rootRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XtermHandle | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -288,6 +289,8 @@ function TerminalWorkspace({ directory, agentLaunchRequest }: TerminalProps) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!event.ctrlKey || !event.shiftKey) return;
+      // Another window, or another terminal, owns these keys unless focus is in this one.
+      if (!(event.target instanceof Node) || !rootRef.current?.contains(event.target)) return;
       const key = event.key.toLowerCase();
       if (key === "t") {
         event.preventDefault();
@@ -379,7 +382,8 @@ function TerminalWorkspace({ directory, agentLaunchRequest }: TerminalProps) {
       });
 
       resizeObserver = new ResizeObserver(() => {
-        if (disposed) return;
+        // A minimized window measures 0; keep the shell's size instead of shrinking it.
+        if (disposed || hostEl.clientWidth === 0 || hostEl.clientHeight === 0) return;
         const nextDims = handle.fit();
         updateTab(tabId, nextDims);
         const ws = wsRef.current;
@@ -501,7 +505,7 @@ function TerminalWorkspace({ directory, agentLaunchRequest }: TerminalProps) {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#0f172a] text-slate-200">
+    <div ref={rootRef} className="flex h-full min-h-0 flex-col bg-[#0f172a] text-slate-200">
       <div className="flex shrink-0 items-center gap-1 border-b border-slate-700 bg-slate-900 px-2 py-1">
         <div className="os-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {tabs.map((tab) => (

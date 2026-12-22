@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { lineColumnToOffset } from "@/components/editor/CodeSurface";
 import { HOME } from "@/lib/path";
-import { loadStudioState, saveStudioState } from "./studio-state";
+import { loadStudioState, movedPath, moveOpenBuffers, saveStudioState } from "./studio-state";
 
 function createMemoryStorage(): Pick<Storage, "getItem" | "setItem"> {
   const map = new Map<string, string>();
@@ -50,5 +50,28 @@ describe("App Studio workspace state persistence", () => {
     expect(lineColumnToOffset(sample, 2, 4)).toBe(9);
     expect(lineColumnToOffset(sample, 2, 999)).toBe(12);
     expect(lineColumnToOffset(sample, 3, 2)).toBe(14);
+  });
+});
+
+describe("following a moved or renamed file or folder", () => {
+  it("only rewrites paths at or below the moved one", () => {
+    expect(movedPath("/home/Apps/a/lib/x.atl", "/home/Apps/a/lib", "/home/Apps/a/ui")).toBe("/home/Apps/a/ui/x.atl");
+    expect(movedPath("/home/Apps/a", "/home/Apps/a", "/home/Apps/b")).toBe("/home/Apps/b");
+    expect(movedPath("/home/Apps/a/lib2/x.atl", "/home/Apps/a/lib", "/home/Apps/a/ui")).toBe("/home/Apps/a/lib2/x.atl");
+  });
+
+  it("carries unsaved text to the new path", () => {
+    const drafts: Record<string, string> = { "/home/a/lib/x.atl": "draft", "/home/a/main.atl": "main" };
+    const saved: Record<string, string> = { "/home/a/lib/x.atl": "old", "/home/a/main.atl": "main" };
+    const moved = moveOpenBuffers(drafts, saved, "/home/a/lib", "/home/a/ui");
+    expect([...moved]).toEqual([["/home/a/lib/x.atl", "/home/a/ui/x.atl"]]);
+    expect(drafts).toEqual({ "/home/a/ui/x.atl": "draft", "/home/a/main.atl": "main" });
+    expect(saved).toEqual({ "/home/a/ui/x.atl": "old", "/home/a/main.atl": "main" });
+  });
+
+  it("does not overwrite a buffer that is already open at the new path", () => {
+    const drafts = { "/home/a.txt": "A", "/home/b.txt": "B" };
+    expect(moveOpenBuffers(drafts, { ...drafts }, "/home/a.txt", "/home/b.txt").size).toBe(0);
+    expect(drafts).toEqual({ "/home/a.txt": "A", "/home/b.txt": "B" });
   });
 });
