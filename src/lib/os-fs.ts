@@ -8,7 +8,7 @@ import {
   queueUserFileDelete,
   queueUserFileMove,
 } from "@/lib/supabase-storage";
-import { computeContentHash, setKnownRemoteHash } from "@/lib/sync-queue";
+import { computeContentHash, hydrateSyncQueue, listSyncOperations, setKnownRemoteHash } from "@/lib/sync-queue";
 import { useAuthStore } from "@/store/auth-store";
 
 export interface FsEntry {
@@ -772,12 +772,21 @@ export class OsFileSystem {
     this.assertPermission("storage.sync");
     await this.init();
     const remoteFiles = await listSupabaseUserObjects(this.userId);
+    // Edits, deletes and conflicts left from an earlier visit are newer than the
+    // cloud copy as far as the user is concerned: never pull over them.
+    await hydrateSyncQueue(this.userId);
+    const hasUnsyncedChange = (path: string) =>
+      listSyncOperations(this.userId).some((op) =>
+        [op.path, op.targetPath].some((own) => own && (path === own || path.startsWith(own + "/"))),
+      );
     let pulled = 0;
     for (const remote of remoteFiles) {
+      if (hasUnsyncedChange(remote.path)) continue;
       const local = await this.backend.stat(remote.path);
       if (!local || local.modifiedAt < remote.updatedAt) {
         const content = await downloadFileFromSupabaseUsers(this.userId, remote.path);
-        if (content !== null) {
+        // The user may have saved this file while it was downloading.
+        if (content !== null && !hasUnsyncedChange(remote.path)) {
           const parent = await this.backend.stat(dirname(remote.path));
           if (!parent) await this.backend.mkdir(dirname(remote.path));
           await this.backend.write(remote.path, content);
@@ -790,6 +799,8 @@ export class OsFileSystem {
       this.cachedStats = null;
       this.emit({ path: HOME, kind: "dir", source: "supabase" });
     }
+    // Resume interrupted uploads and show conflicts that are still open.
+    if (listSyncOperations(this.userId).length > 0) void flushUserSyncQueue(this.userId);
     return { pulled };
   }
 

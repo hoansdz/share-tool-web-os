@@ -111,6 +111,35 @@ export function buildProjectManifest(options: {
 }
 
 export const PROJECT_TEMPLATES: readonly ProjectTemplate[] = [
+  {
+    id: "blank-app",
+    name: "Ứng dụng trống",
+    engine: "autolang",
+    entry: "main.atl",
+    description: "Khung tối thiểu gồm một tiêu đề và một nút. Bắt đầu xây dựng từ đây.",
+    fsPaths: [],
+    multiInstance: true,
+    files: {
+      "main.atl": `// Ứng dụng trống — khung tối thiểu, sửa onBuild() để xây dựng giao diện
+class BlankApp extends Application {
+    constructor() {
+        super()
+    }
+
+    @override
+    fun onBuild(): Widget {
+        return Column([
+            Title("Ứng dụng trống"),
+            Muted("Sửa main.atl để bắt đầu xây dựng ứng dụng của bạn."),
+            Button(label = "Bấm thử", onClick = {
+                Os.notify("Xin chào từ Ứng dụng trống")
+            })
+        ])
+    }
+}
+`,
+    },
+  },
   NOTE_STUDIO_TEMPLATE,
   NOTEPAD_STUDIO_TEMPLATE,
   {
@@ -134,6 +163,7 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplate[] = [
     mode: "hybrid", terminal: { commands: ["calculator", "calc"] },
     name: "Máy tính",
     author: "WebOS Admin",
+    version: "1.1.0",
     engine: "autolang",
     entry: "main.atl",
     description: "Máy tính chuẩn, khoa học, chuyển đổi đơn vị, lập trình viên kèm bộ nhớ, phím tắt OsKeyboard, OsClipboard và lịch sử OsDb",
@@ -408,20 +438,23 @@ fun formatNumber(v: Double): String {
     }
     val neg = clean < 0.0
     val absVal = if (neg) 0.0 - clean else clean
-    val rounded = if (absVal < 1000000000.0) {
-        val whole = absVal.toInt()
-        val frac = absVal - whole.toDouble()
-        val scaled = (frac * 10000000000.0 + 0.5).toInt()
-        if (scaled >= 10000000000) {
-            (whole + 1).toDouble()
-        } else {
-            whole.toDouble() + scaled.toDouble() / 10000000000.0
-        }
-    } else {
-        absVal
+    if (absVal >= 1000000000.0) {
+        return trimTrailingZeros(clean.toString())
     }
-    val signed = if (neg && rounded != 0.0) 0.0 - rounded else rounded
-    return trimTrailingZeros(signed.toString())
+    // Double.toString() chỉ giữ 6 chữ số thập phân nên tự ghép đủ 10 chữ số.
+    var whole: Int = absVal.toInt()
+    val frac = absVal - whole.toDouble()
+    var scaled: Int = (frac * 10000000000.0 + 0.5).toInt()
+    if (scaled >= 10000000000) {
+        whole = whole + 1
+        scaled = 0
+    }
+    var digits: String = scaled.toString()
+    while (digits.length() < 10) {
+        digits = "0" + digits
+    }
+    val sign = if (neg) "-" else ""
+    return trimTrailingZeros(sign + whole.toString() + "." + digits)
 }
 
 class ExprParser {
@@ -941,17 +974,17 @@ class CalculatorApp extends Application {
     var memory: Double = 0.0
     var useDegrees: Bool = true
     var history: Array<CalcHistoryItem> = []
-    var historySearch: String = ""
+    var historySearch: String = rememberSaveable("historySearch", "")
 
-    var convGroup: String = "Độ dài"
-    var convFrom: String = "m"
-    var convTo: String = "km"
-    var convInput: String = "1000"
+    var convGroup: String = rememberSaveable("convGroup", "Độ dài")
+    var convFrom: String = rememberSaveable("convFrom", "m")
+    var convTo: String = rememberSaveable("convTo", "km")
+    var convInput: String = rememberSaveable("convInput", "1000")
 
-    var progBase: String = "DEC"
-    var progA: String = "42"
-    var progB: String = "15"
-    var progOp: String = "AND"
+    var progBase: String = rememberSaveable("progBase", "DEC")
+    var progA: String = rememberSaveable("progA", "42")
+    var progB: String = rememberSaveable("progB", "15")
+    var progOp: String = rememberSaveable("progOp", "AND")
 
     constructor() {
         super()
@@ -1188,8 +1221,9 @@ class CalculatorApp extends Application {
             Panel([
                 Input(
                     label = "Biểu thức",
-                    value = this.expr,
-                    placeholder = "Ví dụ: (125 + 75) * 2 hoặc sin(30)",
+                    // Số 0 ban đầu là gợi ý, không phải chữ thật: gõ trước nó sẽ không ra "70".
+                    value = if (this.expr == "0") "" else this.expr,
+                    placeholder = "0",
                     id = "calc.expr",
                     onChange = { next ->
                         this.expr = if (next != "") next else "0"
@@ -1650,6 +1684,7 @@ class MarkdownPreviewApp extends Application {
     id: "focus-clock",
     name: "Đồng hồ tập trung",
     author: "WebOS Admin",
+    version: "1.1.0",
     engine: "autolang",
     entry: "main.atl",
     description: "Pomodoro đếm ngược thực bằng OsTimer, cấu hình OsPreferences, khôi phục phiên và thống kê theo ngày/tuần/tháng với OsDb",
@@ -1679,13 +1714,6 @@ enum FocusMode {
     DEEP,
     SHORT_BREAK,
     LONG_BREAK
-}
-
-enum FocusTab {
-    TIMER,
-    STATS,
-    HISTORY,
-    SETTINGS
 }
 
 fun focusModeKey(mode: FocusMode): String {
@@ -1953,7 +1981,7 @@ fun migrateLegacyJsonIfNeeded(): Array<FocusSession> {
 }
 
 class FocusClockApp extends Application {
-    var activeTab: FocusTab = FocusTab.TIMER
+    var activeTab: String = rememberSaveable("activeTab", "tab.timer")
     var mode: FocusMode = FocusMode.FOCUS
     var taskName: String = "Hoàn thành mục tiêu hôm nay"
     var focusMinutes: Int = 25
@@ -1972,8 +2000,8 @@ class FocusClockApp extends Application {
     var focusStreak: Int = 0
 
     var sessions: Array<FocusSession> = []
-    var historyFilter: String = ""
-    var historyModeFilter: String = "Tất cả"
+    var historyFilter: String = rememberSaveable("historyFilter", "")
+    var historyModeFilter: String = rememberSaveable("historyModeFilter", "Tất cả")
 
     constructor() {
         super()
@@ -2234,6 +2262,7 @@ class FocusClockApp extends Application {
         Os.notify("Đã xóa lịch sử phiên tập trung", Tone.INFO)
     }
 
+    // Mỗi sự kiện tạo lại đối tượng ứng dụng, nên lưu ngay khi người dùng sửa.
     fun savePreferences() {
         OsPreferences.setInt("dur_focus", this.focusMinutes)
         OsPreferences.setInt("dur_deep", this.deepMinutes)
@@ -2247,7 +2276,6 @@ class FocusClockApp extends Application {
             this.remainingSeconds = this.totalSeconds
             this.persistRuntimeState()
         }
-        OsUi.toast("Đã lưu cấu hình thời lượng", Tone.INFO)
     }
 
     fun buildTimerView(todaySessions: Int, todayMinutes: Int): Widget {
@@ -2499,7 +2527,10 @@ class FocusClockApp extends Application {
                         max = 180.0,
                         step = 1.0,
                         id = "cfg.focus",
-                        onChange = { v -> this.focusMinutes = parsePositiveInt(v, this.focusMinutes, 1, 180) }
+                        onChange = { v ->
+                            this.focusMinutes = parsePositiveInt(v, this.focusMinutes, 1, 180)
+                            this.savePreferences()
+                        }
                     ),
                     NumberInput(
                         label = "Tập trung sâu",
@@ -2508,7 +2539,10 @@ class FocusClockApp extends Application {
                         max = 180.0,
                         step = 1.0,
                         id = "cfg.deep",
-                        onChange = { v -> this.deepMinutes = parsePositiveInt(v, this.deepMinutes, 1, 180) }
+                        onChange = { v ->
+                            this.deepMinutes = parsePositiveInt(v, this.deepMinutes, 1, 180)
+                            this.savePreferences()
+                        }
                     ),
                     NumberInput(
                         label = "Nghỉ ngắn",
@@ -2517,7 +2551,10 @@ class FocusClockApp extends Application {
                         max = 60.0,
                         step = 1.0,
                         id = "cfg.short",
-                        onChange = { v -> this.shortBreakMinutes = parsePositiveInt(v, this.shortBreakMinutes, 1, 60) }
+                        onChange = { v ->
+                            this.shortBreakMinutes = parsePositiveInt(v, this.shortBreakMinutes, 1, 60)
+                            this.savePreferences()
+                        }
                     ),
                     NumberInput(
                         label = "Nghỉ dài",
@@ -2526,7 +2563,10 @@ class FocusClockApp extends Application {
                         max = 90.0,
                         step = 1.0,
                         id = "cfg.long",
-                        onChange = { v -> this.longBreakMinutes = parsePositiveInt(v, this.longBreakMinutes, 1, 90) }
+                        onChange = { v ->
+                            this.longBreakMinutes = parsePositiveInt(v, this.longBreakMinutes, 1, 90)
+                            this.savePreferences()
+                        }
                     )
                 ], gap = 8),
                 NumberInput(
@@ -2536,28 +2576,31 @@ class FocusClockApp extends Application {
                     max = 24.0,
                     step = 1.0,
                     id = "cfg.target",
-                    onChange = { v -> this.dailyTarget = parsePositiveInt(v, this.dailyTarget, 1, 24) }
+                    onChange = { v ->
+                            this.dailyTarget = parsePositiveInt(v, this.dailyTarget, 1, 24)
+                            this.savePreferences()
+                        }
                 ),
                 Switch(
                     label = "Tự động chuyển giữa tập trung và nghỉ khi hết giờ",
                     checked = this.autoSwitchMode,
                     id = "cfg.autoSwitch",
-                    onChange = { checked -> this.autoSwitchMode = checked }
+                    onChange = { checked ->
+                        this.autoSwitchMode = checked
+                        this.savePreferences()
+                    }
                 ),
                 Switch(
                     label = "Gửi thông báo hệ thống khi hết giờ",
                     checked = this.notifyOnComplete,
                     id = "cfg.notify",
-                    onChange = { checked -> this.notifyOnComplete = checked }
+                    onChange = { checked ->
+                        this.notifyOnComplete = checked
+                        this.savePreferences()
+                    }
                 ),
+                Muted("Thay đổi được lưu ngay. Phiên đang chạy giữ thời lượng cũ."),
                 Row([
-                    Button(
-                        label = "Lưu cấu hình",
-                        tone = ButtonTone.PRIMARY,
-                        modifier = Modifier(fill = 1),
-                        id = "cfg.save",
-                        onClick = { this.savePreferences() }
-                    ),
                     Button(
                         label = "Khôi phục mặc định",
                         tone = ButtonTone.GHOST,
@@ -2571,6 +2614,7 @@ class FocusClockApp extends Application {
                             this.autoSwitchMode = true
                             this.notifyOnComplete = true
                             this.savePreferences()
+                            OsUi.toast("Đã khôi phục cấu hình mặc định", Tone.INFO)
                         }
                     )
                 ], gap = 8)
@@ -2619,17 +2663,10 @@ class FocusClockApp extends Application {
             i = i + 1
         }
 
-        val activeId = when (this.activeTab) {
-            FocusTab.STATS -> "tab.stats"
-            FocusTab.HISTORY -> "tab.history"
-            FocusTab.SETTINGS -> "tab.settings"
-            else -> "tab.timer"
-        }
-
         val content: Widget = when (this.activeTab) {
-            FocusTab.STATS -> this.buildStatsView(todayCount, todayMins, weekCount, weekMins, monthCount, monthMins, totalFocusCount, totalBreakCount)
-            FocusTab.HISTORY -> this.buildHistoryView()
-            FocusTab.SETTINGS -> this.buildSettingsView()
+            "tab.stats" -> this.buildStatsView(todayCount, todayMins, weekCount, weekMins, monthCount, monthMins, totalFocusCount, totalBreakCount)
+            "tab.history" -> this.buildHistoryView()
+            "tab.settings" -> this.buildSettingsView()
             else -> this.buildTimerView(todayCount, todayMins)
         }
 
@@ -2642,17 +2679,10 @@ class FocusClockApp extends Application {
                     Tab("tab.history", "Lịch sử"),
                     Tab("tab.settings", "Cấu hình")
                 ],
-                active = activeId,
+                active = this.activeTab,
                 content = content,
                 id = "focus.tabs",
-                onSelect = { tabId ->
-                    this.activeTab = when (tabId) {
-                        "tab.stats" -> FocusTab.STATS
-                        "tab.history" -> FocusTab.HISTORY
-                        "tab.settings" -> FocusTab.SETTINGS
-                        else -> FocusTab.TIMER
-                    }
-                }
+                onSelect = { tabId -> this.activeTab = tabId }
             )
         ], gap = 10)
     }
@@ -3183,6 +3213,17 @@ const DEFAULT_SEEDED_APPS = [
   "calculator",
   "focus-clock",
 ] as const;
+
+/**
+ * Content hashes of starter apps already released. Older builds dropped the
+ * install record's `templateHash` when an app was opened, so these still
+ * identify an untouched copy. Add the old hash when a starter app changes.
+ */
+export const RELEASED_STARTER_HASHES: Record<string, readonly string[]> = {
+  note: ["1e17e17ccc531e00", "20a939e538441081"],
+  calculator: ["ae24e744f53a3f08"],
+  "focus-clock": ["6e6e758323906c5f"],
+};
 
 export function markStarterAppRemoved(appId: string, removed: boolean): void {
   try {

@@ -1720,12 +1720,12 @@ export function createAutolangOsMethods(
     __os_oop_keyboard_list_json: () => host.keyboard?.listJson() ?? "[]",
 
     // OsTheme
-    __os_oop_theme_is_dark: () => host.theme?.isDark() ?? true,
-    __os_oop_theme_mode: () => host.theme?.mode() ?? "dark",
-    __os_oop_theme_primary: () => host.theme?.primary() ?? "#6366f1",
-    __os_oop_theme_background: () => host.theme?.background() ?? "#0f172a",
-    __os_oop_theme_foreground: () => host.theme?.foreground() ?? "#f8fafc",
-    __os_oop_theme_accent: () => host.theme?.accent() ?? "#38bdf8",
+    __os_oop_theme_is_dark: () => host.theme?.isDark() ?? false,
+    __os_oop_theme_mode: () => host.theme?.mode() ?? "light",
+    __os_oop_theme_primary: () => host.theme?.primary() ?? "#0a6cf0",
+    __os_oop_theme_background: () => host.theme?.background() ?? "#f5f7fa",
+    __os_oop_theme_foreground: () => host.theme?.foreground() ?? "#0f172a",
+    __os_oop_theme_accent: () => host.theme?.accent() ?? "#4f46e5",
 
     // OsUi
     __os_oop_ui_render: (schemaJson) => {

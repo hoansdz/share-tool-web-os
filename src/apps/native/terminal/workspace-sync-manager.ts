@@ -19,6 +19,12 @@ type StatusListener = (snapshot: SyncStatusSnapshot) => void;
 
 const DEFAULT_POLL_MS = 1500;
 const PUSH_DEBOUNCE_MS = 250;
+const MAX_POLL_BACKOFF_MS = 60_000;
+
+/** Delay before the next background poll after consecutive failures. */
+export function pollBackoffMs(failures: number, pollIntervalMs = DEFAULT_POLL_MS): number {
+  return failures <= 0 ? 0 : Math.min(MAX_POLL_BACKOFF_MS, pollIntervalMs * 2 ** Math.min(failures, 10));
+}
 
 /**
  * Coordinates bidirectional synchronization between WebOS VFS and the user's Linux container
@@ -40,6 +46,8 @@ export class WorkspaceSyncManager {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private selfWriting = new Set<string>();
   private syncInFlight = false;
+  private pollFailures = 0;
+  private nextPollAt = 0;
   private disposed = false;
 
   private status: SyncStatusSnapshot;
@@ -89,7 +97,7 @@ export class WorkspaceSyncManager {
     void this.syncNow();
     if (!this.pollTimer) {
       this.pollTimer = setInterval(() => {
-        if (!this.disposed && !this.syncInFlight) {
+        if (!this.disposed && !this.syncInFlight && Date.now() >= this.nextPollAt) {
           void this.syncNow();
         }
       }, pollIntervalMs);
@@ -307,7 +315,8 @@ export class WorkspaceSyncManager {
     this.syncInFlight = true;
     const controller = new AbortController();
     this.activeAbort = controller;
-    if (this.status.state !== "conflict") {
+    // Background retries while offline keep the offline label instead of flickering.
+    if (this.status.state !== "conflict" && this.status.state !== "offline") {
       this.emit({ state: "syncing" });
     }
 
@@ -485,6 +494,8 @@ export class WorkspaceSyncManager {
       }
     } finally {
       this.syncInFlight = false;
+      this.pollFailures = this.status.state === "offline" ? this.pollFailures + 1 : 0;
+      this.nextPollAt = Date.now() + pollBackoffMs(this.pollFailures);
       if (this.activeAbort === controller) {
         this.activeAbort = null;
       }

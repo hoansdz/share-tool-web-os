@@ -109,6 +109,19 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+const NON_TEXT_INPUT_TYPES = new Set(["button", "submit", "reset", "file", "image", "color", "checkbox", "radio"]);
+
+/**
+ * Enter does nothing by itself in a one-line text field, so an app may use it to
+ * submit. Fields that handle Enter themselves opt out with `data-handles-enter`.
+ */
+function acceptsEnterShortcut(target: EventTarget | null): boolean {
+  const el = target as { tagName?: string; type?: string; hasAttribute?: (name: string) => boolean } | null;
+  if (typeof el?.tagName !== "string" || el.tagName.toLowerCase() !== "input") return false;
+  if (NON_TEXT_INPUT_TYPES.has(el.type ?? "text")) return false;
+  return !el.hasAttribute?.("data-handles-enter");
+}
+
 export function matchesShortcutEvent(
   event: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">,
   shortcut: string,
@@ -153,8 +166,8 @@ export function findMatchingShortcut(
   for (const entry of shortcuts) {
     const parsed = parseShortcut(entry.shortcut);
     if (!parsed) continue;
-    // Bare keys (e.g. Enter, Escape) must not hijack text inputs.
-    if (editable && !parsed.hasModifier) continue;
+    // Bare keys (e.g. Escape, letters) must not hijack text inputs.
+    if (editable && !parsed.hasModifier && !(parsed.key === "enter" && acceptsEnterShortcut(event.target))) continue;
     if (matchesShortcutEvent(event, entry.shortcut)) {
       return entry;
     }

@@ -1,4 +1,4 @@
-import { HOME, joinPath, normalizeFsPath } from "@/lib/path";
+import { HOME, basename, joinPath, normalizeFsPath } from "@/lib/path";
 import { sanitizeUserScopeId } from "@/lib/permissions";
 import { indexClassifiedFileMeta } from "@/lib/supabase-tables";
 import {
@@ -8,8 +8,11 @@ import {
   getRunnableOperations,
   getSyncQueueSnapshot,
   hydrateSyncQueue,
+  listLaterUploads,
+  listSyncOperations,
   markSyncOperationConflict,
   markSyncOperationFailed,
+  readPersistedRemoteBaseline,
   removeSyncOperation,
   resetFailedOperationsForRetry,
   setKnownRemoteHash,
@@ -186,7 +189,12 @@ export async function downloadFileFromSupabaseUsers(userId: string, virtualPath:
   const supabase = createClient();
   if (!supabase) return null;
   const key = toUsersBucketKey(userId, virtualPath);
-  const { data, error } = await supabase.storage.from(SUPABASE_USERS_BUCKET).download(key);
+  const { data, error } = await supabase.storage.from(SUPABASE_USERS_BUCKET).download(
+    key,
+    // A cached copy looks like another device's edit and raises a false conflict.
+    { cacheNonce: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` },
+    { cache: "no-store" },
+  );
   if (error || !data) return null;
   return data.text();
 }
@@ -252,6 +260,8 @@ export async function removeFileFromSupabaseUsers(userId: string, virtualPath: s
 }
 
 const flushingUsers = new Set<string>();
+const resolvingOps = new Set<string>();
+const suppressedUploads = new Map<string, number>();
 const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const registeredOnlineUsers = new Set<string>();
 let onlineListenerBound = false;
@@ -370,6 +380,28 @@ function bindOnlineListener(userId: string): void {
   });
 }
 
+const checkedConflicts = new Set<string>();
+
+/**
+ * A conflict is false when the cloud still holds the version this device last synced.
+ * Requeue the newest local save instead of asking the user to choose. Checked once per page load.
+ */
+async function releaseFalseConflicts(scope: string): Promise<void> {
+  for (const op of listSyncOperations(scope)) {
+    if (op.status !== "conflict" || op.operation !== "upload" || checkedConflicts.has(op.id)) continue;
+    const baseline = getKnownRemoteHash(scope, op.path);
+    if (!baseline) continue;
+    const remote = await downloadFileFromSupabaseUsers(scope, op.path);
+    if (remote === null) continue;
+    checkedConflicts.add(op.id);
+    if (computeContentHash(remote) !== baseline) continue;
+    const uploads = [op, ...listLaterUploads(scope, op)];
+    const newest = uploads.pop()!;
+    updateSyncOperation(scope, newest.id, { status: "pending", remoteHash: baseline, lastError: undefined });
+    for (const superseded of uploads) removeSyncOperation(scope, superseded.id);
+  }
+}
+
 export async function flushUserSyncQueue(userId: string): Promise<{ synced: number; failed: number; conflicts: number }> {
   const scope = sanitizeUserScopeId(userId);
   bindOnlineListener(scope);
@@ -386,6 +418,7 @@ export async function flushUserSyncQueue(userId: string): Promise<{ synced: numb
       refreshQueueStatus(scope);
       return { synced: 0, failed: 0, conflicts: 0 };
     }
+    await releaseFalseConflicts(scope);
 
     for (let pass = 0; pass < maxDrainPasses; pass += 1) {
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
@@ -410,15 +443,26 @@ export async function flushUserSyncQueue(userId: string): Promise<{ synced: numb
               if (remoteNow !== null) {
                 const remoteNowHash = computeContentHash(remoteNow);
                 if (remoteNowHash !== knownRemote && remoteNowHash !== op.localHash) {
-                  markSyncOperationConflict(scope, op.id, remoteNowHash);
-                  conflicts += 1;
-                  continue;
+                  // Re-read persisted baseline in case another tab of this browser uploaded this version.
+                  const persisted = await readPersistedRemoteBaseline(scope, op.path);
+                  if (persisted && persisted.hash === remoteNowHash && candidate.updatedAt > persisted.updatedAt) {
+                    setKnownRemoteHash(scope, op.path, persisted.hash);
+                  } else {
+                    markSyncOperationConflict(scope, op.id, remoteNowHash);
+                    conflicts += 1;
+                    continue;
+                  }
                 }
               }
             }
             const ok = await uploadFileToSupabaseUsers(scope, op.path, op.content);
             if (ok) {
-              setKnownRemoteHash(scope, op.path, op.localHash ?? computeContentHash(op.content));
+              const uploadedHash = op.localHash ?? computeContentHash(op.content);
+              setKnownRemoteHash(scope, op.path, uploadedHash);
+              // Saves queued during this upload build on it, not on the version before it.
+              for (const later of listLaterUploads(scope, op)) {
+                updateSyncOperation(scope, later.id, { remoteHash: uploadedHash });
+              }
               removeSyncOperation(scope, op.id);
               synced += 1;
               passSynced += 1;
@@ -511,6 +555,157 @@ export async function flushUserSyncQueue(userId: string): Promise<{ synced: numb
   return { synced, failed, conflicts };
 }
 
+export async function resolveSyncConflict(
+  userId: string,
+  opId: string,
+  resolution: "keep-local" | "use-cloud",
+): Promise<{ ok: boolean; error?: string }> {
+  const scope = sanitizeUserScopeId(userId);
+  const opKey = `${scope}\0${opId}`;
+  if (resolvingOps.has(opKey)) {
+    return { ok: false, error: "Đang xử lý xung đột, vui lòng chờ." };
+  }
+  if (flushingUsers.has(scope)) {
+    return { ok: false, error: "Đang đồng bộ, vui lòng thử lại sau." };
+  }
+
+  resolvingOps.add(opKey);
+  flushingUsers.add(scope);
+  let shouldContinueQueue = false;
+
+  try {
+    await hydrateSyncQueue(scope);
+    const ops = listSyncOperations(scope);
+    const idx = ops.findIndex((item) => item.id === opId);
+    if (idx < 0) {
+      return { ok: false, error: "Không tìm thấy thao tác xung đột." };
+    }
+    const op = ops[idx];
+    if (op.status !== "conflict") {
+      return { ok: false, error: "Thao tác này không còn ở trạng thái xung đột." };
+    }
+    if (op.operation !== "upload") {
+      return {
+        ok: false,
+        error: "Chưa hỗ trợ tự động xử lý xung đột di chuyển hoặc xóa. Vui lòng kiểm tra tệp thủ công.",
+      };
+    }
+
+    const pathUploads: SyncOperation[] = [op];
+    for (let i = idx + 1; i < ops.length; i += 1) {
+      const later = ops[i];
+      if (later.path !== op.path && later.targetPath !== op.path) continue;
+      if (later.operation === "move" || later.operation === "delete") {
+        return {
+          ok: false,
+          error: "Có thao tác di chuyển hoặc xóa đang chờ trên tệp này. Chưa thể tự động xử lý để tránh mất dữ liệu.",
+        };
+      }
+      if (later.path === op.path && later.operation === "upload") {
+        pathUploads.push(later);
+      }
+    }
+
+    const newestUpload = pathUploads[pathUploads.length - 1];
+    if (typeof newestUpload.content !== "string") {
+      return { ok: false, error: "Không có nội dung trên máy để xử lý xung đột." };
+    }
+
+    const remoteContent = await downloadFileFromSupabaseUsers(scope, op.path);
+    if (remoteContent === null) {
+      return { ok: false, error: "Không thể tải bản trên đám mây. Chưa có thay đổi nào được thực hiện." };
+    }
+
+    const liveHash = computeContentHash(remoteContent);
+    if (op.remoteHash && liveHash !== op.remoteHash) {
+      updateSyncOperation(scope, op.id, { remoteHash: liveHash });
+      return {
+        ok: false,
+        error: "Bản trên đám mây đã thay đổi thêm một lần nữa. Vui lòng chọn lại cách xử lý.",
+      };
+    }
+
+    const normalizedPath = normalizeFsPath(op.path);
+    const clearDebounce = () => {
+      const timerKey = `${scope}:${op.path}`;
+      const prev = pendingUploads.get(timerKey);
+      if (prev) {
+        clearTimeout(prev);
+        pendingUploads.delete(timerKey);
+      }
+      const normKey = `${scope}:${normalizedPath}`;
+      const prevNorm = pendingUploads.get(normKey);
+      if (prevNorm) {
+        clearTimeout(prevNorm);
+        pendingUploads.delete(normKey);
+      }
+    };
+
+    if (resolution === "keep-local") {
+      const localContent = newestUpload.content;
+      const localHash = newestUpload.localHash ?? computeContentHash(localContent);
+      const uploaded = await uploadFileToSupabaseUsers(scope, op.path, localContent);
+      if (!uploaded) {
+        return { ok: false, error: getCloudStorageStatus(scope).message || "Không thể tải bản trên máy lên." };
+      }
+      setKnownRemoteHash(scope, op.path, localHash);
+      clearDebounce();
+      for (const item of pathUploads) {
+        removeSyncOperation(scope, item.id);
+      }
+      shouldContinueQueue = true;
+      return { ok: true };
+    }
+
+    // use-cloud: back up local version to ~/Documents first; abort on failure with nothing lost.
+    const backupId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const backupPath = `/home/Documents/${basename(op.path)}.${backupId}.draft.txt`;
+
+    const { osFs } = await import("@/lib/os-fs");
+    try {
+      await osFs.writeText(backupPath, newestUpload.content);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      return { ok: false, error: `Không thể sao lưu bản trên máy vào ~/Documents: ${message}` };
+    }
+
+    const suppressKey = `${scope}:${normalizedPath}`;
+    suppressedUploads.set(suppressKey, (suppressedUploads.get(suppressKey) ?? 0) + 1);
+    try {
+      await osFs.writeText(op.path, remoteContent);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      return {
+        ok: false,
+        error: `Đã sao lưu bản trên máy tại ${backupPath}, nhưng chưa ghi được bản trên đám mây: ${message}`,
+      };
+    } finally {
+      const remaining = (suppressedUploads.get(suppressKey) ?? 1) - 1;
+      if (remaining <= 0) suppressedUploads.delete(suppressKey);
+      else suppressedUploads.set(suppressKey, remaining);
+    }
+
+    clearDebounce();
+    for (const item of pathUploads) {
+      removeSyncOperation(scope, item.id);
+    }
+    setKnownRemoteHash(scope, op.path, liveHash);
+    shouldContinueQueue = true;
+    return { ok: true };
+  } finally {
+    resolvingOps.delete(opKey);
+    flushingUsers.delete(scope);
+    refreshQueueStatus(scope);
+    scheduleRetryTimer(scope);
+    if (shouldContinueQueue) {
+      void flushUserSyncQueue(scope);
+    }
+  }
+}
+
 export async function retryUserSyncQueue(userId: string): Promise<void> {
   const scope = sanitizeUserScopeId(userId);
   resetFailedOperationsForRetry(scope);
@@ -519,6 +714,10 @@ export async function retryUserSyncQueue(userId: string): Promise<void> {
 
 export function queueUserFileUpload(userId: string, virtualPath: string, text: string): void {
   const scope = sanitizeUserScopeId(userId);
+  const normalized = normalizeFsPath(virtualPath);
+  if ((suppressedUploads.get(`${scope}:${normalized}`) ?? 0) > 0) {
+    return;
+  }
   bindOnlineListener(scope);
   // Persist immediately in IndexedDB queue so reloads/closes never drop edits.
   enqueueSyncOperation({

@@ -225,6 +225,20 @@ export function useStudioFileBuffer({
     [runDiagnostics, saveFile],
   );
 
+  /** Closes a tab from the UI. Unsaved text is saved first; the tab stays open if that fails. */
+  const saveAndCloseTab = useCallback(
+    async (path: string): Promise<void> => {
+      const draft = draftFilesRef.current[path];
+      if (canWrite && draft !== undefined && draft !== savedFilesRef.current[path]) {
+        const saved = await saveFile(path, { silent: true });
+        // Typing may have continued while the save was in flight.
+        if (!saved || draftFilesRef.current[path] !== savedFilesRef.current[path]) return;
+      }
+      closeTab(path);
+    },
+    [canWrite, closeTab, draftFilesRef, saveFile, savedFilesRef],
+  );
+
   const scheduleAutoSave = useCallback(() => {
     if (autoSaveTimerRef.current) {
       clearTimeout(autoSaveTimerRef.current);
@@ -437,6 +451,7 @@ export function useStudioFileBuffer({
     dirtyFiles,
     openFile,
     closeTab,
+    saveAndCloseTab,
     saveFile,
     saveAllFiles,
     syncBufferText,

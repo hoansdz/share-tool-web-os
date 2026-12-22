@@ -70,3 +70,7 @@ Test Notepad++ duyệt cả footer của modal và kiểm tra nâng cấp giữ 
 Registry ưu tiên app native và ~/Apps. Khi khởi động, installedPublicIds đối chiếu lịch sử với danh sách động từ /api/apps/public-ids. Chạy registry-public.test.ts để kiểm tra. ID trong lịch sử cài đặt không tự tạo đường dẫn tải manifest tĩnh.
 
 Kiểm thử ứng dụng đã lưu đọc cả `schedule/*.manifest.json` để sinh đúng tham số của Scheduler khi biên dịch Autolang.
+
+## Cập nhật app đã cài
+
+Bản cài từ mẫu lưu `templateHash`. `detectTemplateStatus()` so tệp trên máy với mẫu hiện tại, và `updateAppFromTemplate()` chỉ chạy khi người dùng bấm cập nhật. Mỗi khi sửa một app mẫu đã phát hành, thêm hash cũ vào `RELEASED_STARTER_HASHES` (`src/apps/native/studio/templates.ts`) để bản cài cũ được nhận là chưa chỉnh sửa.

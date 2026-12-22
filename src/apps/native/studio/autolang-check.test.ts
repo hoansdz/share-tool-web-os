@@ -4,6 +4,7 @@ import {
   checkAutolangSyntaxAndTypes,
   checkAutolangSyntaxAndTypesWithMetrics,
   findAutolangReferences,
+  findIdentifierOccurrences,
   getAutolangCapabilities,
   getAutolangCompletionsAt,
   getAutolangDefinitionAt,
@@ -265,5 +266,246 @@ class MetricsApp extends Application {
       column: 19,
     });
     expect(Array.isArray(completions)).toBe(true);
+  }, 30_000);
+
+  it("scans identifier occurrences outside strings and comments", () => {
+    const src = [
+      "// saveValue in line comment",
+      "/* saveValue in block comment */",
+      'val s = "saveValue in string"',
+      "val other = saveValueExtra + my_saveValue",
+      "val ok = saveValue(1, 2)",
+    ].join("\n");
+    const hits = findIdentifierOccurrences(src, "saveValue");
+    expect(hits).toEqual([{ line: 5, col: 10, endLine: 5, endCol: 19 }]);
+  });
+
+  it("counts interpolated identifiers and measures columns in code points", () => {
+    const src = [
+      'val a = "😀" + ten',
+      'val b = "ten $ten và ${goi("ten", ten)}"',
+      'val c = "\\$ten" + \'t\'',
+      'val d = """ten "x" ${ten}"""',
+    ].join("\n");
+    expect(findIdentifierOccurrences(src, "ten").map((o) => [o.line, o.col])).toEqual([
+      [1, 15],
+      [2, 15],
+      [2, 35],
+      [4, 22],
+    ]);
+  });
+
+  it("never leaves an interpolated use behind when renaming across files", async () => {
+    const files = {
+      "lib/storage.atl": "fun saveValue(k: String): String {\n    return k\n}\n",
+      "main.atl": '@import("lib/storage")\nfun runApp(): String {\n    return "😀 ${saveValue("a")}" + saveValue("b")\n}\n',
+    };
+    const res = await getAutolangRenameEdits({
+      entryFile: "lib/storage.atl",
+      files,
+      line: 1,
+      column: 5,
+      newName: "persistValue",
+    });
+    const inMain = res.edits.filter((e) => e.range.file === "main.atl").map((e) => e.range.col);
+    if (res.ok) expect(inMain).toEqual([17, 36]);
+    else expect(res.reason).toContain("main.atl:3");
+  }, 30_000);
+
+  it("supports multi-file symbols, completions, definition, references, and safe rename", async () => {
+    const files = {
+      "lib/storage.atl": [
+        "fun saveValue(k: String, v: String): String {",
+        "    return k + v",
+        "}",
+      ].join("\n"),
+      "main.atl": [
+        '@import("lib/storage")',
+        "fun runApp(): String {",
+        '    return saveValue("a", "b")',
+        "}",
+      ].join("\n"),
+    };
+
+    const symbols = await getAutolangScriptSymbols({
+      entryFile: "main.atl",
+      files,
+    });
+    expect(symbols).not.toBeNull();
+    expect(symbols!.functions.some((f) => f.name === "runApp")).toBe(true);
+
+    const completions = await getAutolangCompletionsAt({
+      entryFile: "main.atl",
+      files,
+      line: 3,
+      column: 12,
+    });
+    expect(completions.length).toBeGreaterThan(0);
+
+    const def = await getAutolangDefinitionAt({
+      entryFile: "main.atl",
+      files,
+      line: 3,
+      column: 14,
+    });
+    expect(def).not.toBeNull();
+    expect(def!.isBuiltin).toBe(false);
+    expect(def!.module).toBe("lib/storage.atl");
+    expect(def!.selectionRange?.file).toBe("lib/storage.atl");
+    expect(def!.selectionRange?.line).toBe(1);
+
+    const refs = await findAutolangReferences({
+      entryFile: "main.atl",
+      files,
+      line: 3,
+      column: 14,
+      includeDeclaration: true,
+    });
+    expect(refs.some((r) => r.range.file === "lib/storage.atl" && r.range.line === 1)).toBe(true);
+    expect(refs.some((r) => r.range.file === "main.atl" && r.range.line === 3)).toBe(true);
+
+    const prep = await prepareAutolangRename({
+      entryFile: "main.atl",
+      files,
+      line: 3,
+      column: 14,
+    });
+    expect(prep.canRename).toBe(true);
+    expect(prep.placeholder).toBe("saveValue");
+
+    const edits = await getAutolangRenameEdits({
+      entryFile: "main.atl",
+      files,
+      line: 3,
+      column: 14,
+      newName: "persistValue",
+    });
+    expect(edits.ok).toBe(true);
+    expect(edits.edits.some((e) => e.range.file === "lib/storage.atl" && e.range.line === 1)).toBe(true);
+    expect(edits.edits.some((e) => e.range.file === "main.atl" && e.range.line === 3)).toBe(true);
+    expect(edits.edits.every((e) => e.newText === "persistValue")).toBe(true);
+  }, 30_000);
+
+  it("resolves cross-file symbols in an SDK app, from the call and from the declaration", async () => {
+    const files = {
+      "lib/storage.atl": [
+        "fun loadNote(path: String): String {",
+        "    return OsData.readText(path)",
+        "}",
+      ].join("\n"),
+      "main.atl": [
+        '@import("lib/storage")',
+        "class NoteApp extends Application {",
+        '    var note: String = ""',
+        "    constructor() {",
+        "        super()",
+        "    }",
+        "    @override",
+        "    fun onBuild(): Widget {",
+        '        this.note = loadNote("a.txt")',
+        "        return Text(this.note)",
+        "    }",
+        "}",
+      ].join("\n"),
+    };
+    const call = { entryFile: "main.atl", files, line: 9, column: 22 };
+    const declaration = { entryFile: "lib/storage.atl", files, line: 1, column: 6 };
+
+    const def = await getAutolangDefinitionAt(call);
+    expect(def?.selectionRange).toMatchObject({ file: "lib/storage.atl", line: 1, col: 5 });
+
+    for (const at of [call, declaration]) {
+      const refs = await findAutolangReferences({ ...at, includeDeclaration: true });
+      expect(refs.map((ref) => `${ref.range.file}:${ref.range.line}`).sort()).toEqual([
+        "lib/storage.atl:1",
+        "main.atl:9",
+      ]);
+      expect((await prepareAutolangRename(at)).canRename).toBe(true);
+      const renamed = await getAutolangRenameEdits({ ...at, newName: "readNote" });
+      expect(renamed.ok).toBe(true);
+      expect(renamed.edits).toHaveLength(2);
+    }
+  }, 30_000);
+
+  it("refuses cross-file rename when a same-name occurrence cannot be resolved or is a real built-in", async () => {
+    const unresolvedFiles = {
+      "lib/storage.atl": [
+        "fun saveValue(k: String): String {",
+        "    return k",
+        "}",
+      ].join("\n"),
+      "other.atl": [
+        "fun touch(): String {",
+        '    return saveValue("x")',
+        "}",
+      ].join("\n"),
+      "main.atl": [
+        '@import("lib/storage")',
+        "fun runApp(): String {",
+        '    return saveValue("a")',
+        "}",
+      ].join("\n"),
+    };
+
+    const prepRefused = await prepareAutolangRename({
+      entryFile: "main.atl",
+      files: unresolvedFiles,
+      line: 3,
+      column: 14,
+    });
+    expect(prepRefused.canRename).toBe(false);
+    expect(prepRefused.reason).toContain("other.atl");
+
+    const editRefused = await getAutolangRenameEdits({
+      entryFile: "main.atl",
+      files: unresolvedFiles,
+      line: 3,
+      column: 14,
+      newName: "persistValue",
+    });
+    expect(editRefused.ok).toBe(false);
+    expect(editRefused.edits).toEqual([]);
+  }, 30_000);
+
+  it("keeps duplicate basenames separate (models/user.atl vs services/user.atl)", async () => {
+    const files = {
+      "models/user.atl": [
+        "fun labelUser(name: String): String {",
+        '    return "model:" + name',
+        "}",
+      ].join("\n"),
+      "services/user.atl": [
+        "fun labelUser(name: String): String {",
+        '    return "service:" + name',
+        "}",
+      ].join("\n"),
+      "main.atl": [
+        '@import("models/user")',
+        "fun runApp(): String {",
+        '    return labelUser("An")',
+        "}",
+      ].join("\n"),
+    };
+
+    const def = await getAutolangDefinitionAt({
+      entryFile: "main.atl",
+      files,
+      line: 3,
+      column: 14,
+    });
+    expect(def).not.toBeNull();
+    expect(def!.module).toBe("models/user.atl");
+    expect(def!.selectionRange?.file).toBe("models/user.atl");
+
+    const refs = await findAutolangReferences({
+      entryFile: "main.atl",
+      files,
+      line: 3,
+      column: 14,
+      includeDeclaration: true,
+    });
+    expect(refs.some((r) => r.range.file === "models/user.atl")).toBe(true);
+    expect(refs.some((r) => r.range.file === "main.atl")).toBe(true);
+    expect(refs.some((r) => r.range.file === "services/user.atl")).toBe(false);
   }, 30_000);
 });

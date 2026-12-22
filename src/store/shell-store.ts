@@ -29,6 +29,8 @@ export interface WindowRecord {
   alwaysOnTop: boolean;
   embedded?: boolean;
   rect: WindowRect;
+  /** Geometry before the viewport shrank; restored once it fits again. Cleared when the user moves or resizes. */
+  unclampedRect?: WindowRect;
   createdAt: number;
   launchPath?: string;
   title?: string;
@@ -451,7 +453,7 @@ export const useShellStore = create<ShellState>()((set, get) => ({
       return {
         windows: {
           ...state.windows,
-          [instanceId]: { ...win, maximized: false, minimized: false, z, rect },
+          [instanceId]: { ...win, maximized: false, minimized: false, z, rect, unclampedRect: undefined },
         },
         activeId: instanceId,
         zCounter: z,
@@ -473,12 +475,15 @@ export const useShellStore = create<ShellState>()((set, get) => ({
         const manifest = state.apps[win.appId];
         const minW = Math.min(manifest?.ui.minWidth ?? 320, vw - 16);
         const minH = Math.min(manifest?.ui.minHeight ?? 240, usableHeight - 8);
-        const width = Math.max(minW, Math.min(win.rect.width, vw - 16));
-        const height = Math.max(minH, Math.min(win.rect.height, usableHeight - 8));
-        const x = Math.max(-width + 120, Math.min(win.rect.x, vw - 120));
-        const y = Math.max(0, Math.min(win.rect.y, Math.max(0, vh - 36)));
+        const wanted = win.unclampedRect ?? win.rect;
+        const width = Math.max(minW, Math.min(wanted.width, vw - 16));
+        const height = Math.max(minH, Math.min(wanted.height, usableHeight - 8));
+        const x = Math.max(-width + 120, Math.min(wanted.x, vw - 120));
+        const y = Math.max(0, Math.min(wanted.y, Math.max(0, vh - 36)));
         if (x !== win.rect.x || y !== win.rect.y || width !== win.rect.width || height !== win.rect.height) {
-          windows[id] = { ...win, rect: { x, y, width, height } };
+          const fits =
+            x === wanted.x && y === wanted.y && width === wanted.width && height === wanted.height;
+          windows[id] = { ...win, rect: { x, y, width, height }, unclampedRect: fits ? undefined : wanted };
           changed = true;
         }
       }
@@ -490,7 +495,7 @@ export const useShellStore = create<ShellState>()((set, get) => ({
     set((state) => {
       const win = state.windows[instanceId];
       if (!win) return state;
-      return { windows: { ...state.windows, [instanceId]: { ...win, rect } } };
+      return { windows: { ...state.windows, [instanceId]: { ...win, rect, unclampedRect: undefined } } };
     });
   },
 

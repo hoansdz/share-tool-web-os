@@ -197,6 +197,11 @@ export class AutolangEngineAdapter implements RuntimeEngine {
       let error: RunResult["error"];
       if (!ok || compiler.hasException()) {
         const exc = compiler.getException();
+        // The runner appended to the entry file is not code the author can open.
+        const entryLines = this.ctx.source.split("\n").length;
+        const stackTrace = (Array.isArray(exc?.stackTrace) ? exc.stackTrace : []).filter(
+          (frame) => !(frame.file === this.ctx.manifest.entry && (frame.line ?? 0) > entryLines),
+        );
         const message = exc?.message ?? "Runtime execution failed";
         error = {
           kind: "runtime",
@@ -214,9 +219,9 @@ export class AutolangEngineAdapter implements RuntimeEngine {
                   ...(exc.file ? { file: exc.file } : {}),
                   ...(exc.line !== undefined ? { line: exc.line } : {}),
                   ...(exc.col !== undefined ? { col: exc.col } : {}),
-                  ...(Array.isArray(exc.stackTrace) && exc.stackTrace.length > 0
+                  ...(stackTrace.length > 0
                     ? {
-                        stackTrace: exc.stackTrace.map((frame) => ({
+                        stackTrace: stackTrace.map((frame) => ({
                           functionName: frame.functionName,
                           ...(frame.file ? { file: frame.file } : {}),
                           ...(frame.line !== undefined ? { line: frame.line } : {}),
@@ -280,7 +285,8 @@ function detectAutolangAppClass(source: string): string | null {
 
 // Expand opt-in fields only at the top level of the bootstrapped Application.
 // Mask strings and comments before tracking braces so examples remain inert.
-function saveableFields(source: string, className: string, base = "Application") {
+// `persist: false` leaves only the default values, for the class of a hybrid app that does not run.
+function saveableFields(source: string, className: string, base = "Application", persist = true) {
   const masked = source.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
     (part) => part.replace(/[^\n]/g, " "));
   const start = masked.search(new RegExp("\\bclass\\s+" + className + "\\s+extends\\s+" + base + "\\b"));
@@ -310,6 +316,10 @@ function saveableFields(source: string, className: string, base = "Application")
     if (!match) continue;
     const [, indent, name, explicit, key, rawValue] = match;
     const value = rawValue.trim();
+    if (!persist) {
+      lines[i] = `${indent}var ${name}${explicit ? `: ${explicit}` : ""} = ${value}`;
+      continue;
+    }
     if (keys.has(key)) throw new Error("Duplicate rememberSaveable key: " + key);
     keys.add(key);
 
@@ -361,7 +371,8 @@ function saveableFields(source: string, className: string, base = "Application")
   }
   let body = lines.join("\n");
   if (needsStdJson && !/^\s*@import\(\s*"std\/json"\s*\)/m.test(body)) {
-    body = `@import("std/json")\n${body}`;
+    // Same line as the first one, so reported line numbers still match the file.
+    body = `@import("std/json") ${body}`;
   }
   return { body, helpers: helpers.join("\n"), restores: restores.join("\n"), saves: saves.join("\n") };
 }
@@ -376,7 +387,9 @@ export function prepareAutolangEntrySource(source: string, terminal = false): st
   const cli = /\bclass\s+([A-Za-z_]\w*)\s+extends\s+TerminalApplication\b/.exec(source);
   if (terminal || (cli && !detectAutolangAppClass(source))) {
     if (!cli) throw new Error("Missing TerminalApplication");
-    const { body, helpers, restores, saves } = saveableFields(source, cli[1], "TerminalApplication");
+    const gui = detectAutolangAppClass(source);
+    const runnable = gui ? saveableFields(source, gui, "Application", false).body : source;
+    const { body, helpers, restores, saves } = saveableFields(runnable, cli[1], "TerminalApplication");
     return `${body}
 ${helpers}
 val __os_app = ${cli[1]}()
@@ -401,7 +414,7 @@ ${saves}`;
   }
 
   const { body, helpers, restores, saves } = source.includes("rememberSaveable")
-    ? saveableFields(source, className) : { body: source, helpers: "", restores: "", saves: "" };
+    ? saveableFields(cli ? saveableFields(source, cli[1], "TerminalApplication", false).body : source, className) : { body: source, helpers: "", restores: "", saves: "" };
   return `${body}
 ${helpers}
 val __os_app = ${className}()

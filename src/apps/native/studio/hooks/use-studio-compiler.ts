@@ -47,6 +47,20 @@ export async function resolveAppFolderForContext(
   return null;
 }
 
+/** Overlays open buffers (full paths) on disk files (paths relative to appDir). */
+export function mergeProjectDrafts(
+  appDir: string,
+  diskFiles: Record<string, string>,
+  drafts: Record<string, string>,
+): Record<string, string> {
+  const merged = { ...diskFiles };
+  const prefix = `${appDir}/`;
+  for (const [fullPath, text] of Object.entries(drafts)) {
+    if (fullPath.startsWith(prefix)) merged[fullPath.slice(prefix.length)] = text;
+  }
+  return merged;
+}
+
 /**
  * Runs manifest/module validation plus the Autolang compiler against the
  * current project snapshot (open buffers win over what is on disk).
@@ -103,19 +117,7 @@ export function useStudioCompiler({
           if (seq !== checkSeqRef.current) return [];
           cacheHit = cached.cacheHit;
           diskReads = cached.readCount;
-          for (const [rel, text] of Object.entries(cached.files)) {
-            const full = joinPath(ctx.appDir, rel);
-            mergedFiles[rel] = draftFilesRef.current[full] ?? text;
-          }
-          for (const openPath of Object.keys(draftFilesRef.current)) {
-            const prefix = `${ctx.appDir}/`;
-            if (openPath.startsWith(prefix)) {
-              const rel = openPath.slice(prefix.length);
-              if (mergedFiles[rel] === undefined) {
-                mergedFiles[rel] = draftFilesRef.current[openPath];
-              }
-            }
-          }
+          mergedFiles = mergeProjectDrafts(ctx.appDir, cached.files, draftFilesRef.current);
           for (const item of validateProjectFiles(mergedFiles)) {
             issues.push({ ...item, file: joinPath(ctx.appDir, item.file) });
           }
@@ -179,6 +181,13 @@ export function useStudioCompiler({
     [activeTab, draftFilesRef, studioAutoCompile, workspaceRoot],
   );
 
+  const getProjectSnapshot = useCallback(async (): Promise<Record<string, string>> => {
+    if (!activeAppContext) return {};
+    const { appId, appDir } = activeAppContext;
+    const cached = await projectCacheRef.current!.getFiles(appId, appDir);
+    return mergeProjectDrafts(appDir, cached.files, draftFilesRef.current);
+  }, [activeAppContext, draftFilesRef]);
+
   const scheduleCompileCheck = useCallback(() => {
     if (compileTimerRef.current) clearTimeout(compileTimerRef.current);
     if (!studioAutoCompile) return;
@@ -199,5 +208,5 @@ export function useStudioCompiler({
     [],
   );
 
-  return { activeAppContext, diagnostics, lastCompileMetrics, runDiagnostics, scheduleCompileCheck };
+  return { activeAppContext, diagnostics, lastCompileMetrics, runDiagnostics, scheduleCompileCheck, getProjectSnapshot };
 }

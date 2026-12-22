@@ -93,6 +93,7 @@ Bốn module thiết kế:
 - App viết được bằng App Studio (`calculator`, `markdown-preview`, `focus-clock`, `note`, `notepad-pro`) là project template QuickJS/Autolang nằm trong `~/Apps`, cài theo yêu cầu từ App Store; core native chỉ giữ các app hệ thống. `public/apps/note` chỉ là fallback cho bản dựng chưa seed.
 - App Store có nút chia sẻ sao chép `/share/<appId>`; mở `/share/<appId>` hoặc `/?shared=<appId>` chạy thẳng app toàn màn hình (`SharedAppShell`), **không** menu bar, dock/taskbar, cửa sổ hay nút đóng của OS. Dữ liệu AppData/FS vẫn theo tài khoản hiện tại; shell thử seed từ template nếu app chưa cài.
 - App Studio có nút **Tài liệu** và lệnh **Tài liệu Autolang** (Ctrl+Shift+P): hướng dẫn manifest/`supportsMobile`, `@import`, vòng đời `Application`, Compose UI, `os.*`, lịch hẹn, chia sẻ, giới hạn C5 và ví dụ hoàn chỉnh. Nội dung là dữ liệu thuần trong `src/apps/native/studio/autolang-docs.ts`.
+- Live Preview tự nạp lại sau mỗi lần lưu, giữ màn hình cũ nếu bản mới lỗi, và hiện vị trí lỗi kèm call stack. Kết quả kiểm thử gần nhất: [`docs/qa-report-2026-12-23.md`](docs/qa-report-2026-12-23.md).
 - SQL Supabase: `supabase/migrations/0001_webos_core.sql` → `0002_webos_users_apps_sharing.sql` → `supabase/seed.sql` (xem [`supabase/README.md`](supabase/README.md)).
 
 ## Nguyên tắc bảo mật

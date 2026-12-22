@@ -4,7 +4,7 @@ import { Component, Suspense, memo, useEffect, useRef, type ErrorInfo, type Reac
 import { TriangleAlert } from "lucide-react";
 import { getNativeApp } from "@/apps/native";
 import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
-import { findMatchingShortcut } from "@/runtime/shell/keyboard-shortcuts";
+import { findMatchingShortcut, isEditableTarget } from "@/runtime/shell/keyboard-shortcuts";
 import { useShellStore } from "@/store/shell-store";
 import { useErrorStore } from "@/store/error-store";
 import { SchemaRenderer } from "@/components/ui-renderer/SchemaRenderer";
@@ -92,6 +92,12 @@ export const AppViewport = memo(function AppViewport({ instanceId }: { instanceI
       const matched = findMatchingShortcut(event, shortcuts);
       if (!matched) return;
       event.preventDefault();
+      // Typing is sent on a short delay. Blur sends it now, so the app sees it before the shortcut.
+      const field = event.target;
+      if (field instanceof HTMLElement && isEditableTarget(field)) {
+        field.blur();
+        field.focus({ preventScroll: true });
+      }
       dispatchToolEvent(instanceId, "shortcut", matched.id, matched.shortcut);
     };
 

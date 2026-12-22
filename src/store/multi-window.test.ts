@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useShellStore } from "./shell-store";
 import type { UISchema } from "@/runtime/contracts/ui";
 
@@ -138,5 +138,38 @@ describe("ShellStore multi-instance & multi-window", () => {
 
     store.cycleFocusWindow(1);
     expect(useShellStore.getState().activeId).toBe("w1");
+  });
+});
+
+describe("viewport changes", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const open = () => {
+    useShellStore.setState({ apps: {}, windows: {}, instances: {}, order: [], activeId: null, zCounter: 1 });
+    useShellStore.getState().openWindow({
+      instanceId: "studio-1",
+      appId: "studio",
+      rect: { x: 60, y: 20, width: 1100, height: 700 },
+    });
+  };
+  const resizeTo = (innerWidth: number, innerHeight: number) => {
+    vi.stubGlobal("window", { innerWidth, innerHeight });
+    useShellStore.getState().clampWindowsToViewport();
+    return useShellStore.getState().windows["studio-1"].rect;
+  };
+
+  it("restores the original geometry after shrinking in several steps and growing back", () => {
+    open();
+    expect(resizeTo(800, 600).width).toBe(784);
+    expect(resizeTo(375, 812).width).toBe(359);
+    expect(resizeTo(1280, 860)).toEqual({ x: 60, y: 20, width: 1100, height: 700 });
+  });
+
+  it("keeps a size the user chose while the viewport was small", () => {
+    open();
+    resizeTo(800, 600);
+    const chosen = { x: 10, y: 10, width: 500, height: 400 };
+    useShellStore.getState().setRect("studio-1", chosen);
+    expect(resizeTo(1280, 860)).toEqual(chosen);
   });
 });

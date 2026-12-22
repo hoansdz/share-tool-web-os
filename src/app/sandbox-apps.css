@@ -277,6 +277,15 @@
   font-variant-numeric: tabular-nums;
   border-radius: 12px;
 }
+/* Only the expression is a display; converter, programmer and search inputs are ordinary fields. */
+[data-app="calculator"] .os-schema .os-field:not([data-field-id="calc.expr"]) {
+  padding: 8px 12px;
+  text-align: left;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: normal;
+}
+[data-app="calculator"] .os-schema .os-field.os-select:not([data-field-id]) { padding-right: 30px; }
 [data-app="calculator"] .os-schema .os-button {
   padding: 5px;
   min-height: clamp(42px, 12cqi, 57px);
@@ -291,8 +300,8 @@
   color: #104b9d;
   font-size: 22px;
 }
-[data-app="calculator"] .os-card:has(input) .os-button-ghost { font-size: 14px; color: #425574; }
-[data-app="calculator"] .os-card:has(input) .os-button:first-child { color: #b42318; }
+[data-app="calculator"] .os-card:has([data-field-id="calc.expr"]) .os-button-ghost { font-size: 14px; color: #425574; }
+[data-app="calculator"] .os-card:has([data-field-id="calc.expr"]) .os-button:first-child { color: #b42318; }
 [data-app="calculator"] .os-button:hover:not(:disabled) { filter: brightness(0.96); }
 [data-app="calculator"] .os-card:last-child { border-top: 1px solid #cfdae9; padding-top: 12px; border-radius: 0; }
 [data-app="calculator"] .os-list li { text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -304,3 +313,26 @@
 [data-app="focus-clock"] .os-button-primary { background: #087568; }
 [data-app="focus-clock"] .os-card:first-of-type { border-top: 3px solid #0d8d79; }
 [data-app="focus-clock"] .os-badge { background: #e2f4ef; color: #146254; }
+
+/* App Studio's dark preview: replace the light colours fixed above. */
+[data-theme="dark"] .os-schema {
+  --os-muted: #a3b2c7;
+  --os-line: #475569;
+  --os-line-soft: #334155;
+  background: #0f172a;
+  color: #f8fafc;
+}
+[data-theme="dark"] .os-schema :is(.os-card, .os-stat, .os-document) { background: #1e293b; color: #f8fafc; }
+[data-theme="dark"] .os-schema .os-field { background: #0b1220; color: #f8fafc; }
+[data-theme="dark"] .os-schema .os-button-primary { background: #2563eb; color: #fff; }
+[data-theme="dark"] .os-schema .os-button-primary:hover:not(:disabled) { background: #1d4ed8; }
+[data-theme="dark"] .os-schema .os-button-ghost { background: #334155; color: #f8fafc; }
+[data-theme="dark"] .os-schema .os-button-ghost:hover:not(:disabled) { background: #475569; border-color: #64748b; }
+[data-theme="dark"] .os-schema .os-tab-active { background: #475569; color: #f8fafc; }
+[data-theme="dark"] .os-schema .os-code { background: #0b1220; }
+[data-theme="dark"] .os-schema .os-stat.os-tone-error .os-stat-value { color: #fca5a5; }
+[data-theme="dark"] .os-schema .os-document :is(h1, h2, h3) { color: #f8fafc; }
+[data-theme="dark"] .os-schema .os-document blockquote { background: #0f172a; }
+[data-theme="dark"] .os-schema .os-tone-warn { --tone: 251 191 36; }
+[data-theme="dark"] .os-schema .os-tone-info { --tone: 147 197 253; }
+[data-theme="dark"] .os-schema .os-tone-error { --tone: 252 165 165; }

@@ -3,6 +3,7 @@
 import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { detectLanguage, tokenizeLine, type CodeLanguage, type CodeToken, type TokenKind } from "@/lib/code-formatter";
 import { cn } from "@/lib/cn";
+import { applyEnterEdit, applyTabEdit, detectIndentUnit, EditHistoryStore, type EditSnapshot } from "./editing";
 
 const MAX_HIGHLIGHT_WRAP_CHARS = 80_000;
 const MAX_HIGHLIGHT_VIRTUAL_CHARS = 500_000;
@@ -83,13 +84,6 @@ export interface CodeSurfaceHandle {
   redo(): void;
 }
 
-interface EditSnapshot {
-  text: string;
-  start: number;
-  end: number;
-}
-
-const MAX_UNDO_HISTORY = 200;
 const UNDO_COALESCE_MS = 400;
 
 function findFirstMatchIndex(matches: readonly CodeSearchRange[], offset: number): number {
@@ -246,9 +240,18 @@ export interface CodeSurfaceProps {
     col: number;
     topPx: number;
     leftPx: number;
+    reason: "edit" | "select";
   }): void;
   onKeyDownIntercept?(event: React.KeyboardEvent<HTMLTextAreaElement>): boolean;
-  onCompleteShortcut?(offset: number): void;
+  onBlur?(): void;
+  onCompleteShortcut?(info: {
+    text: string;
+    offset: number;
+    line: number;
+    col: number;
+    topPx: number;
+    leftPx: number;
+  }): void;
   onDefinitionShortcut?(offset: number): void;
   onReferencesShortcut?(offset: number): void;
   onRenameShortcut?(offset: number): void;
@@ -286,6 +289,7 @@ export const CodeSurface = memo(function CodeSurface({
   onCursorChange,
   onCaretOffsetChange,
   onKeyDownIntercept,
+  onBlur,
   onCompleteShortcut,
   onDefinitionShortcut,
   onReferencesShortcut,
@@ -308,8 +312,7 @@ export const CodeSurface = memo(function CodeSurface({
   const bufferKeyChangedRef = useRef(false);
   const lastLocalRef = useRef(initialText);
   const lastRevealSeqRef = useRef(-1);
-  const undoStackRef = useRef<EditSnapshot[]>([]);
-  const redoStackRef = useRef<EditSnapshot[]>([]);
+  const [history] = useState(() => new EditHistoryStore(bufferKey.split(":")[0]));
   const lastTypingAtRef = useRef(0);
   const lastSelectionRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
   const pendingSelectionRef = useRef<{ start: number; end: number; focus?: boolean } | null>(null);
@@ -343,17 +346,23 @@ export const CodeSurface = memo(function CodeSurface({
 
   useEffect(() => {
     const nextFileId = bufferKey.split(":")[0];
-    if (nextFileId !== activeFileIdRef.current) {
-      activeFileIdRef.current = nextFileId;
-      undoStackRef.current = [];
-      redoStackRef.current = [];
-      lastTypingAtRef.current = 0;
-    }
+    const sameFile = nextFileId === activeFileIdRef.current;
+    const shownText = lastLocalRef.current;
+    const { start, end } = lastSelectionRef.current;
+    history.load(nextFileId, initialText, { text: shownText, start, end });
+    activeFileIdRef.current = nextFileId;
+    lastTypingAtRef.current = 0;
     bufferKeyChangedRef.current = true;
     lastLocalRef.current = initialText;
     setText(initialText);
     setStateBufferKey(bufferKey);
-    onCursorChange?.({ line: 1, col: 1, lineCount: initialText.split("\n").length });
+    // A new revision of the open file (replace all, format, reload) keeps the caret in place.
+    const caret = sameFile ? Math.min(start, initialText.length) : 0;
+    if (sameFile && initialText !== shownText) {
+      pendingSelectionRef.current = { start: caret, end: caret, focus: false };
+    }
+    const pos = caretPosition(initialText, caret);
+    onCursorChange?.({ line: pos.line, col: pos.col, lineCount: initialText.split("\n").length });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bufferKey]);
 
@@ -481,42 +490,56 @@ export const CodeSurface = memo(function CodeSurface({
     setScrollLeft(el.scrollLeft);
   };
 
-  const emitCaretInfo = (sourceText: string, offset: number) => {
-    if (!onCaretOffsetChange) return;
+  /** Caret last reported; lets `onSelect` tell a real move from the echo after typing. */
+  const reportedCaretRef = useRef<{ text: string; offset: number } | null>(null);
+
+  const computeCaretInfo = (sourceText: string, offset: number) => {
     const pos = caretPosition(sourceText, offset);
     const el = textareaRef.current;
     const st = el?.scrollTop ?? scrollTop;
     const sl = el?.scrollLeft ?? scrollLeft;
     const topPx = 12 + pos.line * lineHeightPx - st;
     const leftPx = gutterWidth + 12 + Math.max(0, pos.col - 1) * fontSize * 0.6 - sl;
-    onCaretOffsetChange({
+    return {
       text: sourceText,
       offset,
       line: pos.line,
       col: pos.col,
       topPx,
       leftPx,
+    };
+  };
+
+  const emitCaretInfo = (sourceText: string, offset: number, reason: "edit" | "select") => {
+    const reported = reportedCaretRef.current;
+    if (reason === "select" && reported?.offset === offset && reported.text === sourceText) return;
+    reportedCaretRef.current = { text: sourceText, offset };
+    if (!onCaretOffsetChange) return;
+    onCaretOffsetChange({
+      ...computeCaretInfo(sourceText, offset),
+      reason,
     });
   };
 
   const pushUndoSnapshot = (snapshot: EditSnapshot, force: boolean) => {
     const now = Date.now();
-    if (!force && now - lastTypingAtRef.current < UNDO_COALESCE_MS && undoStackRef.current.length > 0) {
+    if (!force && now - lastTypingAtRef.current < UNDO_COALESCE_MS && history.undoStack.length > 0) {
       lastTypingAtRef.current = now;
       return;
     }
-    undoStackRef.current.push(snapshot);
-    if (undoStackRef.current.length > MAX_UNDO_HISTORY) {
-      undoStackRef.current.shift();
-    }
-    redoStackRef.current = [];
+    history.push(snapshot);
     lastTypingAtRef.current = force ? 0 : now;
   };
 
   const applyEdit = (
     next: string,
     caretIndex: number,
-    options?: { forceUndo?: boolean; selection?: { start: number; end: number; focus?: boolean }; skipUndo?: boolean },
+    options?: {
+      forceUndo?: boolean;
+      selection?: { start: number; end: number; focus?: boolean };
+      skipUndo?: boolean;
+      emitReason?: "edit" | "select";
+    },
   ) => {
     if (!options?.skipUndo && next !== text) {
       const el = textareaRef.current;
@@ -533,15 +556,15 @@ export const CodeSurface = memo(function CodeSurface({
     onChangeText(next);
     const pos = caretPosition(next, caretIndex);
     onCursorChange?.({ line: pos.line, col: pos.col, lineCount: next.split("\n").length });
-    emitCaretInfo(next, caretIndex);
+    emitCaretInfo(next, caretIndex, options?.emitReason ?? "edit");
   };
 
   const handleUndo = () => {
     if (readOnly) return;
-    const prev = undoStackRef.current.pop();
+    const prev = history.undoStack.pop();
     if (!prev) return;
     const el = textareaRef.current;
-    redoStackRef.current.push({
+    history.redoStack.push({
       text,
       start: el ? el.selectionStart : lastSelectionRef.current.start,
       end: el ? el.selectionEnd : lastSelectionRef.current.end,
@@ -555,10 +578,10 @@ export const CodeSurface = memo(function CodeSurface({
 
   const handleRedo = () => {
     if (readOnly) return;
-    const next = redoStackRef.current.pop();
+    const next = history.redoStack.pop();
     if (!next) return;
     const el = textareaRef.current;
-    undoStackRef.current.push({
+    history.undoStack.push({
       text,
       start: el ? el.selectionStart : lastSelectionRef.current.start,
       end: el ? el.selectionEnd : lastSelectionRef.current.end,
@@ -600,7 +623,7 @@ export const CodeSurface = memo(function CodeSurface({
       {lineNumbers ? (
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-y-0 left-0 z-10 w-12 overflow-hidden border-r border-[var(--os-line-soft)] bg-[var(--os-card-bg)] pr-2 text-right font-mono text-[var(--os-muted)] select-none"
+          className="pointer-events-none absolute inset-y-0 left-0 z-10 w-12 overflow-hidden border-r border-[var(--os-line-soft)] bg-[var(--os-bg)] bg-[linear-gradient(var(--os-card-bg),var(--os-card-bg))] pr-2 text-right font-mono text-[var(--os-muted)] select-none"
           style={{ fontSize, lineHeight: `${lineHeightPx}px` }}
         >
           <div style={{ transform: `translate3d(0, ${12 + offsetTop - scrollTop}px, 0)` }}>
@@ -689,6 +712,7 @@ export const CodeSurface = memo(function CodeSurface({
         }}
         onBlur={() => {
           focusedRef.current = false;
+          onBlur?.();
           if (initialText !== lastLocalRef.current && text === lastLocalRef.current) {
             /* preserve user edit until external explicitly replaces */
           }
@@ -700,7 +724,7 @@ export const CodeSurface = memo(function CodeSurface({
           lastSelectionRef.current = { start, end };
           const pos = caretPosition(text, start);
           onCursorChange?.({ line: pos.line, col: pos.col, lineCount: lines.length });
-          emitCaretInfo(text, start);
+          emitCaretInfo(text, start, "select");
         }}
         onClick={(event) => {
           if ((event.ctrlKey || event.metaKey) && onDefinitionShortcut) {
@@ -712,6 +736,7 @@ export const CodeSurface = memo(function CodeSurface({
           if (onKeyDownIntercept?.(event)) {
             return;
           }
+          const isComposing = Boolean(event.nativeEvent.isComposing || event.keyCode === 229);
           const mod = event.ctrlKey || event.metaKey;
           if (mod && event.key.toLowerCase() === "z" && !readOnly) {
             event.preventDefault();
@@ -722,7 +747,9 @@ export const CodeSurface = memo(function CodeSurface({
             handleRedo();
           } else if (mod && event.code === "Space" && onCompleteShortcut) {
             event.preventDefault();
-            onCompleteShortcut(event.currentTarget.selectionStart);
+            const offset = event.currentTarget.selectionStart;
+            reportedCaretRef.current = { text, offset };
+            onCompleteShortcut(computeCaretInfo(text, offset));
           } else if (event.key === "F12" && event.shiftKey && onReferencesShortcut) {
             event.preventDefault();
             onReferencesShortcut(event.currentTarget.selectionStart);
@@ -732,15 +759,25 @@ export const CodeSurface = memo(function CodeSurface({
           } else if (event.key === "F2" && onRenameShortcut) {
             event.preventDefault();
             onRenameShortcut(event.currentTarget.selectionStart);
-          } else if (event.key === "Tab" && !readOnly) {
+          } else if (event.key === "Tab" && !readOnly && !isComposing) {
             event.preventDefault();
             const target = event.currentTarget;
-            const start = target.selectionStart;
-            const end = target.selectionEnd;
-            const next = `${text.slice(0, start)}  ${text.slice(end)}`;
-            applyEdit(next, start + 2, {
+            const indentUnit = detectIndentUnit(text, lang);
+            const edit = applyTabEdit(text, target.selectionStart, target.selectionEnd, indentUnit, event.shiftKey);
+            applyEdit(edit.text, edit.selectionEnd, {
               forceUndo: true,
-              selection: { start: start + 2, end: start + 2, focus: true },
+              selection: { start: edit.selectionStart, end: edit.selectionEnd, focus: true },
+              emitReason: "edit",
+            });
+          } else if (event.key === "Enter" && !mod && !event.altKey && !readOnly && !isComposing) {
+            event.preventDefault();
+            const target = event.currentTarget;
+            const indentUnit = detectIndentUnit(text, lang);
+            const edit = applyEnterEdit(text, target.selectionStart, target.selectionEnd, indentUnit);
+            applyEdit(edit.text, edit.selectionEnd, {
+              forceUndo: true,
+              selection: { start: edit.selectionStart, end: edit.selectionEnd, focus: true },
+              emitReason: "edit",
             });
           } else if (mod && event.key.toLowerCase() === "s" && onSaveShortcut) {
             event.preventDefault();

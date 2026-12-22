@@ -9,6 +9,8 @@ Studio và Vitest báo lỗi nếu thiếu file khởi động, `compile()` tr�
 
 WebOS không tự cài template khi khởi động hoặc mở liên kết chia sẻ. Tài khoản thật chỉ được tạo các thư mục cơ bản. Các file đã lưu được giữ nguyên. Template Studio và kiểm thử riêng cho SDK không thay thế dữ liệu cá nhân.
 
+Hộp thoại “Tạo ứng dụng mẫu” (`components/StudioDialogs.tsx`) lấy danh sách từ `PROJECT_TEMPLATES` trong `templates.ts`. Mục đầu tiên là “Ứng dụng trống” (`blank-app`), cũng là mặc định khi mở hộp thoại. Ô tên và mã thư mục nằm trên cùng, chỉ danh sách mẫu cuộn, còn nút “Huỷ / Tạo ứng dụng” nằm ở chân hộp thoại luôn hiển thị. Test `studio-templates.test.ts` kiểm tra mẫu trống đứng đầu và biên dịch được bằng trình biên dịch Autolang thật.
+
 ### Thay đổi từ bên ngoài
 
 Studio đọc lại file đang mở khi cửa sổ lấy lại tiêu điểm hoặc khi hệ thống file báo thay đổi. Nếu có bản nháp khác với cả bản đã lưu và bản ngoài, Studio yêu cầu giải quyết xung đột trước khi lưu. Khi đóng Studio với xung đột, bản nháp được lưu riêng thành `~/Documents/*.draft.txt`. Lưu các bản nháp liên quan trước khi kéo Git, nhập lại dự án hoặc chạy lại app.
@@ -56,7 +58,7 @@ Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studi
 
 ## Xem trước trực tiếp (Live Preview)
 
-- `StudioLivePreview.tsx` dùng chung khung nhúng `EmbeddedAppHost` và `SchemaRenderer` thực tế của WebOS (kèm ErrorBoundary cô lập lỗi khỏi Studio).
+- `StudioLivePreview.tsx` dùng chung khung nhúng `EmbeddedAppHost` và `SchemaRenderer` thực tế của WebOS (kèm ErrorBoundary cô lập lỗi khỏi Studio). Khung nhận toàn bộ tệp của dự án (đường dẫn tương đối, gồm cả nội dung chưa lưu) qua `getProjectSnapshot`, không phụ thuộc tab nào đang mở.
 - Quản lý phiên chạy qua `src/runtime/preview/preview-manager.ts` và backend `src/runtime/worker/host/runtime-backend.ts` với `RuntimeMode = "preview"`:
   - Dùng chung SDK Autolang với Production, không nhân bản SDK.
   - Cô lập `OsData` trong bộ nhớ, chặn mặc định request mạng ghi (`POST`/`PUT`/`PATCH`/`DELETE`), giả lập/chặn tác vụ `schedule`/`scheduler` và chuyển `notify`/`toast` sang Output của Studio.
@@ -70,7 +72,23 @@ Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studi
 ## Language Intelligence (`autolang-compiler@0.0.37`)
 
 - `autolang-check.ts` cung cấp `detectLanguageServiceCapabilities()`, phiên phân tích `analyzeProject()` / `disposeAnalysis()` và các hàm ngữ nghĩa: `getAutolangDefinitionAt`, `findAutolangReferences`, `prepareAutolangRename`, `getAutolangRenameEdits`, `getAutolangCompletionsAt`, `getAutolangSignatureHelpAt`.
+- Phân tích nhiều tệp: các module phụ được truyền vào `analyzeProject()` theo tên không có đuôi `.atl` (khớp nội dung `@import("...")`), tệp entry giữ nguyên đuôi `.atl`; mọi đường dẫn trong kết quả (diagnostics, ranges, symbols, definitions, references, edits) được ánh xạ ngược về đường dẫn tệp `.atl` thực. Cache biểu tượng phụ thuộc toàn bộ các tệp trong dự án.
+- Điều hướng và đổi tên liên tệp:
+  - Định nghĩa: khi compiler đánh dấu biểu tượng thuộc module dự án là tích hợp sẵn (`isBuiltin`), hệ thống phân tích tệp module đó và đối chiếu theo `kind + name + signature` để trả về vị trí khai báo thực (trả về `null` nếu thiếu hoặc mơ hồ).
+  - Tham chiếu / Đổi tên: quét các lần xuất hiện ngoài chuỗi và chú thích trên toàn bộ tệp dự án và kiểm tra từng vị trí qua phân tích của chính tệp đó. Nếu còn bất kỳ vị trí cùng tên nào chưa xác định được ngữ nghĩa, thao tác đổi tên bị từ chối kèm lý do tiếng Việt và không sửa tệp nào. Biểu tượng tích hợp sẵn của SDK vẫn không được phép đổi tên.
+  - Giới hạn của `autolang-compiler@0.0.37`: `getDefinitionAtPosition` hiện trả về `null` cho truy cập thành viên trên đối tượng của lớp nhập từ tệp khác và tên lớp nhập khẩu; Studio giữ nguyên `null` để fallback văn bản xử lý.
 - `autolang-check.worker.ts` và `autolang-check-client.ts` chuyển toàn bộ các truy vấn ngữ nghĩa sang Web Worker.
 - `language-request-manager.ts` quản lý vòng đời độc lập cho từng loại yêu cầu (`symbols`, `hover`, `scope`, `completion`, `signature`, `definition`, `references`, `rename`), chuẩn hóa đường dẫn ảo giữ nguyên thư mục con (`resolveVirtualProjectPath`) và kiểm tra chồng lấn edit trước khi áp dụng rename (`applyNonOverlappingTextEdits`).
-- Thanh công cụ bên trái bổ sung tab **Cấu trúc** (`components/StudioOutline.tsx`) lọc biểu tượng, thu gọn/mở rộng, đánh dấu theo dòng caret và nhảy tới khai báo khi có source range.
-- Trình soạn thảo bổ sung thanh breadcrumb theo ngữ cảnh (`file / Class / method`) và nâng cấp Signature Help, Autocomplete, Hover, Go to Definition (F12), Find References (Shift+F12), Rename Symbol (F2) ưu tiên compiler metadata với fallback an toàn.
+- Thanh công cụ bên trái bổ sung tab **Cấu trúc** (`components/StudioOutline.tsx`) lọc biểu tượng, thu gọn/mở rộng, đánh dấu theo dòng caret và nhảy tới khai báo khi có source range. Cả Outline và breadcrumb trong `StudioEditorTabs.tsx` so khớp theo đường dẫn tương đối đầy đủ để không lẫn các tệp trùng tên ở thư mục khác nhau.
+- Popup gợi ý mã nguồn chỉ mở sau thao tác gõ/xóa văn bản hoặc `Ctrl+Space` (dùng đúng tọa độ pixel của con trỏ), tự đóng khi di chuyển con trỏ hoặc mất tiêu điểm (nhưng vẫn bấm chọn được mục gợi ý).
+- Trạng thái **Đã lưu / Chưa lưu** trên thanh trạng thái dưới trình soạn thảo đồng bộ đúng với trạng thái thực tế sau khi tự động lưu hoàn tất.
+- Các thông báo kết quả/từ chối của F12 và đổi tên biểu tượng được hiển thị qua thông báo hệ thống thay vì chỉ ghi vào bảng Output đang ẩn.
+
+## Live Preview và phím tắt
+
+- Lỗi khi chạy hiện vị trí tệp, dòng và call stack; bấm vào một khung để mở đúng dòng.
+- Bản xem trước tự nạp lại sau mỗi lần lưu. Nếu bản mới lỗi, màn hình cũ được giữ. Nút Dừng xóa màn hình để không còn nút bấm vô tác dụng.
+- Lựa chọn nền Tối chỉ đổi giao diện khung xem trước; `OsTheme` trong app vẫn báo nền sáng.
+- Khi có hộp thoại đang mở, phím tắt của Studio bị bỏ qua.
+- Gợi ý mã mở ngay sau dấu chấm, không mở khi chỉ di chuyển con trỏ. Đổi tên cập nhật cả biểu thức bên trong chuỗi `"..."`.
+- `starter-apps.test.ts` biên dịch và chạy thử các app mẫu.

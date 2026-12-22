@@ -32,3 +32,7 @@ Logs/metrics hiện chưa có UI riêng; đây là chỗ để gắn bảng "Pro
 `WindowRecord` tách biệt `windowId`, `instanceId` và `appId`, bổ sung `kind` (`main | secondary | dialog | modal | tool | popup | embedded`), `parentWindowId`, `visible`, `alwaysOnTop` và `embedded`. `InstanceRecord` giữ `mainWindowId`, `windowIds` và `windowSchemas` để các cửa sổ cùng phiên dùng chung runtime nhưng có cây giao diện riêng.
 
 Các action mới: `openSecondaryWindow`, `closeWindowOnly`, `setWindowVisibility`, `setWindowAlwaysOnTop`, `setWindowEmbedded`, `setWindowSchema`, `cycleFocusWindow` (hỗ trợ `Alt+Tab` / `Alt+Shift+Tab`).
+
+## Khôi phục kích thước cửa sổ
+
+`clampWindowsToViewport()` tính từ `unclampedRect ?? rect`, nên thu nhỏ trình duyệt nhiều lần rồi phóng to lại vẫn trả cửa sổ về kích thước ban đầu. `setRect()` và thao tác ghim cạnh xóa `unclampedRect`.

@@ -42,8 +42,18 @@ describe("keyboard-shortcuts", () => {
       { id: "note.new", shortcut: "Ctrl+N" },
     ];
     const inputTarget = { tagName: "INPUT", isContentEditable: false } as unknown as EventTarget;
+    const textarea = { tagName: "TEXTAREA", isContentEditable: false } as unknown as EventTarget;
+    const chipInput = {
+      tagName: "INPUT", type: "text", isContentEditable: false, hasAttribute: (name: string) => name === "data-handles-enter",
+    } as unknown as EventTarget;
+    const bare = [...shortcuts, { id: "clear", shortcut: "Escape" }, { id: "next", shortcut: "n" }];
 
-    expect(findMatchingShortcut(makeEvent({ key: "Enter", target: inputTarget }), shortcuts)).toBeNull();
+    // Enter submits a one-line field; every other bare key stays with the field.
+    expect(findMatchingShortcut(makeEvent({ key: "Enter", target: inputTarget }), bare)?.id).toBe("calc.eval");
+    expect(findMatchingShortcut(makeEvent({ key: "Enter", target: textarea }), bare)).toBeNull();
+    expect(findMatchingShortcut(makeEvent({ key: "Enter", target: chipInput }), bare)).toBeNull();
+    expect(findMatchingShortcut(makeEvent({ key: "Escape", target: inputTarget }), bare)).toBeNull();
+    expect(findMatchingShortcut(makeEvent({ key: "n", target: inputTarget }), bare)).toBeNull();
     expect(findMatchingShortcut(makeEvent({ key: "Enter", target: null }), shortcuts)?.id).toBe("calc.eval");
     expect(findMatchingShortcut(makeEvent({ key: "n", ctrlKey: true, target: inputTarget }), shortcuts)?.id).toBe("note.new");
     expect(findMatchingShortcut(makeEvent({ key: "n", ctrlKey: true, isComposing: true }), shortcuts)).toBeNull();

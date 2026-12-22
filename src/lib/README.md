@@ -2,7 +2,7 @@
 
 Phạm vi mặc định của hệ thống tệp là `local`. Phiên thật chỉ đồng bộ khi ID trùng phạm vi đang mở. WebOS tạo thư mục cơ bản, không tạo tệp hồ sơ hay ghi chú quyền mẫu. Dữ liệu thử nghiệm cũ được giữ riêng.
 
-Hàng đợi đồng bộ chỉ gộp các lần lưu khi chưa có thao tác di chuyển, xóa, xung đột hay yêu cầu đang chạy xen giữa trên cùng đường dẫn. Trước khi gửi, hệ thống đọc phiên bản mới nhất trong hàng đợi. Yêu cầu mạng bị từ chối được đưa vào trạng thái thử lại. Kiểm thử mô phỏng lưu ngoại tuyến và kết nối lại nằm trong `supabase-storage.test.ts` và `sync-queue.test.ts`.
+Hàng đợi đồng bộ chỉ gộp các lần lưu khi chưa có thao tác di chuyển, xóa, xung đột hay yêu cầu đang chạy xen giữa trên cùng đường dẫn. Trước khi gửi, hệ thống đọc phiên bản mới nhất trong hàng đợi. Trước khi đánh dấu xung đột tải lên, `flushUserSyncQueue` đọc lại baseline đã lưu trong IndexedDB để tránh hiểu nhầm bản tải lên từ tab khác cùng trình duyệt khi thao tác hiện tại mới hơn. Khi xảy ra xung đột, `resolveSyncConflict` hỗ trợ hai lựa chọn: giữ bản trên máy (tải bản mới nhất trong hàng đợi và gộp các bản cũ) hoặc dùng bản trên đám mây (sao lưu bản trên máy vào `/home/Documents` trước khi ghi đè cục bộ mà không xếp hàng tải lên lại). Yêu cầu mạng bị từ chối được đưa vào trạng thái thử lại. Kiểm thử mô phỏng lưu ngoại tuyến và kết nối lại nằm trong `supabase-storage.test.ts` và `sync-queue.test.ts`.
 
 Khi đăng nhập Supabase và đồng bộ đám mây đang bật, `OsFileSystem.syncAndMergeLocalWithSupabase()` sẽ tự động kéo các tệp cũ từ đám mây về không gian tài khoản hiện tại (kèm lưu hash đối chiếu xung đột), sau đó gộp các tệp ở phạm vi `local` chưa tồn tại trong tài khoản và đưa vào hàng đợi tải lên. Tệp mẫu mặc định chưa chỉnh sửa và các phiên bản tệp cục bộ đã từng được gộp cho tài khoản đó sẽ được bỏ qua để tránh ghi đè hoặc khôi phục lại tệp đã xóa. Kiểm thử nằm trong `os-fs-sync.test.ts`.
 
@@ -26,3 +26,10 @@ WebOS không tự cài template khi khởi động hoặc mở liên kết chia 
 terminal-owner.ts chứa UUID chủ Cloud Terminal dùng chung cho UI và API Next.js. Giữ đồng nhất với OwnerID trong server/internal/terminal/service.go.
 
 appRecordsClient chỉ gửi yêu cầu đến app_records khi phiên Supabase trùng với tài khoản hiện tại. Lịch nhắc việc vẫn lưu cục bộ khi không có phiên hoặc khi truy vấn cloud thất bại. Nếu lỗi 42501, kiểm tra migration 0007 và chính sách app_records_owner_all.
+
+## Hàng đợi đồng bộ
+
+- Hàng đợi trong IndexedDB được nạp lại sau khi tải trang. Tệp còn thay đổi chưa gửi không bị bản đám mây ghi đè.
+- Tải từ Supabase Storage luôn dùng `cacheNonce` và `cache: "no-store"`. Bản cache cũ trông giống chỉnh sửa từ thiết bị khác và gây xung đột giả.
+- Lưu trong lúc bản trước đang tải lên được tính là tiếp nối bản đó, không phải xung đột.
+- `releaseFalseConflicts()` kiểm tra mỗi xung đột một lần sau khi tải trang: nếu đám mây vẫn giữ đúng bản máy này đồng bộ lần cuối, bản lưu mới nhất được gửi tiếp. Xung đột thật vẫn chờ người dùng chọn.

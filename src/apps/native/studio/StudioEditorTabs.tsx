@@ -107,7 +107,7 @@ function findActiveBreadcrumb(
   const fileMatches = (mod?: string) => {
     if (!mod) return true;
     const normMod = mod.replace(/\\/g, "/").replace(/^\/+/, "");
-    return normActive === normMod || normActive.endsWith(`/${normMod}`) || basename(normActive) === basename(normMod);
+    return normActive === normMod || normActive.endsWith(`/${normMod}`);
   };
   for (const cls of symbols.classes ?? []) {
     if (cls.library || !fileMatches(cls.module)) continue;
@@ -274,6 +274,16 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
     const activeEl = list.querySelector<HTMLElement>('[aria-selected="true"]');
     activeEl?.scrollIntoView({ block: "nearest" });
   }, [completion]);
+
+  useEffect(() => {
+    if (!activeTab) {
+      setLocalDirty(false);
+      return;
+    }
+    if (!dirtyFiles.has(activeTab)) {
+      setLocalDirty(false);
+    }
+  }, [activeTab, dirtyFiles]);
 
   const currentText = activeTab ? getFileText(activeTab) : "";
   const savedText = activeTab ? getSavedText(activeTab) : "";
@@ -458,13 +468,28 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
   );
 
   const updateLanguageAssist = useCallback(
-    (info: { text: string; offset: number; line: number; col: number; topPx: number; leftPx: number }, force = false) => {
+    (
+      info: {
+        text: string;
+        offset: number;
+        line: number;
+        col: number;
+        topPx: number;
+        leftPx: number;
+        reason?: "edit" | "select";
+      },
+      force = false,
+    ) => {
       if (!activeTab || !isAutolangActive) {
         setCompletion(null);
         setSignatureHelp(null);
         setCompilerSignatureHelp(null);
         setHoverInfo(null);
         return;
+      }
+      const allowCompletion = force || info.reason === "edit";
+      if (!allowCompletion) {
+        setCompletion(null);
       }
       const projectFiles = getProjectFiles?.() ?? {};
       const sig = getSignatureHelp(info.text, info.offset, projectFiles, activeTab);
@@ -517,9 +542,14 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
         }, 350);
       }
 
+      if (!allowCompletion) {
+        return;
+      }
       const charBefore = info.offset > 0 ? info.text[info.offset - 1] : "";
       const wordMatch = info.text.slice(0, info.offset).match(/[A-Za-z0-9_@]+$/);
-      const shouldShow = force || charBefore === "." || (wordMatch !== null && wordMatch[0].length >= 2);
+      const isMember = wordMatch !== null && info.text[info.offset - wordMatch[0].length - 1] === ".";
+      const shouldShow =
+        force || charBefore === "." || isMember || (wordMatch !== null && wordMatch[0].length >= 2);
       if (!shouldShow) {
         setCompletion(null);
         return;
@@ -813,11 +843,11 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
                 <Save className="size-3" aria-hidden />
               </ToolButton>
               <ToolButton title="Định dạng mã nguồn (Shift+Alt+F)" disabled={!canWrite} onClick={formatActive}>
-                <Sparkles className="size-3" aria-hidden /> Định dạng
+                <Sparkles className="size-3" aria-hidden /> <span className="@max-md:hidden">Định dạng</span>
               </ToolButton>
               {onOpenHistory ? (
                 <ToolButton title="Lịch sử phiên bản cục bộ" onClick={() => onOpenHistory(activeTab)}>
-                  <History className="size-3" aria-hidden /> Lịch sử
+                  <History className="size-3" aria-hidden /> <span className="@max-md:hidden">Lịch sử</span>
                 </ToolButton>
               ) : null}
               <ToolButton
@@ -874,7 +904,7 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
               placeholder="Tìm trong tệp..."
               aria-label="Tìm trong tệp"
               spellCheck={false}
-              className="os-field w-44 rounded px-2 py-1 font-mono"
+              className="os-field w-52! max-w-full rounded px-2! py-1! font-mono"
             />
 
             <div className="flex items-center gap-0.5">
@@ -958,7 +988,7 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
                 placeholder="Thay thế bằng..."
                 aria-label="Thay thế bằng"
                 spellCheck={false}
-                className="os-field w-44 rounded px-2 py-1 font-mono"
+                className="os-field w-52! max-w-full rounded px-2! py-1! font-mono"
               />
               <ToolButton
                 title="Thay thế vị trí hiện tại"
@@ -1011,16 +1041,9 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
             onChangeText={handleChangeText}
             onCursorChange={setCursor}
             onCaretOffsetChange={(info) => updateLanguageAssist(info, false)}
+            onBlur={() => setCompletion(null)}
             onKeyDownIntercept={handleEditorKeyIntercept}
-            onCompleteShortcut={(offset) => {
-              const text = getFileText(activeTab);
-              const line = text.slice(0, offset).split("\n").length;
-              const col = offset - text.lastIndexOf("\n", Math.max(0, offset - 1));
-              updateLanguageAssist(
-                { text, offset, line, col, topPx: 48, leftPx: 96 },
-                true,
-              );
-            }}
+            onCompleteShortcut={(info) => updateLanguageAssist(info, true)}
             onDefinitionShortcut={(offset) => onGoToDefinition?.(activeTab, getFileText(activeTab), offset)}
             onReferencesShortcut={(offset) => onFindReferences?.(activeTab, getFileText(activeTab), offset)}
             onRenameShortcut={(offset) => onRenameSymbol?.(activeTab, getFileText(activeTab), offset)}
@@ -1178,18 +1201,20 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
               ) : null}
             </button>
           ) : null}
-          <footer className="os-scroll flex shrink-0 items-center gap-3 overflow-x-auto whitespace-nowrap border-t border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600 [&>span]:shrink-0">
-            <span className="hidden max-w-44 truncate font-mono text-[var(--os-fg)] md:block">{displayPath(activeTab)}</span>
+          <div className="@container shrink-0">
+          <footer className="flex items-center gap-3 overflow-hidden whitespace-nowrap border-t border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600 [&>span]:shrink-0">
+            <span className="hidden min-w-0 max-w-44 shrink! truncate font-mono text-[var(--os-fg)] md:block">{displayPath(activeTab)}</span>
             <span>
               Dòng {cursor.line}, cột {cursor.col}
             </span>
-            <span>{cursor.lineCount} dòng</span>
+            <span className="@max-md:hidden">{cursor.lineCount} dòng</span>
             <span>{languageLabel(activeTab)}</span>
-            {autoSaveHint ? <span className="text-[var(--os-muted)]">{autoSaveHint}</span> : null}
+            {autoSaveHint ? <span className="text-[var(--os-muted)] @max-lg:hidden">{autoSaveHint}</span> : null}
             <span className={cn("ml-auto", (dirtyFiles.has(activeTab) || localDirty) && "font-semibold text-[#b45309]")}>
               {dirtyFiles.has(activeTab) || localDirty ? "Chưa lưu" : "Đã lưu"}
             </span>
           </footer>
+          </div>
         </div>
       ) : (
         <div className="os-scroll flex min-h-0 flex-1 flex-col items-center justify-center-safe gap-2 overflow-y-auto p-5 text-center [&>*]:shrink-0">

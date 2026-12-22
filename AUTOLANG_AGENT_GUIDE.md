@@ -57,6 +57,7 @@ Các trường chính của một ứng dụng Autolang:
 - Các hàm vòng đời có thể `@override`: `fun onCreate()`, `fun onOpenFile(path: String)`, `fun onFocus()`, `fun onBlur()`, `fun onFileChanged(path: String)`, `fun onClose()`, `fun onEvent(eventType: String, nodeId: String, value: String)`, `fun onResize(width: Int, height: Int)`, `fun onTimer(id: String)`, `fun onShortcut(id: String)`, `fun onThemeChanged()`, `fun onBuild(): Widget`.
 - Khi cửa sổ bật `OsWindow.setDirty(true)`, shell sẽ tự hiển thị hộp thoại xác nhận trước khi đóng.
 - Hỗ trợ tự động lưu trường ở cấp top-level của lớp `Application` qua `rememberSaveable("key", defaultValue)` cho các kiểu `Int`, `String`, `Bool`/`Boolean`, `Double`, `String[]`, `Int[]`, lớp dữ liệu JSON và `Array<Class>`.
+- Trường `var` thường trở về giá trị khởi tạo ở mỗi sự kiện. Dữ liệu cần giữ giữa hai lần bấm phải dùng `rememberSaveable`, `OsState` hoặc `OsPreferences`. `rememberSaveable` dùng được cả trong app tự quản lý một phần trạng thái.
 
 ### 2.3. Vòng đời Terminal (`class ... extends TerminalApplication`)
 
@@ -111,10 +112,10 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 | `OsApp` | `launchFile(): String`, `open(appId: String, filePath: String = "")`, `openWith(filePath: String, appId: String = "")` | Đọc tệp mở kèm, khởi chạy app hoặc mở tệp bằng app phù hợp |
 | `OsAuth` | `userId(): String`, `can(key: String): Bool` | Định danh và quyền từ shell |
 | `OsClipboard` | `get(): String`, `set(text: String)`, `clear(): Void`, `hasText(): Bool` | Bộ nhớ tạm |
-| `OsTimer` | `setTimeout(id: String, delayMs: Int): Bool`, `setInterval(id: String, intervalMs: Int): Bool`, `cancel(id: String): Void`, `cancelAll(): Void` | Hẹn giờ trong phiên chạy; gọi callback `@override fun onTimer(id: String)` |
+| `OsTimer` | `setTimeout(id: String, delayMs: Int): Bool`, `setInterval(id: String, intervalMs: Int): Bool`, `cancel(id: String): Void`, `cancelAll(): Void` | Hẹn giờ trong phiên chạy; gọi callback `@override fun onTimer(id: String)`. Nhịp đến khi app bận được gộp lại; timer có callback lỗi bị hủy. Không dùng trong app Terminal |
 | `OsPreferences` | `setString/getString`, `setInt/getInt`, `setBool/getBool`, `has(key): Bool`, `remove(key): Void`, `clear(): Void` | Cấu hình bền vững theo ứng dụng (lưu trong `preferences.json`) |
-| `OsKeyboard` | `register(id: String, shortcut: String): Void`, `unregister(id: String): Void`, `clear(): Void`, `listJson(): String` | Đăng ký phím tắt cục bộ (tối đa 64 mục); tự động đồng bộ lên cửa sổ đang focus và gọi `@override fun onShortcut(id: String)` (bỏ qua khi đang gõ bộ gõ IME hoặc nhấn phím đơn không kèm `Ctrl`/`Alt`/`Meta` trong ô nhập liệu) |
-| `OsTheme` | `isDark(): Bool`, `mode(): String`, `primary(): String`, `background(): String`, `foreground(): String`, `accent(): String` | Đọc chủ đề giao diện; cập nhật qua `@override fun onThemeChanged()` |
+| `OsKeyboard` | `register(id: String, shortcut: String): Void`, `unregister(id: String): Void`, `clear(): Void`, `listJson(): String` | Đăng ký phím tắt cục bộ (tối đa 64 mục); tự động đồng bộ lên cửa sổ đang focus và gọi `@override fun onShortcut(id: String)` (bỏ qua khi đang gõ bộ gõ IME hoặc nhấn phím đơn không kèm `Ctrl`/`Alt`/`Meta` trong ô nhập liệu, trừ `Enter` trong ô một dòng) |
+| `OsTheme` | `isDark(): Bool`, `mode(): String`, `primary(): String`, `background(): String`, `foreground(): String`, `accent(): String` | Đọc chủ đề giao diện (WebOS hiện luôn báo `light`); cập nhật qua `@override fun onThemeChanged()` |
 
 ---
 

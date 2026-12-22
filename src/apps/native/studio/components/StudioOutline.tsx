@@ -36,7 +36,7 @@ function matchesFile(modulePath: string | undefined, activeFile: string | null):
   if (!modulePath || !activeFile) return true;
   const normMod = modulePath.replace(/\\/g, "/").replace(/^\/+/, "");
   const normActive = activeFile.replace(/\\/g, "/").replace(/^\/+/, "");
-  return normActive === normMod || normActive.endsWith(`/${normMod}`) || basename(normActive) === basename(normMod);
+  return normActive === normMod || normActive.endsWith(`/${normMod}`);
 }
 
 export function buildOutlineTree(

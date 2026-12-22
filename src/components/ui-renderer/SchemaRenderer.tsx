@@ -124,12 +124,14 @@ const TEXT_TAG: Record<UITextVariant, "h1" | "h2" | "p"> = {
  */
 function useFieldValue(instanceId: string, nodeId: string, externalValue: string) {
   const [value, setValue] = useState(externalValue);
-  const focused = useRef(false);
+  // True from the first keystroke until blur: a late echo must not replace newer
+  // text, but a focused field nobody is typing in still follows the app.
+  const editing = useRef(false);
   const dirty = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (!focused.current) setValue(externalValue);
+    if (!editing.current) setValue(externalValue);
   }, [externalValue]);
 
   useEffect(
@@ -141,6 +143,7 @@ function useFieldValue(instanceId: string, nodeId: string, externalValue: string
 
   const onChange = (next: string) => {
     setValue(next);
+    editing.current = true;
     dirty.current = true;
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
@@ -164,11 +167,8 @@ function useFieldValue(instanceId: string, nodeId: string, externalValue: string
   return {
     value,
     onChange,
-    onFocus: () => {
-      focused.current = true;
-    },
     onBlur: () => {
-      focused.current = false;
+      editing.current = false;
       flush();
     },
   };
@@ -205,6 +205,7 @@ const InputNode = memo(function InputNode({ node, instanceId }: { node: Extract<
         ) : null}
         <input
           id={domId}
+          data-field-id={node.id}
           type={node.inputType ?? "text"}
           min={node.inputType === "number" ? node.min : undefined}
           max={node.inputType === "number" ? node.max : undefined}
@@ -225,7 +226,6 @@ const InputNode = memo(function InputNode({ node, instanceId }: { node: Extract<
           value={field.value}
           placeholder={node.placeholder}
           onChange={(event) => field.onChange(event.target.value)}
-          onFocus={field.onFocus}
           onBlur={field.onBlur}
           spellCheck={false}
           autoComplete="off"
@@ -272,7 +272,6 @@ const TextareaNode = memo(function TextareaNode({ node, instanceId }: { node: Ex
         value={field.value}
         placeholder={node.placeholder}
         onChange={(event) => field.onChange(event.target.value)}
-        onFocus={field.onFocus}
         onBlur={field.onBlur}
         spellCheck={false}
       />

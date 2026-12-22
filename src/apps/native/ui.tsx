@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/cn";
 
@@ -41,7 +41,7 @@ export function ToolButton({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "inline-flex h-7 max-md:h-9 max-md:min-w-9 justify-center items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors",
+        "inline-flex h-7 whitespace-nowrap max-md:h-9 max-md:min-w-9 justify-center items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors",
         "border-[var(--os-line)] bg-[var(--os-card-bg)] text-[var(--os-fg)] hover:bg-white disabled:cursor-not-allowed disabled:opacity-45",
         active && "border-[var(--os-accent)]/45 bg-[var(--os-accent)]/12 text-[var(--os-accent)]",
         tone === "primary" &&
@@ -116,12 +116,35 @@ export function Dialog({
   children,
   onClose,
   width = "max-w-sm",
+  footer,
+  className,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   width?: string;
+  /** Thanh nút cố định ở đáy, luôn hiển thị khi nội dung cuộn. */
+  footer?: ReactNode;
+  className?: string;
 }) {
+  const panelRef = useRef<HTMLElement>(null);
+  // Read on first render: by the time effects run, an autoFocus field already has focus.
+  const [opener] = useState(() =>
+    typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null,
+  );
+
+  // Take focus so shortcuts stop reaching the editor behind, and give it back on close.
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+    return () => {
+      // Strict Mode also runs this while the dialog is still open.
+      if (panel?.isConnected || !opener?.isConnected) return;
+      const active = document.activeElement;
+      if (!active || active === document.body) opener.focus({ preventScroll: true });
+    };
+  }, [opener]);
+
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") onClose();
@@ -139,12 +162,14 @@ export function Dialog({
       }}
     >
       <section
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={cn("os-scroll max-h-full w-full overflow-y-auto rounded-xl border border-[var(--os-line)] bg-[var(--os-surface-strong)] shadow-[0_24px_70px_-24px_rgb(15_23_42_/_0.4)]", width)}
+        className={cn("os-scroll max-h-full w-full overflow-y-auto rounded-xl outline-none border border-[var(--os-line)] bg-[var(--os-surface-strong)] shadow-[0_24px_70px_-24px_rgb(15_23_42_/_0.4)]", width, className)}
       >
-        <header className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-[var(--os-line-soft)] bg-white px-4 py-3">
+        <header className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-[var(--os-line-soft)] bg-[var(--os-theme-surface)] px-4 py-3">
           <h2 className="text-[13px] font-semibold text-[var(--os-fg)]">{title}</h2>
           <button
             type="button"
@@ -156,6 +181,11 @@ export function Dialog({
           </button>
         </header>
         <div className="px-3.5 py-3">{children}</div>
+        {footer ? (
+          <footer className="sticky bottom-0 z-10 border-t border-[var(--os-line-soft)] bg-[var(--os-theme-surface)] px-3.5 py-2.5">
+            {footer}
+          </footer>
+        ) : null}
       </section>
     </div>
   );

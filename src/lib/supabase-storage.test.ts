@@ -1,14 +1,35 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { clearSyncQueueForTests, enqueueSyncOperation, listSyncOperations } from "./sync-queue";
-import { flushUserSyncQueue, retryUserSyncQueue, toUsersBucketKey } from "./supabase-storage";
+import * as syncQueue from "./sync-queue";
+import {
+  clearSyncQueueForTests,
+  computeContentHash,
+  enqueueSyncOperation,
+  getKnownRemoteHash,
+  listSyncOperations,
+  markSyncOperationConflict,
+  setKnownRemoteHash,
+  updateSyncOperation,
+} from "./sync-queue";
+import {
+  flushUserSyncQueue,
+  queueUserFileUpload,
+  resolveSyncConflict,
+  retryUserSyncQueue,
+  toUsersBucketKey,
+} from "./supabase-storage";
 
 const files = new Map<string, Blob>();
+const localFiles = new Map<string, string>();
+const mockWriteText = vi.fn(async (path: string, text: string) => {
+  localFiles.set(path, text);
+});
+
 const bucket = {
   upload: vi.fn(async (key: string, blob: Blob) => {
     files.set(key, blob);
     return { error: null };
   }),
-  download: async (key: string) => ({ data: files.get(key), error: null }),
+  download: vi.fn(async (key: string) => ({ data: files.get(key), error: null })),
   remove: async ([key]: string[]) => {
     files.delete(key);
     return { error: null };
@@ -18,18 +39,32 @@ vi.mock("@/utils/supabase/client", () => ({
   createClient: () => ({ storage: { from: () => bucket } }),
 }));
 vi.mock("@/lib/supabase-tables", () => ({ indexClassifiedFileMeta: async () => {} }));
+vi.mock("@/lib/os-fs", () => ({
+  osFs: {
+    writeText: (path: string, text: string) => mockWriteText(path, text),
+  },
+}));
 
 const userId = "solo";
 const a = "/home/a.txt";
 const b = "/home/b.txt";
 const read = (path: string) => files.get(toUsersBucketKey(userId, path))?.text();
+const setRemote = (path: string, text: string) =>
+  files.set(toUsersBucketKey(userId, path), new Blob([text], { type: "text/plain;charset=utf-8" }));
 const save = (path: string, content: string) =>
   enqueueSyncOperation({ userId, operation: "upload", path, content });
 
 beforeEach(() => {
   clearSyncQueueForTests();
   files.clear();
+  localFiles.clear();
   bucket.upload.mockClear();
+  bucket.download.mockClear();
+  mockWriteText.mockClear();
+  mockWriteText.mockImplementation(async (path: string, text: string) => {
+    localFiles.set(path, text);
+  });
+  vi.restoreAllMocks();
 });
 
 it("keeps both versions after an offline move and recreation of the original file", async () => {
@@ -63,4 +98,178 @@ it("retries rejected requests without blocking other files", async () => {
   await retryUserSyncQueue(userId);
   expect(await read(a)).toBe("retry");
   expect(listSyncOperations(userId)).toHaveLength(0);
+});
+
+it("resolves a conflict with keep-local using the newest queued upload and unblocks the queue", async () => {
+  setRemote(a, "cloud-v2");
+  setKnownRemoteHash(userId, a, computeContentHash("cloud-v1"));
+  const first = save(a, "local-v1");
+  markSyncOperationConflict(userId, first.id, computeContentHash("cloud-v2"));
+  // Queue a newer local save behind the conflict
+  save(a, "local-v2");
+  save(b, "other");
+
+  const result = await resolveSyncConflict(userId, first.id, "keep-local");
+  expect(result).toEqual({ ok: true });
+  expect(await read(a)).toBe("local-v2");
+  expect(getKnownRemoteHash(userId, a)).toBe(computeContentHash("local-v2"));
+
+  // Flush runs asynchronously after resolveSyncConflict releases the lock
+  await vi.waitFor(async () => {
+    expect(await read(b)).toBe("other");
+  });
+  expect(listSyncOperations(userId)).toHaveLength(0);
+});
+
+it("resolves a conflict with use-cloud by backing up local content first without re-queueing an upload", async () => {
+  setRemote(a, "cloud-v2");
+  setKnownRemoteHash(userId, a, computeContentHash("cloud-v1"));
+  const first = save(a, "local-v1");
+  markSyncOperationConflict(userId, first.id, computeContentHash("cloud-v2"));
+  save(a, "local-v2");
+
+  // Simulate osFs.writeText calling queueUserFileUpload on write
+  mockWriteText.mockImplementation(async (path: string, text: string) => {
+    localFiles.set(path, text);
+    queueUserFileUpload(userId, path, text);
+  });
+
+  const result = await resolveSyncConflict(userId, first.id, "use-cloud");
+  expect(result).toEqual({ ok: true });
+
+  const backupEntry = [...localFiles.entries()].find(([path]) => path.startsWith("/home/Documents/a.txt."));
+  expect(backupEntry).toBeDefined();
+  expect(backupEntry?.[1]).toBe("local-v2");
+  expect(localFiles.get(a)).toBe("cloud-v2");
+  expect(getKnownRemoteHash(userId, a)).toBe(computeContentHash("cloud-v2"));
+  // No upload should remain queued for the conflicted path itself (only the backup file may be queued).
+  const remaining = listSyncOperations(userId);
+  expect(remaining.filter((op) => op.path === a)).toHaveLength(0);
+  expect(remaining.every((op) => op.path === backupEntry?.[0])).toBe(true);
+});
+
+it("aborts use-cloud when backup fails without losing conflict or queued uploads", async () => {
+  setRemote(a, "cloud-v2");
+  const first = save(a, "local-v1");
+  markSyncOperationConflict(userId, first.id, computeContentHash("cloud-v2"));
+  mockWriteText.mockRejectedValueOnce(new Error("disk full"));
+
+  const result = await resolveSyncConflict(userId, first.id, "use-cloud");
+  expect(result.ok).toBe(false);
+  expect(result.error).toContain("sao lưu");
+  expect(localFiles.get(a)).toBeUndefined();
+  expect(listSyncOperations(userId)).toHaveLength(1);
+  expect(listSyncOperations(userId)[0].status).toBe("conflict");
+});
+
+it("returns ok:false and refreshes recorded hash when remote changed again", async () => {
+  setRemote(a, "cloud-v3");
+  const op = save(a, "local-v1");
+  markSyncOperationConflict(userId, op.id, computeContentHash("cloud-v2"));
+
+  const result = await resolveSyncConflict(userId, op.id, "keep-local");
+  expect(result.ok).toBe(false);
+  expect(listSyncOperations(userId)[0].remoteHash).toBe(computeContentHash("cloud-v3"));
+  expect(await read(a)).toBe("cloud-v3");
+});
+
+it("changes nothing when re-downloading remote fails during conflict resolution", async () => {
+  setRemote(a, "cloud-v2");
+  const op = save(a, "local-v1");
+  markSyncOperationConflict(userId, op.id, computeContentHash("cloud-v2"));
+  bucket.download.mockResolvedValueOnce({ data: undefined, error: new Error("network") as never });
+
+  const result = await resolveSyncConflict(userId, op.id, "use-cloud");
+  expect(result.ok).toBe(false);
+  expect(mockWriteText).not.toHaveBeenCalled();
+  expect(listSyncOperations(userId)).toHaveLength(1);
+  expect(listSyncOperations(userId)[0].status).toBe("conflict");
+});
+
+it("refuses auto-resolution when a move or delete is queued after the conflict", async () => {
+  setRemote(a, "cloud-v2");
+  const op = save(a, "local-v1");
+  markSyncOperationConflict(userId, op.id, computeContentHash("cloud-v2"));
+  enqueueSyncOperation({ userId, operation: "move", path: a, targetPath: b });
+
+  const result = await resolveSyncConflict(userId, op.id, "keep-local");
+  expect(result.ok).toBe(false);
+  expect(listSyncOperations(userId)[0].status).toBe("conflict");
+});
+
+it("accepts a stale baseline refreshed by another tab when the queued op is newer", async () => {
+  setRemote(a, "tab1-v2");
+  setKnownRemoteHash(userId, a, computeContentHash("v1"));
+  const op = save(a, "tab2-v3");
+  const baselineTime = op.updatedAt - 100;
+  vi.spyOn(syncQueue, "readPersistedRemoteBaseline").mockResolvedValueOnce({
+    hash: computeContentHash("tab1-v2"),
+    updatedAt: baselineTime,
+  });
+
+  const res = await flushUserSyncQueue(userId);
+  expect(res).toEqual({ synced: 1, failed: 0, conflicts: 0 });
+  expect(await read(a)).toBe("tab2-v3");
+  expect(getKnownRemoteHash(userId, a)).toBe(computeContentHash("tab2-v3"));
+});
+
+it("keeps conflict when queued op is older than the persisted baseline from another tab", async () => {
+  setRemote(a, "tab1-v2");
+  setKnownRemoteHash(userId, a, computeContentHash("v1"));
+  const op = save(a, "tab2-old");
+  const newerBaselineTime = op.updatedAt + 5_000;
+  updateSyncOperation(userId, op.id, { updatedAt: op.updatedAt });
+  vi.spyOn(syncQueue, "readPersistedRemoteBaseline").mockResolvedValueOnce({
+    hash: computeContentHash("tab1-v2"),
+    updatedAt: newerBaselineTime,
+  });
+
+  const res = await flushUserSyncQueue(userId);
+  expect(res).toEqual({ synced: 0, failed: 0, conflicts: 1 });
+  expect(await read(a)).toBe("tab1-v2");
+  expect(listSyncOperations(userId)[0].status).toBe("conflict");
+});
+
+it("downloads the live object instead of a cached copy", async () => {
+  setRemote(a, "v1");
+  setKnownRemoteHash(userId, a, computeContentHash("v1"));
+  save(a, "v2");
+  await flushUserSyncQueue(userId);
+  const call = bucket.download.mock.calls[0] as unknown[];
+  expect(call[1]).toEqual({ cacheNonce: expect.any(String) });
+  expect(call[2]).toEqual({ cache: "no-store" });
+});
+
+it("does not report a conflict for a save made while the previous one uploads", async () => {
+  setRemote(a, "v0");
+  setKnownRemoteHash(userId, a, computeContentHash("v0"));
+  save(a, "v1");
+  bucket.upload.mockImplementationOnce(async (key, blob) => {
+    files.set(key, blob);
+    save(a, "v2");
+    return { error: null };
+  });
+  expect(await flushUserSyncQueue(userId)).toEqual({ synced: 2, failed: 0, conflicts: 0 });
+  expect(await read(a)).toBe("v2");
+});
+
+it("releases a false conflict and uploads only the newest save", async () => {
+  setRemote(a, "base");
+  setKnownRemoteHash(userId, a, computeContentHash("base"));
+  const first = save(a, "local-v1");
+  markSyncOperationConflict(userId, first.id, computeContentHash("stale cached copy"));
+  save(a, "local-v2");
+  expect(await flushUserSyncQueue(userId)).toEqual({ synced: 1, failed: 0, conflicts: 0 });
+  expect(await read(a)).toBe("local-v2");
+  expect(listSyncOperations(userId)).toHaveLength(0);
+});
+
+it("keeps a real conflict for the user to decide", async () => {
+  setRemote(a, "other device");
+  setKnownRemoteHash(userId, a, computeContentHash("base"));
+  const op = save(a, "local");
+  markSyncOperationConflict(userId, op.id, computeContentHash("other device"));
+  await flushUserSyncQueue(userId);
+  expect(await read(a)).toBe("other device");
+  expect(listSyncOperations(userId)[0].status).toBe("conflict");
 });

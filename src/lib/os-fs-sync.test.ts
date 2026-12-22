@@ -25,6 +25,7 @@ vi.mock("@/lib/supabase-storage", () => ({
 }));
 
 import { OsFileSystem } from "@/lib/os-fs";
+import { clearSyncQueueForTests, enqueueSyncOperation } from "@/lib/sync-queue";
 
 describe("OsFileSystem syncAndMergeLocalWithSupabase", () => {
   const storage = new Map<string, string>();
@@ -92,6 +93,31 @@ describe("OsFileSystem syncAndMergeLocalWithSupabase", () => {
     expect(await fs.exists("/home/Documents/once.txt")).toBe(false);
     expect(queuedUploads).toHaveLength(0);
     expect(flushMock).not.toHaveBeenCalled();
+  });
+
+  it("never pulls over unsynced edits or brings back an unsynced delete", async () => {
+    const userId = "user-4";
+    const fs = new OsFileSystem({ backend: "memory", enforcePermissions: true });
+    useAuthStore.getState().setSupabaseUser({ id: userId, role: "editor" });
+    await fs.setUserScope(userId);
+    await fs.writeText("/home/Documents/draft.txt", "unsynced edit");
+    enqueueSyncOperation({ userId, path: "/home/Documents/draft.txt", operation: "upload", content: "unsynced edit" });
+    enqueueSyncOperation({ userId, path: "/home/Documents/old", operation: "delete" });
+
+    const newer = Date.now() + 60_000;
+    remoteFiles.set("/home/Documents/draft.txt", { text: "cloud", updatedAt: newer });
+    remoteFiles.set("/home/Documents/old/a.txt", { text: "deleted here", updatedAt: newer });
+    remoteFiles.set("/home/Documents/older.txt", { text: "unrelated", updatedAt: newer });
+
+    try {
+      expect(await fs.syncAndMergeLocalWithSupabase()).toEqual({ pulled: 1, merged: 0 });
+      expect(await fs.readText("/home/Documents/draft.txt")).toBe("unsynced edit");
+      expect(await fs.exists("/home/Documents/old/a.txt")).toBe(false);
+      expect(await fs.readText("/home/Documents/older.txt")).toBe("unrelated");
+      expect(flushMock).toHaveBeenCalledWith(userId);
+    } finally {
+      clearSyncQueueForTests(userId);
+    }
   });
 
   it("does nothing when cloud sync is disabled", async () => {

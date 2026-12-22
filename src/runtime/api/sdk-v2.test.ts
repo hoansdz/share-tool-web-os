@@ -193,7 +193,7 @@ class V2App extends Application {
       expect((await engine.dispatchEvent({ type: "timer", nodeId: "tick", value: "", seq: 1 })).ok).toBe(true);
       expect((await engine.dispatchEvent({ type: "shortcut", nodeId: "save", value: "", seq: 2 })).ok).toBe(true);
       expect((await engine.dispatchEvent({ type: "themechanged", nodeId: "theme", value: "", seq: 3 })).ok).toBe(true);
-      expect(lastSchema).toContain("theme:dark|");
+      expect(lastSchema).toContain("theme:light|");
     } finally {
       engine.destroy();
       await host.shutdown();

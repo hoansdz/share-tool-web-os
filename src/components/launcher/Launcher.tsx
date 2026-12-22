@@ -14,6 +14,7 @@ import { useAuthStore } from "@/store/auth-store";
 import { useOpenWithStore } from "@/store/open-with-store";
 import { useShellStore } from "@/store/shell-store";
 import { cn } from "@/lib/cn";
+import { foldSearchText } from "@/lib/search-text";
 
 type SpotlightEntry =
   | {
@@ -139,7 +140,7 @@ export function Launcher() {
 
     // Trên điện thoại chỉ hiện ứng dụng có khai báo hỗ trợ mobile trong manifest.
     const allApps = [...builtIns, ...extras].filter((app) => !mobile || app.supportsMobile);
-    const needle = query.trim().toLowerCase();
+    const needle = foldSearchText(query.trim());
 
     if (!needle) {
       return allApps.map((app) => ({
@@ -196,9 +197,9 @@ export function Launcher() {
     for (const action of systemActions) {
       if (
         needle.startsWith(">") ||
-        `${action.id} ${action.title} ${action.subtitle}`.toLowerCase().includes(commandNeedle)
+        foldSearchText(`${action.id} ${action.title} ${action.subtitle}`).includes(commandNeedle)
       ) {
-        if (!commandNeedle || `${action.id} ${action.title}`.toLowerCase().includes(commandNeedle)) {
+        if (!commandNeedle || foldSearchText(`${action.id} ${action.title}`).includes(commandNeedle)) {
           entries.push({
             kind: "action",
             key: `act:${action.id}`,
@@ -212,7 +213,7 @@ export function Launcher() {
     }
 
     for (const app of allApps) {
-      const haystack = `${app.label} ${app.id} ${app.description}`.toLowerCase();
+      const haystack = foldSearchText(`${app.label} ${app.id} ${app.description}`);
       if (haystack.includes(needle)) {
         entries.push({
           kind: "app",
@@ -228,7 +229,7 @@ export function Launcher() {
     }
 
     for (const file of files) {
-      if (`${file.name} ${file.path}`.toLowerCase().includes(needle)) {
+      if (foldSearchText(`${file.name} ${file.path}`).includes(needle)) {
         entries.push({
           kind: "file",
           key: `file:${file.path}`,

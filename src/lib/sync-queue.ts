@@ -232,6 +232,33 @@ export function getKnownRemoteHash(userId: string, path: string): string | undef
   return knownRemoteHashesByUser.get(sanitizeUserScopeId(userId))?.get(path);
 }
 
+export async function readPersistedRemoteBaseline(
+  userId: string,
+  path: string,
+): Promise<{ hash: string; updatedAt: number } | null> {
+  const scope = sanitizeUserScopeId(userId);
+  const db = await openDb();
+  if (!db || !db.objectStoreNames.contains(BASELINE_STORE_NAME)) return null;
+  const key = `${scope}\0${path}`;
+  return new Promise<{ hash: string; updatedAt: number } | null>((resolve) => {
+    try {
+      const tx = db.transaction(BASELINE_STORE_NAME, "readonly");
+      const req = tx.objectStore(BASELINE_STORE_NAME).get(key);
+      req.onsuccess = () => {
+        const row = req.result as { hash?: unknown; updatedAt?: unknown } | undefined;
+        if (row && typeof row.hash === "string" && typeof row.updatedAt === "number") {
+          resolve({ hash: row.hash, updatedAt: row.updatedAt });
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 export function setKnownRemoteHash(userId: string, path: string, hash: string | undefined): void {
   const scope = sanitizeUserScopeId(userId);
   let map = knownRemoteHashesByUser.get(scope);
@@ -429,6 +456,18 @@ export function markSyncOperationFailed(userId: string, opId: string, errorMessa
     nextRetryAt: Date.now() + computeBackoffMs(retryCount),
     lastError: errorMessage,
   });
+}
+
+/** Uploads of `op.path` queued after `op`, up to the next move or delete of that path. */
+export function listLaterUploads(userId: string, op: SyncOperation): SyncOperation[] {
+  const ops = opsByUser.get(sanitizeUserScopeId(userId)) ?? [];
+  const later: SyncOperation[] = [];
+  for (const item of ops.slice(ops.findIndex((candidate) => candidate.id === op.id) + 1)) {
+    if (item.path !== op.path && item.targetPath !== op.path) continue;
+    if (item.operation !== "upload") break;
+    later.push(item);
+  }
+  return later;
 }
 
 export function markSyncOperationConflict(

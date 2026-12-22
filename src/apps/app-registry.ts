@@ -5,7 +5,7 @@ import {
   saveCustomApp,
   type CustomAppPackage,
 } from "@/apps/custom-apps";
-import { buildProjectManifest, PROJECT_TEMPLATES, type ProjectTemplate } from "@/apps/native/studio/templates";
+import { buildProjectManifest, PROJECT_TEMPLATES, RELEASED_STARTER_HASHES, type ProjectTemplate } from "@/apps/native/studio/templates";
 import { listBuiltInApps, nativeManifest } from "@/apps/registry";
 import { editorAliases, editorAppId } from "@/lib/editor-links";
 import { listInstalls, recordInstall, type InstallRecord } from "@/lib/install-repository";
@@ -198,6 +198,10 @@ function detectTemplateStatus(
       compareVersions(latestVersion, pkg.manifest.version) > 0;
     return { modified, updateAvailable, latestVersion };
   }
+
+  // Older builds lost the hash when the app was opened: recognise released code.
+  const released = currentHash !== latestHash && Boolean(RELEASED_STARTER_HASHES[tpl.id]?.includes(currentHash));
+  if (released) return { modified: false, updateAvailable: true, latestVersion };
 
   const modified = currentHash !== latestHash;
   const updateAvailable = compareVersions(latestVersion, pkg.manifest.version) > 0;

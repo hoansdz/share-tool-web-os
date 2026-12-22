@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { checkAutolangSyntaxAndTypes } from "./autolang-check";
 import { buildProjectManifest, hasLegacyAutolangApi, PROJECT_TEMPLATES, validateProjectFiles } from "./templates";
 
 const BASE_MANIFEST = {
@@ -117,4 +118,17 @@ describe("validateProjectFiles", () => {
       expect(hasLegacyAutolangApi(entrySource, tpl.files)).toBe(false);
     }
   });
+});
+
+describe("blank Studio template", () => {
+  it("is the first template and the default selection", () => {
+    expect(PROJECT_TEMPLATES[0]).toMatchObject({ id: "blank-app", name: "Ứng dụng trống", engine: "autolang" });
+  });
+
+  it("compiles with the real Autolang compiler and has no errors", async () => {
+    const tpl = PROJECT_TEMPLATES.find((item) => item.id === "blank-app");
+    if (!tpl) throw new Error("missing blank-app template");
+    const diagnostics = await checkAutolangSyntaxAndTypes({ entryFile: tpl.entry, files: tpl.files });
+    expect(diagnostics.filter((item) => item.severity === "error")).toEqual([]);
+  }, 30_000);
 });

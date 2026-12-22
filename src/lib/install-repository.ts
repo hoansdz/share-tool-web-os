@@ -79,6 +79,16 @@ export async function recordInstall(record: InstallRecord): Promise<void> {
   notifySync();
 }
 
+/**
+ * Makes sure an opened app has an install record. An existing record is kept,
+ * because its `templateHash` and `source` decide whether the app can be updated.
+ */
+export async function recordLaunch(appId: string, version: string): Promise<void> {
+  const existing = (await listInstalls()).find((record) => record.appId === appId);
+  if (existing?.version === version) return;
+  await recordInstall({ ...existing, appId, version, installedAt: Date.now() });
+}
+
 export async function removeInstall(appId: string): Promise<void> {
   const db = await getDb();
   if (!db) {

@@ -13,7 +13,7 @@ import { cancelAppSchedule, clearAppSchedulesForApp, startAppScheduler, upsertAp
 import {
   listInstalls,
   mergeRemoteInstalls,
-  recordInstall,
+  recordLaunch,
   setInstallSyncHandler,
   type InstallRecord,
 } from "@/lib/install-repository";
@@ -158,7 +158,7 @@ function ensureFsWatch(): void {
   });
 }
 
-function centeredRect(width: number, height: number, cascade: number) {
+export function centeredRect(width: number, height: number, cascade: number) {
   const viewportWidth = typeof window === "undefined" ? 1280 : window.innerWidth;
   const viewportHeight = typeof window === "undefined" ? 800 : window.innerHeight;
   // Keep new windows inside the desktop area: below the menu bar and above the taskbar.
@@ -167,8 +167,9 @@ function centeredRect(width: number, height: number, cascade: number) {
   const w = Math.max(320, Math.min(width, viewportWidth - 48));
   const h = Math.min(Math.max(280, height), Math.max(280, availableHeight - 24));
   const offset = (cascade % 6) * 20;
-  const x = Math.max(16, Math.round((viewportWidth - w) / 2) + offset - 50);
-  const y = Math.max(8, Math.round((availableHeight - h) / 2) + offset - 24);
+  // The cascade offset must not push the bottom of a tall window behind the taskbar.
+  const x = Math.max(16, Math.min(Math.round((viewportWidth - w) / 2) + offset - 50, viewportWidth - w - 8));
+  const y = Math.max(8, Math.min(Math.round((availableHeight - h) / 2) + offset - 24, availableHeight - h - 8));
   return { x, y, width: w, height: h };
 }
 
@@ -662,7 +663,7 @@ export async function openApp(appId: string, options: OpenAppOptions = {}): Prom
     if (!installed.has(appId)) {
       installed.add(appId);
       if (auth.can("apps.install")) {
-        void recordInstall({ appId, version: loadedManifest.version, installedAt: Date.now() }).catch(() => undefined);
+        void recordLaunch(appId, loadedManifest.version).catch(() => undefined);
       }
     }
 

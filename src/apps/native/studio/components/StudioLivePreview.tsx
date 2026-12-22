@@ -25,6 +25,7 @@ import {
   type PreviewSessionState,
 } from "@/runtime/preview/preview-manager";
 import { captureDomUiState } from "@/runtime/preview/state-persistence";
+import type { RuntimeExceptionInfo, RuntimeStackFrame } from "@/runtime/contracts/engine";
 import { parseManifest, type ToolManifest } from "@/runtime/contracts/manifest";
 import { useAuthStore } from "@/store/auth-store";
 import { checkAutolangInWorker } from "../autolang-check-client";
@@ -78,11 +79,20 @@ function savePrefs(prefs: PreviewPrefs): void {
   }
 }
 
+interface PreviewError {
+  message: string;
+  location?: { file: string; line?: number };
+  exception?: RuntimeExceptionInfo | null;
+}
+
 export interface StudioLivePreviewProps {
   activeAppContext: ActiveAppContext | null;
   saveRevision: number;
-  getProjectFiles(): Record<string, string>;
+  /** Whole project keyed by path relative to the app folder, unsaved buffers included. */
+  getProjectFiles(): Promise<Record<string, string>>;
   appendOutput(line: string): void;
+  /** Opens a project file (path relative to the app folder) at a line. */
+  onOpenLocation(file: string, line?: number): void;
   onClose(): void;
 }
 
@@ -98,13 +108,14 @@ export function StudioLivePreview({
   saveRevision,
   getProjectFiles,
   appendOutput,
+  onOpenLocation,
   onClose,
 }: StudioLivePreviewProps) {
   const userId = useAuthStore((state) => state.user.id) || "local";
   const projectId = activeAppContext?.appId ?? "";
   const [prefs, setPrefs] = useState<PreviewPrefs>(DEFAULT_PREFS);
   const [session, setSession] = useState<PreviewSessionState | null>(null);
-  const [lastError, setLastError] = useState<string | null>(null);
+  const [lastError, setLastError] = useState<PreviewError | null>(null);
   const previewContainerRef = useRef<HTMLDivElement | null>(null);
   const lastLogCountRef = useRef(0);
   const lastSaveRevRef = useRef(saveRevision);
@@ -146,9 +157,14 @@ export function StudioLivePreview({
     source: string;
     modules: Record<string, string>;
     compileMs: number;
-  } | { error: string }> => {
+  } | { error: string; location?: { file: string; line?: number } }> => {
     if (!activeAppContext) return { error: "Chưa mở dự án hợp lệ." };
-    const files = getProjectFiles();
+    let files: Record<string, string>;
+    try {
+      files = await getProjectFiles();
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
     const manifestRaw = files["manifest.json"];
     if (!manifestRaw) return { error: "Thiếu tệp cấu hình dự án." };
 
@@ -183,7 +199,10 @@ export function StudioLivePreview({
       const errors = check.diagnostics.filter((d) => d.severity === "error");
       if (errors.length > 0) {
         const first = errors[0];
-        return { error: `${first.file}:${first.line} — ${first.message}` };
+        return {
+          error: `${first.file}:${first.line} — ${first.message}`,
+          location: { file: first.file, line: first.line },
+        };
       }
     }
 
@@ -202,8 +221,8 @@ export function StudioLivePreview({
     if (seq !== compileSeqRef.current) return;
     if ("error" in prepared) {
       if (prepared.error === "superseded") return;
-      setLastError(prepared.error);
-      appendOutput(`[Xem trước] Giữ phiên đang chạy do lỗi biên dịch: ${prepared.error}`);
+      setLastError({ message: prepared.error, location: prepared.location });
+      appendOutput(`[Xem trước] ${session && session.status !== "stopped" ? "Giữ phiên đang chạy, chưa thể tải lại" : "Chưa thể chạy"}: ${prepared.error}`);
       return;
     }
 
@@ -216,7 +235,7 @@ export function StudioLivePreview({
         source: prepared.source,
         modules: prepared.modules,
       });
-      if (!res.ok && res.error && res.error !== "superseded") setLastError(res.error);
+      if (!res.ok && res.error && res.error !== "superseded") setLastError({ message: res.error, exception: res.exception });
       return;
     }
 
@@ -232,22 +251,29 @@ export function StudioLivePreview({
       uiState,
     });
     if (!res.ok && res.error && res.error !== "superseded") {
-      setLastError(res.error);
+      setLastError({ message: res.error, exception: res.exception });
     }
-  }, [activeAppContext, appendOutput, loadAndValidateProject, prefs.preserveState, userId]);
+  }, [activeAppContext, appendOutput, loadAndValidateProject, prefs.preserveState, session, userId]);
+
+  // Always the latest closure: the timer must outlive the re-renders a save causes.
+  const autoReloadRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    autoReloadRef.current = () => {
+      if (!prefs.autoReload || !activeAppContext || !session || session.status === "stopped") return;
+      void handleRunOrReload(false);
+    };
+  });
 
   useEffect(() => {
     if (saveRevision === lastSaveRevRef.current) return;
     lastSaveRevRef.current = saveRevision;
-    if (!prefs.autoReload || !activeAppContext || !session || session.status === "stopped") return;
     if (autoReloadTimerRef.current) clearTimeout(autoReloadTimerRef.current);
-    autoReloadTimerRef.current = setTimeout(() => {
-      void handleRunOrReload(false);
-    }, 350);
-    return () => {
-      if (autoReloadTimerRef.current) clearTimeout(autoReloadTimerRef.current);
-    };
-  }, [activeAppContext, handleRunOrReload, prefs.autoReload, saveRevision, session]);
+    autoReloadTimerRef.current = setTimeout(() => autoReloadRef.current(), 350);
+  }, [saveRevision]);
+
+  useEffect(() => () => {
+    if (autoReloadTimerRef.current) clearTimeout(autoReloadTimerRef.current);
+  }, []);
 
   const startResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -271,6 +297,15 @@ export function StudioLivePreview({
   }, [prefs.width]);
 
   const status = session?.status ?? "stopped";
+
+  const shownError: PreviewError | null =
+    lastError ?? (session?.error ? { message: session.error, exception: session.exception } : null);
+  const errorPlace = shownError?.location ?? shownError?.exception;
+  const errorFrames: RuntimeStackFrame[] = shownError?.exception?.stackTrace?.length
+    ? shownError.exception.stackTrace
+    : errorPlace?.file
+      ? [{ functionName: "Đi tới dòng lỗi", file: errorPlace.file, line: errorPlace.line }]
+      : [];
 
   return (
     <aside
@@ -330,7 +365,7 @@ export function StudioLivePreview({
                 type="button"
                 title="Dừng xem trước"
                 onClick={() => activeAppContext && void stopPreview(userId, activeAppContext.appId)}
-                className="grid size-7 place-items-center rounded-md border border-[var(--os-line-soft)] text-[#be123c] hover:bg-[#fff1f2]"
+                className="grid size-7 place-items-center rounded-md border border-[var(--os-line-soft)] text-[var(--os-theme-danger)] hover:bg-[var(--os-theme-danger-soft)]"
               >
                 <Square className="size-3.5" aria-hidden />
               </button>
@@ -417,9 +452,33 @@ export function StudioLivePreview({
         </select>
       </div>
 
-      {lastError || session?.error ? (
-        <div className="shrink-0 border-b border-[#fb7185]/30 bg-[#fff1f2] px-2.5 py-1.5 text-[11px] text-[#9f1239]">
-          {lastError ?? session?.error}
+      {shownError ? (
+        <div
+          role="alert"
+          className="os-scroll max-h-40 shrink-0 overflow-y-auto border-b border-[var(--os-theme-danger)]/30 bg-[var(--os-theme-danger-soft)] px-2.5 py-1.5 text-[11px] text-[var(--os-theme-danger)]"
+        >
+          <div className="break-words">{shownError.message}</div>
+          {errorFrames.map((frame, index) =>
+            frame.file && !frame.native ? (
+              <button
+                key={index}
+                type="button"
+                onClick={() => frame.file && onOpenLocation(frame.file, frame.line)}
+                className="flex w-full items-center justify-between gap-3 rounded py-0.5 text-left font-mono text-[10px] hover:underline"
+              >
+                <span className="truncate">{frame.functionName}</span>
+                <span className="shrink-0">
+                  {frame.file}
+                  {frame.line !== undefined ? `:${frame.line}` : ""}
+                </span>
+              </button>
+            ) : (
+              <div key={index} className="flex items-center justify-between gap-3 py-0.5 font-mono text-[10px] opacity-75">
+                <span className="truncate">{frame.functionName}</span>
+                <span className="shrink-0">{frame.native ? "Native" : ""}</span>
+              </div>
+            ),
+          )}
         </div>
       ) : null}
 
@@ -444,7 +503,9 @@ export function StudioLivePreview({
           zoom={prefs.zoom}
           containerRef={previewContainerRef}
           emptyMessage={
-            activeAppContext
+            session?.status === "error"
+              ? "Ứng dụng đã dừng vì lỗi. Sửa mã rồi nhấn Tải lại."
+              : activeAppContext
               ? "Nhấn Chạy để khởi động xem trước trực tiếp."
               : "Mở một dự án ứng dụng để sử dụng xem trước trực tiếp."
           }

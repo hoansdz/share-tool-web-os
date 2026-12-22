@@ -257,6 +257,7 @@ export const TagInputNodeView = memo(function TagInputNodeView({
           </span>
         ))}
         <input
+          data-handles-enter=""
           value={draft}
           placeholder={node.placeholder ?? "Nhập rồi nhấn Enter..."}
           onChange={(e) => setDraft(e.target.value)}
@@ -328,11 +329,12 @@ export const ColorPickerNodeView = memo(function ColorPickerNodeView({
               dispatchToolEvent(instanceId, "change", node.id, normalized.toLowerCase());
             }
           }}
+          data-handles-enter=""
           onBlur={() => commitHex(hexDraft)}
           onKeyDown={(e) => {
             if (e.key === "Enter") commitHex(hexDraft);
           }}
-          className="os-field w-24 font-mono text-[12px] uppercase"
+          className="os-field w-24! font-mono text-[12px] uppercase"
         />
         <div className="flex flex-wrap items-center gap-1.5 pl-1">
           {presets.map((c) => {

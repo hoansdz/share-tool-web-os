@@ -60,7 +60,7 @@ describe("Unified Client App Registry, Updates & Rollback", () => {
       const cleanUpdate = await updateAppFromTemplate("calculator");
       expect(cleanUpdate.ok).toBe(true);
       expect(cleanUpdate.status).toBe("updated");
-      expect(cleanUpdate.manifest?.version).toBe("1.0.0");
+      expect(cleanUpdate.manifest?.version).toBe(tpl.version);
 
       const snapsAfterClean = await listLocalAppSnapshots("calculator");
       expect(snapsAfterClean.length).toBeGreaterThanOrEqual(1);

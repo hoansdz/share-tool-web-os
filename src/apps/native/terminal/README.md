@@ -15,7 +15,7 @@
 - `workspace-sync.ts`: Re-export và helper pull/push dùng chung giữa Go Workspace API và cây tệp `osFs`.
 - `workspace-sync-types.ts`: Các kiểu dữ liệu `WorkspaceFileState`, `SyncStatusSnapshot`, `WorkspaceConflict`, `ProjectPathMapping`.
 - `workspace-sync-conflicts.ts`: Quy tắc loại trừ thư mục/tệp nhạy cảm, ánh xạ đường dẫn WebOS ↔ Linux, băm SHA-256 và hàm quyết định xung đột 3 chiều (`decideSyncAction`).
-- `workspace-sync-manager.ts`: `WorkspaceSyncManager` điều phối đồng bộ hai chiều theo phạm vi dự án (polling 1.5s, debounce push, chống vòng lặp, `mkdir`/`rename`/`delete`, hủy request khi đổi dự án).
+- `workspace-sync-manager.ts`: `WorkspaceSyncManager` điều phối đồng bộ hai chiều theo phạm vi dự án (polling 1.5s, giãn dần tới 60s khi dịch vụ không phản hồi, debounce push, chống vòng lặp, `mkdir`/`rename`/`delete`, hủy request khi đổi dự án).
 - `use-workspace-sync.ts`: Hook React gắn `WorkspaceSyncManager` với dự án đang mở trong App Studio.
 - `types.ts`: Các kiểu dùng chung cho luồng tương thích ứng dụng CLI (`TermLine`, `AppCommand`, `CliRequest`).
 - `use-cli.ts`: Adapter giữ tương thích với `TerminalApplication` (Autolang/QuickJS) thông qua `startTerminalApp`.

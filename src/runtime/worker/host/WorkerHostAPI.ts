@@ -71,11 +71,12 @@ export class WorkerHostAPI implements HostAPI {
   private readonly timers = new Map<string, { handle: ReturnType<typeof setTimeout>; interval: boolean }>();
   private readonly shortcuts = new Map<string, string>();
   private themeSnapshot = {
-    mode: "dark",
-    primary: "#6366f1",
-    background: "#0f172a",
-    foreground: "#f8fafc",
-    accent: "#38bdf8",
+    // WebOS ships a light theme; keep these in step with design-system.css.
+    mode: "light",
+    primary: "#0a6cf0",
+    background: "#f5f7fa",
+    foreground: "#0f172a",
+    accent: "#4f46e5",
   };
   private scheduleSnapshotJson = "[]";
   private notifyTimes: number[] = [];

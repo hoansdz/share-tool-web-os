@@ -89,3 +89,10 @@ Khai báo trường trên một dòng trong lớp Application tự khởi chạy
 ## Scheduler
 
 Adapter đăng ký binding của os/scheduler bằng tham số methods của registerBuiltInLibrary.
+
+## `rememberSaveable` và vị trí lỗi
+
+- `rememberSaveable` hoạt động cả trong app lai (tự khai báo điểm chạy và tự lưu trạng thái).
+- Mã khôi phục JSON được chèn trên cùng một dòng, nên số dòng trong lỗi khớp với tệp gốc.
+- Khung lệnh của phần chạy ẩn do hệ thống thêm vào bị lọc khỏi call stack.
+- `OsTheme` mặc định báo nền sáng, khớp với giao diện WebOS.

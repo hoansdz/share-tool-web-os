@@ -15,3 +15,7 @@
 Trong Worker **không** có: `window`, `document`, `localStorage`, `fetch` thật. Chỉ có `postMessage`, SDK native, OPFS (qua VFS) và các provider ảo.
 
 Xem [host/README.md](host/README.md) và [engine/README.md](engine/README.md).
+
+## Hẹn giờ
+
+`tool.worker.ts` gửi từng nhịp `OsTimer` vào app qua `onTimer(id)`. Nhịp đến khi app còn bận được gộp lại; timer có callback lỗi bị hủy để không lặp lỗi.

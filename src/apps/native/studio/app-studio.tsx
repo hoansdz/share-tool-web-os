@@ -163,7 +163,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     setBufferRevision,
   });
 
-  const { activeAppContext, diagnostics, lastCompileMetrics, runDiagnostics, scheduleCompileCheck } =
+  const { activeAppContext, diagnostics, lastCompileMetrics, runDiagnostics, scheduleCompileCheck, getProjectSnapshot } =
     useStudioCompiler({
       activeTab,
       workspaceRoot,
@@ -175,6 +175,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     dirtyFiles,
     openFile,
     closeTab,
+    saveAndCloseTab,
     saveFile,
     saveAllFiles,
     syncBufferText,
@@ -700,13 +701,17 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
           }
         }
         if (loc?.isBuiltin) {
-          appendOutput(`"${loc.name}" là biểu tượng tích hợp sẵn (${loc.module || loc.kind}).`);
+          const msg = `"${loc.name}" là biểu tượng tích hợp sẵn (${loc.module || loc.kind}).`;
+          appendOutput(msg);
+          notifySystem("info", msg);
           return;
         }
       }
       const target = findDefinition(text, offset, files, path);
       if (!target) {
-        appendOutput("Không tìm thấy định nghĩa cho biểu tượng đang chọn.");
+        const msg = "Không tìm thấy định nghĩa cho biểu tượng đang chọn.";
+        appendOutput(msg);
+        notifySystem("info", msg);
         return;
       }
       await openFileAt(target.path, target.line, target.column, target.length);
@@ -802,7 +807,9 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
           return;
         }
         if (prep.reason) {
-          appendOutput(`Không thể đổi tên "${token.word}": ${prep.reason}`);
+          const msg = `Không thể đổi tên "${token.word}": ${prep.reason}`;
+          appendOutput(msg);
+          notifySystem("error", msg);
           return;
         }
       }
@@ -828,7 +835,9 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
           newName,
         });
         if (!editRes.ok || editRes.edits.length === 0) {
-          appendOutput(editRes.reason || `Không thể đổi tên "${current.symbol}".`);
+          const msg = editRes.reason || `Không thể đổi tên "${current.symbol}".`;
+          appendOutput(msg);
+          notifySystem("error", msg);
           return;
         }
         const editsByFile = new Map<string, Array<{ start: number; end: number; newText: string }>>();
@@ -839,7 +848,9 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
             (activeAppContext ? joinPath(activeAppContext.appDir, normFile) : normFile);
           const original = current.files[fullPath];
           if (original === undefined) {
-            appendOutput(`Hủy đổi tên: không tìm thấy tệp đích ${normFile}.`);
+            const msg = `Hủy đổi tên: không tìm thấy tệp đích ${normFile}.`;
+            appendOutput(msg);
+            notifySystem("error", msg);
             return;
           }
           const utf16 = autolangRangeToUtf16Range(original, {
@@ -857,7 +868,9 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
         for (const [fullPath, edits] of editsByFile.entries()) {
           const applied = applyNonOverlappingTextEdits(current.files[fullPath], edits);
           if (!applied.ok) {
-            appendOutput(`Hủy đổi tên để bảo toàn mã nguồn: ${applied.reason}`);
+            const msg = `Hủy đổi tên để bảo toàn mã nguồn: ${applied.reason}`;
+            appendOutput(msg);
+            notifySystem("error", msg);
             return;
           }
           preparedUpdates.push({ fullPath, nextContent: applied.text });
@@ -877,9 +890,9 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
             await osFs.writeText(fullPath, nextContent);
           }
         }
-        appendOutput(
-          `Đã đổi tên "${current.symbol}" thành "${newName}" (${editRes.edits.length} vị trí, ${preparedUpdates.length} tệp).`,
-        );
+        const okMsg = `Đã đổi tên "${current.symbol}" thành "${newName}" (${editRes.edits.length} vị trí, ${preparedUpdates.length} tệp).`;
+        appendOutput(okMsg);
+        notifySystem("info", okMsg);
         void runDiagnostics();
         return;
       }
@@ -898,7 +911,9 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
           await osFs.writeText(filePath, nextContent);
         }
       }
-      appendOutput(`Đã đổi tên "${current.symbol}" thành "${newName}" (${changeCount} vị trí).`);
+      const fallbackMsg = `Đã đổi tên "${current.symbol}" thành "${newName}" (${changeCount} vị trí).`;
+      appendOutput(fallbackMsg);
+      notifySystem("info", fallbackMsg);
       void runDiagnostics();
     },
     [activeAppContext, appendOutput, renameState, replaceFileText, runDiagnostics, userId],
@@ -960,6 +975,11 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
       const mod = event.ctrlKey || event.metaKey;
       if (!mod) return;
       const key = event.key.toLowerCase();
+      // Studio is covered while a dialog is open; only stop the browser's own Ctrl+S and friends.
+      if (event.target instanceof Element && event.target.closest("[aria-modal='true']")) {
+        if (["s", "b", "j", "p"].includes(key)) event.preventDefault();
+        return;
+      }
       if (key === "s") {
         event.preventDefault();
         if (event.shiftKey) void saveAllFiles();
@@ -1446,7 +1466,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
             revealTarget={revealTarget}
             findCommand={findCommand}
             onSelectTab={setActiveTab}
-            onCloseTab={closeTab}
+            onCloseTab={(path) => void saveAndCloseTab(path)}
             onSyncText={syncBufferText}
             onDirtyChange={handleDirtyChange}
             onReplaceText={replaceFileText}
@@ -1489,8 +1509,11 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
           <StudioLivePreview
             activeAppContext={activeAppContext}
             saveRevision={previewSaveRevision}
-            getProjectFiles={getOpenProjectFiles}
+            getProjectFiles={getProjectSnapshot}
             appendOutput={appendOutput}
+            onOpenLocation={(file, line) =>
+              openDiagnosticLocation({ id: "preview-error", severity: "error", file, line, message: "" })
+            }
             onClose={() => setPreviewOpen(false)}
           />
         ) : null}

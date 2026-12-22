@@ -52,3 +52,8 @@ Mọi sự kiện đi qua `dispatchToolEvent(instanceId, type, nodeId, value)` �
 - `memo` theo `schema` object: store chỉ tạo object mới khi schema thực đổi.
 - Không render HTML thô; mọi chuỗi là text node.
 - Schema quá lớn/sâu bị từ chối từ trước (`validateUiJson`) nên renderer không cần phòng thủ thêm.
+
+## Nền tối và định danh ô nhập
+
+- WebOS dùng nền sáng. Nền tối chỉ có trong Live Preview của App Studio: thuộc tính `data-theme="dark"` đổi biến `--os-*` (`src/app/design-system.css`) và các lớp `.os-schema` (`src/app/sandbox-apps.css`). Widget mới nên dùng biến `--os-*` thay cho màu cố định.
+- Ô nhập mang `data-field-id` để shell gửi giá trị đang gõ trước khi chạy phím tắt.

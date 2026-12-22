@@ -161,7 +161,8 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
         open ? "h-[clamp(11rem,36%,16rem)] max-md:h-[max(11rem,48%)]" : "h-10",
       )}
     >
-      <div className="os-scroll flex h-10 shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-[var(--os-line-soft)] px-2">
+      <div className="@container flex h-10 shrink-0 items-center gap-1 whitespace-nowrap border-b border-[var(--os-line-soft)] px-2">
+        <div className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
         <button
           type="button"
           onClick={() => {
@@ -252,11 +253,12 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
         >
           Inspector
         </button>
+        </div>
 
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {lastCompileMetrics ? (
             <span
-              className="px-2 text-[10px] text-[var(--os-muted)]"
+              className="px-2 text-[10px] text-[var(--os-muted)] @max-xl:hidden"
               title={`Biên dịch: ${lastCompileMetrics.compileMs.toFixed(1)} ms, khởi tạo: ${lastCompileMetrics.setupMs.toFixed(1)} ms, luồng nền: ${lastCompileMetrics.inWorker ? "có" : "không"}`}
             >
               {formatCompileSummary(lastCompileMetrics)}

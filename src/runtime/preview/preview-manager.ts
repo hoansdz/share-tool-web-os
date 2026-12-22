@@ -1,6 +1,7 @@
 "use client";
 
 import { startTransition } from "react";
+import type { RuntimeExceptionInfo } from "@/runtime/contracts/engine";
 import type { ToolManifest } from "@/runtime/contracts/manifest";
 import { validateUiJson, validateUiSchema, type ToolEvent, type UISchema } from "@/runtime/contracts/ui";
 import { applyUIPatch } from "@/runtime/contracts/ui-patch";
@@ -24,12 +25,20 @@ export interface PreviewSessionState {
   status: PreviewStatus;
   schema: UISchema | null;
   error: string | null;
+  /** Where the runtime error happened, when the engine reports it. */
+  exception: RuntimeExceptionInfo | null;
   logs: string[];
   compileMs: number;
   reloadMs: number;
   memoryBytes: number;
   docked: boolean;
   manifest: ToolManifest | null;
+}
+
+export interface PreviewStartResult {
+  ok: boolean;
+  error?: string;
+  exception?: RuntimeExceptionInfo | null;
 }
 
 interface PreviewEntry {
@@ -69,6 +78,7 @@ function getOrCreateEntry(userId: string, projectId: string): PreviewEntry {
       status: "stopped",
       schema: null,
       error: null,
+      exception: null,
       logs: [],
       compileMs: 0,
       reloadMs: 0,
@@ -126,7 +136,7 @@ function syncDetachedWindow(entry: PreviewEntry): void {
       embedded: false,
     });
   }
-  store.setStatus(entry.state.instanceId, entry.state.status === "error" ? "error" : "ready", entry.state.error);
+  store.setStatus(entry.state.instanceId, entry.state.status === "error" ? "error" : "ready", entry.state.error, entry.state.exception);
   if (entry.state.schema) {
     store.setSchema(entry.state.instanceId, entry.state.schema);
   }
@@ -172,7 +182,7 @@ export async function startOrReloadPreview(options: {
     selectedTab?: string;
     activeNodeId?: string;
   };
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<PreviewStartResult> {
   const started = performance.now();
   const entry = getOrCreateEntry(options.userId, options.projectId);
   const myGen = ++entry.generation;
@@ -206,7 +216,7 @@ export async function startOrReloadPreview(options: {
   entry.state.compileMs = options.compileMs ?? 0;
   emit(entry);
 
-  return new Promise<{ ok: boolean; error?: string }>((resolve) => {
+  return new Promise<PreviewStartResult>((resolve) => {
     let settled = false;
     let candidateSchema: UISchema | null = null;
     let candidateReady = false;
@@ -232,12 +242,14 @@ export async function startOrReloadPreview(options: {
           if (!validated.ok) {
             if (isActiveHost()) {
               entry.state.error = validated.error;
+              entry.state.exception = null;
               entry.state.status = "error";
               emit(entry);
             } else if (!settled) {
               settled = true;
               void candidateHost.shutdown();
               entry.state.error = `UI schema không hợp lệ: ${validated.error}`;
+              entry.state.exception = null;
               entry.state.status = oldHost ? "running" : "error";
               emit(entry);
               resolve({ ok: false, error: entry.state.error });
@@ -250,6 +262,7 @@ export async function startOrReloadPreview(options: {
               entry.state.schema = validated.schema;
               entry.state.status = "running";
               entry.state.error = null;
+              entry.state.exception = null;
               syncDetachedWindow(entry);
               emit(entry);
             });
@@ -264,6 +277,7 @@ export async function startOrReloadPreview(options: {
             entry.state.schema = candidateSchema;
             entry.state.status = "running";
             entry.state.error = null;
+            entry.state.exception = null;
             entry.state.reloadMs = Math.round(performance.now() - started);
             syncDetachedWindow(entry);
             emit(entry);
@@ -309,18 +323,21 @@ export async function startOrReloadPreview(options: {
           entry.state.memoryBytes = result.memoryBytes;
           if (!result.ok && result.error) {
             const msg = result.error.message;
+            const exception = result.error.exception ?? null;
             appendPreviewLog(options.userId, options.projectId, `[error:${result.error.kind}] ${msg}`);
             if (!settled && !isActiveHost()) {
               settled = true;
               void candidateHost.shutdown();
               // Preserve the old running Preview if the new runtime failed!
               entry.state.error = msg;
+              entry.state.exception = exception;
               entry.state.status = oldHost ? "running" : "error";
               emit(entry);
-              resolve({ ok: false, error: msg });
+              resolve({ ok: false, error: msg, exception });
               return;
             }
             entry.state.error = msg;
+            entry.state.exception = exception;
             entry.state.status = "error";
             syncDetachedWindow(entry);
             emit(entry);
@@ -332,6 +349,7 @@ export async function startOrReloadPreview(options: {
             entry.host = candidateHost;
             entry.state.status = "running";
             entry.state.error = null;
+            entry.state.exception = null;
             entry.state.reloadMs = Math.round(performance.now() - started);
             syncDetachedWindow(entry);
             emit(entry);
@@ -340,6 +358,13 @@ export async function startOrReloadPreview(options: {
             }
             resolve({ ok: true });
           } else if (isActiveHost()) {
+            // An event that succeeds without changing the UI sends no schema, so clear the error here.
+            if (entry.state.status === "error") {
+              entry.state.status = "running";
+              entry.state.error = null;
+              entry.state.exception = null;
+              syncDetachedWindow(entry);
+            }
             emit(entry);
           }
         },
@@ -368,7 +393,10 @@ export async function stopPreview(userId: string, projectId: string): Promise<vo
   const host = entry.host;
   entry.host = null;
   entry.state.status = "stopped";
+  // A screen left behind would look alive but ignore every click.
+  entry.state.schema = null;
   entry.state.error = null;
+  entry.state.exception = null;
   emit(entry);
   if (host) {
     await host.shutdown();
@@ -385,7 +413,7 @@ export async function resetPreview(options: {
   manifest: ToolManifest;
   source: string;
   modules?: Record<string, string>;
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<PreviewStartResult> {
   const entry = getOrCreateEntry(options.userId, options.projectId);
   clearPreviewSnapshot(options.userId, options.projectId, entry.state.sessionId);
   const host = entry.host;
@@ -394,6 +422,7 @@ export async function resetPreview(options: {
   entry.state.schema = null;
   entry.state.logs = [];
   entry.state.error = null;
+  entry.state.exception = null;
   return startOrReloadPreview({
     ...options,
     preserveState: false,

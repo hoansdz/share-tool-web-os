@@ -95,9 +95,36 @@ export function StudioDialogs({
       ) : null}
 
       {modal?.kind === "new-app" ? (
-        <Dialog title="Tạo ứng dụng mẫu" onClose={onClose} width="max-w-lg">
+        <Dialog
+          title="Tạo ứng dụng mẫu"
+          onClose={onClose}
+          width="max-w-lg"
+          className="bg-[var(--os-theme-surface)]"
+          footer={
+            <div className="flex justify-end gap-1.5">
+              <ToolButton onClick={onClose}>Huỷ</ToolButton>
+              <ToolButton tone="primary" onClick={onConfirm}>
+                Tạo ứng dụng
+              </ToolButton>
+            </div>
+          }
+        >
           <div className="space-y-3">
-            <div className="grid gap-1.5 sm:grid-cols-2">
+            <div className="grid gap-2 sm:grid-cols-2">
+              <TextField
+                label="Mã thư mục (~/Apps/...)"
+                value={modal.slug}
+                onChange={(slug) => setModal({ ...modal, slug })}
+                mono
+              />
+              <TextField
+                label="Tên hiển thị"
+                value={modal.name}
+                onChange={(name) => setModal({ ...modal, name })}
+                onEnter={onConfirm}
+              />
+            </div>
+            <div className="os-scroll grid max-h-44 gap-1.5 overflow-y-auto sm:grid-cols-2">
               {PROJECT_TEMPLATES.map((tpl) => (
                 <button
                   key={tpl.id}
@@ -115,20 +142,6 @@ export function StudioDialogs({
                   </div>
                 </button>
               ))}
-            </div>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <TextField
-                label="Mã thư mục (~/Apps/...)"
-                value={modal.slug}
-                onChange={(slug) => setModal({ ...modal, slug })}
-                mono
-              />
-              <TextField
-                label="Tên hiển thị"
-                value={modal.name}
-                onChange={(name) => setModal({ ...modal, name })}
-                onEnter={onConfirm}
-              />
             </div>
             <TextField
               label="Phiên bản"
@@ -158,12 +171,6 @@ export function StudioDialogs({
                 className="size-3.5 accent-[var(--os-accent)]"
               />
             </label>
-            <div className="flex justify-end gap-1.5">
-              <ToolButton onClick={onClose}>Huỷ</ToolButton>
-              <ToolButton tone="primary" onClick={onConfirm}>
-                Tạo ứng dụng
-              </ToolButton>
-            </div>
           </div>
         </Dialog>
       ) : null}

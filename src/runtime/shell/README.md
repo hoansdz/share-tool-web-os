@@ -56,3 +56,9 @@ Khi khôi phục cài đặt, shell bỏ qua các app đã đăng ký và chỉ 
 - `app-host-manager.ts` xử lý `window.action` có kiểm tra ranh giới `instanceId` (ứng dụng chỉ điều khiển được cửa sổ do chính phiên chạy đó sở hữu), định tuyến `ui.render`/`ui.patch` theo `windowId`, chỉ tắt Worker khi đóng cửa sổ chính hoặc cửa sổ cuối cùng (`closeWindowOnly`).
 - `registerExternalEventHandler` cho phép khung nhúng `EmbeddedAppHost` chuyển tiếp sự kiện từ `SchemaRenderer` thực tế thẳng về phiên Preview mà không sửa mã renderer.
 - `AppHost` hỗ trợ `runtimeMode` (`production` | `preview`), `previewConfig` và `requestStateSnapshot()` có timeout an toàn.
+
+## Phím tắt và vị trí cửa sổ
+
+- `keyboard-shortcuts.ts`: `Enter` đơn trong ô nhập một dòng vẫn kích hoạt phím tắt app đã đăng ký; phần tử tự xử lý `Enter` đánh dấu `data-handles-enter`. Giá trị đang gõ được gửi đi trước khi phím tắt chạy.
+- `centeredRect()` giữ cửa sổ mới trong vùng desktop, phía trên thanh tác vụ, kể cả khi xếp chồng nhiều cửa sổ.
+- Khi viewport thu nhỏ, `shell-store` ghi hình dạng gốc vào `unclampedRect` và khôi phục khi đủ chỗ. Người dùng tự kéo hoặc đổi cỡ thì giá trị này bị bỏ.

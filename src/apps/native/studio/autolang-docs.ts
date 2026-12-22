@@ -383,7 +383,7 @@ if (OsUi.clicked("save")) {
       },
       {
         kind: "paragraph",
-        text: "Để tự lưu sau mỗi lượt dựng giao diện, khai báo rememberSaveable trên một dòng ở cấp trường của lớp Application tự khởi chạy trong main.atl. Hỗ trợ Int, String, Boolean, Double. Mỗi khóa dùng 1–59 ký tự chữ ASCII, số hoặc . _ : -. Dữ liệu thuộc AppData của tài khoản trên trình duyệt hiện tại. Trong QuickJS, dùng const count = rememberSaveable('count', 0) và gán count.value để lưu.",
+        text: "Trường var thường trở về giá trị khởi tạo ở mỗi sự kiện. Để tự lưu sau mỗi lượt dựng giao diện, khai báo rememberSaveable trên một dòng ở cấp trường của lớp Application tự khởi chạy trong main.atl. Hỗ trợ Int, String, Boolean, Double. Mỗi khóa dùng 1–59 ký tự chữ ASCII, số hoặc . _ : -. Dữ liệu thuộc AppData của tài khoản trên trình duyệt hiện tại. Trong QuickJS, dùng const count = rememberSaveable('count', 0) và gán count.value để lưu.",
       },
       {
         kind: "code",
@@ -583,10 +583,10 @@ OsFs.writeText("Documents/note.txt", content + "\\nDòng mới")`,
           ["OsApp","OsApp.launchFile(): String\nOsApp.open(appId: String, filePath: String = \"\"): Void\nOsApp.openWith(filePath: String, appId: String = \"\"): Void","Đọc tệp mở kèm, khởi chạy app hoặc mở tệp bằng app phù hợp"],
           ["OsAuth","OsAuth.userId(): String\nOsAuth.can(key: String): Bool","Định danh và quyền từ shell"],
           ["OsClipboard","OsClipboard.get(): String\nOsClipboard.set(text: String): Void\nOsClipboard.clear(): Void\nOsClipboard.hasText(): Bool","Bộ nhớ tạm"],
-          ["OsTimer","OsTimer.setTimeout(id: String, delayMs: Int): Bool\nOsTimer.setInterval(id: String, intervalMs: Int): Bool\nOsTimer.cancel(id: String): Void\nOsTimer.cancelAll(): Void","Hẹn giờ theo instance, kích hoạt onTimer(id)"],
+          ["OsTimer","OsTimer.setTimeout(id: String, delayMs: Int): Bool\nOsTimer.setInterval(id: String, intervalMs: Int): Bool\nOsTimer.cancel(id: String): Void\nOsTimer.cancelAll(): Void","Hẹn giờ theo instance, kích hoạt onTimer(id). Nhịp đến khi app bận được gộp lại; timer có callback lỗi bị hủy. Không dùng trong app Terminal"],
           ["OsPreferences","OsPreferences.setString(key: String, value: String): Void\nOsPreferences.getString(key: String, fallback: String = \"\"): String\nOsPreferences.setInt(key: String, value: Int): Void\nOsPreferences.getInt(key: String, fallback: Int = 0): Int\nOsPreferences.setBool(key: String, value: Bool): Void\nOsPreferences.getBool(key: String, fallback: Bool = false): Bool\nOsPreferences.has(key: String): Bool\nOsPreferences.remove(key: String): Void\nOsPreferences.clear(): Void","Kho cấu hình bền vững của ứng dụng"],
-          ["OsKeyboard","OsKeyboard.register(id: String, shortcut: String): Void\nOsKeyboard.unregister(id: String): Void\nOsKeyboard.clear(): Void\nOsKeyboard.listJson(): String","Đăng ký phím tắt theo cửa sổ, kích hoạt onShortcut(id)"],
-          ["OsTheme","OsTheme.isDark(): Bool\nOsTheme.mode(): String\nOsTheme.primary(): String\nOsTheme.background(): String\nOsTheme.foreground(): String\nOsTheme.accent(): String","Thông tin giao diện hiện tại của WebOS"],
+          ["OsKeyboard","OsKeyboard.register(id: String, shortcut: String): Void\nOsKeyboard.unregister(id: String): Void\nOsKeyboard.clear(): Void\nOsKeyboard.listJson(): String","Đăng ký phím tắt theo cửa sổ, kích hoạt onShortcut(id). Trong ô nhập một dòng, phím đơn chỉ nhận Enter"],
+          ["OsTheme","OsTheme.isDark(): Bool\nOsTheme.mode(): String\nOsTheme.primary(): String\nOsTheme.background(): String\nOsTheme.foreground(): String\nOsTheme.accent(): String","Thông tin giao diện hiện tại của WebOS (hiện luôn là light)"],
         ],
       },
       {

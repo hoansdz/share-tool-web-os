@@ -41,6 +41,7 @@ async function boot(message: Extract<ShellToWorker, { kind: "boot" }>): Promise<
       launchPath: message.launchPath,
       permissions: message.permissions,
       incrementalUi: true,
+      onTimer: queueTimerEvent,
       post,
     });
     if (message.terminal) {
@@ -98,6 +99,28 @@ async function handleEvent(event: Extract<ShellToWorker, { kind: "event" }>["eve
   outputBudget = 65536;
   const result = await engine.dispatchEvent(event);
   post({ kind: "run.result", result });
+}
+
+const queuedTimers = new Set<string>();
+
+/** Deliver an `OsTimer` tick. Ticks still waiting are merged so a slow app never builds a backlog. */
+function queueTimerEvent(id: string): void {
+  // Terminal programs have no onTimer; an event would reach them as user input.
+  if (shuttingDown || host?.terminal || queuedTimers.has(id)) return;
+  queuedTimers.add(id);
+  runChain = runChain
+    .then(async () => {
+      queuedTimers.delete(id);
+      if (shuttingDown || !engine) return;
+      outputBudget = 65536;
+      const result = await engine.dispatchEvent({ type: "timer", nodeId: id, value: "", seq: 0 });
+      // The shell did not ask for this run, so a success must not settle a run it is waiting on.
+      if (result.ok) return;
+      // Stop the timer too, or a broken onTimer would report the same error on every tick.
+      host?.timer.cancel(id);
+      post({ kind: "run.result", result });
+    })
+    .catch((error) => post({ kind: "run.result", result: internalResult(error) }));
 }
 
 async function shutdown(): Promise<void> {
