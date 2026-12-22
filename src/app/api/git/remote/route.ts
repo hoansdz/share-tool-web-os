@@ -61,6 +61,8 @@ const requestSchema = z.discriminatedUnion("action", [
       )
       .max(MAX_FILES, `Mỗi lần chỉ đẩy được tối đa ${MAX_FILES} tệp`),
     deletes: z.array(relPathSchema).max(MAX_FILES).default([]),
+    /** Head the user compared against; a newer commit must be reviewed before pushing over it. */
+    expectedHeadSha: z.string().max(100).optional(),
   }),
 ]);
 
@@ -220,6 +222,18 @@ function giteaHeaders(token: string): Record<string, string> {
   return headers;
 }
 
+/** Branch head on GitLab and Gitea. */
+async function fetchBranchHead(projectUrl: string, branchEnc: string, headers: Record<string, string>): Promise<string> {
+  const branch = await fetchJson<{ commit?: { id?: string } }>(`${projectUrl}/branches/${branchEnc}`, { headers });
+  return branch.commit?.id ?? "";
+}
+
+function assertSameHead(expected: string | undefined, actual: string): void {
+  if (expected && actual && expected !== actual) {
+    throw new Error("Kho đã có thay đổi mới kể từ lần kiểm tra trước. Hãy bấm Kiểm tra lại trước khi đẩy.");
+  }
+}
+
 async function handleGithub(payload: z.infer<typeof requestSchema>) {
   const { config } = payload;
   const api = resolveApiBase(config);
@@ -285,6 +299,7 @@ async function handleGithub(payload: z.infer<typeof requestSchema>) {
 
   // push
   if (!config.token) throw new Error("Cần mã truy cập (token) để đẩy thay đổi lên GitHub.");
+  assertSameHead(payload.expectedHeadSha, headSha);
   const treeItems: Array<{ path: string; mode: string; type: string; sha: string | null }> = [];
   // The new tree entry replaces the old one, so an executable script must keep its mode.
   const executables = new Set<string>();
@@ -350,6 +365,7 @@ async function handleGitlab(payload: z.infer<typeof requestSchema>) {
   const api = resolveApiBase(config);
   const headers = gitlabHeaders(config.token);
   const projectEnc = encodeURIComponent(config.repo);
+  const repositoryUrl = `${api}/projects/${projectEnc}/repository`;
   const branchEnc = encodeURIComponent(config.branch);
   const subPath = normalizeSubPath(config.subPath);
   const prefix = subPath ? `${subPath}/` : "";
@@ -372,6 +388,8 @@ async function handleGitlab(payload: z.infer<typeof requestSchema>) {
 
   if (payload.action === "list" || payload.action === "pull") {
     const query = subPath ? `&path=${encodeURIComponent(subPath)}` : "";
+    // Read before the files: a commit landing in between is then reported on push.
+    const headSha = payload.action === "pull" ? await fetchBranchHead(repositoryUrl, branchEnc, headers) : "";
     const tree: Array<{ path: string; type: string; id: string }> = [];
     let truncated = true;
     for (let page = 1; page <= MAX_TREE_PAGES; page += 1) {
@@ -399,10 +417,13 @@ async function handleGitlab(payload: z.infer<typeof requestSchema>) {
         headers,
       }),
     );
-    return { headSha: "", ...pulled, truncated };
+    return { headSha, ...pulled, truncated };
   }
 
   if (!config.token) throw new Error("Cần mã truy cập (token) để đẩy thay đổi lên GitLab.");
+  if (payload.expectedHeadSha) {
+    assertSameHead(payload.expectedHeadSha, await fetchBranchHead(repositoryUrl, branchEnc, headers));
+  }
   const actions: Array<{ action: string; file_path: string; content?: string; encoding?: string }> = [];
   for (const item of payload.updates) {
     const remotePath = `${prefix}${item.path}`;
@@ -457,6 +478,8 @@ async function handleGitea(payload: z.infer<typeof requestSchema>) {
   }
 
   if (payload.action === "list" || payload.action === "pull") {
+    const headSha =
+      payload.action === "pull" ? await fetchBranchHead(`${api}/repos/${owner}/${repo}`, branchEnc, headers) : "";
     const tree = await fetchJson<{
       tree: Array<{ path: string; type: string; size?: number; sha: string }>;
       truncated?: boolean;
@@ -473,10 +496,16 @@ async function handleGitea(payload: z.infer<typeof requestSchema>) {
     const pulled = await collectContents(entries, (entry) =>
       fetchJson(`${api}/repos/${owner}/${repo}/git/blobs/${entry.sha}`, { headers }),
     );
-    return { headSha: "", ...pulled, truncated: Boolean(tree.truncated) };
+    return { headSha, ...pulled, truncated: Boolean(tree.truncated) };
   }
 
   if (!config.token) throw new Error("Cần mã truy cập (token) để đẩy thay đổi lên Gitea.");
+  if (payload.expectedHeadSha) {
+    assertSameHead(
+      payload.expectedHeadSha,
+      await fetchBranchHead(`${api}/repos/${owner}/${repo}`, branchEnc, headers),
+    );
+  }
   let lastSha = "";
   for (const item of payload.updates) {
     const remotePath = encodeRemotePath(`${prefix}${item.path}`);

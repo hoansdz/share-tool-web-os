@@ -142,9 +142,10 @@ async function callGitProxy<T>(body: Record<string, unknown>): Promise<T> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  const data = (await res.json()) as { ok?: boolean; error?: string } & T;
-  if (!res.ok || !data.ok) {
-    throw new Error(data.error ?? `Lỗi kết nối Git (HTTP ${res.status})`);
+  // A proxy or server failure may answer with an HTML page.
+  const data = (await res.json().catch(() => null)) as ({ ok?: boolean; error?: string } & T) | null;
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.error ?? `Lỗi kết nối Git (HTTP ${res.status})`);
   }
   return data;
 }
@@ -162,6 +163,7 @@ export async function pushRemoteChanges(
   message: string,
   updates: Array<{ path: string; content: string }>,
   deletes: string[] = [],
+  expectedHeadSha?: string,
 ): Promise<{ commitSha: string; fullSha: string }> {
   return callGitProxy<{ commitSha: string; fullSha: string }>({
     action: "push",
@@ -169,5 +171,6 @@ export async function pushRemoteChanges(
     message,
     updates,
     deletes,
+    expectedHeadSha: expectedHeadSha || undefined,
   });
 }

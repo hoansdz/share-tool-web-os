@@ -220,6 +220,31 @@ describe("/api/git/remote provider behaviour", () => {
     },
   );
 
+  it.each(["github", "gitlab", "gitea"])("refuses to push over a newer commit on %s", async (provider) => {
+    const fetchMock = stub((url, init) => {
+      if (init?.method) return { id: "n", short_id: "n", commit: { sha: "n" } };
+      if (url.pathname.includes("/git/ref/")) return { object: { sha: "newer" } };
+      if (url.pathname.endsWith("/branches/main")) return { commit: { id: "newer" } };
+      if (url.pathname.includes("/git/commits/")) return { tree: { sha: "t" } };
+      return undefined;
+    });
+    const push = { action: "push", config: config(provider), message: "m", updates: [{ path: "a.txt", content: "x" }] };
+    const res = await call({ ...push, expectedHeadSha: "seen" });
+    expect(res.status).toBe(422);
+    expect(res.body.error).toContain("Kiểm tra lại");
+    expect(fetchMock.mock.calls.every(([, init]) => !init?.method)).toBe(true);
+    if (provider !== "github") {
+      expect((await call({ ...push, expectedHeadSha: "newer" })).body.ok).toBe(true);
+    }
+  });
+
+  it.each(["gitlab", "gitea"])("returns the branch head with a pull from %s", async (provider) => {
+    stub((url) =>
+      url.pathname.endsWith("/branches/main") ? { commit: { id: "abc" } } : provider === "gitlab" ? [] : { tree: [] },
+    );
+    expect((await call({ action: "pull", config: config(provider) })).body).toMatchObject({ ok: true, headSha: "abc" });
+  });
+
   it("keeps the executable mode of a script on GitHub", async () => {
     const fetchMock = stub((url, init) => {
       if (url.pathname.includes("/git/ref/")) return { object: { sha: "head" } };

@@ -1,5 +1,6 @@
 import { osFs } from "@/lib/os-fs";
 import { basename, isInside, joinPath } from "@/lib/path";
+import { foldSearchText } from "@/lib/search-text";
 import { isTextFile } from "@/runtime/shell/file-associations";
 
 export interface SearchOptions {
@@ -424,10 +425,10 @@ export async function searchWorkspace(params: WorkspaceSearchParams): Promise<Wo
 
 /** Match score for Quick Open file finder; null when query characters are absent. */
 export function scoreFileQuickOpen(relativePath: string, query: string): number | null {
-  const cleanQuery = query.trim().toLowerCase();
+  const cleanQuery = foldSearchText(query.trim());
   if (!cleanQuery) return 0;
-  const target = relativePath.toLowerCase();
-  const name = basename(relativePath).toLowerCase();
+  const target = foldSearchText(relativePath);
+  const name = basename(target);
 
   if (name === cleanQuery) return 1000;
   if (name.startsWith(cleanQuery)) return 800 - name.length;

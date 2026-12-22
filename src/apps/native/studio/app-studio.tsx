@@ -208,7 +208,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     },
   });
 
-  const { modal, setModal, openFolderPicker, confirmModal, duplicateEntry } = useStudioModals({
+  const { modal, modalError, setModal, openFolderPicker, confirmModal, duplicateEntry } = useStudioModals({
     workspaceRoot,
     openTabs,
     canWrite,
@@ -356,8 +356,9 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
         const previous =
           draftFilesRef.current[fullPath] !== undefined
             ? draftFilesRef.current[fullPath]
-            : await osFs.readText(fullPath).catch(() => "");
-        if (previous && previous !== content) {
+            : await osFs.readText(fullPath).catch(() => null);
+        if (previous === content) continue;
+        if (previous) {
           recordFileSnapshot(userId, fullPath, previous, "Trước khi kéo từ Git");
         }
         await osFs.writeText(fullPath, content);
@@ -1563,6 +1564,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
 
       <StudioDialogs
         modal={modal}
+        modalError={modalError}
         workspaceRoot={workspaceRoot}
         openTabs={openTabs}
         onClose={() => setModal(null)}

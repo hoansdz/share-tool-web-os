@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
+import { foldSearchText } from "@/lib/search-text";
 import { Dialog } from "../../ui";
 
 interface StudioCommandPaletteProps {
@@ -205,15 +206,20 @@ export function StudioCommandPalette({
   ]);
 
   const ranked = useMemo(() => {
-    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const tokens = foldSearchText(query.trim()).split(/\s+/).filter(Boolean);
     if (tokens.length === 0) return commands;
     return commands.filter((cmd) => {
-      const hay = `${cmd.label} ${cmd.hint} ${cmd.keywords}`.toLowerCase();
+      const hay = foldSearchText(`${cmd.label} ${cmd.hint} ${cmd.keywords}`);
       return tokens.every((token) => hay.includes(token));
     });
   }, [commands, query]);
 
   const safeIndex = ranked.length > 0 ? Math.min(selectedIndex, ranked.length - 1) : -1;
+
+  const selectedRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    selectedRef.current?.scrollIntoView({ block: "nearest" });
+  }, [safeIndex]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -260,7 +266,11 @@ export function StudioCommandPalette({
                 key={cmd.id}
                 type="button"
                 onClick={() => runCommand(cmd)}
-                onMouseEnter={() => setSelectedIndex(idx)}
+                ref={idx === safeIndex ? selectedRef : undefined}
+                onMouseMove={(event) => {
+                  // The list scrolling under a still pointer must not steal the selection.
+                  if (event.movementX || event.movementY) setSelectedIndex(idx);
+                }}
                 className={cn(
                   "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px]",
                   idx === safeIndex

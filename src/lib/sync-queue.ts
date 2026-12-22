@@ -70,7 +70,7 @@ function makeOpId(): string {
 const opsByUser = new Map<string, SyncOperation[]>();
 const knownRemoteHashesByUser = new Map<string, Map<string, string>>();
 const listeners = new Set<() => void>();
-const hydratedUsers = new Set<string>();
+const hydrations = new Map<string, Promise<void>>();
 let idbPromise: Promise<IDBDatabase | null> | null = null;
 
 function notifyListeners(): void {
@@ -159,11 +159,20 @@ async function removePersistedOp(id: string): Promise<void> {
 
 export async function hydrateSyncQueue(userId: string): Promise<SyncOperation[]> {
   const scope = sanitizeUserScopeId(userId);
-  if (hydratedUsers.has(scope)) return opsByUser.get(scope) ?? [];
-  hydratedUsers.add(scope);
+  // Every caller waits for the same load: an empty answer while it runs would let
+  // a pull overwrite edits that are still waiting to be uploaded.
+  let hydration = hydrations.get(scope);
+  if (!hydration) {
+    hydration = loadPersistedQueue(scope);
+    hydrations.set(scope, hydration);
+  }
+  await hydration;
+  return opsByUser.get(scope) ?? [];
+}
 
+async function loadPersistedQueue(scope: string): Promise<void> {
   const db = await openDb();
-  if (!db) return opsByUser.get(scope) ?? [];
+  if (!db) return;
 
   const loaded = await new Promise<SyncOperation[]>((resolve) => {
     try {
@@ -225,7 +234,6 @@ export async function hydrateSyncQueue(userId: string): Promise<SyncOperation[]>
     opsByUser.set(scope, merged);
     notifyListeners();
   }
-  return opsByUser.get(scope) ?? [];
 }
 
 export function getKnownRemoteHash(userId: string, path: string): string | undefined {
@@ -505,11 +513,11 @@ export function clearSyncQueueForTests(userId?: string): void {
     const scope = sanitizeUserScopeId(userId);
     opsByUser.delete(scope);
     knownRemoteHashesByUser.delete(scope);
-    hydratedUsers.delete(scope);
+    hydrations.delete(scope);
   } else {
     opsByUser.clear();
     knownRemoteHashesByUser.clear();
-    hydratedUsers.clear();
+    hydrations.clear();
   }
   notifyListeners();
 }

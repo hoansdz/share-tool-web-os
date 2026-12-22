@@ -135,6 +135,9 @@ export function StudioLivePreview({
   }, []);
 
   useEffect(() => {
+    // A check still running for the previous project must not report into this one.
+    compileSeqRef.current += 1;
+    setLastError(null);
     if (!projectId) {
       setSession(null);
       return;
@@ -192,7 +195,7 @@ export function StudioLivePreview({
 
     const started = performance.now();
     if (manifest.engine === "autolang") {
-      const check = await checkAutolangInWorker({ entryFile: entryRel, files });
+      const check = await checkAutolangInWorker({ entryFile: entryRel, files, lane: "preview" });
       if (check.metrics.superseded) {
         return { error: "superseded" };
       }

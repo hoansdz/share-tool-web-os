@@ -55,7 +55,6 @@ export function extension(path: string): string {
   return index <= 0 ? "" : name.slice(index + 1).toLowerCase();
 }
 
-/** `/home` -> `~`, `/home/Docs` -> `~/Docs`, anything else stays absolute. */
 /** First free name for a copy: `a (copy).txt`, `a (copy 2).txt`, ... */
 export async function uniqueCopyPath(
   dir: string,
@@ -73,6 +72,7 @@ export async function uniqueCopyPath(
   }
 }
 
+/** `/home` -> `~`, `/home/Docs` -> `~/Docs`, anything else stays absolute. */
 export function displayPath(path: string): string {
   const normalized = normalizeFsPath(path);
   if (normalized === HOME) return "~";

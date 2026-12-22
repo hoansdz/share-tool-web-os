@@ -15,7 +15,10 @@ interface WidgetTreeNode {
   raw: Record<string, unknown>;
 }
 
-const CHILD_KEYS = new Set(["children", "content", "first", "second", "body", "topBar", "bottomBar", "node"]);
+const CHILD_KEYS = new Set([
+  "children", "child", "content", "first", "second", "body", "topBar", "bottomBar", "node", "desktop", "tablet",
+  "mobile", "actions", "footer", "sidebarFooter", "trailingActions",
+]);
 
 function summarizeNode(raw: Record<string, unknown>): string {
   for (const key of ["label", "title", "value", "caption", "name", "placeholder"]) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { ToolButton, Dialog } from "../../ui";
 import {
@@ -53,14 +53,25 @@ export function StudioGitPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [remoteFiles, setRemoteFiles] = useState<Record<string, string> | null>(null);
   const [omittedPaths, setOmittedPaths] = useState<string[]>([]);
+  const [remoteHead, setRemoteHead] = useState("");
+  const [remoteTruncated, setRemoteTruncated] = useState(false);
   const [localFiles, setLocalFiles] = useState<Record<string, string>>({});
   const [commits, setCommits] = useState<GitCommitEntry[]>([]);
   const [diffItem, setDiffItem] = useState<GitFileStatus | null>(null);
   const [subTab, setSubTab] = useState<"changes" | "history">("changes");
 
+  // Results of a request started for one project must not land on another.
+  const appIdRef = useRef(activeAppId);
+  const tokenHostRef = useRef("");
+
   useEffect(() => {
+    appIdRef.current = activeAppId;
     if (!activeAppId) return;
     const meta = loadGitRemoteMeta(activeAppId);
+    // A token belongs to the server it was typed for.
+    const host = `${meta.provider} ${meta.baseUrl ?? ""}`;
+    if (tokenHostRef.current !== host) setToken("");
+    tokenHostRef.current = host;
     setProvider(meta.provider);
     setBaseUrl(meta.baseUrl ?? "");
     setRepo(meta.repo);
@@ -68,6 +79,7 @@ export function StudioGitPanel({
     setSubPath(meta.subPath);
     setRemoteFiles(null);
     setCommits([]);
+    setDiffItem(null);
     setError(null);
     setNotice(null);
   }, [activeAppId]);
@@ -93,6 +105,7 @@ export function StudioGitPanel({
       subPath: subPath.trim(),
       token: token.trim(),
     };
+    tokenHostRef.current = `${cfg.provider} ${cfg.baseUrl ?? ""}`;
     if (activeAppId) {
       saveGitRemoteMeta(activeAppId, {
         provider: cfg.provider,
@@ -122,19 +135,22 @@ export function StudioGitPanel({
     setNotice(null);
     try {
       const [local, remote] = await Promise.all([readLocalProjectFiles(), pullRemoteFiles(cfg)]);
+      if (appIdRef.current !== activeAppId) return;
       setLocalFiles(local);
       setRemoteFiles(remote.files);
       setOmittedPaths((remote.omitted ?? []).map((item) => item.path));
+      setRemoteHead(remote.headSha);
+      setRemoteTruncated(Boolean(remote.truncated));
       setNotice(
         `Đã đối chiếu với ${cfg.repo}@${cfg.branch} (${Object.keys(remote.files).length} tệp). ${describeOmitted(remote)}`.trim(),
       );
       appendOutput(`Git: đã đối chiếu ${cfg.repo}@${cfg.branch}`);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (appIdRef.current === activeAppId) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusy(false);
     }
-  }, [appendOutput, buildConfig, readLocalProjectFiles]);
+  }, [activeAppId, appendOutput, buildConfig, readLocalProjectFiles]);
 
   const handlePull = useCallback(async () => {
     if (!canWrite) {
@@ -148,21 +164,25 @@ export function StudioGitPanel({
     setNotice(null);
     try {
       const remote = await pullRemoteFiles(cfg);
+      if (appIdRef.current !== activeAppId) return;
       await applyRemotePull(remote.files);
       const local = await readLocalProjectFiles();
+      if (appIdRef.current !== activeAppId) return;
       setLocalFiles(local);
       setRemoteFiles(remote.files);
       setOmittedPaths((remote.omitted ?? []).map((item) => item.path));
+      setRemoteHead(remote.headSha);
+      setRemoteTruncated(Boolean(remote.truncated));
       setNotice(
         `Đã kéo ${Object.keys(remote.files).length} tệp từ ${cfg.repo}@${cfg.branch}. ${describeOmitted(remote)}`.trim(),
       );
       appendOutput(`Git Pull: đã cập nhật từ ${cfg.repo}@${cfg.branch}`);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (appIdRef.current === activeAppId) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusy(false);
     }
-  }, [appendOutput, applyRemotePull, buildConfig, canWrite, readLocalProjectFiles]);
+  }, [activeAppId, appendOutput, applyRemotePull, buildConfig, canWrite, readLocalProjectFiles]);
 
   const handlePush = useCallback(async () => {
     const cfg = buildConfig();
@@ -175,13 +195,8 @@ export function StudioGitPanel({
       setError("Hãy bấm Kiểm tra trước khi đẩy thay đổi lên kho.");
       return;
     }
-    const local = await readLocalProjectFiles();
-    const diffList = compareLocalAndRemote(local, remoteFiles, omittedPaths);
-    const updates = diffList
-      .filter((item) => item.status === "added" || item.status === "modified")
-      .map((item) => ({ path: item.path, content: item.localContent ?? "" }));
-    if (updates.length === 0) {
-      setNotice("Không có tệp mới hoặc đã sửa nào để đẩy lên.");
+    if (remoteTruncated) {
+      setError("Danh sách tệp của kho chưa đầy đủ nên có thể ghi đè tệp chưa thấy. Hãy chọn Thư mục con rồi Kiểm tra lại.");
       return;
     }
 
@@ -189,18 +204,28 @@ export function StudioGitPanel({
     setError(null);
     setNotice(null);
     try {
-      const res = await pushRemoteChanges(cfg, commitMessage.trim(), updates, []);
+      const local = await readLocalProjectFiles();
+      const updates = compareLocalAndRemote(local, remoteFiles, omittedPaths)
+        .filter((item) => item.status === "added" || item.status === "modified")
+        .map((item) => ({ path: item.path, content: item.localContent ?? "" }));
+      if (updates.length === 0) {
+        setNotice("Không có tệp mới hoặc đã sửa nào để đẩy lên.");
+        return;
+      }
+      const res = await pushRemoteChanges(cfg, commitMessage.trim(), updates, [], remoteHead);
+      appendOutput(`Git Push: ${cfg.repo}@${cfg.branch} ${res.commitSha}`);
+      if (appIdRef.current !== activeAppId) return;
+      setRemoteHead(res.fullSha);
       setCommitMessage("");
       setLocalFiles(local);
       setRemoteFiles({ ...remoteFiles, ...Object.fromEntries(updates.map((u) => [u.path, u.content])) });
       setNotice(`Đã đẩy ${updates.length} tệp lên ${cfg.branch} (${res.commitSha || "hoàn tất"}).`);
-      appendOutput(`Git Push: ${cfg.repo}@${cfg.branch} ${res.commitSha}`);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (appIdRef.current === activeAppId) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusy(false);
     }
-  }, [appendOutput, buildConfig, commitMessage, omittedPaths, readLocalProjectFiles, remoteFiles]);
+  }, [activeAppId, appendOutput, buildConfig, commitMessage, omittedPaths, readLocalProjectFiles, remoteFiles, remoteHead, remoteTruncated]);
 
   const handleLoadHistory = useCallback(async () => {
     const cfg = buildConfig();
@@ -209,14 +234,15 @@ export function StudioGitPanel({
     setError(null);
     try {
       const res = await fetchRemoteLog(cfg);
+      if (appIdRef.current !== activeAppId) return;
       setCommits(res.commits);
       setSubTab("history");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (appIdRef.current === activeAppId) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusy(false);
     }
-  }, [buildConfig]);
+  }, [activeAppId, buildConfig]);
 
   if (!activeAppId) {
     return (
@@ -229,7 +255,10 @@ export function StudioGitPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2 text-[11px]">
       <div className="os-scroll min-h-0 flex-1 space-y-2 overflow-auto pr-0.5">
-        <div className="space-y-1.5 rounded-md border border-[var(--os-line-soft)] bg-[var(--os-field-bg)] p-2">
+        <fieldset
+          disabled={busy}
+          className="min-w-0 space-y-1.5 rounded-md border border-[var(--os-line-soft)] bg-[var(--os-field-bg)] p-2"
+        >
           <div className="flex items-center justify-between gap-1">
             <label className="text-[10px] font-medium text-[var(--os-muted)]">Nhà cung cấp</label>
             <select
@@ -299,7 +328,7 @@ export function StudioGitPanel({
               Lịch sử
             </ToolButton>
           </div>
-        </div>
+        </fieldset>
 
         {error ? (
           <div className="rounded border border-[#fb7185]/40 bg-[#fff1f2] px-2 py-1.5 text-[10px] text-[#9f1239]">

@@ -53,3 +53,5 @@ appRecordsClient chỉ gửi yêu cầu đến app_records khi phiên Supabase t
 - `validateWebhookUrl()` trong `scheduled-tasks.ts` chặn địa chỉ nội bộ, gồm dạng IPv6 bọc IPv4, `100.64.0.0/10` và tên miền có dấu chấm cuối. Webhook không đi theo chuyển hướng. Giữ cùng quy tắc với `supabase/functions/task-dispatcher/index.ts`.
 
 `path.ts` có `uniqueCopyPath()` để đặt tên bản sao không trùng.
+
+`hydrateSyncQueue()` dùng chung một lượt đọc cho mỗi tài khoản: mọi nơi gọi đều chờ hàng đợi đã lưu nạp xong, không nhận danh sách rỗng.

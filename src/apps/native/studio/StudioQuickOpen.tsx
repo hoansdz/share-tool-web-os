@@ -70,6 +70,11 @@ export const StudioQuickOpen = memo(function StudioQuickOpen({
 
   const safeIndex = ranked.length > 0 ? Math.min(selectedIndex, ranked.length - 1) : -1;
 
+  const selectedRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    selectedRef.current?.scrollIntoView({ block: "nearest" });
+  }, [safeIndex]);
+
   useEffect(() => {
     setSelectedIndex(0);
   }, [query]);
@@ -121,7 +126,11 @@ export const StudioQuickOpen = memo(function StudioQuickOpen({
                   onSelectFile(item.path);
                   onClose();
                 }}
-                onMouseEnter={() => setSelectedIndex(idx)}
+                ref={idx === safeIndex ? selectedRef : undefined}
+                onMouseMove={(event) => {
+                  // The list scrolling under a still pointer must not steal the selection.
+                  if (event.movementX || event.movementY) setSelectedIndex(idx);
+                }}
                 className={cn(
                   "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px]",
                   idx === safeIndex

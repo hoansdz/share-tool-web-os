@@ -33,6 +33,7 @@ import type {
 
 interface PendingRequest {
   id: number;
+  lane?: string;
   entryFile: string;
   files: Record<string, string>;
   droppedBeforeSend: number;
@@ -43,7 +44,7 @@ let worker: Worker | null = null;
 let workerRefCount = 0;
 let nextRequestId = 1;
 let activeRequest: PendingRequest | null = null;
-let queuedRequest: PendingRequest | null = null;
+let queuedRequests: PendingRequest[] = [];
 let droppedBeforeSend = 0;
 const pendingMetaRequests = new Map<number, (response: StudioCompilerWorkerResponse) => void>();
 
@@ -128,10 +129,13 @@ function ensureWorker(): Worker | null {
     instance.onerror = (event) => {
       const message = event.message || "Trình kiểm tra biên dịch gặp sự cố ngoài dự kiến.";
       const current = activeRequest;
+      // Waiting checks were never run: they must report the failure, not "no errors found".
+      const waiting = queuedRequests;
       activeRequest = null;
+      queuedRequests = [];
       disposeAutolangCheckWorker();
-      if (current) {
-        current.resolve(makeWorkerErrorResult(current.entryFile, message));
+      for (const request of current ? [current, ...waiting] : waiting) {
+        request.resolve(makeWorkerErrorResult(request.entryFile, message));
       }
     };
 
@@ -143,20 +147,20 @@ function ensureWorker(): Worker | null {
 }
 
 function flushNextToWorker(): void {
-  if (activeRequest || !queuedRequest) return;
+  if (activeRequest || queuedRequests.length === 0) return;
   const instance = ensureWorker();
   if (!instance) {
-    const fallbackTask = queuedRequest;
-    queuedRequest = null;
-    void checkAutolangSyntaxAndTypesWithMetrics({
-      entryFile: fallbackTask.entryFile,
-      files: fallbackTask.files,
-    }).then(fallbackTask.resolve);
+    const waiting = queuedRequests;
+    queuedRequests = [];
+    void (async () => {
+      for (const task of waiting) {
+        task.resolve(await checkAutolangSyntaxAndTypesWithMetrics({ entryFile: task.entryFile, files: task.files }));
+      }
+    })();
     return;
   }
 
-  const next = queuedRequest;
-  queuedRequest = null;
+  const next = queuedRequests.shift()!;
   next.droppedBeforeSend = droppedBeforeSend;
   droppedBeforeSend = 0;
   activeRequest = next;
@@ -171,12 +175,15 @@ function flushNextToWorker(): void {
 
 /**
  * Run Autolang syntax and type checking in a dedicated Web Worker (with direct
- * fallback when `Worker` is unavailable). Keeps only the latest pending request
- * on the main thread to avoid structured-cloning stale project snapshots.
+ * fallback when `Worker` is unavailable). Requests sharing a `lane` keep only the
+ * latest pending one, to avoid structured-cloning stale project snapshots; the
+ * dropped ones resolve with `metrics.superseded`. A request without a lane always
+ * runs: Run and Build decide on its result, so it must never come back empty.
  */
 export function checkAutolangInWorker(options: {
   entryFile: string;
   files: Record<string, string>;
+  lane?: string;
 }): Promise<AutolangCheckResult> {
   if (typeof Worker === "undefined") {
     return checkAutolangSyntaxAndTypesWithMetrics(options);
@@ -184,18 +191,20 @@ export function checkAutolangInWorker(options: {
 
   const id = nextRequestId++;
   return new Promise<AutolangCheckResult>((resolve) => {
-    if (queuedRequest) {
-      const stale = queuedRequest;
+    const staleIndex = options.lane ? queuedRequests.findIndex((item) => item.lane === options.lane) : -1;
+    if (staleIndex >= 0) {
+      const [stale] = queuedRequests.splice(staleIndex, 1);
       droppedBeforeSend += 1;
       stale.resolve(makeSupersededClientResult(droppedBeforeSend, true));
     }
-    queuedRequest = {
+    queuedRequests.push({
       id,
+      lane: options.lane,
       entryFile: options.entryFile,
       files: options.files,
       droppedBeforeSend: 0,
       resolve,
-    };
+    });
     flushNextToWorker();
   });
 }
@@ -216,12 +225,12 @@ export function disposeAutolangCheckWorker(): void {
     resolve({ type: "symbols", id: -1, ok: true, symbols: null });
   }
   pendingMetaRequests.clear();
-  if (queuedRequest) {
-    const stale = queuedRequest;
-    queuedRequest = null;
-    stale.resolve(makeSupersededClientResult(droppedBeforeSend, true));
-  }
+  const stale = activeRequest ? [activeRequest, ...queuedRequests] : queuedRequests;
   activeRequest = null;
+  queuedRequests = [];
+  for (const request of stale) {
+    request.resolve(makeSupersededClientResult(droppedBeforeSend, true));
+  }
   droppedBeforeSend = 0;
 
   if (worker) {

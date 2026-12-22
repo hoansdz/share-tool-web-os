@@ -117,6 +117,7 @@ describe("App Studio search engine", () => {
     expect(sub).not.toBeNull();
     expect(exact!).toBeGreaterThan(sub!);
     expect(miss).toBeNull();
+    expect(scoreFileQuickOpen("Ghi chú.md", "ghi chu")).not.toBeNull();
   });
 
   it("searches across workspace files and prefers unsaved draft buffers over disk content", async () => {

@@ -100,9 +100,13 @@ export function useStudioCompiler({
   const runDiagnostics = useCallback(
     async (options?: { forceCompile?: boolean }) => {
       const seq = ++checkSeqRef.current;
+      // Run and Build act on the returned list: a forced check never gives up halfway
+      // with an empty one, even when a newer background check has started.
+      const forced = options?.forceCompile === true;
+      const lane = forced ? undefined : "live";
       const ctx = await resolveAppFolderForContext(activeTab, workspaceRoot);
-      if (seq !== checkSeqRef.current) return [];
-      setActiveAppContext(ctx);
+      if (seq === checkSeqRef.current) setActiveAppContext(ctx);
+      else if (!forced) return [];
 
       const issues: ProjectDiagnostic[] = [];
       let mergedFiles: Record<string, string> = {};
@@ -114,7 +118,7 @@ export function useStudioCompiler({
       if (ctx) {
         try {
           const cached = await projectCacheRef.current!.getFiles(ctx.appId, ctx.appDir);
-          if (seq !== checkSeqRef.current) return [];
+          if (seq !== checkSeqRef.current && !forced) return [];
           cacheHit = cached.cacheHit;
           diskReads = cached.readCount;
           mergedFiles = mergeProjectDrafts(ctx.appDir, cached.files, draftFilesRef.current);
@@ -135,13 +139,14 @@ export function useStudioCompiler({
         }
       }
 
-      const shouldCompileAutolang = Boolean(options?.forceCompile || studioAutoCompile);
+      const shouldCompileAutolang = forced || studioAutoCompile;
       let nextMetrics: AutolangCompileMetrics | null = null;
       if (shouldCompileAutolang) {
         if (ctx && isAutolangEntry && entryRel && mergedFiles[entryRel] !== undefined) {
           const result = await checkAutolangInWorker({
             entryFile: entryRel,
             files: mergedFiles,
+            lane,
           });
           if (!result.metrics.superseded) {
             nextMetrics = { ...result.metrics, cacheHit, diskReads };
@@ -157,6 +162,7 @@ export function useStudioCompiler({
           const result = await checkAutolangInWorker({
             entryFile: standaloneRel,
             files: { [standaloneRel]: draftFilesRef.current[activeTab] },
+            lane,
           });
           if (!result.metrics.superseded) {
             nextMetrics = { ...result.metrics, cacheHit: false, diskReads: 0 };

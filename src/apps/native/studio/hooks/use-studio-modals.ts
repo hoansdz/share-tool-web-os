@@ -1,8 +1,9 @@
-import { useCallback, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { CUSTOM_APPS_DIR, saveCustomApp } from "@/apps/custom-apps";
+import { isBuiltInDefaultApp } from "@/apps/registry";
 import { notifySystem } from "@/components/notifications/notify";
 import { osFs, type FsEntry } from "@/lib/os-fs";
-import { basename, dirname, extension, joinPath } from "@/lib/path";
+import { basename, dirname, joinPath, uniqueCopyPath } from "@/lib/path";
 import { uninstallApp } from "@/runtime/shell/app-host-manager";
 import { buildProjectManifest, markStarterAppRemoved, PROJECT_TEMPLATES } from "../templates";
 import { createDefaultScheduleManifest, createDefaultScheduleScript } from "../scheduler";
@@ -52,7 +53,14 @@ export function useStudioModals({
   openFile,
   closeTab,
 }: UseStudioModalsOptions) {
-  const [modal, setModal] = useState<ModalState>(null);
+  const [modal, setModalState] = useState<ModalState>(null);
+  // Shown inside the dialog: Studio's own error bar is covered while one is open.
+  const [modalError, setModalError] = useState<string | null>(null);
+  const confirming = useRef(false);
+  const setModal = useCallback((next: ModalState) => {
+    setModalError(null);
+    setModalState(next);
+  }, []);
 
   const openFolderPicker = useCallback(
     async (dir = workspaceRoot) => {
@@ -68,33 +76,36 @@ export function useStudioModals({
         setError(cause instanceof Error ? cause.message : String(cause));
       }
     },
-    [setError, workspaceRoot],
+    [setError, setModal, workspaceRoot],
   );
 
   const confirmModal = useCallback(async () => {
-    if (!modal) return;
+    // A second Enter while the first is still writing would fail with "already exists".
+    if (!modal || confirming.current) return;
+    confirming.current = true;
+    setModalError(null);
     try {
       if (modal.kind === "new-file") {
         const name = modal.value.trim();
         const invalid = validateName(name);
-        if (invalid) return setError(invalid);
+        if (invalid) return setModalError(invalid);
         const target = joinPath(modal.parentDir, name);
         assertInsideStudioHome(target);
-        if (await osFs.exists(target)) return setError(`Đã tồn tại: ${name}`);
+        if (await osFs.exists(target)) return setModalError(`Đã tồn tại: ${name}`);
         await osFs.writeText(target, "");
         await openFile(target);
       } else if (modal.kind === "new-folder") {
         const name = modal.value.trim();
         const invalid = validateName(name);
-        if (invalid) return setError(invalid);
+        if (invalid) return setModalError(invalid);
         const target = joinPath(modal.parentDir, name);
         assertInsideStudioHome(target);
-        if (await osFs.exists(target)) return setError(`Đã tồn tại: ${name}`);
+        if (await osFs.exists(target)) return setModalError(`Đã tồn tại: ${name}`);
         await osFs.mkdir(target);
       } else if (modal.kind === "new-schedule") {
         const name = modal.value.trim();
         if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-          return setError("Tên Schedule phải là định danh Autolang hợp lệ (ví dụ: syncData)");
+          return setModalError("Tên Schedule phải là định danh Autolang hợp lệ (ví dụ: syncData)");
         }
         const scheduleDir = basename(modal.targetDir).toLowerCase() === "schedule"
           ? modal.targetDir
@@ -102,8 +113,8 @@ export function useStudioModals({
         assertInsideStudioHome(scheduleDir);
         const scriptPath = joinPath(scheduleDir, `${name}.atl`);
         const manifestPath = joinPath(scheduleDir, `${name}.manifest.json`);
-        if (await osFs.exists(scriptPath)) return setError(`Đã tồn tại: ${name}.atl`);
-        if (await osFs.exists(manifestPath)) return setError(`Đã tồn tại: ${name}.manifest.json`);
+        if (await osFs.exists(scriptPath)) return setModalError(`Đã tồn tại: ${name}.atl`);
+        if (await osFs.exists(manifestPath)) return setModalError(`Đã tồn tại: ${name}.manifest.json`);
         if (!(await osFs.exists(scheduleDir))) {
           await osFs.mkdir(scheduleDir);
         }
@@ -117,12 +128,12 @@ export function useStudioModals({
       } else if (modal.kind === "rename") {
         const name = modal.value.trim();
         const invalid = validateName(name);
-        if (invalid) return setError(invalid);
+        if (invalid) return setModalError(invalid);
         assertInsideStudioHome(modal.entry.path);
         const target = joinPath(dirname(modal.entry.path), name);
         assertInsideStudioHome(target);
         if (target === modal.entry.path) return setModal(null);
-        if (await osFs.exists(target)) return setError(`Đích đã tồn tại: ${name}`);
+        if (await osFs.exists(target)) return setModalError(`Đích đã tồn tại: ${name}`);
         await osFs.move(modal.entry.path, target);
       } else if (modal.kind === "delete") {
         assertInsideStudioHome(modal.entry.path);
@@ -147,7 +158,10 @@ export function useStudioModals({
           .replace(/[^a-z0-9-]/g, "-")
           .replace(/^-+|-+$/g, "");
         if (!cleanSlug || cleanSlug.length < 2) {
-          return setError("Mã ứng dụng phải từ 2 ký tự trở lên.");
+          return setModalError("Mã ứng dụng phải từ 2 ký tự trở lên.");
+        }
+        if (isBuiltInDefaultApp(cleanSlug) || (await osFs.exists(joinPath(CUSTOM_APPS_DIR, cleanSlug)))) {
+          return setModalError(`Đã có ứng dụng ${cleanSlug}. Hãy chọn mã thư mục khác.`);
         }
         const manifestObj = buildProjectManifest({
           id: cleanSlug,
@@ -184,7 +198,9 @@ export function useStudioModals({
       setModal(null);
       setError(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setModalError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      confirming.current = false;
     }
   }, [
     closeTab,
@@ -192,6 +208,7 @@ export function useStudioModals({
     openFile,
     openTabs,
     setError,
+    setModal,
     setTerminalCwd,
     setWorkspaceRoot,
   ]);
@@ -203,10 +220,8 @@ export function useStudioModals({
         setError(studioPathError(entry.path));
         return;
       }
-      const ext = extension(entry.path);
-      const stem = entry.name.slice(0, ext ? -(ext.length + 1) : undefined);
-      const dest = joinPath(dirname(entry.path), `${stem} (copy)${ext ? `.${ext}` : ""}`);
       try {
+        const dest = await uniqueCopyPath(dirname(entry.path), entry.name, (path) => osFs.exists(path));
         assertInsideStudioHome(dest);
         await osFs.copy(entry.path, dest);
         await openFile(dest);
@@ -217,5 +232,5 @@ export function useStudioModals({
     [canWrite, openFile, setError],
   );
 
-  return { modal, setModal, openFolderPicker, confirmModal, duplicateEntry };
+  return { modal, modalError, setModal, openFolderPicker, confirmModal, duplicateEntry };
 }

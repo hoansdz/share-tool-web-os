@@ -11,6 +11,7 @@ import { Dialog, TextField, ToolButton } from "../../ui";
 
 interface StudioDialogsProps {
   modal: ModalState;
+  modalError: string | null;
   workspaceRoot: string;
   openTabs: readonly string[];
   onClose(): void;
@@ -23,6 +24,7 @@ interface StudioDialogsProps {
 
 export function StudioDialogs({
   modal,
+  modalError,
   workspaceRoot,
   openTabs,
   onClose,
@@ -101,12 +103,15 @@ export function StudioDialogs({
           width="max-w-lg"
           className="bg-[var(--os-theme-surface)]"
           footer={
-            <div className="flex justify-end gap-1.5">
-              <ToolButton onClick={onClose}>Huỷ</ToolButton>
-              <ToolButton tone="primary" onClick={onConfirm}>
-                Tạo ứng dụng
-              </ToolButton>
-            </div>
+            <>
+              {modalError ? <p role="alert" className="mb-2 text-[11px] text-[var(--os-theme-danger)]">{modalError}</p> : null}
+              <div className="flex justify-end gap-1.5">
+                <ToolButton onClick={onClose}>Huỷ</ToolButton>
+                <ToolButton tone="primary" onClick={onConfirm}>
+                  Tạo ứng dụng
+                </ToolButton>
+              </div>
+            </>
           }
         >
           <div className="space-y-3">
@@ -189,6 +194,7 @@ export function StudioDialogs({
             onEnter={onConfirm}
             mono
           />
+          {modalError ? <p role="alert" className="mt-2 text-[11px] text-[var(--os-theme-danger)]">{modalError}</p> : null}
           <div className="mt-3 flex justify-end gap-1.5">
             <ToolButton onClick={onClose}>Huỷ</ToolButton>
             <ToolButton tone="primary" onClick={onConfirm}>
@@ -217,6 +223,7 @@ export function StudioDialogs({
             onEnter={onConfirm}
             mono
           />
+          {modalError ? <p role="alert" className="mt-2 text-[11px] text-[var(--os-theme-danger)]">{modalError}</p> : null}
           <div className="mt-3 flex justify-end gap-1.5">
             <ToolButton onClick={onClose}>Huỷ</ToolButton>
             <ToolButton tone="primary" onClick={onConfirm}>
@@ -232,6 +239,7 @@ export function StudioDialogs({
             Xóa <strong>{modal.entry.path}</strong>
             {modal.entry.kind === "dir" ? " và toàn bộ nội dung bên trong" : ""}? Không thể hoàn tác.
           </p>
+          {modalError ? <p role="alert" className="mt-2 text-[11px] text-[var(--os-theme-danger)]">{modalError}</p> : null}
           <div className="mt-3 flex justify-end gap-1.5">
             <ToolButton onClick={onClose}>Huỷ</ToolButton>
             <ToolButton tone="danger" onClick={onConfirm}>

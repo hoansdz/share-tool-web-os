@@ -31,6 +31,17 @@ Studio đọc lại file đang mở khi cửa sổ lấy lại tiêu điểm ho�
 - Bộ lọc tệp áp dụng trước giới hạn 500 tệp. `truncated` chỉ bật khi thật sự còn kết quả hoặc tệp chưa xét; `skippedLargeFiles` đếm tệp bị bỏ qua vì quá lớn, và bảng Tìm nêu cả hai.
 - "Thay tất cả" tiếp tục khi một tệp không đọc hoặc ghi được, rồi nêu tên tệp lỗi.
 - Explorer đọc lại thư mục mỗi khi mở ra. Cây dùng được bằng bàn phím: Lên/Xuống để di chuyển, Phải/Trái để mở/thu gọn, Enter hoặc Space để mở.
+- Mở nhanh và bảng lệnh tìm không phân biệt dấu (`foldSearchText`), danh sách cuộn theo mục đang chọn.
+
+### Hộp thoại tạo và sửa tệp
+
+- Lỗi nằm trong `modalError` của `use-studio-modals.ts` và hiện ngay trong hộp thoại, không dùng thanh lỗi chung vì thanh đó bị che.
+- Tạo ứng dụng bị từ chối nếu mã đã có trong `~/Apps` hoặc trùng ứng dụng hệ thống. `saveCustomApp` tự nó vẫn ghi đè, nên nơi gọi phải kiểm tra trước.
+
+### Hàng đợi kiểm tra lỗi
+
+- `checkAutolangInWorker` nhận `lane`. Yêu cầu mới chỉ thay yêu cầu đang chờ cùng `lane`: `live` (kiểm tra khi gõ), `preview` (Live Preview).
+- Chạy, Build và **Kiểm tra lỗi** không truyền `lane` nên luôn được chạy và nhận đủ kết quả. Khi worker hỏng, mọi yêu cầu đang chờ nhận lỗi thay vì danh sách rỗng.
 
 ### Kiểm tra lỗi dự án trong Studio
 
@@ -105,6 +116,8 @@ Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studi
 - Kéo về bỏ qua tệp vượt giới hạn (60 tệp, 128 KB mỗi tệp, 1 MB tổng) và báo tên tệp bị bỏ. Khi so sánh, tệp bị bỏ không bị tính nhầm là tệp mới.
 - GitLab được đọc theo trang. Gitea đẩy được cả thao tác xóa tệp và đường dẫn có ký tự đặc biệt.
 - GitLab nhận cả dự án trong nhóm con (`nhom/nhom-con/ten-kho`).
+- Lần đối chiếu ghi lại commit mới nhất (`headSha`). Khi đẩy, máy chủ so lại và từ chối nếu nhánh đã có commit mới. Không cho đẩy khi danh sách tệp của kho bị cắt bớt.
+- Đổi sang dự án dùng máy chủ khác thì mã truy cập bị xóa khỏi ô nhập. Kéo về không ghi lại tệp có nội dung giống hệt.
 
 Đổi tên bằng phím tắt sẽ đóng gợi ý hoàn tất và gợi ý tham số đang mở.
 

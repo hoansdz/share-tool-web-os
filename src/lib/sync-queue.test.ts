@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 import {
   clearSyncQueueForTests,
   computeBackoffMs,
@@ -28,6 +28,30 @@ describe("Persistent Cloud Sync Queue", () => {
     expect(ops[0].content).toBe("v1");
     expect(ops[2].createdAt).toBeGreaterThan(ops[1].createdAt);
     expect(getRunnableOperations("u1")).toEqual([ops[0]]);
+  });
+
+  it("makes every caller wait for the queue saved on the device", async () => {
+    const saved = [{ id: "1", userId: "u1", path: "/home/a.txt", operation: "upload", status: "pending", createdAt: 1 }];
+    const later = (result: unknown) => {
+      const req: { result: unknown; onsuccess?: () => void } = { result };
+      setTimeout(() => req.onsuccess?.(), 5);
+      return req;
+    };
+    vi.stubGlobal("indexedDB", {
+      open: () =>
+        later({
+          objectStoreNames: { contains: (name: string) => name === "operations" },
+          transaction: () => ({ objectStore: () => ({ index: () => ({ getAll: () => later(saved) }) }) }),
+        }),
+    });
+    vi.resetModules();
+    try {
+      const fresh = await import("./sync-queue");
+      const loads = [fresh.hydrateSyncQueue("u1"), fresh.hydrateSyncQueue("u1")];
+      expect((await Promise.all(loads)).map((ops) => ops.length)).toEqual([1, 1]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("coalesces multiple uploads to the same file", () => {
