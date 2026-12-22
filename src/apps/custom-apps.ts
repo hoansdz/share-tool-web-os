@@ -109,8 +109,23 @@ export async function listProjectTree(appId: string): Promise<ProjectNode[]> {
 }
 
 export async function readProjectFiles(appId: string): Promise<Record<string, string>> {
+  // Ids and paths are both strings, so a path passed by mistake would only surface as "not found".
+  if (!appId || appId.includes("/")) throw new Error(`Mã ứng dụng không hợp lệ: ${appId}`);
   const rootDir = joinPath(CUSTOM_APPS_DIR, appId);
   return collectModules(rootDir, new Set());
+}
+
+/** Project files with unsaved editor text laid over what is on disk. `drafts` is keyed by full path. */
+export async function readProjectFilesWithDrafts(
+  appId: string,
+  drafts: Readonly<Record<string, string>>,
+): Promise<Record<string, string>> {
+  const merged = await readProjectFiles(appId);
+  const prefix = `${joinPath(CUSTOM_APPS_DIR, appId)}/`;
+  for (const [fullPath, text] of Object.entries(drafts)) {
+    if (fullPath.startsWith(prefix)) merged[fullPath.slice(prefix.length)] = text;
+  }
+  return merged;
 }
 
 export async function readProjectSnapshot(appId: string): Promise<{

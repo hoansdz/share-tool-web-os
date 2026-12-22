@@ -10,17 +10,25 @@ const MAX_FILE_BYTES = 128 * 1024;
 const MAX_TOTAL_BYTES = 1024 * 1024;
 
 const REL_PATH_RE = /^(?!\/)(?!.*\.\.)[A-Za-z0-9._\-\/]+$/;
-const REPO_RE = /^[A-Za-z0-9_.\-]+\/[A-Za-z0-9_.\-]+$/;
+const REPO_RE = /^[A-Za-z0-9_.\-]+(?:\/[A-Za-z0-9_.\-]+)+$/;
+const REPO_ERROR = "Tên kho phải theo định dạng chu-so-huu/ten-kho";
 const BRANCH_RE = /^[A-Za-z0-9._\-\/]+$/;
+
+/** Only GitLab nests projects in subgroups; `.` and `..` would rewrite the API path. */
+function isValidRepo(provider: string, repo: string): boolean {
+  const segments = repo.split("/");
+  if (segments.some((segment) => segment === "." || segment === "..")) return false;
+  return provider === "gitlab" || segments.length === 2;
+}
 
 const configSchema = z.object({
   provider: z.enum(["github", "gitlab", "gitea"]),
   baseUrl: z.string().url().optional(),
-  repo: z.string().regex(REPO_RE, "Tên kho phải theo định dạng chu-so-huu/ten-kho"),
+  repo: z.string().max(300).regex(REPO_RE, REPO_ERROR),
   branch: z.string().min(1).max(120).regex(BRANCH_RE, "Tên nhánh không hợp lệ"),
   subPath: z.string().max(180).optional().default(""),
   token: z.string().max(300).optional().default(""),
-});
+}).refine((config) => isValidRepo(config.provider, config.repo), { message: REPO_ERROR, path: ["repo"] });
 
 const requestSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("list"), config: configSchema }),
@@ -410,9 +418,10 @@ async function handleGitea(payload: z.infer<typeof requestSchema>) {
   const prefix = subPath ? `${subPath}/` : "";
 
   if (payload.action === "log") {
+    const query = subPath ? `&path=${encodeURIComponent(subPath)}` : "";
     const commits = await fetchJson<
       Array<{ sha: string; commit: { message: string; author?: { name?: string; date?: string } } }>
-    >(`${api}/repos/${owner}/${repo}/commits?sha=${branchEnc}&limit=20`, { headers });
+    >(`${api}/repos/${owner}/${repo}/commits?sha=${branchEnc}&limit=20${query}`, { headers });
     return {
       commits: commits.map((c) => ({
         sha: c.sha.slice(0, 7),

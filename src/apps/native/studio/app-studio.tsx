@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CUSTOM_APPS_DIR, readProjectFiles, removeCustomApp, saveCustomApp } from "@/apps/custom-apps";
+import { CUSTOM_APPS_DIR, readProjectFiles, readProjectFilesWithDrafts, removeCustomApp, saveCustomApp } from "@/apps/custom-apps";
 import { isBuiltInDefaultApp } from "@/apps/registry";
 import type { CodeRevealTarget } from "@/components/editor/CodeSurface";
 import { notifySystem } from "@/components/notifications/notify";
@@ -1021,18 +1021,6 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     setSidebarTab,
   ]);
 
-  const readProjectFilesWithDrafts = useCallback(async (appDir: string): Promise<Record<string, string>> => {
-    const raw = await readProjectFiles(appDir);
-    const merged: Record<string, string> = { ...raw };
-    const prefix = appDir.endsWith("/") ? appDir : `${appDir}/`;
-    for (const [fullPath, text] of Object.entries(draftFilesRef.current)) {
-      if (fullPath.startsWith(prefix)) {
-        merged[fullPath.slice(prefix.length)] = text;
-      }
-    }
-    return merged;
-  }, []);
-
   const handleBuildProject = useCallback(async () => {
     if (!activeAppContext) {
       setError("Hãy mở một ứng dụng trong thư mục ~/Apps trước khi Build.");
@@ -1054,7 +1042,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
         return;
       }
 
-      const files = await readProjectFilesWithDrafts(activeAppContext.appDir);
+      const files = await readProjectFilesWithDrafts(activeAppContext.appId, draftFilesRef.current);
       const discovery = discoverScheduleProject(files);
       if (discovery.schedules.length > 0) {
         appendOutput(`Đang triển khai ${discovery.schedules.length} tác vụ Schedule...`);
@@ -1102,7 +1090,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     } finally {
       setBuilding(false);
     }
-  }, [activeAppContext, appendOutput, readProjectFilesWithDrafts, runDiagnostics, setBottomTab, setPanelOpen]);
+  }, [activeAppContext, appendOutput, runDiagnostics, setBottomTab, setPanelOpen]);
 
   const handleDeploySchedule = useCallback(async (options?: { silent?: boolean }) => {
     if (!activeAppContext) return;
@@ -1113,8 +1101,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
       setPanelOpen(true);
     }
     try {
-      const appDir = activeAppContext.appDir;
-      const files = await readProjectFilesWithDrafts(appDir);
+      const files = await readProjectFilesWithDrafts(activeAppContext.appId, draftFilesRef.current);
       const discovery = discoverScheduleProject(files);
       if (silent && discovery.schedules.length === 0) {
         return;
@@ -1156,7 +1143,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     } finally {
       setDeploying(false);
     }
-  }, [activeAppContext, readProjectFilesWithDrafts, appendOutput, setPanelOpen, setBottomTab]);
+  }, [activeAppContext, appendOutput, setPanelOpen, setBottomTab]);
 
   useEffect(() => {
     autoDeployFnRef.current = (savedPath: string) => {
@@ -1187,7 +1174,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     if (!activeAppContext) return;
     setError(null);
     try {
-      const files = await readProjectFilesWithDrafts(activeAppContext.appDir);
+      const files = await readProjectFilesWithDrafts(activeAppContext.appId, draftFilesRef.current);
       const discovery = discoverScheduleProject(files);
       if (discovery.schedules.length === 0) {
         setError("Dự án chưa có tệp lịch chạy nào trong thư mục schedule/.");
@@ -1210,7 +1197,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không thể đọc danh sách lịch chạy.");
     }
-  }, [activeAppContext, activeTab, readProjectFilesWithDrafts]);
+  }, [activeAppContext, activeTab]);
 
   const handleSubmitRunSchedule = useCallback(
     async (payload: {

@@ -337,6 +337,16 @@ function opfsSegment(name: string): string {
   return name;
 }
 
+/** Browsers report OPFS failures in English and without the path. */
+export function describeOpfsError(cause: unknown, path: string): Error {
+  const name = cause instanceof Error || cause instanceof DOMException ? cause.name : "";
+  if (name === "NotFoundError") return new Error(`Không tìm thấy: ${path}`, { cause });
+  if (name === "InvalidModificationError") return new Error("Thư mục không rỗng", { cause });
+  if (name === "NoModificationAllowedError") return new Error(`Tệp đang được dùng ở nơi khác: ${path}`, { cause });
+  if (name === "QuotaExceededError") return new Error("Thiết bị đã hết dung lượng lưu trữ", { cause });
+  return cause instanceof Error ? cause : new Error(String(cause));
+}
+
 async function resolveDir(
   root: FileSystemDirectoryHandle,
   path: string,
@@ -371,7 +381,31 @@ class OpfsBackend implements Backend {
     return this.root;
   }
 
-  async list(dir: string): Promise<FsEntry[]> {
+  async list(path: string): Promise<FsEntry[]> {
+    return this.listRaw(path).catch((cause) => {
+      throw describeOpfsError(cause, path);
+    });
+  }
+
+  async read(path: string): Promise<string> {
+    return this.readRaw(path).catch((cause) => {
+      throw describeOpfsError(cause, path);
+    });
+  }
+
+  async write(path: string, text: string): Promise<void> {
+    return this.writeRaw(path, text).catch((cause) => {
+      throw describeOpfsError(cause, path);
+    });
+  }
+
+  async remove(path: string, recursive: boolean): Promise<void> {
+    return this.removeRaw(path, recursive).catch((cause) => {
+      throw describeOpfsError(cause, path);
+    });
+  }
+
+  private async listRaw(dir: string): Promise<FsEntry[]> {
     const normalized = normalizeFsPath(dir);
     const relative = normalized === HOME ? "" : normalized.slice(HOME.length + 1);
     const handle = await resolveDir(this.handle(), relative, false);
@@ -422,7 +456,7 @@ class OpfsBackend implements Backend {
     }
   }
 
-  async read(path: string): Promise<string> {
+  private async readRaw(path: string): Promise<string> {
     const normalized = normalizeFsPath(path);
     const handle = await resolveDir(this.handle(), dirname(normalized).slice(HOME.length + 1), false);
     const name = normalized.slice(normalized.lastIndexOf("/") + 1);
@@ -431,7 +465,7 @@ class OpfsBackend implements Backend {
     return file.text();
   }
 
-  async write(path: string, text: string): Promise<void> {
+  private async writeRaw(path: string, text: string): Promise<void> {
     const normalized = normalizeFsPath(path);
     const parent = await resolveDir(this.handle(), dirname(normalized).slice(HOME.length + 1), true);
     const name = normalized.slice(normalized.lastIndexOf("/") + 1);
@@ -446,7 +480,7 @@ class OpfsBackend implements Backend {
     await resolveDir(this.handle(), normalized.slice(HOME.length + 1), true);
   }
 
-  async remove(path: string, recursive: boolean): Promise<void> {
+  private async removeRaw(path: string, recursive: boolean): Promise<void> {
     const normalized = normalizeFsPath(path);
     if (normalized === HOME) throw new Error("Không thể xoá thư mục gốc");
     const parent = await resolveDir(this.handle(), dirname(normalized).slice(HOME.length + 1), false);

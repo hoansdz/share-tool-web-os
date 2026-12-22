@@ -13,7 +13,7 @@ import { checkAutolangSyntaxAndTypes } from "@/apps/native/studio/autolang-check
 import { buildProjectManifest, PROJECT_TEMPLATES, validateProjectFiles, seedStarterApp } from "@/apps/native/studio/templates";
 import { isBuiltInDefaultApp } from "@/apps/registry";
 import { clearAppSchedulesForApp, processDueAppSchedules, upsertAppSchedule } from "@/lib/app-scheduler";
-import { saveCustomApp, loadCustomApp, listProjectTree, removeCustomApp } from "./custom-apps";
+import { CUSTOM_APPS_DIR, saveCustomApp, loadCustomApp, listProjectTree, readProjectFiles, readProjectFilesWithDrafts, removeCustomApp } from "./custom-apps";
 
 function recursiveWorkspace(current: string) {
   return current.slice(0, current.indexOf("    fun buildFolderTree")) + `    fun buildFolderTree(dir: String, depth: Int): String[] {
@@ -342,6 +342,16 @@ describe("shipped Autolang / QuickJS apps and custom app storage", () => {
     const loaded = await loadCustomApp("multi-js");
     expect(loaded?.modules?.["lib/view.js"]).toContain("meta.title");
     expect(loaded?.modules?.["data/meta.json"]).toContain("Multi JS Ready");
+
+    // What Build and Schedule deploy read: files on disk plus unsaved editor text.
+    const files = await readProjectFilesWithDrafts("multi-js", {
+      [`${CUSTOM_APPS_DIR}/multi-js/data/meta.json`]: '{"title":"Draft"}',
+      [`${CUSTOM_APPS_DIR}/multi-js-other/main.js`]: "not this project",
+    });
+    expect(files["data/meta.json"]).toBe('{"title":"Draft"}');
+    expect(files["lib/view.js"]).toContain("meta.title");
+    expect(Object.keys(files).sort()).toEqual(["data/meta.json", "lib/view.js", "main.js", "manifest.json"]);
+    await expect(readProjectFiles(`${CUSTOM_APPS_DIR}/multi-js`)).rejects.toThrow("Mã ứng dụng không hợp lệ");
 
     const tree = await listProjectTree("multi-js");
     expect(tree.some((node) => node.kind === "dir" && node.name === "lib")).toBe(true);

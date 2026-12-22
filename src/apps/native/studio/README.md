@@ -97,6 +97,6 @@ Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studi
 
 - Kéo về bỏ qua tệp vượt giới hạn (60 tệp, 128 KB mỗi tệp, 1 MB tổng) và báo tên tệp bị bỏ. Khi so sánh, tệp bị bỏ không bị tính nhầm là tệp mới.
 - GitLab được đọc theo trang. Gitea đẩy được cả thao tác xóa tệp và đường dẫn có ký tự đặc biệt.
-- Chưa hỗ trợ dự án GitLab nằm trong nhóm con.
+- GitLab nhận cả dự án trong nhóm con (`nhom/nhom-con/ten-kho`).
 
 Đổi tên bằng phím tắt sẽ đóng gợi ý hoàn tất và gợi ý tham số đang mở.

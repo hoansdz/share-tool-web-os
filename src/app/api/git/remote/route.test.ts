@@ -132,6 +132,31 @@ describe("/api/git/remote provider behaviour", () => {
     expect(body.truncated).toBe(false);
   });
 
+  it("reads GitLab projects inside subgroups", async () => {
+    const fetchMock = stub(() => []);
+    const res = await call({ action: "list", config: { ...config("gitlab"), repo: "group/sub/app" } });
+    expect(res.body.ok).toBe(true);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/projects/group%2Fsub%2Fapp/");
+  });
+
+  it.each([
+    ["github", "../user"],
+    ["gitea", "team/.."],
+    ["gitlab", "group/../app"],
+    ["github", "a/b/c"],
+  ] as const)("rejects the %s repository name %s", async (provider, repo) => {
+    const fetchMock = stub(() => []);
+    const res = await call({ action: "list", config: { ...config(provider), repo } });
+    expect(res.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("limits Gitea history to the chosen folder", async () => {
+    const fetchMock = stub(() => []);
+    await call({ action: "log", config: { ...config("gitea"), subPath: "apps/demo" } });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("&path=apps%2Fdemo");
+  });
+
   it("deletes files on Gitea", async () => {
     const fetchMock = stub((_url, init) =>
       init?.method === "DELETE" ? { commit: { sha: "abcdef123" } } : { sha: "old" },

@@ -257,7 +257,7 @@ export function StudioGitPanel({
           <input
             value={repo}
             onChange={(event) => setRepo(event.target.value)}
-            placeholder="chu-so-huu/ten-kho"
+            placeholder={provider === "gitlab" ? "nhom/nhom-con/ten-kho" : "chu-so-huu/ten-kho"}
             aria-label="Tên kho Git"
             className="os-field w-full rounded px-2 py-1 font-mono text-[10px]"
           />
