@@ -155,7 +155,7 @@ describe("VirtualFileSystem on OPFS", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   /** Flat fake home folder: every directory lookup resolves to the same folder. */
-  function stubHome(disk: Map<string, Uint8Array>, broken: Set<string>) {
+  function stubHome(disk: Map<string, Uint8Array>, broken: Set<string>, full = { value: false }) {
     const file = (name: string) => ({
       kind: "file",
       async getFile() {
@@ -164,6 +164,7 @@ describe("VirtualFileSystem on OPFS", () => {
         return { size: bytes.byteLength, lastModified: 1, arrayBuffer: async () => bytes.slice().buffer };
       },
       async createWritable() {
+        if (full.value) throw new DOMException("full", "QuotaExceededError");
         return { async write(bytes: Uint8Array) { disk.set(name, bytes.slice()); }, async close() {} };
       },
     });
@@ -211,5 +212,62 @@ describe("VirtualFileSystem on OPFS", () => {
     broken.clear();
     await fs.syncPaths(["bad.txt"]);
     expect(fs.readText("bad.txt")).toBe("precious");
+  });
+
+  it("keeps unsaved text and open files when the whole home is reloaded", async () => {
+    const disk = new Map([["note.txt", bytes("old")], ["other.txt", bytes("1")]]);
+    stubHome(disk, new Set());
+    const { fs } = await createFs();
+    const fd = fs.open("note.txt", "rw");
+    const otherFd = fs.open("other.txt", "r");
+    fs.write(fd, "typed, not flushed");
+    fs.writeText("queued.txt", "queued");
+    disk.set("other.txt", bytes("2"));
+
+    await fs.syncPaths();
+    expect(fs.read(fd)).toBe("typed, not flushed");
+    expect(fs.read(otherFd)).toBe("2");
+    fs.flushAll();
+    await fs.drain();
+    expect(text(disk.get("note.txt"))).toBe("typed, not flushed");
+    expect(text(disk.get("queued.txt"))).toBe("queued");
+
+    disk.delete("other.txt");
+    await fs.syncPaths();
+    expect(() => fs.read(otherFd)).toThrow(/invalid fd/);
+  });
+
+  it("does not let a refresh replace text whose write is still queued", async () => {
+    const disk = new Map([["note.txt", bytes("old")]]);
+    stubHome(disk, new Set());
+    const { fs } = await createFs();
+    fs.writeText("note.txt", "new");
+    await fs.syncPaths(["note.txt"]);
+    expect(fs.readText("note.txt")).toBe("new");
+
+    const refresh = fs.syncPaths(["note.txt"]);
+    fs.writeText("note.txt", "newer");
+    await refresh;
+    expect(fs.readText("note.txt")).toBe("newer");
+  });
+
+  it("reports a failed write once and saves it later", async () => {
+    const disk = new Map([["note.txt", bytes("old")]]);
+    const full = { value: true };
+    stubHome(disk, new Set(), full);
+    const failed: string[] = [];
+    const fs = new VirtualFileSystem({ userId: "local", appId: "note", policy: allowAll, onWriteError: (path) => failed.push(path) });
+    await fs.init();
+    fs.writeText("note.txt", "new");
+    await fs.drain();
+    fs.flushAll();
+    await fs.drain();
+    expect(failed).toEqual(["note.txt"]);
+    expect(text(disk.get("note.txt"))).toBe("old");
+
+    full.value = false;
+    fs.flushAll();
+    await fs.drain();
+    expect(text(disk.get("note.txt"))).toBe("new");
   });
 });

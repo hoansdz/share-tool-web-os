@@ -6,6 +6,7 @@ const MAX_STATE_KEYS = 256;
 const MAX_STATE_VALUE = 64_000;
 const MAX_DATA_FILE_BYTES = 2 * 1024 * 1024;
 const STATE_FLUSH_MS = 150;
+const RETRY_WRITE_MS = 15_000;
 const STATE_FILENAME = "state.json";
 const DATA_DIRNAME = "files";
 
@@ -25,6 +26,8 @@ export interface AppDataStorageOptions {
   /** Optional custom OPFS storage directory provider (used in tests). */
   getRootDir?: () => Promise<FileSystemDirectoryHandle | null>;
   onLog?: (line: string) => void;
+  /** A write failed. Called once per path until it succeeds. */
+  onWriteError?: (path: string, error: unknown) => void;
 }
 
 async function resolveFileHandle(
@@ -78,6 +81,7 @@ export class AppDataStorage {
   private readonly appId: string;
   private readonly customGetRootDir?: AppDataStorageOptions["getRootDir"];
   private readonly onLog?: (line: string) => void;
+  private readonly onWriteError?: AppDataStorageOptions["onWriteError"];
 
   private appRoot: FileSystemDirectoryHandle | null = null;
   private filesRoot: FileSystemDirectoryHandle | null = null;
@@ -91,6 +95,10 @@ export class AppDataStorage {
 
   private stateTimer: ReturnType<typeof setTimeout> | null = null;
   private stateDirty = false;
+  private stateFailing = false;
+  /** Files whose latest content is only in RAM because the disk refused it. */
+  private readonly failedFiles = new Set<string>();
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private writeQueue: Promise<void> = Promise.resolve();
 
   constructor(options: AppDataStorageOptions) {
@@ -98,6 +106,7 @@ export class AppDataStorage {
     this.appId = normalizeScopeSegment(options.appId);
     this.customGetRootDir = options.getRootDir;
     this.onLog = options.onLog;
+    this.onWriteError = options.onWriteError;
   }
 
   async init(): Promise<void> {
@@ -367,13 +376,26 @@ export class AppDataStorage {
       clearTimeout(this.stateTimer);
       this.stateTimer = null;
     }
-    if (this.stateDirty) {
-      this.flushStateNow();
-    }
+    this.retryFailedWrites();
     await this.writeQueue;
   }
 
   /* ----------------------------- internals ----------------------------- */
+
+  private retryFailedWrites(): void {
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    if (this.stateDirty) this.flushStateNow();
+    for (const path of this.failedFiles) {
+      const entry = this.files.get(path);
+      if (entry) this.enqueueFileWrite(path, entry.buffer);
+      else this.failedFiles.delete(path);
+    }
+  }
+
+  private scheduleRetry(): void {
+    this.retryTimer ??= setTimeout(() => this.retryFailedWrites(), RETRY_WRITE_MS);
+  }
 
   private missingFileError(path: string): Error {
     return new Error(this.unreadable.has(path)
@@ -460,8 +482,13 @@ export class AppDataStorage {
         const writable = await handle.createWritable();
         await writable.write(serialized);
         await writable.close();
+        this.stateFailing = false;
       } catch (error) {
         this.onLog?.(`Không ghi được state.json của ứng dụng: ${String(error)}`);
+        this.stateDirty = true;
+        this.scheduleRetry();
+        if (!this.stateFailing) this.onWriteError?.(STATE_FILENAME, error);
+        this.stateFailing = true;
       }
     });
   }
@@ -480,12 +507,24 @@ export class AppDataStorage {
     const needsBackup = this.unreadable.delete(path);
     this.enqueueOp(async (root) => {
       if (needsBackup) await backupFile(root, path);
-      const handle = await resolveFileHandle(root, path, true);
-      const writable = await handle.createWritable();
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      await writable.write(copy);
-      await writable.close();
+      try {
+        const handle = await resolveFileHandle(root, path, true);
+        const writable = await handle.createWritable();
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        await writable.write(copy);
+        await writable.close();
+        this.failedFiles.delete(path);
+      } catch (error) {
+        // Removed or replaced since: only the latest content is worth keeping.
+        if (this.files.get(path)?.buffer === bytes) {
+          const reported = this.failedFiles.has(path);
+          this.failedFiles.add(path);
+          this.scheduleRetry();
+          if (!reported) this.onWriteError?.(path, error);
+        }
+        throw error;
+      }
     });
   }
 

@@ -23,8 +23,10 @@
 - `drain()`: chờ hàng đợi — gọi trong `shutdown` để không mất dữ liệu.
 - File > 4 MB bị từ chối (MVP dùng buffer RAM); file > 4 MB hoặc vượt tổng 16 MB lúc preload chỉ giữ metadata (`oversize`): đọc và `appendText` báo lỗi, ghi đè toàn bộ vẫn được.
 - Một tệp không đọc được chỉ làm hỏng chính tệp đó, không chuyển cả `~` sang RAM. Tệp vẫn có trong `exists()`/`list()`, còn đọc và ghi đều báo lỗi để không đè mất nội dung.
+- `reload()` / `syncPaths()` đọc lại `~` từ đĩa (đám mây tải về, app khác ghi) nhưng giữ nội dung app chưa ghi xong và fd của tệp còn tồn tại.
+- Ghi đĩa thất bại (đầy bộ nhớ, tệp bận): entry thành `dirty` lại, thử lại sau 15 s hoặc khi đóng app, và gọi `onWriteError` một lần cho mỗi tệp. `WorkerHostAPI` gửi `save.failed` để shell báo người dùng, không phụ thuộc quyền thông báo của app.
 - Path tuyệt đối bị ép về tương đối; `..`, `\0`, segment lạ, path > 256 ký tự hay > 16 cấp đều bị chặn.
 
 Test: `VirtualFileSystem.test.ts`, `PathSandbox.test.ts`.
 
-`AppDataStorage`: một tệp không đọc được không làm cả app chuyển sang bộ nhớ tạm. Tệp đó vẫn có trong `exists()`/`list()`, `readText()` báo lỗi, và bản cũ được cố giữ ở `<tên>.bak` trước khi app ghi đè. `state.json` hỏng cũng được giữ ở `state.json.bak`.
+`AppDataStorage`: một tệp không đọc được không làm cả app chuyển sang bộ nhớ tạm. Tệp đó vẫn có trong `exists()`/`list()`, `readText()` báo lỗi, và bản cũ được cố giữ ở `<tên>.bak` trước khi app ghi đè. `state.json` hỏng cũng được giữ ở `state.json.bak`. Ghi thất bại cũng được thử lại và báo như `VirtualFileSystem`.

@@ -394,6 +394,11 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
       notifyFromApp(manifest, level, message, durationMs);
     },
 
+    onSaveFailed(message) {
+      if (!allowNotify(`${instanceId}:save`)) return;
+      notifyFromApp(manifest, "error", message);
+    },
+
     onLog(line) {
       useShellStore.getState().appendLog(instanceId, line);
     },

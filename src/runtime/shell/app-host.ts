@@ -15,6 +15,8 @@ export interface AppHostCallbacks {
   onSchemaPatch?(patch: UIPatch, windowId?: string): void;
   onNotify(level: NotifyLevel, message: string): void;
   onLog(line: string): void;
+  /** Data of this app could not be written to disk. Also sent while the app is closing. */
+  onSaveFailed(message: string): void;
   onResult(result: RunResult): void;
   onSync(changes: FsChange[]): void;
   onScheduleSet?(schedule: {
@@ -183,7 +185,7 @@ export class AppHost {
 
   private handleMessage(raw: unknown): void {
     if (!isWorkerToShell(raw)) return;
-    if (this.closed && raw.kind !== "shutdown.ack" && raw.kind !== "fs.sync") return;
+    if (this.closed && raw.kind !== "shutdown.ack" && raw.kind !== "fs.sync" && raw.kind !== "save.failed") return;
 
     switch (raw.kind) {
       case "terminal":
@@ -205,6 +207,9 @@ export class AppHost {
         break;
       case "notify":
         this.callbacks.onNotify(raw.level, raw.message);
+        break;
+      case "save.failed":
+        this.callbacks.onSaveFailed(raw.message);
         break;
       case "log":
         this.callbacks.onLog(raw.line);

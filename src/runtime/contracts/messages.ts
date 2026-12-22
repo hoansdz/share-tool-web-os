@@ -54,6 +54,7 @@ export type WorkerToShell =
   | { kind: "ui.patch"; patch: UIPatch; windowId?: string }
   | { kind: "notify"; level: NotifyLevel; message: string }
   | { kind: "log"; line: string }
+  | { kind: "save.failed"; message: string }
   | { kind: "run.result"; result: RunResult }
   | { kind: "fs.sync"; changes: FsChange[] }
   | {
@@ -86,6 +87,7 @@ export const WORKER_KINDS: ReadonlyArray<WorkerToShell["kind"]> = [
   "ui.patch",
   "notify",
   "log",
+  "save.failed",
   "run.result",
   "fs.sync",
   "schedule.set",

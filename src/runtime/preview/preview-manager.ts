@@ -312,6 +312,9 @@ export async function startOrReloadPreview(options: {
           if (!isActiveHost() && myGen !== entry.generation) return;
           appendPreviewLog(options.userId, options.projectId, `[toast:${level}] ${message}`);
         },
+        onSaveFailed(message) {
+          appendPreviewLog(options.userId, options.projectId, `[error:save] ${message}`);
+        },
         onLog(line) {
           if (!isActiveHost() && myGen !== entry.generation) return;
           appendPreviewLog(options.userId, options.projectId, line);

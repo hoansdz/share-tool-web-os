@@ -35,6 +35,7 @@ Callbacks map message → store:
 | `ui.render` | `validateUiJson` → `startTransition(setSchema)`; sai → `setStatus("error")` + toast hệ thống |
 | `notify` | rate limit 6/4 s → `notifyFromApp` (nhãn từ manifest) |
 | `log` | `appendLog` (giữ 100 dòng) |
+| `save.failed` | thông báo lỗi lưu dữ liệu; vẫn nhận khi app đang đóng |
 | `run.result` | metrics; lỗi runtime → toast app, lỗi compile/limit/internal → toast hệ thống |
 | `fs.sync` | `markSync` (phase 2: chuyển tiếp Supabase ở đây) |
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AppDataStorage } from "./AppDataStorage";
 
-function createMemoryDirHandle(broken = new Set<string>()) {
+function createMemoryDirHandle(broken = new Set<string>(), full = { value: false }) {
   const dirs = new Map<string, ReturnType<typeof createMemoryDirHandle>>();
   const files = new Map<string, string>();
 
@@ -12,7 +12,7 @@ function createMemoryDirHandle(broken = new Set<string>()) {
       const existing = dirs.get(name);
       if (existing) return existing;
       if (!opts?.create) throw new Error(`missing dir: ${name}`);
-      const next = createMemoryDirHandle(broken);
+      const next = createMemoryDirHandle(broken, full);
       dirs.set(name, next);
       return next;
     },
@@ -37,6 +37,7 @@ function createMemoryDirHandle(broken = new Set<string>()) {
           };
         },
         async createWritable() {
+          if (full.value) throw new DOMException("full", "QuotaExceededError");
           let buf = "";
           return {
             async write(chunk: string | Uint8Array | ArrayBuffer) {
@@ -142,5 +143,28 @@ describe("AppDataStorage", () => {
     const text = async (name: string) => (await (await dir.getFileHandle(name)).getFile()).text();
     expect(await text("state.json.bak")).toBe('{"draft":"half');
     expect(JSON.parse(await text("state.json"))).toEqual({ draft: "new" });
+  });
+
+  it("reports failed writes once and saves the latest content later", async () => {
+    const full = { value: false };
+    const root = createMemoryDirHandle(new Set(), full);
+    const failed: string[] = [];
+    const open = () => new AppDataStorage({ userId: "alice", appId: "note", getRootDir: async () => root, onWriteError: (path) => failed.push(path) });
+    const data = open();
+    await data.init();
+    full.value = true;
+    data.setState("count", "1");
+    data.writeText("a.txt", "one");
+    data.writeText("a.txt", "two");
+    await data.drain();
+    await data.drain();
+    expect(failed.sort()).toEqual(["a.txt", "state.json"]);
+
+    full.value = false;
+    await data.drain();
+    const reloaded = open();
+    await reloaded.init();
+    expect(reloaded.getState("count")).toBe("1");
+    expect(reloaded.readText("a.txt")).toBe("two");
   });
 });

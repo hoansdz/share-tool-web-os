@@ -9,6 +9,7 @@ const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_PRELOAD_BYTES = MAX_FILE_BYTES;
 const MAX_TOTAL_PRELOAD_BYTES = 16 * 1024 * 1024;
 const AUTO_FLUSH_MS = 2_000;
+const RETRY_FLUSH_MS = 15_000;
 const AUTO_FLUSH_BYTES = 2 * 1024 * 1024;
 
 interface Entry {
@@ -17,9 +18,16 @@ interface Entry {
   decodedText?: string;
   updatedAt: number;
   dirty: boolean;
+  /** Writes to disk that are queued or running. */
+  pending?: number;
   oversize: boolean;
   /** Exists on disk but could not be read. Never overwrite it with guesses. */
   unreadable?: boolean;
+}
+
+/** RAM holds content the disk does not have yet: never replace it with a disk copy. */
+function isUnsaved(entry: Entry | undefined): boolean {
+  return Boolean(entry && (entry.dirty || entry.pending));
 }
 
 function assertLoaded(entry: Entry): void {
@@ -43,6 +51,8 @@ export interface VirtualFileSystemOptions {
   policy: FsPolicy;
   onSync?: (changes: FsChange[]) => void;
   onLog?: (line: string) => void;
+  /** A write reached the disk and failed. Called once per path until it succeeds. */
+  onWriteError?: (path: string, error: unknown) => void;
 }
 
 async function resolveFileHandle(
@@ -99,6 +109,8 @@ export class VirtualFileSystem {
   private readonly policy: FsPolicy;
   private readonly onSync?: (changes: FsChange[]) => void;
   private readonly onLog?: (line: string) => void;
+  private readonly onWriteError?: VirtualFileSystemOptions["onWriteError"];
+  private readonly failing = new Set<string>();
 
   private root: FileSystemDirectoryHandle | null = null;
   private readonly files = new Map<string, Entry>();
@@ -108,7 +120,6 @@ export class VirtualFileSystem {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private nextFd = 3;
   private writeQueue: Promise<void> = Promise.resolve();
-  private generation = 0;
 
   constructor(options: VirtualFileSystemOptions) {
     this.userId = normalizeScopeSegment(options.userId);
@@ -116,6 +127,7 @@ export class VirtualFileSystem {
     this.policy = options.policy;
     this.onSync = options.onSync;
     this.onLog = options.onLog;
+    this.onWriteError = options.onWriteError;
   }
 
   async init(): Promise<void> {
@@ -158,20 +170,25 @@ export class VirtualFileSystem {
       try {
         const file = await (handle as FileSystemFileHandle).getFile();
         if (file.size > MAX_PRELOAD_BYTES || counter.total + file.size > MAX_TOTAL_PRELOAD_BYTES) {
-          this.files.set(path, { path, buffer: new Uint8Array(0), updatedAt: file.lastModified, dirty: false, oversize: true });
+          this.setLoaded({ path, buffer: new Uint8Array(0), updatedAt: file.lastModified, dirty: false, oversize: true });
           continue;
         }
         const buffer = new Uint8Array(await file.arrayBuffer());
         counter.total += buffer.byteLength;
-        this.files.set(path, { path, buffer, updatedAt: file.lastModified, dirty: false, oversize: false });
+        this.setLoaded({ path, buffer, updatedAt: file.lastModified, dirty: false, oversize: false });
       } catch (error) {
         this.markUnreadable(path, error);
       }
     }
   }
 
+  /** The app may have written this file while it was being read from disk. */
+  private setLoaded(entry: Entry): void {
+    if (!isUnsaved(this.files.get(entry.path))) this.files.set(entry.path, entry);
+  }
+
   private markUnreadable(path: string, error: unknown): void {
-    this.files.set(path, { path, buffer: new Uint8Array(0), updatedAt: 0, dirty: false, oversize: false, unreadable: true });
+    this.setLoaded({ path, buffer: new Uint8Array(0), updatedAt: 0, dirty: false, oversize: false, unreadable: true });
     this.onLog?.(`Không đọc được tệp ${path}: ${String(error)}`);
   }
 
@@ -199,14 +216,13 @@ export class VirtualFileSystem {
         return;
       }
 
-      const existing = this.files.get(path);
-      if (existing?.dirty) continue;
+      if (isUnsaved(this.files.get(path))) continue;
 
       try {
         const handle = await resolveFileHandle(this.root, path, false);
         const file = await handle.getFile();
         if (file.size > MAX_PRELOAD_BYTES) {
-          this.files.set(path, {
+          this.setLoaded({
             path,
             buffer: new Uint8Array(0),
             updatedAt: file.lastModified,
@@ -215,7 +231,7 @@ export class VirtualFileSystem {
           });
         } else {
           const buffer = new Uint8Array(await file.arrayBuffer());
-          this.files.set(path, {
+          this.setLoaded({
             path,
             buffer,
             updatedAt: file.lastModified,
@@ -234,11 +250,11 @@ export class VirtualFileSystem {
           this.dirs.add(path);
           await this.preload(dirHandle, path, { total: 0 });
         } catch {
-          this.files.delete(path);
+          if (!isUnsaved(this.files.get(path))) this.files.delete(path);
           this.dirs.delete(path);
           const prefix = `${path}/`;
           for (const key of [...this.files.keys()]) {
-            if (key.startsWith(prefix)) this.files.delete(key);
+            if (key.startsWith(prefix) && !isUnsaved(this.files.get(key))) this.files.delete(key);
           }
           for (const key of [...this.dirs]) {
             if (key.startsWith(prefix)) this.dirs.delete(key);
@@ -248,20 +264,26 @@ export class VirtualFileSystem {
     }
   }
 
-  /** Drop the RAM snapshot and re-read the shared home (native writes / clear). */
+  /**
+   * Re-read the shared home (cloud pull, native writes, clear). Content the app
+   * has not saved yet stays, and so do the fds of files that still exist.
+   */
   async reload(): Promise<void> {
-    this.generation += 1;
-    for (const timer of this.timers.values()) clearTimeout(timer);
-    this.timers.clear();
-    this.files.clear();
-    this.dirs.clear();
-    this.fds.clear();
-    this.pathToFd.clear();
     if (!this.root) return;
+    await this.writeQueue;
+    for (const [path, entry] of this.files) {
+      if (!isUnsaved(entry)) this.files.delete(path);
+    }
+    this.dirs.clear();
     try {
       await this.preload(this.root, "", { total: 0 });
     } catch (error) {
       this.onLog?.(`fs reload failed: ${String(error)}`);
+    }
+    for (const [fd, open] of this.fds) {
+      if (this.files.has(open.path)) continue;
+      this.fds.delete(fd);
+      this.pathToFd.delete(open.path);
     }
   }
 
@@ -619,7 +641,7 @@ export class VirtualFileSystem {
     return entry;
   }
 
-  private scheduleAutoFlush(path: string): void {
+  private scheduleAutoFlush(path: string, delayMs = AUTO_FLUSH_MS): void {
     const existing = this.timers.get(path);
     if (existing !== undefined) clearTimeout(existing);
     this.timers.set(
@@ -628,7 +650,7 @@ export class VirtualFileSystem {
         this.timers.delete(path);
         const entry = this.files.get(path);
         if (entry) this.flushEntry(entry);
-      }, AUTO_FLUSH_MS),
+      }, delayMs),
     );
   }
 
@@ -646,26 +668,41 @@ export class VirtualFileSystem {
     const path = entry.path;
     const size = snapshot.byteLength;
 
-      this.enqueue(async () => {
-        if (!this.root) {
-          this.onSync?.([{ path, size, updatedAt }]);
-          return;
+    entry.pending = (entry.pending ?? 0) + 1;
+    this.enqueue(async () => {
+      try {
+        if (this.root) {
+          const handle = await resolveFileHandle(this.root, path, true);
+          const writable = await handle.createWritable();
+          await writable.write(snapshot);
+          await writable.close();
         }
-        const handle = await resolveFileHandle(this.root, path, true);
-        const writable = await handle.createWritable();
-        await writable.write(snapshot);
-        await writable.close();
-        this.onSync?.([{ path, size, updatedAt }]);
-      });
+      } catch (error) {
+        entry.pending! -= 1;
+        this.handleWriteFailure(entry, error);
+        throw error;
+      }
+      entry.pending! -= 1;
+      this.failing.delete(path);
+      this.onSync?.([{ path, size, updatedAt }]);
+    });
+  }
+
+  /** Disk full or file locked: keep the content and try again later or on close. */
+  private handleWriteFailure(entry: Entry, error: unknown): void {
+    if (this.files.get(entry.path) !== entry) return;
+    if (!isUnsaved(entry)) {
+      entry.dirty = true;
+      this.scheduleAutoFlush(entry.path, RETRY_FLUSH_MS);
+    }
+    if (this.failing.has(entry.path)) return;
+    this.failing.add(entry.path);
+    this.onWriteError?.(entry.path, error);
   }
 
   private enqueue(task: () => Promise<void>): void {
-    const generation = this.generation;
     this.writeQueue = this.writeQueue
-      .then(() => {
-        if (generation !== this.generation) return;
-        return task();
-      })
+      .then(task)
       .catch((error) => this.onLog?.(`fs persist failed: ${String(error)}`));
   }
 }

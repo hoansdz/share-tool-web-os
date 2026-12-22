@@ -114,12 +114,14 @@ export class WorkerHostAPI implements HostAPI {
       policy: { canRead, canWrite },
       onSync: (changes) => this.post({ kind: "fs.sync", changes }),
       onLog: (line) => this.log(line),
+      onWriteError: (path, error) => this.reportSaveFailure(`tệp ~/${path}`, error),
     });
 
     this.appData = new AppDataStorage({
       userId: options.userId,
       appId: options.manifest.id,
       onLog: (line) => this.log(line),
+      onWriteError: (path, error) => this.reportSaveFailure(`dữ liệu ứng dụng (${path})`, error),
     });
 
     const permissionMap = options.permissions ?? {};
@@ -701,6 +703,16 @@ export class WorkerHostAPI implements HostAPI {
 
   setThemeSnapshot(snapshot: Partial<typeof this.themeSnapshot>): void {
     this.themeSnapshot = { ...this.themeSnapshot, ...snapshot };
+  }
+
+  /** Comes from the system, so it does not depend on the app's notification permission. */
+  private reportSaveFailure(target: string, error: unknown): void {
+    const full = (error as Error)?.name === "QuotaExceededError";
+    const reason = full ? "bộ nhớ của trình duyệt đã đầy" : "tệp đang bận hoặc không ghi được";
+    this.post({
+      kind: "save.failed",
+      message: sanitizeToolMessage(`Chưa lưu được ${target}: ${reason}. Nội dung vẫn còn khi app đang mở và sẽ được lưu lại sau ít giây.`),
+    });
   }
 
   notify(message: string, level: string): void {
