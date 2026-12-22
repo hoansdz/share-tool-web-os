@@ -101,7 +101,7 @@ async function resolveDirHandle(
  * - write() only touches the RAM buffer and marks the entry dirty.
  * - flush() persists to OPFS asynchronously (fire-and-forget queue) and emits
  *   fs.sync metadata so the shell can queue Supabase sync in phase 2.
- * - Auto flush: 2s idle per path, 2MB buffer, or explicit flushAll() on close.
+ * - Auto flush: 2s after the first unsaved write per path, 2MB buffer, or explicit flushAll() on close.
  */
 export class VirtualFileSystem {
   private readonly userId: string;
@@ -356,7 +356,9 @@ export class VirtualFileSystem {
       this.flush(fd);
       return;
     }
-    this.scheduleAutoFlush(entry.path);
+    // Keep a running timer, so a file written all the time still reaches the disk. After a failed
+    // write the running timer is the long retry one, so start again.
+    if (!this.timers.has(entry.path) || this.failing.has(entry.path)) this.scheduleAutoFlush(entry.path);
   }
 
   flush(fd: number): void {

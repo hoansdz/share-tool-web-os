@@ -55,7 +55,8 @@ export type WorkerToShell =
   | { kind: "notify"; level: NotifyLevel; message: string }
   | { kind: "log"; line: string }
   | { kind: "save.failed"; message: string }
-  | { kind: "run.result"; result: RunResult }
+  /** `background`: work the shell did not ask for (timer, changed file); it must not settle the current run. */
+  | { kind: "run.result"; result: RunResult; background?: true }
   | { kind: "fs.sync"; changes: FsChange[] }
   | {
       kind: "schedule.set";

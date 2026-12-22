@@ -9,7 +9,7 @@
 ## `tool.worker.ts`
 
 - `boot` → tạo `WorkerHostAPI`, `await host.init()` (nạp OPFS), tạo engine, `engine.init()` (compile), gửi `ready`. Lỗi compile gửi `run.result` ngay.
-- `run` / `event` → xếp hàng tuần tự trên `runChain` (không chạy song song), mỗi lần gửi một `run.result`.
+- `run` / `event` → xếp hàng tuần tự trên `runChain` (không chạy song song), mỗi lần gửi một `run.result`. Việc shell không yêu cầu (`onTimer` lỗi, tệp thay đổi) gửi kèm `background: true` để không kết thúc nhầm lượt chạy mà shell đang chờ.
 - `shutdown` → chờ chain xong (event nhận trước `shutdown` vẫn chạy), `engine.destroy()`, gửi `shutdown.saving`, `host.shutdown()` (flush FS + drain), gửi `shutdown.ack`.
 
 Trong Worker **không** có: `window`, `document`, `localStorage`, `fetch` thật. Chỉ có `postMessage`, SDK native, OPFS (qua VFS) và các provider ảo.

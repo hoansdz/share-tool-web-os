@@ -18,7 +18,7 @@
 
 - Gốc OPFS: `storage/<userId>/<appId>`; preload file nhỏ (≤ 4 MB/file, ≤ 16 MB tổng) vào RAM.
 - `open(path, mode)`: kiểm tra path + quyền, cấp fd tăng dần, một fd cho mỗi path.
-- `write()`: chỉ đổi buffer RAM, set `dirty`; file ≥ 2 MB flush ngay, còn lại hẹn auto-flush 2 s.
+- `write()`: chỉ đổi buffer RAM, set `dirty`; file ≥ 2 MB flush ngay, còn lại auto-flush sau 2 s kể từ lần ghi đầu chưa lưu (ghi liên tục không làm lùi giờ). Trạng thái app (`rememberSaveable`) chờ 150 ms yên lặng nhưng không trễ quá 2 s.
 - `flush()` / `close()` / `flushAll()`: đẩy snapshot vào hàng đợi ghi OPFS (fire-and-forget, tuần tự), sau khi ghi xong phát `onSync` → `fs.sync`.
 - `drain()`: chờ hàng đợi — gọi trong `shutdown` để không mất dữ liệu.
 - File > 4 MB bị từ chối (MVP dùng buffer RAM); file > 4 MB hoặc vượt tổng 16 MB lúc preload chỉ giữ metadata (`oversize`): đọc và `appendText` báo lỗi, ghi đè toàn bộ vẫn được.

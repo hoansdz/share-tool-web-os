@@ -46,6 +46,9 @@ const SHUTDOWN_GRACE_MS = 1_000;
 const SHUTDOWN_SAVE_MS = 15_000;
 const MAX_PENDING_EVENTS = 64;
 
+/** Work that runs app code on request of the shell: one at a time, each under the watchdog. */
+type QueuedRun = Extract<ShellToWorker, { kind: "event" | "launch" }>;
+
 const CLOSING_KINDS: ReadonlySet<string> = new Set(["shutdown.saving", "shutdown.ack", "fs.sync", "save.failed"]);
 
 /**
@@ -67,7 +70,7 @@ export class AppHost {
   private ready = false;
   private terminal = false;
   private inFlight = false;
-  private pendingEvents: ToolEvent[] = [];
+  private pending: QueuedRun[] = [];
   private snapshotSeq = 0;
   private readonly pendingSnapshots = new Map<string, { resolve: (snap: { state: Record<string, string>; data?: Record<string, string> }) => void; timer: ReturnType<typeof setTimeout> }>();
 
@@ -128,7 +131,9 @@ export class AppHost {
 
   launchFile(filePath: string): void {
     if (!this.worker || this.closed || !this.ready) return;
-    this.post({ kind: "launch", filePath });
+    const message: QueuedRun = { kind: "launch", filePath };
+    if (this.inFlight) this.pending.push(message);
+    else this.begin(message);
   }
 
   sendEvent(event: ToolEvent): void {
@@ -143,7 +148,8 @@ export class AppHost {
   }
 
   private enqueue(event: ToolEvent): void {
-    const last = this.pendingEvents.at(-1);
+    const tail = this.pending.at(-1);
+    const last = tail?.kind === "event" ? tail.event : undefined;
     // A field sends its whole value each time, so a slow app only needs the newest one.
     // Terminal input is a stream of separate lines and must stay complete.
     if (
@@ -153,10 +159,10 @@ export class AppHost {
       last.nodeId === event.nodeId &&
       last.windowId === event.windowId
     ) {
-      this.pendingEvents[this.pendingEvents.length - 1] = event;
+      this.pending[this.pending.length - 1] = { kind: "event", event };
       return;
     }
-    if (this.pendingEvents.length < MAX_PENDING_EVENTS) this.pendingEvents.push(event);
+    if (this.pending.length < MAX_PENDING_EVENTS) this.pending.push({ kind: "event", event });
   }
 
   /** Ask the worker VFS to refresh changed paths (or reload full tree if omitted). */
@@ -180,8 +186,8 @@ export class AppHost {
     const finished = new Promise<void>(resolve => { this.finishShutdown = resolve; });
     this.closed = true;
     // The user already did these (typed text, a Save click); run them before the app closes.
-    if (this.ready && !this.terminal) for (const event of this.pendingEvents) this.post({ kind: "event", event });
-    this.pendingEvents = [];
+    if (this.ready && !this.terminal) for (const message of this.pending) this.post(message);
+    this.pending = [];
     this.inFlight = false;
     this.clearTimer("boot");
     this.clearTimer("run");
@@ -203,9 +209,9 @@ export class AppHost {
 
   private dispatchNext(): void {
     if (!this.worker || this.closed || !this.ready || this.inFlight) return;
-    const next = this.pendingEvents.shift();
+    const next = this.pending.shift();
     if (!next) return;
-    this.begin({ kind: "event", event: next });
+    this.begin(next);
   }
 
   private handleMessage(raw: unknown): void {
@@ -240,6 +246,10 @@ export class AppHost {
         this.callbacks.onLog(raw.line);
         break;
       case "run.result":
+        if (raw.background) {
+          this.callbacks.onResult(raw.result);
+          break;
+        }
         this.clearTimer("boot");
         this.clearTimer("run");
         this.callbacks.onResult(raw.result);
@@ -339,7 +349,7 @@ export class AppHost {
 
   private fail(message: string): void {
     this.clearTimer("boot");
-    this.pendingEvents = [];
+    this.pending = [];
     this.inFlight = false;
     this.callbacks.onResult({
       ok: false,
@@ -353,7 +363,7 @@ export class AppHost {
   private terminate(): void {
     this.clearTimer("boot");
     this.clearTimer("run");
-    this.pendingEvents = [];
+    this.pending = [];
     this.inFlight = false;
     for (const pending of this.pendingSnapshots.values()) {
       clearTimeout(pending.timer);

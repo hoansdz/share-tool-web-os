@@ -76,6 +76,7 @@ describe("OsTimer in the tool worker", () => {
     await vi.waitFor(() => expect(failures()).toHaveLength(1), { timeout: 5000 });
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(failures()).toHaveLength(1);
+    expect(failures()[0]).toMatchObject({ background: true });
     await stop();
   }, 30_000);
 });

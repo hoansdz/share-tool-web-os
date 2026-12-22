@@ -61,6 +61,18 @@ describe("VirtualFileSystem", () => {
     expect(syncs).toHaveLength(1);
   });
 
+  it("saves a file that is written all the time", async () => {
+    vi.useFakeTimers();
+    const { fs, syncs } = await createFs();
+    const fd = fs.open("log.txt", "rw");
+    for (let i = 0; i < 5; i += 1) {
+      fs.write(fd, String(i));
+      vi.advanceTimersByTime(1_000);
+    }
+    await fs.drain();
+    expect(syncs.length).toBeGreaterThan(0);
+  });
+
   it("enforces read/write permissions from the manifest", async () => {
     const writer = await createFs();
     const writable = writer.fs.open("note.txt", "rw");

@@ -6,6 +6,8 @@ const MAX_STATE_KEYS = 256;
 const MAX_STATE_VALUE = 64_000;
 const MAX_DATA_FILE_BYTES = 2 * 1024 * 1024;
 const STATE_FLUSH_MS = 150;
+/** An app that changes state all the time is still saved this often. */
+const STATE_MAX_WAIT_MS = 2_000;
 const RETRY_WRITE_MS = 15_000;
 const STATE_FILENAME = "state.json";
 const DATA_DIRNAME = "files";
@@ -93,6 +95,7 @@ export class AppDataStorage {
   private readonly unreadable = new Set<string>();
   private stateNeedsBackup = false;
 
+  private stateDirtySince = 0;
   private stateTimer: ReturnType<typeof setTimeout> | null = null;
   private stateDirty = false;
   private stateFailing = false;
@@ -456,12 +459,15 @@ export class AppDataStorage {
   }
 
   private scheduleStateFlush(): void {
+    const now = Date.now();
+    if (this.stateTimer === null) this.stateDirtySince = now;
+    else clearTimeout(this.stateTimer);
     this.stateDirty = true;
-    if (this.stateTimer !== null) clearTimeout(this.stateTimer);
+    const delay = Math.max(0, Math.min(STATE_FLUSH_MS, this.stateDirtySince + STATE_MAX_WAIT_MS - now));
     this.stateTimer = setTimeout(() => {
       this.stateTimer = null;
       this.flushStateNow();
-    }, STATE_FLUSH_MS);
+    }, delay);
   }
 
   private flushStateNow(): void {

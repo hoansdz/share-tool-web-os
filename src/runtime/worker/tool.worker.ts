@@ -90,14 +90,14 @@ async function handleRun(): Promise<void> {
   post({ kind: "run.result", result });
 }
 
-async function handleEvent(event: Extract<ShellToWorker, { kind: "event" }>["event"]): Promise<void> {
+async function handleEvent(event: Extract<ShellToWorker, { kind: "event" }>["event"], background = false): Promise<void> {
   if (!engine) {
     post({ kind: "run.result", result: internalResult(new Error("engine is not initialised")) });
     return;
   }
   outputBudget = 65536;
   const result = await engine.dispatchEvent(event);
-  post({ kind: "run.result", result });
+  post({ kind: "run.result", result, ...(background ? { background: true as const } : {}) });
 }
 
 const queuedTimers = new Set<string>();
@@ -117,9 +117,9 @@ function queueTimerEvent(id: string): void {
       if (result.ok) return;
       // Stop the timer too, or a broken onTimer would report the same error on every tick.
       host?.timer.cancel(id);
-      post({ kind: "run.result", result });
+      post({ kind: "run.result", result, background: true });
     })
-    .catch((error) => post({ kind: "run.result", result: internalResult(error) }));
+    .catch((error) => post({ kind: "run.result", result: internalResult(error), background: true }));
 }
 
 async function shutdown(): Promise<void> {
@@ -176,7 +176,7 @@ scope.onmessage = (event: MessageEvent<ShellToWorker>) => {
               ? [""]
               : [];
           for (const relPath of targets) {
-            await handleEvent({ type: "filechanged", nodeId: "fs", value: relPath, seq: 0 });
+            await handleEvent({ type: "filechanged", nodeId: "fs", value: relPath, seq: 0 }, true);
           }
         })
         .catch((error) => post({ kind: "log", line: `fs reload failed: ${String(error)}` }));

@@ -10,7 +10,7 @@ Vòng đời:
 
 1. `start(userId)` → gửi `boot`, bật `bootTimer` 20 s (đủ cho lần compile WASM đầu tiên). Compile lỗi → worker gửi thẳng `run.result`, shell **không** gửi `run` và terminate.
 2. Worker báo `ready` (đã compile xong) → shell gửi `run`, đánh dấu `inFlight`, bật watchdog `timeoutMs + 300`.
-3. `run.result` → clear watchdog, đẩy metrics vào store, rồi mới gửi event tiếp theo trong hàng đợi (mỗi event có watchdog riêng).
+3. `run.result` → clear watchdog, đẩy metrics vào store, rồi mới gửi event tiếp theo trong hàng đợi (mỗi event có watchdog riêng). `launch` (mở tệp trong app đang chạy) cũng đi qua hàng đợi này. Kết quả có `background: true` chỉ báo metrics/lỗi, không đụng tới watchdog hay hàng đợi.
 4. `sendEvent()` trong lúc có run/event trước đó → xếp hàng (tối đa 64; các `change` liên tiếp của cùng một ô chỉ giữ giá trị mới nhất, trừ app Terminal) thay vì gửi ngay; điều này chặn lỗ hổng chạy event không có watchdog.
 5. `reloadFs()` → gửi `fs.reload`: worker bỏ snapshot RAM và đọc lại OPFS sau khi native app ghi/xoá/clear hoặc app sandbox khác sync.
 6. `shutdown()` → gửi nốt các event đang xếp hàng (trừ app Terminal), rồi `shutdown`. Worker có 1 s để chạy xong mã của app; khi nhận `shutdown.saving` (chỉ còn ghi tệp) shell chờ thêm tối đa 15 s. `shutdown.ack` hoặc hết giờ → `terminate()`.

@@ -33,10 +33,10 @@ const manifest = parseManifest({
   ui: { width: 640, height: 480, minWidth: 320, minHeight: 240 },
 });
 
-function start(terminal?: TerminalLaunch) {
+function start(terminal?: TerminalLaunch, onResult: AppHostCallbacks["onResult"] = () => undefined) {
   const noop = () => undefined;
   const callbacks: AppHostCallbacks = {
-    onReady: noop, onSchema: noop, onNotify: noop, onLog: noop, onSaveFailed: noop, onResult: noop, onSync: noop,
+    onReady: noop, onSchema: noop, onNotify: noop, onLog: noop, onSaveFailed: noop, onResult, onSync: noop,
   };
   const host = new AppHost("i1", manifest, "", callbacks);
   host.start("local", undefined, undefined, terminal);
@@ -73,6 +73,31 @@ it("keeps the newest text when a slow app falls far behind", () => {
   send("change", "title", "after");
   void host.shutdown();
   expect(events()).toEqual(["change:title:200", "click:save:", "change:title:after"]);
+});
+
+it("still stops a hung app when background work reports a result", () => {
+  const onResult = vi.fn();
+  const { worker, send, events } = start(undefined, onResult);
+  const ok = { ok: true, durationMs: 1, memoryBytes: 0 };
+  worker.reply({ kind: "run.result", result: ok });
+  send("click", "loop");
+  send("click", "next");
+  worker.reply({ kind: "run.result", result: ok, background: true });
+  expect(events()).toEqual(["click:loop:"]);
+  vi.advanceTimersByTime(3_300);
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(onResult).toHaveBeenLastCalledWith(expect.objectContaining({ ok: false }));
+});
+
+it("opens files one at a time and stops an app that hangs on one", () => {
+  const { host, worker } = start();
+  const launches = () => worker.sent.filter((m) => m.kind === "launch");
+  host.launchFile("a.txt");
+  expect(launches()).toHaveLength(0);
+  worker.reply({ kind: "run.result", result: { ok: true, durationMs: 1, memoryBytes: 0 } });
+  expect(launches()).toEqual([{ kind: "launch", filePath: "a.txt" }]);
+  vi.advanceTimersByTime(3_300);
+  expect(worker.terminate).toHaveBeenCalledOnce();
 });
 
 it("keeps every terminal line and runs none of them after closing", () => {

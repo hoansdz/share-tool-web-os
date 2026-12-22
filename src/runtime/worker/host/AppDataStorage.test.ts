@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AppDataStorage } from "./AppDataStorage";
 
 function createMemoryDirHandle(broken = new Set<string>(), full = { value: false }) {
@@ -143,6 +143,26 @@ describe("AppDataStorage", () => {
     const text = async (name: string) => (await (await dir.getFileHandle(name)).getFile()).text();
     expect(await text("state.json.bak")).toBe('{"draft":"half');
     expect(JSON.parse(await text("state.json"))).toEqual({ draft: "new" });
+  });
+
+  it("saves an app that changes state all the time", async () => {
+    const root = createMemoryDirHandle();
+    const open = () => new AppDataStorage({ userId: "alice", appId: "note", getRootDir: async () => root });
+    const data = open();
+    await data.init();
+    vi.useFakeTimers();
+    try {
+      for (let i = 1; i <= 30; i += 1) {
+        data.setState("ticks", String(i));
+        await vi.advanceTimersByTimeAsync(100);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    // The page is closed without a shutdown: only what already reached the disk is left.
+    const reloaded = open();
+    await reloaded.init();
+    expect(Number(reloaded.getState("ticks"))).toBeGreaterThanOrEqual(20);
   });
 
   it("reports failed writes once and saves the latest content later", async () => {
