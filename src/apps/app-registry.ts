@@ -342,6 +342,156 @@ export async function updateAppFromTemplate(
   return { ok: true, status: "updated", manifest, snapshot };
 }
 
+export interface PublicBundleDiff {
+  appId: string;
+  name: string;
+  localVersion: string;
+  remoteVersion: string;
+  localBytes: number;
+  remoteBytes: number;
+  byteDiff: number;
+  changedFiles: string[];
+  bundleUrl: string;
+}
+
+const UTF8_ENCODER = new TextEncoder();
+
+function normalizeText(text: string): string {
+  return text.replace(/\r\n/g, "\n");
+}
+
+/** Measures normalized UTF-8 byte length across source files (excluding manifest.json). */
+export function computeFilesBytes(files: Record<string, string>): number {
+  let total = 0;
+  for (const [rel, body] of Object.entries(files)) {
+    if (rel === "manifest.json") continue;
+    total += UTF8_ENCODER.encode(normalizeText(body)).byteLength;
+  }
+  return total;
+}
+
+/** Compares two file maps by UTF-8 byte count and normalized content hash. */
+export function compareFilesMaps(
+  localFiles: Record<string, string>,
+  remoteFiles: Record<string, string>,
+): { localBytes: number; remoteBytes: number; byteDiff: number; changedFiles: string[]; changed: boolean } {
+  const localBytes = computeFilesBytes(localFiles);
+  const remoteBytes = computeFilesBytes(remoteFiles);
+  const allKeys = new Set([...Object.keys(localFiles), ...Object.keys(remoteFiles)]);
+  const changedFiles: string[] = [];
+
+  for (const key of allKeys) {
+    if (key === "manifest.json") continue;
+    const hasLocal = key in localFiles;
+    const hasRemote = key in remoteFiles;
+    if (!hasLocal || !hasRemote) {
+      changedFiles.push(key);
+      continue;
+    }
+    if (normalizeText(localFiles[key]) !== normalizeText(remoteFiles[key])) {
+      changedFiles.push(key);
+    }
+  }
+
+  changedFiles.sort((a, b) => a.localeCompare(b));
+  return {
+    localBytes,
+    remoteBytes,
+    byteDiff: remoteBytes - localBytes,
+    changedFiles,
+    changed: changedFiles.length > 0 || localBytes !== remoteBytes || computeFilesHash(localFiles) !== computeFilesHash(remoteFiles),
+  };
+}
+
+/**
+ * Checks installed apps in `~/Apps/<id>` against public `<id>.webos-project.json` bundles
+ * by measuring UTF-8 byte counts and file hashes without overwriting local changes.
+ */
+export async function detectPublicBundleUpdates(appIds?: string[]): Promise<PublicBundleDiff[]> {
+  if (typeof fetch !== "function") return [];
+  const customManifests = await listCustomApps().catch(() => []);
+  const targets = appIds?.length
+    ? customManifests.filter((m) => appIds.includes(m.id))
+    : customManifests;
+  const updates: PublicBundleDiff[] = [];
+
+  for (const manifest of targets) {
+    if (editorAppId(manifest.id) !== manifest.id) continue;
+    const bundleUrl = `/apps/${encodeURIComponent(manifest.id)}/${encodeURIComponent(manifest.id)}.webos-project.json`;
+    try {
+      const response = await fetch(bundleUrl, { cache: "no-store" });
+      if (!response.ok) continue;
+      const bundle = (await response.json()) as {
+        manifest?: { version?: string; name?: string };
+        files?: Record<string, string>;
+      };
+      if (!bundle?.files || typeof bundle.files !== "object") continue;
+
+      const localPkg = await loadCustomApp(manifest.id);
+      if (!localPkg) continue;
+
+      const localFiles = packageFilesMap(localPkg);
+      const diff = compareFilesMaps(localFiles, bundle.files);
+      if (diff.changed) {
+        updates.push({
+          appId: manifest.id,
+          name: manifest.name,
+          localVersion: manifest.version,
+          remoteVersion: String(bundle.manifest?.version ?? manifest.version),
+          localBytes: diff.localBytes,
+          remoteBytes: diff.remoteBytes,
+          byteDiff: diff.byteDiff,
+          changedFiles: diff.changedFiles,
+          bundleUrl,
+        });
+      }
+    } catch {
+      /* app has no public bundle or network unavailable */
+    }
+  }
+
+  return updates;
+}
+
+export async function updateAppFromPublicBundle(
+  appId: string,
+  options?: { closeWindows?: (id: string) => void },
+): Promise<{ ok: boolean; manifest?: ToolManifest; snapshot?: AppVersionSnapshot; error?: string }> {
+  const bundleUrl = `/apps/${encodeURIComponent(appId)}/${encodeURIComponent(appId)}.webos-project.json`;
+  const response = await fetch(bundleUrl, { cache: "no-store" });
+  if (!response.ok) {
+    return { ok: false, error: `Không tìm thấy gói cập nhật (${response.status}).` };
+  }
+  const bundle = (await response.json()) as {
+    manifest?: unknown;
+    files?: Record<string, string>;
+  };
+  if (!bundle?.manifest || !bundle?.files || typeof bundle.files !== "object") {
+    return { ok: false, error: "Gói cập nhật không hợp lệ." };
+  }
+
+  const parsedManifest = parseManifest(bundle.manifest);
+  const existing = await loadCustomApp(appId);
+  const snapshot = existing ? await saveLocalAppSnapshot(appId, existing, "pre-update") : undefined;
+
+  options?.closeWindows?.(appId);
+
+  const entryRel = parsedManifest.entry;
+  const entrySource = bundle.files[entryRel] ?? "";
+  const extra: Record<string, string> = {};
+  for (const [k, v] of Object.entries(bundle.files)) {
+    if (k !== "manifest.json" && k !== entryRel) extra[k] = v;
+  }
+
+  const templateHash = computeFilesHash(bundle.files);
+  const manifest = await saveCustomApp(parsedManifest, entrySource, extra, {
+    replace: true,
+    templateHash,
+    source: "public-bundle",
+  });
+  return { ok: true, manifest, snapshot };
+}
+
 export async function rollbackLocalApp(
   appId: string,
   savedAt: number,

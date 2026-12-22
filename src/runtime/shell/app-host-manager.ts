@@ -4,6 +4,7 @@ import { watchUserApps } from '@/apps/user-snapshot';
 import { editorAppId } from "@/lib/editor-links";
 import { editorChanges } from "./editor-changes";
 import { startTransition } from "react";
+import { detectPublicBundleUpdates } from "@/apps/app-registry";
 import { CUSTOM_APPS_DIR, listCustomApps, removeCustomApp } from "@/apps/custom-apps";
 import { markStarterAppRemoved } from "@/apps/native/studio/templates";
 import { getDescriptor, installedPublicIds, isBuiltInDefaultApp, listBuiltInApps, loadApp, loadManifest, nativeManifest } from "@/apps/registry";
@@ -993,6 +994,20 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
       void writeInstalledAppsManifest(records);
     });
 
+    const checkPublicBundleUpdates = async () => {
+      const updates = await detectPublicBundleUpdates().catch(() => []);
+      if (updates.length === 0) return;
+      for (const item of updates) {
+        const sign = item.byteDiff > 0 ? `+${item.byteDiff}` : `${item.byteDiff}`;
+        const filesSummary = item.changedFiles.slice(0, 3).join(", ");
+        const more = item.changedFiles.length > 3 ? ` (+${item.changedFiles.length - 3} tệp)` : "";
+        notifySystem(
+          "info",
+          `Phát hiện thay đổi ở ${item.name} (${sign} B: ${filesSummary}${more}). Mở Kho ứng dụng để cập nhật.`,
+        );
+      }
+    };
+
     try {
       await osFs.setUserScope(activeUser.id);
       watchUserApps();
@@ -1003,8 +1018,11 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
           .then(async () => {
             await registerCustomAppsFromDisk().catch(() => undefined);
             await syncInstalledAppsWithCloud().catch(() => undefined);
+            await checkPublicBundleUpdates().catch(() => undefined);
           })
           .catch(() => undefined);
+      } else {
+        void checkPublicBundleUpdates().catch(() => undefined);
       }
     } catch {
       /* private mode / OPFS unavailable: shell still boots with registered apps */

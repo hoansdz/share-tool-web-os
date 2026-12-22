@@ -3,12 +3,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Download, History, Package, RefreshCw, RotateCcw, Search, Share2, Star, Trash2 } from "lucide-react";
 import {
+  detectPublicBundleUpdates,
   listAppRegistryEntries,
   listLocalAppSnapshots,
   rollbackLocalApp,
+  updateAppFromPublicBundle,
   updateAppFromTemplate,
   type AppRegistryEntry,
   type AppVersionSnapshot,
+  type PublicBundleDiff,
 } from "@/apps/app-registry";
 import { isBuiltInDefaultApp, loadManifest, type AppIcon as AppIconName } from "@/apps/registry";
 import { saveCustomApp } from "@/apps/custom-apps";
@@ -32,6 +35,7 @@ const FEATURED = STORE_APPS.find((app) => app.id === "editor") ?? STORE_APPS[0];
 export function StoreAppView() {
   const [installed, setInstalled] = useState<Set<string>>(new Set());
   const [registryById, setRegistryById] = useState<Record<string, AppRegistryEntry>>({});
+  const [publicUpdates, setPublicUpdates] = useState<Record<string, PublicBundleDiff>>({});
   const [confirmUpdateApp, setConfirmUpdateApp] = useState<AppRegistryEntry | null>(null);
   const [historyApp, setHistoryApp] = useState<AppRegistryEntry | null>(null);
   const [snapshots, setSnapshots] = useState<AppVersionSnapshot[]>([]);
@@ -47,10 +51,29 @@ export function StoreAppView() {
     void Promise.all([
       listInstalls().catch(() => []),
       listAppRegistryEntries().catch(() => []),
-    ]).then(([records, entries]) => {
+      detectPublicBundleUpdates().catch(() => []),
+    ]).then(([records, entries, updates]) => {
       setInstalled(new Set(records.map((record) => record.appId)));
       setRegistryById(Object.fromEntries(entries.map((entry) => [entry.id, entry])));
+      setPublicUpdates(Object.fromEntries(updates.map((item) => [item.appId, item])));
     });
+  };
+
+  const handlePublicUpdate = async (diff: PublicBundleDiff) => {
+    setBusy(diff.appId);
+    try {
+      const res = await updateAppFromPublicBundle(diff.appId, { closeWindows: closeAllAppWindows });
+      if (res.ok) {
+        notifySystem("info", `Đã cập nhật ${diff.name} lên gói mới nhất (đã sao lưu bản cũ).`);
+        refreshStore();
+      } else {
+        notifySystem("error", res.error ?? `Không cập nhật được ${diff.name}.`);
+      }
+    } catch (cause) {
+      notifySystem("error", `Không cập nhật được ${diff.name}: ${cause instanceof Error ? cause.message : String(cause)}`);
+    } finally {
+      setBusy(null);
+    }
   };
 
   useEffect(() => {
@@ -277,7 +300,14 @@ export function StoreAppView() {
                         Có bản mới
                       </span>
                     ) : null}
-                    {regEntry?.modified ? (
+                    {publicUpdates[app.id] ? (
+                      <span
+                        title={`Chênh lệch ${publicUpdates[app.id].byteDiff > 0 ? "+" : ""}${publicUpdates[app.id].byteDiff} B (${publicUpdates[app.id].changedFiles.join(", ")})`}
+                        className="shrink-0 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-800"
+                      >
+                        Có cập nhật ({publicUpdates[app.id].byteDiff > 0 ? "+" : ""}{publicUpdates[app.id].byteDiff} B)
+                      </span>
+                    ) : regEntry?.modified ? (
                       <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
                         Đã chỉnh sửa
                       </span>
@@ -303,7 +333,14 @@ export function StoreAppView() {
                         <ToolButton tone="primary" onClick={() => void openApp(app.id)}>
                           <Package className="size-3" aria-hidden /> Mở
                         </ToolButton>
-                        {regEntry?.updateAvailable ? (
+                        {publicUpdates[app.id] ? (
+                          <ToolButton
+                            disabled={busy === app.id}
+                            onClick={() => void handlePublicUpdate(publicUpdates[app.id])}
+                          >
+                            <RefreshCw className="size-3" aria-hidden /> Cập nhật
+                          </ToolButton>
+                        ) : regEntry?.updateAvailable ? (
                           <ToolButton
                             disabled={busy === app.id}
                             onClick={() => void handleUpdate(regEntry)}

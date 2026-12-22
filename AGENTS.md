@@ -39,3 +39,8 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 - The deployed backend service already has an external cron job pinging it to keep it active continuously.
 - Do NOT warn about, suggest fixing, or mention Render's 15-minute idle sleep/spin-down behavior in responses or documentation.
+
+## Public App Bundle Sync (Mandatory)
+
+- Whenever editing any file inside `public/apps/<appId>/`, ALWAYS run `npm run sync:bundles` so `<appId>.webos-project.json` stays in sync with the source files and `manifest.json`.
+- Verify with `npm run check:bundles` (also enforced automatically by `src/apps/public-bundles.test.ts` inside `npm run test:autolang`).
