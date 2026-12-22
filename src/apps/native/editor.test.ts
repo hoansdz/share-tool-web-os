@@ -9,6 +9,7 @@ import {
   displayCode,
   editorView,
   findTextMatches,
+  followMove,
   reconcileTab,
   recoverTabs,
   type EditorTab,
@@ -29,6 +30,21 @@ describe("Unified Editor", () => {
     expect(reconcileTab(clean, null)).toMatchObject({ text: "v1", disk: "removed" });
     const fresh: EditorTab = { path: "/home/new.txt", text: "", saved: "", fresh: true };
     expect(reconcileTab(fresh, null)).toBe(fresh);
+  });
+
+  it("follows a renamed file or folder and keeps unsaved text", () => {
+    const tabs: EditorTab[] = [
+      { path: "/home/du-an/a.txt", text: "mine", saved: "v1" },
+      { path: "/home/du-an-2/b.txt", text: "b", saved: "b" },
+      { path: "/home/du-an/moi.txt", text: "", saved: "", fresh: true },
+    ];
+    const moved = followMove(tabs, "/home/du-an", "/home/cu/du-an");
+    expect(moved[0]).toEqual({ path: "/home/cu/du-an/a.txt", text: "mine", saved: "v1" });
+    expect(moved[1]).toBe(tabs[1]);
+    expect(moved[2]).toBe(tabs[2]);
+    expect(followMove(tabs, "/home/du-an/a.txt", "/home/c.txt")[0].path).toBe("/home/c.txt");
+    // The new path is already open in another tab.
+    expect(followMove(tabs, "/home/du-an/a.txt", "/home/du-an-2/b.txt")).toBe(tabs);
   });
 
   it("stays on the same tab when another one closes", () => {

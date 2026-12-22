@@ -78,6 +78,23 @@ describe("OsFileSystem", () => {
     ]);
   });
 
+  it("tells subscribers where a moved file went", async () => {
+    const fs = createMemoryFs();
+    await fs.init();
+    await fs.writeText("/home/Documents/cu.txt", "1");
+    const changes: unknown[] = [];
+    const unsubscribe = fs.subscribe((change) => {
+      if (change.kind === "remove") changes.push(change);
+    });
+    await fs.move("/home/Documents/cu.txt", "/home/Documents/moi.txt");
+    await fs.remove("/home/Documents/moi.txt");
+    unsubscribe();
+    expect(changes).toEqual([
+      { path: "/home/Documents/cu.txt", kind: "remove", movedTo: "/home/Documents/moi.txt" },
+      { path: "/home/Documents/moi.txt", kind: "remove" },
+    ]);
+  });
+
   it("blocks traversal and protects the root", async () => {
     const fs = createMemoryFs();
     await fs.init();

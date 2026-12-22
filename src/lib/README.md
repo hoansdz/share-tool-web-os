@@ -2,7 +2,7 @@
 
 Phạm vi mặc định của hệ thống tệp là `local`. Phiên thật chỉ đồng bộ khi ID trùng phạm vi đang mở. WebOS tạo thư mục cơ bản, không tạo tệp hồ sơ hay ghi chú quyền mẫu. Dữ liệu thử nghiệm cũ được giữ riêng.
 
-Khi sao chép hoặc di chuyển thư mục bị lỗi giữa chừng, `os-fs.ts` xóa phần đích đang dở; thư mục nguồn giữ nguyên.
+Khi sao chép hoặc di chuyển thư mục bị lỗi giữa chừng, `os-fs.ts` xóa phần đích đang dở; thư mục nguồn giữ nguyên. Sự kiện `remove` do `move()` phát ra có thêm `movedTo` (đường dẫn mới).
 
 Hàng đợi đồng bộ chỉ gộp các lần lưu khi chưa có thao tác di chuyển, xóa, xung đột hay yêu cầu đang chạy xen giữa trên cùng đường dẫn. Trước khi gửi, hệ thống đọc phiên bản mới nhất trong hàng đợi. Trước khi đánh dấu xung đột tải lên, `flushUserSyncQueue` đọc lại baseline đã lưu trong IndexedDB để tránh hiểu nhầm bản tải lên từ tab khác cùng trình duyệt khi thao tác hiện tại mới hơn. Khi xảy ra xung đột, `resolveSyncConflict` hỗ trợ hai lựa chọn: giữ bản trên máy (tải bản mới nhất trong hàng đợi và gộp các bản cũ) hoặc dùng bản trên đám mây (sao lưu bản trên máy vào `/home/Documents` trước khi ghi đè cục bộ mà không xếp hàng tải lên lại). Yêu cầu mạng bị từ chối được đưa vào trạng thái thử lại. Kiểm thử mô phỏng lưu ngoại tuyến và kết nối lại nằm trong `supabase-storage.test.ts` và `sync-queue.test.ts`.
 

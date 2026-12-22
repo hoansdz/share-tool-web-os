@@ -32,6 +32,8 @@ export interface FsChangeEvent {
   kind: FsChangeKind;
   /** `sandbox:<instanceId>` for sandbox writes, `system` for global changes. */
   source?: string;
+  /** Set on `remove` when the file or folder was moved or renamed, not deleted. */
+  movedTo?: string;
 }
 
 export type FsListener = (change: FsChangeEvent) => void;
@@ -749,7 +751,7 @@ export class OsFileSystem {
     }
     this.invalidateStats();
     this.emit({ path: target, kind: "write" });
-    this.emit({ path: source, kind: "remove" });
+    this.emit({ path: source, kind: "remove", movedTo: target });
   }
 
   async copy(from: string, to: string): Promise<void> {

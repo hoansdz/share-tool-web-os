@@ -320,6 +320,10 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
         await osFs.move(selectedEntry.path, target);
         if (selectedEntry.kind === "dir") remapQuickAccess(selectedEntry.path, target);
         setSelected(target);
+      } else {
+        setError("Mục này không còn tồn tại.");
+        setDialog(null);
+        return;
       }
       setDialog(null);
       setError(null);

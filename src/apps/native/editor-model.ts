@@ -24,6 +24,23 @@ export function reconcileTab(tab: EditorTab, disk: string | null): EditorTab {
   return tab.disk === next ? tab : { ...tab, disk: next };
 }
 
+/**
+ * Points tabs at the new place of a moved or renamed file or folder, keeping unsaved text.
+ * A tab whose new path is already open stays as it is: two tabs may not share one path.
+ */
+export function followMove(tabs: EditorTab[], from: string, to: string): EditorTab[] {
+  const open = new Set(tabs.map((tab) => tab.path));
+  let changed = false;
+  const next = tabs.map((tab) => {
+    if (tab.fresh || !isInside(tab.path, from)) return tab;
+    const path = to + tab.path.slice(from.length);
+    if (open.has(path)) return tab;
+    changed = true;
+    return { ...tab, path };
+  });
+  return changed ? next : tabs;
+}
+
 /** Tab to focus after closing `closed`: stay on the same tab when possible. */
 export function activeAfterClose(active: number, closed: number): number {
   return closed < active ? active - 1 : active;

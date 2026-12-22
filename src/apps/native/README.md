@@ -7,7 +7,7 @@ Mục Cài đặt đọc phiên bản WebOS từ trường `version` trong `pack
 ## Editor
 
 - Đóng cửa sổ còn thay đổi chưa lưu sẽ hỏi lại.
-- Kiểu xuống dòng của tệp (CRLF hoặc LF) được giữ khi sửa. Đổi tab và Thay tất cả vẫn hoàn tác được. Sau khi Thay, con trỏ đứng ngay sau chữ vừa thay. Thông báo "Đã lưu", "Đã thay" hiện ở thanh trạng thái dưới cùng.
+- Kiểu xuống dòng của tệp (CRLF hoặc LF) được giữ khi sửa. Đổi tab và Thay tất cả vẫn hoàn tác được. Đổi tên hoặc di chuyển tệp, thư mục trong Tệp tin thì tab đang mở đi theo đường dẫn mới và giữ phần chưa lưu. Sau khi Thay, con trỏ đứng ngay sau chữ vừa thay. Thông báo "Đã lưu", "Đã thay" hiện ở thanh trạng thái dưới cùng.
 - Khi tệp đang sửa bị thay đổi từ nơi khác, Editor hiện thanh cảnh báo với hai lựa chọn Tải lại và Ghi đè. Lưu bị chặn cho tới khi chọn. Quy tắc nằm trong `reconcileTab()` của `editor-model.ts`.
 
 ## Tệp tin

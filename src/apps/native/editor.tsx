@@ -41,6 +41,7 @@ import {
   displayCode,
   editorView,
   findTextMatches,
+  followMove,
   reconcileTab,
   recoverTabs,
   type EditorTab as Tab,
@@ -295,6 +296,10 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
     // Saves, moves, deletes and cloud pulls can all change a file under an open tab.
     // Folder-level events carry only the folder, so check every tab inside it.
     const unsubscribe = osFs.subscribe((change) => {
+      if (change.movedTo) {
+        const followed = followMove(tabsRef.current, change.path, change.movedTo);
+        if (followed !== tabsRef.current) commitTabs(() => followed);
+      }
       const affected = tabsRef.current.filter((tab) => !tab.fresh && isInside(tab.path, change.path));
       for (const { path } of affected) {
         void osFs
@@ -568,7 +573,11 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
         {customAppId ? (
           <ToolButton
             title={`Chạy ứng dụng ${customAppId}`}
-            onClick={() => void save().then(ok => { if (ok) void openApp(customAppId); })}
+            onClick={() => {
+              // Nothing to save: run right away, so people without write access can run it too.
+              if (current && !current.fresh && current.text === current.saved) void openApp(customAppId);
+              else void save().then(ok => { if (ok) void openApp(customAppId); });
+            }}
           >
             <Play className="size-3.5" aria-hidden /> Chạy app
           </ToolButton>
