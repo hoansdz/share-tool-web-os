@@ -6,7 +6,7 @@
 
 ## Cấu trúc
 
-- `local-shell.ts`: Bộ lệnh Local Terminal (`ls`, `cd`, `pwd`, `tree`, `cat`, `head`, `tail`, `wc`, `touch`, `mkdir`, `rm`, `cp`, `mv`, `stat`, `du`, `find`, `grep`, `echo` hỗ trợ `>`/`>>`, `apps`, `open`, `sync`, `cloud`, `help`, `history`, `clear` và nhóm lệnh `atl`).
+- `local-shell.ts`: Bộ lệnh Local Terminal (`ls`, `cd`, `pwd`, `tree`, `cat`, `head`, `tail`, `wc`, `touch`, `mkdir`, `rm`, `cp`, `mv`, `stat`, `du`, `find`, `grep`, `echo` hỗ trợ `>`/`>>`, `apps`, `open`, `sync`, `cloud`, `help`, `history`, `clear` và nhóm lệnh `atl`). Nối lệnh bằng `&&` hoặc `;`; dấu nháy giữ nguyên ký tự đặc biệt. `|`, `||`, `&` bị từ chối trước khi chạy bất kỳ lệnh nào. `cp`/`mv` không ghi đè tệp có sẵn. `atl list` nêu lý do với dự án có manifest hỏng.
 - `LocalTerminalPane.tsx`: Giao diện Local Terminal hỗ trợ lịch sử phím mũi tên, tự hoàn tất `Tab`, `Ctrl+L` và `Ctrl+C`.
 - `local-shell.test.ts`: Kiểm thử bộ lệnh Local Terminal và chuyển sang Cloud theo yêu cầu.
 - `terminal.tsx`: Quản lý chuyển tab giữa Local (mặc định) và Cloud (chỉ gắn khi được kích hoạt). Giao diện Cloud dùng `@xterm/xterm`, `@xterm/addon-fit`, `@xterm/addon-search`. Hỗ trợ nhiều tab độc lập, tìm kiếm, điều chỉnh cỡ chữ, thanh phím hỗ trợ di động (`ESC`, `CTRL`, `ALT`, `TAB`, mũi tên, `|`, `/`, `~`), trạng thái kết nối và nút kết nối lại.
@@ -15,7 +15,7 @@
 - `workspace-sync.ts`: Re-export và helper pull/push dùng chung giữa Go Workspace API và cây tệp `osFs`.
 - `workspace-sync-types.ts`: Các kiểu dữ liệu `WorkspaceFileState`, `SyncStatusSnapshot`, `WorkspaceConflict`, `ProjectPathMapping`.
 - `workspace-sync-conflicts.ts`: Quy tắc loại trừ thư mục/tệp nhạy cảm, ánh xạ đường dẫn WebOS ↔ Linux, băm SHA-256 và hàm quyết định xung đột 3 chiều (`decideSyncAction`).
-- `workspace-sync-manager.ts`: `WorkspaceSyncManager` điều phối đồng bộ hai chiều theo phạm vi dự án (polling 1.5s, giãn dần tới 60s khi dịch vụ không phản hồi, debounce push, chống vòng lặp, `mkdir`/`rename`/`delete`, hủy request khi đổi dự án).
+- `workspace-sync-manager.ts`: `WorkspaceSyncManager` điều phối đồng bộ hai chiều theo phạm vi dự án (polling 1.5s, giãn dần tới 60s khi dịch vụ không phản hồi, debounce push, chống vòng lặp, `mkdir`/`rename`/`delete`, hủy request khi đổi dự án). Tệp không đọc được thì bỏ qua, thư mục không liệt kê được thì dừng lượt đồng bộ; cả hai không bao giờ được coi là đã xóa. Tệp trên máy được kiểm lại ngay trước khi ghi đè hoặc xóa.
 - `use-workspace-sync.ts`: Hook React gắn `WorkspaceSyncManager` với dự án đang mở trong App Studio.
 - `types.ts`: Các kiểu dùng chung cho luồng tương thích ứng dụng CLI (`TermLine`, `AppCommand`, `CliRequest`).
 - `use-cli.ts`: Adapter giữ tương thích với `TerminalApplication` (Autolang/QuickJS) thông qua `startTerminalApp`.

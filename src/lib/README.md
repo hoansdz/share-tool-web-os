@@ -12,7 +12,7 @@ Khi đăng nhập Supabase và đồng bộ đám mây đang bật, `OsFileSyste
 | `use-media-query.ts` | `useSyncExternalStore` cho `matchMedia` — không nháy layout sai ở lần paint đầu |
 | `sanitize.ts` | `sanitizeToolMessage`, `sanitizeLogLine`, `normalizeNotifyLevel` (chống giả mạo nhãn nguồn) |
 | `format.ts` | `formatClock`, `formatBytes`, `formatDuration` |
-| `install-repository.ts` | IndexedDB (`idb`) store `installs` — lưu cục bộ kèm hook `setInstallSyncHandler` và `mergeRemoteInstalls` để đồng bộ danh sách ứng dụng đã cài đặt lên đám mây theo tài khoản (`/home/.webos/installed-apps.json`) |
+| `install-repository.ts` | IndexedDB (`idb`) store `installs` — lưu cục bộ kèm hook `setInstallSyncHandler` và `mergeRemoteInstalls` để đồng bộ danh sách ứng dụng đã cài đặt lên đám mây theo tài khoản (`/home/.webos/installed-apps.json`). Gỡ app ghi một dấu `removed` kèm thời điểm và tài khoản để app không quay lại khi đồng bộ; bản mới hơn thắng, và dấu gỡ từ xa bị bỏ qua nếu tệp của app vẫn còn trên máy. `listInstalls` ẩn các dấu này |
 | `app-scheduler.ts` | Quản lý **Reminders (Nhắc việc phía WebOS client)** — thông báo, mở ứng dụng và đồng bộ trên `app_records`. Khác với **Server Tasks** (`src/runtime/autolang/scheduler/`), vốn dùng để chạy chương trình nền Autolang, cron và xử lý dữ liệu phía máy chủ Go. Tiến độ (`fired`, lần nhắc kế tiếp) được đẩy lên đám mây; khi đồng bộ, bản mới hơn thắng. Lời nhắc hủy lúc mất mạng được ghi ở `webos:schedule-deletes:<user>` cho tới khi bản trên đám mây đã xóa. Tối đa 200 mục, bỏ mục đã xong trước |
 
 Quy ước: file ở đây không import React (trừ hook), không import runtime Worker, không có side effect khi import.
@@ -39,6 +39,7 @@ appRecordsClient chỉ gửi yêu cầu đến app_records khi phiên Supabase t
 - `move()` trên thư mục xếp hàng xóa từng tệp cũ trên đám mây, nên thư mục đã đổi tên không quay lại ở lần đồng bộ sau.
 - `syncWithSupabaseUsers()` tải tối đa 6 tệp cùng lúc. Nếu người dùng đổi tài khoản giữa chừng, tệp đang tải bị bỏ để không lẫn vào tài khoản mới.
 - Tệp được sửa khi đồng bộ đang tắt sẽ được xếp hàng tải lên ở lần đồng bộ sau, dựa vào bản đồng bộ lần cuối. Nếu bản trên đám mây cũng đổi, người dùng được hỏi chọn bản nào.
+- `storage-key.ts` đổi tên tệp mà Supabase Storage từ chối (có dấu, emoji, `%`, `#`...) thành dạng `=u=` + byte UTF-8 `=XX`, và đổi ngược khi liệt kê. Tên hợp lệ giữ nguyên khóa cũ. Mọi chỗ tạo hoặc đọc khóa phải dùng module này; bản Go tương ứng là `server/internal/cloud/storage_key.go` và phải cho cùng kết quả.
 - `cloud-usage.ts` tính dung lượng `OsCloud` từ kích thước tệp và key thật, và chặn khi vượt hạn mức.
 - `describeOpfsError()` đổi lỗi OPFS của trình duyệt thành câu tiếng Việt kèm đường dẫn.
 - `stats()` đếm lại (tối đa 3 lần) khi cây tệp thay đổi trong lúc đếm.

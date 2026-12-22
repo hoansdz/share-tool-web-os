@@ -1,6 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import { basename, dirname, extension, HOME, normalizeFsPath } from "@/lib/path";
 import { sanitizeUserScopeId } from "@/lib/permissions";
+import { encodeStoragePath } from "@/lib/storage-key";
 import { createClient } from "@/utils/supabase/client";
 
 export type FileCategory = "code" | "markdown" | "config" | "web" | "sql" | "text" | "asset" | "other";
@@ -106,7 +107,7 @@ export async function indexClassifiedFileMeta(
   const scope = sanitizeUserScopeId(userId);
   const norm = normalizeFsPath(virtualPath);
   const rel = norm === HOME ? "" : norm.slice(HOME.length + 1);
-  const storageKey = rel ? `${scope}/home/${rel}` : `${scope}/home`;
+  const storageKey = rel ? `${scope}/home/${encodeStoragePath(rel)}` : `${scope}/home`;
   const meta: ClassifiedFileMeta = {
     userId: scope,
     path: norm,

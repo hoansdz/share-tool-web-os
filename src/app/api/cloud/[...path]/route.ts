@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { assertWithinQuota, CloudQuotaError, collectCloudFileSizes, sumSizes } from "@/lib/cloud-usage";
+import { decodeStorageName, decodeStoragePath, encodeStorageName, encodeStoragePath } from "@/lib/storage-key";
 import { createClient } from "@/utils/supabase/server";
 
 export const runtime = "nodejs";
@@ -65,7 +66,7 @@ async function readUsage(client: CloudClient, bucket: string, userId: string, ap
       const { data, error } = await client.storage.from(bucket).list(prefix, { limit, offset });
       if (error) throw new Error(error.message);
       return data ?? [];
-    }),
+    }).then((sizes) => new Map([...sizes].map(([path, size]) => [decodeStoragePath(path), size] as const))),
     client
       .from("webos_app_cloud_kv")
       .select("key, size_bytes")
@@ -148,7 +149,7 @@ export async function GET(
       if (rawDir.trim() && !relDir) {
         return NextResponse.json({ error: "INVALID_PATH: Đường dẫn không hợp lệ." }, { status: 400 });
       }
-      const prefix = relDir ? `${userId}/${appId}/${relDir}` : `${userId}/${appId}`;
+      const prefix = relDir ? `${userId}/${appId}/${encodeStoragePath(relDir)}` : `${userId}/${appId}`;
       const pageSize = 500;
       const entries = [];
       for (let offset = 0; ; offset += pageSize) {
@@ -161,13 +162,16 @@ export async function GET(
         entries.push(...(data ?? []));
         if ((data?.length ?? 0) < pageSize) break;
       }
-      const items = entries.map((f) => ({
-        name: f.name,
-        path: relDir ? `${relDir}/${f.name}` : f.name,
-        isDir: f.id === null,
-        size: Number((f.metadata as { size?: number } | null)?.size ?? 0),
-        updatedAt: f.updated_at ?? f.created_at ?? "",
-      }));
+      const items = entries.map((f) => {
+        const name = decodeStorageName(f.name);
+        return {
+          name,
+          path: relDir ? `${relDir}/${name}` : name,
+          isDir: f.id === null,
+          size: Number((f.metadata as { size?: number } | null)?.size ?? 0),
+          updatedAt: f.updated_at ?? f.created_at ?? "",
+        };
+      });
       return NextResponse.json(items);
     }
 
@@ -175,8 +179,8 @@ export async function GET(
       const rel = normalizeRelativePath(req.nextUrl.searchParams.get("path") ?? "");
       if (!rel) return NextResponse.json({ error: "INVALID_PATH: Đường dẫn không hợp lệ." }, { status: 400 });
       const parts = rel.split("/");
-      const fileName = parts.pop()!;
-      const dir = parts.length > 0 ? `${userId}/${appId}/${parts.join("/")}` : `${userId}/${appId}`;
+      const fileName = encodeStorageName(parts.pop()!);
+      const dir = parts.length > 0 ? `${userId}/${appId}/${encodeStoragePath(parts.join("/"))}` : `${userId}/${appId}`;
       const { data, error } = await client.storage.from(bucket).list(dir, { search: fileName, limit: 20 });
       if (error) return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${error.message}` }, { status: 500 });
       const match = (data ?? []).find((f) => f.name === fileName);
@@ -193,7 +197,7 @@ export async function GET(
       const rel = normalizeRelativePath(req.nextUrl.searchParams.get("path") ?? "");
       if (!rel) return NextResponse.json({ error: "INVALID_PATH: Đường dẫn không hợp lệ." }, { status: 400 });
       const encoding = req.nextUrl.searchParams.get("encoding") === "base64" ? "base64" : "utf8";
-      const storagePath = `${userId}/${appId}/${rel}`;
+      const storagePath = `${userId}/${appId}/${encodeStoragePath(rel)}`;
       const { data, error } = await client.storage.from(bucket).download(storagePath);
       if (error || !data) {
         return NextResponse.json({ error: "FILE_NOT_FOUND: Không tìm thấy tệp trên Cloud." }, { status: 404 });
@@ -275,7 +279,7 @@ export async function POST(
           { status: 413 },
         );
       }
-      const storagePath = `${userId}/${appId}/${rel}`;
+      const storagePath = `${userId}/${appId}/${encodeStoragePath(rel)}`;
       const usage = await readUsage(client, bucket, userId, appId);
       assertWithinQuota(usage.usedBytes, usage.fileSizes.get(rel) ?? 0, buf.byteLength, quotaBytes);
       const { error } = await client.storage.from(bucket).upload(storagePath, buf, {
@@ -292,8 +296,8 @@ export async function POST(
       if (!src || !dst) {
         return NextResponse.json({ error: "INVALID_PATH: Đường dẫn nguồn/đích không hợp lệ." }, { status: 400 });
       }
-      const srcPath = `${userId}/${appId}/${src}`;
-      const dstPath = `${userId}/${appId}/${dst}`;
+      const srcPath = `${userId}/${appId}/${encodeStoragePath(src)}`;
+      const dstPath = `${userId}/${appId}/${encodeStoragePath(dst)}`;
       if (route === "files/copy") {
         const usage = await readUsage(client, bucket, userId, appId);
         assertWithinQuota(usage.usedBytes, 0, usage.fileSizes.get(src) ?? 0, quotaBytes);
@@ -348,7 +352,7 @@ export async function DELETE(
     if (route === "files") {
       const rel = normalizeRelativePath(req.nextUrl.searchParams.get("path") ?? "");
       if (!rel) return NextResponse.json({ error: "INVALID_PATH: Đường dẫn không hợp lệ." }, { status: 400 });
-      const storagePath = `${userId}/${appId}/${rel}`;
+      const storagePath = `${userId}/${appId}/${encodeStoragePath(rel)}`;
       const { error } = await client.storage.from(bucket).remove([storagePath]);
       if (error) return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${error.message}` }, { status: 500 });
       return NextResponse.json({ ok: true, path: rel });

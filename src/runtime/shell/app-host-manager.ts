@@ -12,7 +12,9 @@ import { notifyFromApp, notifySystem } from "@/components/notifications/notify";
 import { cancelAppSchedule, clearAppSchedulesForApp, startAppScheduler, upsertAppSchedule } from "@/lib/app-scheduler";
 import {
   listInstalls,
+  listSyncableInstalls,
   mergeRemoteInstalls,
+  syncableInstalls,
   recordLaunch,
   setInstallSyncHandler,
   type InstallRecord,
@@ -1177,7 +1179,8 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
       ) {
         return;
       }
-      await osFs.writeText(INSTALLED_APPS_SYNC_PATH, JSON.stringify(records)).catch(() => undefined);
+      const own = syncableInstalls(records, osFs.getUserScope());
+      await osFs.writeText(INSTALLED_APPS_SYNC_PATH, JSON.stringify(own)).catch(() => undefined);
     };
 
     const syncInstalledAppsWithCloud = async () => {
@@ -1194,12 +1197,15 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
         remoteRecords = [];
       }
       if (remoteRecords.length > 0) {
-        await mergeRemoteInstalls(remoteRecords).catch(() => 0);
+        await mergeRemoteInstalls(remoteRecords, auth.user.id, (appId) =>
+          osFs.exists(`${CUSTOM_APPS_DIR}/${appId}/manifest.json`),
+        ).catch(() => 0);
       }
-      const merged = await listInstalls().catch(() => []);
+      const merged = await listSyncableInstalls(auth.user.id).catch(() => []);
       if (merged.length > 0) {
-        const remoteIds = new Set(remoteRecords.map((item) => item.appId));
-        if (remoteRecords.length === 0 || merged.some((item) => !remoteIds.has(item.appId))) {
+        // Also covers installs and removals made while cloud sync was off.
+        const remoteTimes = new Map(remoteRecords.map((item) => [item.appId, item.installedAt ?? 0]));
+        if (merged.some((item) => item.installedAt > (remoteTimes.get(item.appId) ?? -1))) {
           await writeInstalledAppsManifest(merged);
         }
       }

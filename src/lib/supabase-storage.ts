@@ -1,5 +1,6 @@
 import { HOME, basename, joinPath, normalizeFsPath } from "@/lib/path";
 import { sanitizeUserScopeId } from "@/lib/permissions";
+import { decodeStorageName, encodeStoragePath } from "@/lib/storage-key";
 import { indexClassifiedFileMeta } from "@/lib/supabase-tables";
 import {
   computeContentHash,
@@ -84,7 +85,7 @@ export function toUsersBucketKey(userId: string, virtualPath: string): string {
   const scope = sanitizeUserScopeId(userId);
   const normalized = normalizeFsPath(virtualPath);
   const relative = normalized === HOME ? "" : normalized.slice(HOME.length + 1);
-  return relative ? `${scope}/home/${relative}` : `${scope}/home`;
+  return relative ? `${scope}/home/${encodeStoragePath(relative)}` : `${scope}/home`;
 }
 
 function classifyStorageError(message: string): string {
@@ -137,14 +138,15 @@ export async function listSupabaseUserObjects(userId: string): Promise<RemoteUse
       data.map(async (entry) => {
         if (!entry.name || entry.name === ".emptyFolderPlaceholder") return;
         const childPrefix = `${prefix}/${entry.name}`;
-        const childVirtual = joinPath(virtualDir, entry.name);
+        const name = decodeStorageName(entry.name);
+        const childVirtual = joinPath(virtualDir, name);
         if (entry.id === null) {
           await walk(childPrefix, childVirtual);
           return;
         }
         const meta = (entry.metadata ?? {}) as { size?: number };
         results.push({
-          name: entry.name,
+          name,
           path: childVirtual,
           size: typeof meta.size === "number" ? meta.size : 0,
           updatedAt: entry.updated_at ? Date.parse(entry.updated_at) || Date.now() : Date.now(),

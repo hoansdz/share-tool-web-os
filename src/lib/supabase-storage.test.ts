@@ -61,6 +61,22 @@ const setRemote = (path: string, text: string) =>
 const save = (path: string, content: string) =>
   enqueueSyncOperation({ userId, operation: "upload", path, content });
 
+it("stores files with Vietnamese names under a key Supabase accepts", async () => {
+  const path = "/home/Tài liệu/ghi chú.txt";
+  save(path, "nội dung");
+  await flushUserSyncQueue(userId);
+  expect([...files.keys()]).toEqual(["solo/home/=u=T=C3=A0i li=E1=BB=87u/=u=ghi ch=C3=BA.txt"]);
+  expect(await read(path)).toBe("nội dung");
+  expect(listSyncOperations(userId)).toEqual([]);
+});
+
+it("lists cloud files by their real name", async () => {
+  setRemote("/home/ghi chú.txt", "x");
+  expect((await listSupabaseUserObjects(userId)).map(({ name, path }) => [name, path])).toEqual([
+    ["ghi chú.txt", "/home/ghi chú.txt"],
+  ]);
+});
+
 beforeEach(() => {
   clearSyncQueueForTests();
   files.clear();

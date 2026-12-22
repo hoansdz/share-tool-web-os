@@ -161,6 +161,22 @@ export async function listCustomApps(): Promise<ToolManifest[]> {
   }
 }
 
+/** Folders in `~/Apps` that `listCustomApps` leaves out, with the reason. */
+export async function listInvalidApps(): Promise<{ name: string; reason: string }[]> {
+  const invalid: { name: string; reason: string }[] = [];
+  for (const entry of await osFs.list(CUSTOM_APPS_DIR).catch(() => [])) {
+    if (entry.kind !== "dir" || entry.name.startsWith(".")) continue;
+    const path = joinPath(entry.path, "manifest.json");
+    try {
+      if (!(await osFs.exists(path))) throw new Error("thiếu manifest.json");
+      parseManifest(JSON.parse(await osFs.readText(path)), "manifest.json");
+    } catch (cause) {
+      invalid.push({ name: entry.name, reason: cause instanceof Error ? cause.message : String(cause) });
+    }
+  }
+  return invalid;
+}
+
 export async function loadCustomApp(
   appId: string,
   options?: { strict?: boolean },
@@ -231,5 +247,5 @@ export async function removeCustomApp(appId: string): Promise<void> {
   if (await osFs.exists(dir)) {
     await osFs.remove(dir, { recursive: true });
   }
-  await removeInstall(appId);
+  await removeInstall(appId, osFs.getUserScope());
 }

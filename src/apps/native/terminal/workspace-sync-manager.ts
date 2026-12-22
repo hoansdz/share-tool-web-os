@@ -138,7 +138,10 @@ export class WorkspaceSyncManager {
 
     const timer = setTimeout(() => {
       this.pendingPushTimers.delete(rel);
-      void this.pushSingleFile(rel, content);
+      // Without a known base the server cannot detect a conflict, so let the full
+      // comparison decide instead of overwriting the container's copy.
+      if (this.fileStates.get(rel)?.baseHash) void this.pushSingleFile(rel, content);
+      else void this.prepareAgent();
       this.emit({ pendingCount: this.pendingPushTimers.size });
     }, PUSH_DEBOUNCE_MS);
 
@@ -258,15 +261,15 @@ export class WorkspaceSyncManager {
     }
   }
 
-  private async listLocalFiles(dirWebos: string): Promise<Map<string, string>> {
-    const result = new Map<string, string>();
+  /**
+   * Reads the project. A folder that cannot be listed rejects and an unreadable file
+   * lands in `unreadable`: treating either as missing would delete the Linux copy.
+   */
+  private async listLocalFiles(dirWebos: string): Promise<{ files: Map<string, string>; unreadable: Set<string> }> {
+    const files = new Map<string, string>();
+    const unreadable = new Set<string>();
     const walk = async (dir: string) => {
-      let entries;
-      try {
-        entries = await osFs.list(dir);
-      } catch {
-        return;
-      }
+      const entries = await osFs.list(dir);
       for (const entry of entries) {
         const rel = this.toRelative(entry.path);
         if (isExcludedWorkspacePath(rel)) continue;
@@ -275,15 +278,21 @@ export class WorkspaceSyncManager {
         } else {
           try {
             const text = await osFs.readText(entry.path);
-            result.set(rel, text);
+            files.set(rel, text);
           } catch {
-            // Skip unreadable entry
+            unreadable.add(rel);
           }
         }
       }
     };
-    await walk(dirWebos);
-    return result;
+    if (await osFs.exists(dirWebos)) await walk(dirWebos);
+    return { files, unreadable };
+  }
+
+  /** True when the file was saved or removed after this scan read it. */
+  private async changedSinceScan(webosPath: string, scannedHash: string | null): Promise<boolean> {
+    if (!(await osFs.exists(webosPath))) return scannedHash !== null;
+    return (await sha256Hex(await osFs.readText(webosPath))) !== scannedHash;
   }
 
   /** Run a full 3-way reconciliation scoped to this project root. */
@@ -343,7 +352,7 @@ export class WorkspaceSyncManager {
         }
       }
 
-      const localContents = await this.listLocalFiles(this.projectRoot);
+      const { files: localContents, unreadable } = await this.listLocalFiles(this.projectRoot);
       if (this.disposed || controller.signal.aborted) return report;
 
       const allPaths = new Set<string>([
@@ -356,7 +365,7 @@ export class WorkspaceSyncManager {
 
       for (const rel of allPaths) {
         if (this.disposed || controller.signal.aborted) break;
-        if (isExcludedWorkspacePath(rel)) continue;
+        if (isExcludedWorkspacePath(rel) || unreadable.has(rel)) continue;
         if (this.relativeRoot && rel !== this.relativeRoot && !rel.startsWith(`${this.relativeRoot}/`)) continue;
 
         const state = this.fileStates.get(rel);
@@ -417,6 +426,8 @@ export class WorkspaceSyncManager {
           if (!fileRes.ok) throw new Error("Workspace read HTTP " + fileRes.status);
           const fileData = (await fileRes.json()) as { content?: string; hash?: string; encoding?: string };
           if (typeof fileData.content === "string" && fileData.encoding !== "base64") {
+            // Saved while downloading: the next poll reports it as a conflict.
+            if (this.isDirtyCheck?.(webosPath) || (await this.changedSinceScan(webosPath, localHash))) continue;
             this.selfWriting.add(rel);
             try {
               await osFs.writeText(webosPath, fileData.content);
@@ -460,6 +471,7 @@ export class WorkspaceSyncManager {
             });
             continue;
           }
+          if (await this.changedSinceScan(webosPath, localHash)) continue;
           this.selfWriting.add(rel);
           try {
             await osFs.remove(webosPath);

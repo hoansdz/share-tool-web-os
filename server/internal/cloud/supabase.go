@@ -173,7 +173,7 @@ func (b *SupabaseBridge) objectPath(ownerID, projectID, rel string) (string, str
 	if err != nil {
 		return "", "", err
 	}
-	return owner + "/" + appID + "/" + normRel, normRel, nil
+	return owner + "/" + appID + "/" + encodeStorageKey(normRel), normRel, nil
 }
 
 func (b *SupabaseBridge) newRequest(method, endpoint string, body io.Reader, contentType string) (*http.Request, error) {
@@ -372,7 +372,7 @@ func (b *SupabaseBridge) List(ownerID, projectID, path string) (string, error) {
 	}
 	prefix := owner + "/" + appID
 	if relDir != "" {
-		prefix += "/" + relDir
+		prefix += "/" + encodeStorageKey(relDir)
 	}
 	endpoint := fmt.Sprintf("%s/storage/v1/object/list/%s", b.baseURL, url.PathEscape(b.bucket))
 	payload, _ := json.Marshal(map[string]any{"prefix": prefix, "limit": 500})
@@ -408,9 +408,10 @@ func (b *SupabaseBridge) List(ownerID, projectID, path string) (string, error) {
 	}
 	out := make([]listEntry, 0, len(rawItems))
 	for _, f := range rawItems {
-		itemPath := f.Name
+		name := decodeStorageName(f.Name)
+		itemPath := name
 		if relDir != "" {
-			itemPath = relDir + "/" + f.Name
+			itemPath = relDir + "/" + name
 		}
 		var sz int64
 		if f.Metadata != nil {
@@ -423,7 +424,7 @@ func (b *SupabaseBridge) List(ownerID, projectID, path string) (string, error) {
 			updated = f.CreatedAt
 		}
 		out = append(out, listEntry{
-			Name:      f.Name,
+			Name:      name,
 			Path:      itemPath,
 			IsDir:     f.ID == nil,
 			Size:      sz,

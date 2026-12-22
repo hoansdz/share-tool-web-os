@@ -134,7 +134,7 @@ CGO_ENABLED=1 go build -o bin/autolang-executor ./cmd/executor
 - `internal/boundaries`: Kiểm tra độc lập ranh giới import và SDK isolation (`ENV001`–`ENV007`) trên server.
 - `internal/tempfs`: Vùng lưu trữ tạm cô lập `{TEMP_ROOT}/{ownerId}/{appId}/{taskId}/{runId}/`, chặn path traversal và symlink escape, kiểm tra quota và dọn thư mục cũ.
 - `internal/cache`: Interface `Store` (sẵn sàng thay bằng Redis) và `MemoryCache` thread-safe theo `(ownerId, appId)` kèm TTL, eviction và cleanup.
-- `internal/cloud`: Bộ kết nối `SupabaseBridge` triển khai `executor.CloudBridge` cho `OsCloud` qua Supabase Storage và PostgREST, đọc `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `WEBOS_CLOUD_BUCKET`, `WEBOS_CLOUD_QUOTA_MB`, `WEBOS_CLOUD_MAX_FILE_MB` chỉ ở tiến trình máy chủ Go (không truyền xuống tiến trình chạy kịch bản).
+- `internal/cloud`: Bộ kết nối `SupabaseBridge` triển khai `executor.CloudBridge` cho `OsCloud` qua Supabase Storage và PostgREST, đọc `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `WEBOS_CLOUD_BUCKET`, `WEBOS_CLOUD_QUOTA_MB`, `WEBOS_CLOUD_MAX_FILE_MB` chỉ ở tiến trình máy chủ Go (không truyền xuống tiến trình chạy kịch bản). `storage_key.go` mã hóa tên tệp có ký tự Supabase từ chối; phải khớp với `src/lib/storage-key.ts`.
 
 ## WebOS Native Linux Terminal Service
 

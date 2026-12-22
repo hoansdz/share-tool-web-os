@@ -10,6 +10,10 @@ export interface InstallRecord {
   installedAt: number;
   templateHash?: string;
   source?: string;
+  /** Set when the app was uninstalled: `installedAt` is then the removal time. */
+  removed?: boolean;
+  /** Account that uninstalled it. This store is shared by every account on the browser. */
+  removedBy?: string;
 }
 
 interface WebOSDB extends DBSchema {
@@ -31,7 +35,7 @@ export function setInstallSyncHandler(handler: ((records: InstallRecord[]) => vo
 
 function notifySync(): void {
   if (!syncHandler) return;
-  void listInstalls()
+  void listAllRecords()
     .then((records) => {
       syncHandler?.(records);
     })
@@ -62,19 +66,33 @@ function getDb() {
   return dbPromise;
 }
 
-export async function listInstalls(): Promise<InstallRecord[]> {
+async function listAllRecords(): Promise<InstallRecord[]> {
   const db = await getDb();
   if (!db) return [...memoryInstalls.values()];
   return db.getAll("installs");
 }
 
-export async function recordInstall(record: InstallRecord): Promise<void> {
+async function putRecord(record: InstallRecord): Promise<void> {
   const db = await getDb();
-  if (!db) {
-    memoryInstalls.set(record.appId, record);
-  } else {
-    await db.put("installs", record);
-  }
+  if (!db) memoryInstalls.set(record.appId, record);
+  else await db.put("installs", record);
+}
+
+export async function listInstalls(): Promise<InstallRecord[]> {
+  return (await listAllRecords()).filter((record) => !record.removed);
+}
+
+/** Records one account may send to the cloud: installs plus its own removals. */
+export function syncableInstalls(records: InstallRecord[], scope: string): InstallRecord[] {
+  return records.filter((record) => !record.removed || record.removedBy === scope);
+}
+
+export async function listSyncableInstalls(scope: string): Promise<InstallRecord[]> {
+  return syncableInstalls(await listAllRecords(), scope);
+}
+
+export async function recordInstall(record: InstallRecord): Promise<void> {
+  await putRecord(record);
   emitChange();
   notifySync();
 }
@@ -89,38 +107,47 @@ export async function recordLaunch(appId: string, version: string): Promise<void
   await recordInstall({ ...existing, appId, version, installedAt: Date.now() });
 }
 
-export async function removeInstall(appId: string): Promise<void> {
-  const db = await getDb();
-  if (!db) {
-    memoryInstalls.delete(appId);
-  } else {
-    await db.delete("installs", appId);
-  }
+/**
+ * Uninstalls an app. A removal marker replaces the record, otherwise the copy
+ * still listed in the cloud would bring the app back on the next sync.
+ */
+export async function removeInstall(appId: string, scope: string): Promise<void> {
+  const existing = (await listAllRecords()).find((record) => record.appId === appId);
+  await putRecord({
+    appId,
+    version: existing?.version ?? "0.0.0",
+    installedAt: Math.max(Date.now(), (existing?.installedAt ?? 0) + 1),
+    removed: true,
+    removedBy: scope,
+  });
   emitChange();
   notifySync();
 }
 
 /**
  * Merges remote install records into the local store, keeping the newest entry per appId.
+ * A removal made by another account on this browser does not count, and a remote
+ * removal is ignored while `hasLocalFiles` says the app is still on this device.
  * Returns the number of records added or updated locally.
  */
-export async function mergeRemoteInstalls(remoteRecords: InstallRecord[]): Promise<number> {
+export async function mergeRemoteInstalls(
+  remoteRecords: InstallRecord[],
+  scope: string,
+  hasLocalFiles: (appId: string) => Promise<boolean> = async () => false,
+): Promise<number> {
   if (remoteRecords.length === 0) return 0;
-  const local = await listInstalls();
+  const local = await listSyncableInstalls(scope);
   const byId = new Map(local.map((item) => [item.appId, item]));
-  const db = await getDb();
   let updated = 0;
 
   for (const remote of remoteRecords) {
     if (!remote?.appId || typeof remote.appId !== "string") continue;
     const existing = byId.get(remote.appId);
     if (existing && (existing.installedAt ?? 0) >= (remote.installedAt ?? 0)) continue;
-    if (!db) {
-      memoryInstalls.set(remote.appId, remote);
-    } else {
-      await db.put("installs", remote);
-    }
-    byId.set(remote.appId, remote);
+    if (remote.removed && (await hasLocalFiles(remote.appId))) continue;
+    const next = remote.removed ? { ...remote, removedBy: scope } : remote;
+    await putRecord(next);
+    byId.set(next.appId, next);
     updated += 1;
   }
 

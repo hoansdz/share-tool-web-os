@@ -1,4 +1,4 @@
-import { CUSTOM_APPS_DIR, listCustomApps, readProjectFiles } from "@/apps/custom-apps";
+import { CUSTOM_APPS_DIR, listCustomApps, listInvalidApps, readProjectFiles } from "@/apps/custom-apps";
 import { checkAutolangSyntaxAndTypes } from "@/apps/native/studio/autolang-check";
 import { deployProjectSchedules } from "@/apps/native/studio/scheduler/deploy-service";
 import { compactProjectFiles } from "@/apps/native/studio/studio-build";
@@ -61,16 +61,28 @@ export const LOCAL_COMMAND_NAMES = [
   "cloud",
 ] as const;
 
-/** Splits a command line respecting single/double quotes and backslash escapes. */
-export function tokenizeCommand(input: string): string[] {
-  const tokens: string[] = [];
+interface ShellToken {
+  text: string;
+  /** An unquoted `&&`, `||`, `;`, `|`, `&`, `>` or `>>`. */
+  operator: boolean;
+}
+
+/** Splits a line into words and operators; quoted or escaped characters are always text. */
+function lexCommand(input: string): ShellToken[] {
+  const tokens: ShellToken[] = [];
   let current = "";
+  let started = false;
   let quote: '"' | "'" | null = null;
+  const flush = () => {
+    if (started) tokens.push({ text: current, operator: false });
+    current = "";
+    started = false;
+  };
 
   for (let i = 0; i < input.length; i += 1) {
     const ch = input[i];
     if (quote) {
-      if (ch === "\\" && quote === '"' && i + 1 < input.length) {
+      if (ch === "\\" && quote === '"' && (input[i + 1] === '"' || input[i + 1] === "\\")) {
         current += input[i + 1];
         i += 1;
       } else if (ch === quote) {
@@ -82,31 +94,103 @@ export function tokenizeCommand(input: string): string[] {
     }
     if (ch === '"' || ch === "'") {
       quote = ch;
+      started = true;
       continue;
     }
     if (ch === "\\" && i + 1 < input.length) {
+      started = true;
       current += input[i + 1];
       i += 1;
       continue;
     }
     if (/\s/.test(ch)) {
-      if (current) {
-        tokens.push(current);
-        current = "";
-      }
+      flush();
+      continue;
+    }
+    const operator = /^(&&|\|\||>>|[;|>&])/.exec(input.slice(i, i + 2))?.[0];
+    if (operator) {
+      flush();
+      tokens.push({ text: operator, operator: true });
+      i += operator.length - 1;
       continue;
     }
     current += ch;
+    started = true;
   }
-  if (current) tokens.push(current);
+  if (quote) throw new Error(`Thiếu dấu ${quote} đóng.`);
+  flush();
   return tokens;
 }
 
+/** Splits a command line respecting single/double quotes and backslash escapes. */
+export function tokenizeCommand(input: string): string[] {
+  return lexCommand(input).map((token) => token.text);
+}
+
+interface ParsedCommand {
+  words: string[];
+  redirect: { path: string; append: boolean } | null;
+  /** Skip this command when the previous one failed (`&&`). */
+  needsSuccess: boolean;
+}
+
+function parseCommandLine(line: string): ParsedCommand[] {
+  const commands: ParsedCommand[] = [];
+  let current: ParsedCommand = { words: [], redirect: null, needsSuccess: false };
+  const tokens = lexCommand(line);
+  for (let i = 0; i < tokens.length; i += 1) {
+    const { text, operator } = tokens[i];
+    if (!operator) {
+      current.words.push(text);
+    } else if (text === ">" || text === ">>") {
+      const target = tokens[i + 1];
+      if (!target || target.operator || !target.text) throw new Error(`Thiếu tên tệp sau ${text}.`);
+      if (current.redirect) throw new Error("Mỗi lệnh chỉ được chuyển kết quả vào một tệp.");
+      current.redirect = { path: target.text, append: text === ">>" };
+      i += 1;
+    } else if (text === "&&" || text === ";") {
+      if (current.words.length === 0) throw new Error(`Thiếu lệnh trước ${text}.`);
+      commands.push(current);
+      current = { words: [], redirect: null, needsSuccess: text === "&&" };
+    } else {
+      throw new Error(`Local Terminal chưa hỗ trợ ${text}. Đặt trong dấu nháy nếu là văn bản, hoặc dùng \`cloud\`.`);
+    }
+  }
+  if (current.words.length > 0) commands.push(current);
+  else if (current.redirect || current.needsSuccess) throw new Error("Thiếu lệnh.");
+  return commands;
+}
+
 function resolveUserPath(cwd: string, raw: string | undefined): string {
-  if (!raw || raw === "~") return HOME;
-  if (raw.startsWith("~/")) return normalizeFsPath(`${HOME}/${raw.slice(2)}`);
+  if (raw === undefined || raw === "~") return HOME;
+  if (!raw) throw new Error("Đường dẫn trống.");
+  if (raw.startsWith("~/")) raw = `${HOME}/${raw.slice(2)}`;
   const target = normalizeFsPath(raw, cwd);
-  return isInside(target, HOME) ? target : HOME;
+  // Falling back to home here would run the command on the wrong folder.
+  if (!isInside(target, HOME)) throw new Error(`Nằm ngoài thư mục ~: ${raw}`);
+  return target;
+}
+
+/** Like the Unix tools: copying or moving onto a folder places the item inside it. */
+async function resolveDestination(source: string, target: string): Promise<string> {
+  const stat = await osFs.stat(target);
+  return stat?.kind === "dir" && target !== source ? joinPath(target, basename(source)) : target;
+}
+
+/** Text lines without the empty one that follows a trailing newline. */
+function textLines(text: string): string[] {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+function nameMatcher(pattern: string): (name: string) => boolean {
+  const source = pattern
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*+/g, ".*")
+    .replace(/\?/g, ".");
+  const regex = new RegExp(`^${source}$`, "i");
+  return (name) => regex.test(name);
 }
 
 async function resolveProjectIdFromArg(cwd: string, arg?: string): Promise<string | null> {
@@ -140,7 +224,8 @@ function formatHelp(): string {
     "  pwd, ls [-l|-a], cd [dir], tree [dir], stat <path>, du [dir]",
     "  cat <file>, head [-n N] <file>, tail [-n N] <file>, wc <file>",
     "  touch <file>, mkdir [-p] <dir>, rm [-r|-f] <path>, cp [-r] <src> <dst>, mv <src> <dst>",
-    "  find [dir] [từ-khóa], grep [-i] <mẫu> <file>, echo <text> [>|>> file]",
+    "  find [dir] [từ-khóa | -name \"*.txt\"], grep [-i] <mẫu> <file>, echo <text> [>|>> file]",
+    "  Nối lệnh: a && b (chạy b khi a thành công), a ; b (luôn chạy b)",
     "",
     "Autolang (atl):",
     "  atl list                 Liệt kê các dự án Autolang trong ~/Apps",
@@ -177,14 +262,14 @@ async function runTree(dir: string, prefix = "", depth = 0, maxDepth = 4): Promi
   return lines;
 }
 
-async function runFind(dir: string, needle: string, out: string[]): Promise<void> {
+async function runFind(dir: string, matches: (name: string, path: string) => boolean, out: string[]): Promise<void> {
   const entries = await osFs.list(dir);
   for (const entry of entries) {
-    if (!needle || entry.name.toLowerCase().includes(needle) || entry.path.toLowerCase().includes(needle)) {
+    if (matches(entry.name, entry.path)) {
       out.push(displayPath(entry.path));
     }
     if (entry.kind === "dir") {
-      await runFind(entry.path, needle, out);
+      await runFind(entry.path, matches, out);
     }
   }
 }
@@ -213,11 +298,13 @@ async function runAtl(args: string[], ctx: LocalShellContext): Promise<LocalComm
 
   if (sub === "list" || sub === "ls") {
     const customs = await listCustomApps().catch(() => []);
-    if (customs.length === 0) return { output: "Chưa có dự án nào trong ~/Apps." };
+    const invalid = await listInvalidApps();
+    if (customs.length + invalid.length === 0) return { output: "Chưa có dự án nào trong ~/Apps." };
     return {
-      output: customs
-        .map((m) => `${m.id.padEnd(22)} v${m.version.padEnd(8)} [${m.engine}]  ${m.name}`)
-        .join("\n"),
+      output: [
+        ...customs.map((m) => `${m.id.padEnd(22)} v${m.version.padEnd(8)} [${m.engine}]  ${m.name}`),
+        ...invalid.map(({ name, reason }) => `${name.padEnd(22)} [không dùng được]  ${reason}`),
+      ].join("\n"),
     };
   }
 
@@ -347,24 +434,51 @@ export async function executeLocalCommand(rawLine: string, ctx: LocalShellContex
   const line = rawLine.trim();
   if (!line) return { output: "" };
 
-  // Handle simple output redirection: `... > file` or `... >> file`
-  let commandPart = line;
-  let redirectTarget: { path: string; append: boolean } | null = null;
-  const redirMatch = /^(.*?)\s*(>>|>)\s*(\S+)\s*$/.exec(line);
-  if (redirMatch && redirMatch[1].trim()) {
-    commandPart = redirMatch[1].trim();
-    redirectTarget = {
-      path: resolveUserPath(ctx.cwd, redirMatch[3]),
-      append: redirMatch[2] === ">>",
-    };
+  // Everything after `cloud` belongs to the Linux shell, pipes and `&&` included.
+  const cloudCommand = /^cloud\s+(.+)$/s.exec(line)?.[1];
+  if (cloudCommand) {
+    ctx.openCloud(cloudCommand);
+    return { output: "Đang chuyển Terminal sang chế độ Cloud..." };
   }
 
-  const tokens = tokenizeCommand(commandPart);
-  const cmd = tokens[0] ?? "";
-  const args = tokens.slice(1);
+  let commands: ParsedCommand[];
+  try {
+    // The whole line is checked first, so a typo never leaves it half done.
+    commands = parseCommandLine(line);
+  } catch (cause) {
+    return { output: cause instanceof Error ? cause.message : String(cause), error: true };
+  }
+
+  // `cd` must affect the commands after it, but the caller's context may be a snapshot.
+  let cwd = ctx.cwd;
+  const chained: LocalShellContext = {
+    ...ctx,
+    get cwd() {
+      return cwd;
+    },
+    setCwd(next) {
+      cwd = next;
+      ctx.setCwd(next);
+    },
+  };
+  const outputs: string[] = [];
+  let failed = false;
+  for (const command of commands) {
+    if (command.needsSuccess && failed) continue;
+    const result = await executeParsedCommand(command, chained);
+    failed = Boolean(result.error);
+    if (result.output) outputs.push(result.output);
+  }
+  return { output: outputs.join("\n"), error: failed };
+}
+
+async function executeParsedCommand(command: ParsedCommand, ctx: LocalShellContext): Promise<LocalCommandResult> {
+  const { redirect } = command;
+  const [cmd = "", ...args] = command.words;
 
   const finalize = async (result: LocalCommandResult): Promise<LocalCommandResult> => {
-    if (!redirectTarget || result.error) return result;
+    if (!redirect || result.error) return result;
+    const redirectTarget = { path: resolveUserPath(ctx.cwd, redirect.path), append: redirect.append };
     const prev = redirectTarget.append && (await osFs.exists(redirectTarget.path))
       ? await osFs.readText(redirectTarget.path)
       : "";
@@ -432,7 +546,7 @@ export async function executeLocalCommand(rawLine: string, ctx: LocalShellContex
         const longFmt = flags.includes("l");
         const showAll = flags.includes("a");
         const pathArg = args.find((a) => !a.startsWith("-"));
-        const target = resolveUserPath(ctx.cwd, pathArg);
+        const target = resolveUserPath(ctx.cwd, pathArg ?? ".");
         const stat = await osFs.stat(target);
         if (!stat) return { output: `ls: không tìm thấy: ${pathArg}`, error: true };
         if (stat.kind === "file") {
@@ -459,7 +573,7 @@ export async function executeLocalCommand(rawLine: string, ctx: LocalShellContex
         });
       }
       case "tree": {
-        const target = resolveUserPath(ctx.cwd, args[0]);
+        const target = resolveUserPath(ctx.cwd, args[0] ?? ".");
         const stat = await osFs.stat(target);
         if (!stat || stat.kind !== "dir") return { output: `tree: không phải thư mục: ${args[0]}`, error: true };
         const lines = await runTree(target);
@@ -487,8 +601,11 @@ export async function executeLocalCommand(rawLine: string, ctx: LocalShellContex
       }
       case "cat": {
         if (!args[0]) return { output: "Cách dùng: cat <tệp>", error: true };
-        const target = resolveUserPath(ctx.cwd, args[0]);
-        return finalize({ output: await osFs.readText(target) });
+        const texts: string[] = [];
+        for (const arg of args) texts.push(await osFs.readText(resolveUserPath(ctx.cwd, arg)));
+        return finalize({
+          output: texts.reduce((all, text) => (all && !all.endsWith("\n") ? `${all}\n${text}` : all + text)),
+        });
       }
       case "head":
       case "tail": {
@@ -498,12 +615,14 @@ export async function executeLocalCommand(rawLine: string, ctx: LocalShellContex
           if (args[i] === "-n" && args[i + 1]) {
             count = Math.max(1, Number.parseInt(args[i + 1], 10) || 10);
             i += 1;
+          } else if (/^-(n?)\d+$/.test(args[i])) {
+            count = Math.max(1, Number.parseInt(args[i].replace(/^-n?/, ""), 10));
           } else {
             fileArg = args[i];
           }
         }
         if (!fileArg) return { output: `Cách dùng: ${cmd} [-n N] <tệp>`, error: true };
-        const lines = (await osFs.readText(resolveUserPath(ctx.cwd, fileArg))).replace(/\r\n/g, "\n").split("\n");
+        const lines = textLines(await osFs.readText(resolveUserPath(ctx.cwd, fileArg)));
         return finalize({
           output: (cmd === "head" ? lines.slice(0, count) : lines.slice(-count)).join("\n"),
         });
@@ -511,7 +630,7 @@ export async function executeLocalCommand(rawLine: string, ctx: LocalShellContex
       case "wc": {
         if (!args[0]) return { output: "Cách dùng: wc <tệp>", error: true };
         const text = await osFs.readText(resolveUserPath(ctx.cwd, args[0]));
-        const lines = text ? text.replace(/\r\n/g, "\n").split("\n").length : 0;
+        const lines = textLines(text).length;
         const words = text.trim() ? text.trim().split(/\s+/).length : 0;
         const bytes = new TextEncoder().encode(text).byteLength;
         return finalize({ output: `${lines} dòng  ${words} từ  ${bytes} byte  ${args[0]}` });
@@ -550,21 +669,34 @@ export async function executeLocalCommand(rawLine: string, ctx: LocalShellContex
       }
       case "cp": {
         const targets = args.filter((a) => !a.startsWith("-"));
-        if (targets.length < 2) return { output: "Cách dùng: cp [-r] <nguồn> <đích>", error: true };
-        await osFs.copy(resolveUserPath(ctx.cwd, targets[0]), resolveUserPath(ctx.cwd, targets[1]));
+        if (targets.length !== 2) return { output: "Cách dùng: cp [-r] <nguồn> <đích>", error: true };
+        const source = resolveUserPath(ctx.cwd, targets[0]);
+        await osFs.copy(source, await resolveDestination(source, resolveUserPath(ctx.cwd, targets[1])));
         return { output: "" };
       }
       case "mv": {
         const targets = args.filter((a) => !a.startsWith("-"));
-        if (targets.length < 2) return { output: "Cách dùng: mv <nguồn> <đích>", error: true };
-        await osFs.move(resolveUserPath(ctx.cwd, targets[0]), resolveUserPath(ctx.cwd, targets[1]));
+        if (targets.length !== 2) return { output: "Cách dùng: mv <nguồn> <đích>", error: true };
+        const source = resolveUserPath(ctx.cwd, targets[0]);
+        await osFs.move(source, await resolveDestination(source, resolveUserPath(ctx.cwd, targets[1])));
         return { output: "" };
       }
       case "find": {
-        const dir = args[0] ? resolveUserPath(ctx.cwd, args[0]) : ctx.cwd;
-        const needle = (args[1] ?? "").toLowerCase();
+        const usage = { output: 'Cách dùng: find [thư-mục] [từ-khóa | -name "*.txt"]', error: true };
+        const hasDir = args.length > 0 && !args[0].startsWith("-");
+        const dir = hasDir ? resolveUserPath(ctx.cwd, args[0]) : ctx.cwd;
+        const rest = hasDir ? args.slice(1) : args;
+        let matches: (name: string, path: string) => boolean;
+        if (rest[0]?.startsWith("-")) {
+          if ((rest[0] !== "-name" && rest[0] !== "-iname") || rest.length !== 2) return usage;
+          matches = nameMatcher(rest[1]);
+        } else {
+          if (rest.length > 1) return usage;
+          const needle = (rest[0] ?? "").toLowerCase();
+          matches = (name, path) => name.toLowerCase().includes(needle) || path.toLowerCase().includes(needle);
+        }
         const found: string[] = [];
-        await runFind(dir, needle, found);
+        await runFind(dir, matches, found);
         return finalize({ output: found.join("\n") });
       }
       case "grep": {
