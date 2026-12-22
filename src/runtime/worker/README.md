@@ -10,7 +10,7 @@
 
 - `boot` → tạo `WorkerHostAPI`, `await host.init()` (nạp OPFS), tạo engine, `engine.init()` (compile), gửi `ready`. Lỗi compile gửi `run.result` ngay.
 - `run` / `event` → xếp hàng tuần tự trên `runChain` (không chạy song song), mỗi lần gửi một `run.result`.
-- `shutdown` → chờ chain xong, `engine.destroy()`, `host.shutdown()` (flush FS + drain), gửi `shutdown.ack`.
+- `shutdown` → chờ chain xong (event nhận trước `shutdown` vẫn chạy), `engine.destroy()`, gửi `shutdown.saving`, `host.shutdown()` (flush FS + drain), gửi `shutdown.ack`.
 
 Trong Worker **không** có: `window`, `document`, `localStorage`, `fetch` thật. Chỉ có `postMessage`, SDK native, OPFS (qua VFS) và các provider ảo.
 

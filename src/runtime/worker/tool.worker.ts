@@ -91,7 +91,6 @@ async function handleRun(): Promise<void> {
 }
 
 async function handleEvent(event: Extract<ShellToWorker, { kind: "event" }>["event"]): Promise<void> {
-  if (shuttingDown) return;
   if (!engine) {
     post({ kind: "run.result", result: internalResult(new Error("engine is not initialised")) });
     return;
@@ -133,6 +132,7 @@ async function shutdown(): Promise<void> {
     }
     engine?.destroy();
   } finally {
+    post({ kind: "shutdown.saving" });
     await host?.shutdown();
     post({ kind: "shutdown.ack" });
   }
@@ -150,6 +150,8 @@ scope.onmessage = (event: MessageEvent<ShellToWorker>) => {
         .catch((error) => post({ kind: "run.result", result: internalResult(error) }));
       break;
     case "event":
+      // Events that arrived before `shutdown` still run: they may hold typed text or a Save click.
+      if (shuttingDown) break;
       runChain = runChain
         .then(() => handleEvent(message.event))
         .catch((error) => post({ kind: "run.result", result: internalResult(error) }));

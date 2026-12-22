@@ -42,7 +42,11 @@ export interface AppHostCallbacks {
 
 const BOOT_TIMEOUT_MS = 20_000;
 const SHUTDOWN_GRACE_MS = 1_000;
+/** Extra time once the worker reports that only file writes are left. */
+const SHUTDOWN_SAVE_MS = 15_000;
 const MAX_PENDING_EVENTS = 64;
+
+const CLOSING_KINDS: ReadonlySet<string> = new Set(["shutdown.saving", "shutdown.ack", "fs.sync", "save.failed"]);
 
 /**
  * Owns exactly one Worker per app instance. The shell-side watchdog is the
@@ -61,6 +65,7 @@ export class AppHost {
   private closed = false;
   private finishShutdown?: () => void;
   private ready = false;
+  private terminal = false;
   private inFlight = false;
   private pendingEvents: ToolEvent[] = [];
   private snapshotSeq = 0;
@@ -89,6 +94,7 @@ export class AppHost {
     worker.onmessageerror = () => this.fail("Worker message could not be deserialized");
 
     this.worker = worker;
+    this.terminal = terminal !== undefined;
     this.bootTimer = setTimeout(() => this.fail("Worker boot timeout"), BOOT_TIMEOUT_MS);
     this.post({
       kind: "boot",
@@ -130,10 +136,27 @@ export class AppHost {
     // ignores them instead of queueing them (the viewport is still booting).
     if (!this.worker || this.closed || !this.ready) return;
     if (this.inFlight) {
-      if (this.pendingEvents.length < MAX_PENDING_EVENTS) this.pendingEvents.push(event);
+      this.enqueue(event);
       return;
     }
     this.begin({ kind: "event", event });
+  }
+
+  private enqueue(event: ToolEvent): void {
+    const last = this.pendingEvents.at(-1);
+    // A field sends its whole value each time, so a slow app only needs the newest one.
+    // Terminal input is a stream of separate lines and must stay complete.
+    if (
+      !this.terminal &&
+      event.type === "change" &&
+      last?.type === "change" &&
+      last.nodeId === event.nodeId &&
+      last.windowId === event.windowId
+    ) {
+      this.pendingEvents[this.pendingEvents.length - 1] = event;
+      return;
+    }
+    if (this.pendingEvents.length < MAX_PENDING_EVENTS) this.pendingEvents.push(event);
   }
 
   /** Ask the worker VFS to refresh changed paths (or reload full tree if omitted). */
@@ -156,6 +179,8 @@ export class AppHost {
     if (this.closed) return Promise.resolve();
     const finished = new Promise<void>(resolve => { this.finishShutdown = resolve; });
     this.closed = true;
+    // The user already did these (typed text, a Save click); run them before the app closes.
+    if (this.ready && !this.terminal) for (const event of this.pendingEvents) this.post({ kind: "event", event });
     this.pendingEvents = [];
     this.inFlight = false;
     this.clearTimer("boot");
@@ -185,7 +210,7 @@ export class AppHost {
 
   private handleMessage(raw: unknown): void {
     if (!isWorkerToShell(raw)) return;
-    if (this.closed && raw.kind !== "shutdown.ack" && raw.kind !== "fs.sync" && raw.kind !== "save.failed") return;
+    if (this.closed && !CLOSING_KINDS.has(raw.kind)) return;
 
     switch (raw.kind) {
       case "terminal":
@@ -284,6 +309,11 @@ export class AppHost {
       }
       case "dialog.open":
         this.callbacks.onDialogOpen?.(raw.request);
+        break;
+      case "shutdown.saving":
+        if (this.shutdownTimer === null) break;
+        clearTimeout(this.shutdownTimer);
+        this.shutdownTimer = setTimeout(() => this.terminate(), SHUTDOWN_SAVE_MS);
         break;
       case "shutdown.ack":
         this.terminate();

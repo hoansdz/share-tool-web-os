@@ -78,6 +78,8 @@ export type WorkerToShell =
   | { kind: "keyboard.shortcuts"; shortcuts: Array<{ id: string; shortcut: string }> }
   | { kind: "state.snapshot.result"; requestId: string; state: Record<string, string>; data?: Record<string, string> }
   | { kind: "dialog.open"; request: HostDialogRequest }
+  /** App code has finished; only its files are still being written. */
+  | { kind: "shutdown.saving" }
   | { kind: "shutdown.ack" };
 
 export const WORKER_KINDS: ReadonlyArray<WorkerToShell["kind"]> = [
@@ -101,6 +103,7 @@ export const WORKER_KINDS: ReadonlyArray<WorkerToShell["kind"]> = [
   "keyboard.shortcuts",
   "state.snapshot.result",
   "dialog.open",
+  "shutdown.saving",
   "shutdown.ack",
 ];
 

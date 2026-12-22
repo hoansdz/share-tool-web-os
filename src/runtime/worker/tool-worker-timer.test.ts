@@ -57,7 +57,7 @@ async function startWorker(source: string) {
     send({ kind: "shutdown" } as ShellToWorker);
     await vi.waitFor(() => expect(messages.some((m) => m.kind === "shutdown.ack")).toBe(true));
   };
-  return { messages, stop };
+  return { messages, send, stop };
 }
 
 describe("OsTimer in the tool worker", () => {
@@ -77,5 +77,42 @@ describe("OsTimer in the tool worker", () => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(failures()).toHaveLength(1);
     await stop();
+  }, 30_000);
+});
+
+describe("closing the tool worker", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("runs events received before shutdown and drops later ones", async () => {
+    const source = `
+class CloseApp extends Application {
+    var typed: String = rememberSaveable("typed", "")
+    constructor() {
+        super()
+    }
+    @override
+    fun onEvent(eventType: String, nodeId: String, value: String) {
+        this.typed = value
+    }
+    @override
+    fun onBuild(): Widget {
+        return Text("typed=" + this.typed)
+    }
+}
+`;
+    const { messages, send, stop } = await startWorker(source);
+    const change = (value: string, seq: number) =>
+      send({ kind: "event", event: { type: "change", nodeId: "title", value, seq } } as ShellToWorker);
+    change("a", 1);
+    change("ab", 2);
+    const stopped = stop();
+    change("late", 3);
+    await stopped;
+    const text = JSON.stringify(messages);
+    expect(text).toContain("typed=ab");
+    expect(text).not.toContain("typed=late");
+    const kinds = messages.map((m) => m.kind);
+    expect(kinds.indexOf("shutdown.saving")).toBeLessThan(kinds.indexOf("shutdown.ack"));
+    expect(kinds).toContain("shutdown.saving");
   }, 30_000);
 });
