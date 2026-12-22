@@ -9,7 +9,7 @@ import { MOBILE_MEDIA_QUERY, manifestSupportsMobile } from "@/lib/mobile-support
 import { osFs } from "@/lib/os-fs";
 import { HOME, displayPath } from "@/lib/path";
 import { useMediaQuery } from "@/lib/use-media-query";
-import { minimizeAllWindows, openApp, openFileWithDefault, uninstallApp } from "@/runtime/shell/app-host-manager";
+import { minimizeAllWindows, openApp, openFileWithDefault, requestUninstallApp } from "@/runtime/shell/app-host-manager";
 import { useAuthStore } from "@/store/auth-store";
 import { useOpenWithStore } from "@/store/open-with-store";
 import { useShellStore } from "@/store/shell-store";
@@ -394,7 +394,7 @@ export function Launcher() {
                         title={`Xóa ${entry.title}`}
                         onClick={(event) => {
                           event.stopPropagation();
-                          void uninstallApp(entry.id);
+                          void requestUninstallApp(entry.id);
                         }}
                         className={cn(
                           "grid size-7 shrink-0 place-items-center rounded-md transition-colors",

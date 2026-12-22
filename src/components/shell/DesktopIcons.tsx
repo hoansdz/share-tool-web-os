@@ -6,7 +6,7 @@ import { ExternalLink, Pin, PinOff, Plus, Trash2, X } from "lucide-react";
 import { isBuiltInDefaultApp, listBuiltInApps, type AppIcon as AppIconName } from "@/apps/registry";
 import { AppIcon } from "@/components/shell/AppIcon";
 import { cn } from "@/lib/cn";
-import { closeAllAppWindows, closeApp, openApp, uninstallApp } from "@/runtime/shell/app-host-manager";
+import { requestCloseAllAppWindows, requestCloseApp, openApp, requestUninstallApp } from "@/runtime/shell/app-host-manager";
 import { supportsMultipleInstances } from "@/runtime/shell/file-associations";
 import { useSettingsStore } from "@/store/settings-store";
 import { useShellStore } from "@/store/shell-store";
@@ -88,7 +88,7 @@ export const DesktopIcons = memo(function DesktopIcons({
               icon: X,
               danger: true,
               separatorBefore: true,
-              onSelect: () => closeApp(list[0].instanceId),
+              onSelect: () => requestCloseApp(list[0].instanceId),
             },
           ]
         : list.length > 1
@@ -99,7 +99,7 @@ export const DesktopIcons = memo(function DesktopIcons({
                 icon: X,
                 danger: true,
                 separatorBefore: true,
-                onSelect: () => closeAllAppWindows(appId),
+                onSelect: () => requestCloseAllAppWindows(appId),
               },
             ]
           : []),
@@ -111,7 +111,7 @@ export const DesktopIcons = memo(function DesktopIcons({
               icon: Trash2,
               danger: true,
               separatorBefore: list.length === 0,
-              onSelect: () => void uninstallApp(appId),
+              onSelect: () => void requestUninstallApp(appId),
             },
           ]
         : []),

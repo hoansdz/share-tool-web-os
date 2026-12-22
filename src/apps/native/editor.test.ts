@@ -4,9 +4,46 @@ import { describe, expect, it } from "vitest";
 import { editorAppId } from "@/lib/editor-links";
 import { MarkdownNode } from "@/components/editor/MarkdownNode";
 import { SystemFilePicker } from "./SystemFilePicker";
-import { displayCode, editorView, recoverTabs, type EditorTab } from "./editor-model";
+import {
+  activeAfterClose,
+  displayCode,
+  editorView,
+  findTextMatches,
+  reconcileTab,
+  recoverTabs,
+  type EditorTab,
+} from "./editor-model";
 
 describe("Unified Editor", () => {
+  it("reconciles open tabs with the file on disk", () => {
+    const clean: EditorTab = { path: "/home/a.txt", text: "v1", saved: "v1" };
+    const draft: EditorTab = { ...clean, text: "mine" };
+    expect(reconcileTab(clean, "v1")).toBe(clean);
+    expect(reconcileTab(clean, "v2")).toMatchObject({ text: "v2", saved: "v2" });
+    expect(reconcileTab(draft, "v1")).toBe(draft);
+    // An unsaved draft is kept, but marked so that Save does not hide the other edit.
+    const conflict = reconcileTab(draft, "v2");
+    expect(conflict).toMatchObject({ text: "mine", saved: "v1", disk: "changed" });
+    expect(reconcileTab(conflict, "v1").disk).toBeUndefined();
+    expect(reconcileTab(conflict, "mine")).toMatchObject({ saved: "mine", disk: undefined });
+    expect(reconcileTab(clean, null)).toMatchObject({ text: "v1", disk: "removed" });
+    const fresh: EditorTab = { path: "/home/new.txt", text: "", saved: "", fresh: true };
+    expect(reconcileTab(fresh, null)).toBe(fresh);
+  });
+
+  it("stays on the same tab when another one closes", () => {
+    expect(activeAfterClose(3, 0)).toBe(2);
+    expect(activeAfterClose(1, 3)).toBe(1);
+    expect(activeAfterClose(1, 1)).toBe(1);
+  });
+
+  it("finds matches at their real offsets", () => {
+    // "İ".toLowerCase() is two characters long and used to shift every later match.
+    expect(findTextMatches("İİ abc ABC", "abc")).toEqual([3, 7]);
+    expect(findTextMatches("a.b a+b (x)", "(x)")).toEqual([8]);
+    expect(findTextMatches("abc", "")).toEqual([]);
+  });
+
   it("routes old app links and defaults Markdown to reading", () => {
     expect(editorAppId("notepad-pro")).toBe("editor");
     expect(editorAppId("markdown-preview")).toBe("editor");

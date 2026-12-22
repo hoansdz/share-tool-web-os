@@ -47,7 +47,7 @@ import {
   type CloudStorageStatus,
 } from "@/lib/supabase-storage";
 import { formatBytes } from "@/lib/format";
-import { closeAllAppWindows, openApp, uninstallApp } from "@/runtime/shell/app-host-manager";
+import { closeAllAppWindows, openApp, requestUninstallApp } from "@/runtime/shell/app-host-manager";
 import { useAuthStore } from "@/store/auth-store";
 import { ACCENTS, WALLPAPERS, useSettingsStore } from "@/store/settings-store";
 import { cn } from "@/lib/cn";
@@ -75,6 +75,11 @@ const WALLPAPER_PREVIEW: Record<string, string> = {
 
 function engineLabel(app: AppDescriptor): string {
   return app.engine === "quickjs" ? "QuickJS" : "Autolang";
+}
+
+function notifyFailure(action: string) {
+  return (cause: unknown) =>
+    notifySystem("error", `${action}: ${cause instanceof Error ? cause.message : String(cause)}`);
 }
 
 export function SettingsApp() {
@@ -135,12 +140,18 @@ export function SettingsApp() {
   useEffect(() => {
     void refresh();
     setCloudStatus(getCloudStorageStatus(auth.user.id));
-    const unsubscribeTree = osFs.subscribe(() => void refresh());
+    // A sync or a folder copy emits one event per file: refresh once they settle.
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribeTree = osFs.subscribe(() => {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => void refresh(), 300);
+    });
     const unsubscribeInstalls = subscribeInstalls(() => void refresh());
     const unsubscribeCloud = subscribeCloudStorageStatus(() =>
       setCloudStatus(getCloudStorageStatus(useAuthStore.getState().user.id)),
     );
     return () => {
+      clearTimeout(refreshTimer);
       unsubscribeTree();
       unsubscribeInstalls();
       unsubscribeCloud();
@@ -397,7 +408,7 @@ export function SettingsApp() {
                       .then(({ pulled }) => {
                         notifySystem("info", pulled > 0 ? `Đã tải về ${pulled} tệp từ bucket users.` : "Đã kiểm tra đồng bộ bucket users.");
                       })
-                      .catch((cause) => notifySystem("error", String(cause)))
+                      .catch(notifyFailure("Không đồng bộ được"))
                       .finally(() => setSyncingCloud(false));
                   }}
                 >
@@ -501,7 +512,9 @@ export function SettingsApp() {
                           <ToolButton
                             tone="danger"
                             disabled={appBusyId === entry.id}
-                            onClick={() => void uninstallApp(entry.id).then(refresh)}
+                            onClick={() =>
+                              void requestUninstallApp(entry.id).then((removed) => (removed ? refresh() : undefined))
+                            }
                           >
                             <Trash2 className="size-3" aria-hidden />
                             Gỡ
@@ -614,7 +627,7 @@ export function SettingsApp() {
                       setSnapshots(await listLocalAppSnapshots(historyApp.id));
                       await refresh();
                     }
-                  });
+                  }).catch(notifyFailure("Không sao lưu được"));
                 }}
               >
                 Sao lưu bản hiện tại
@@ -657,7 +670,7 @@ export function SettingsApp() {
                           notifySystem("info", `Đã khôi phục ${historyApp.name} về v${snap.version}`);
                           setSnapshots(await listLocalAppSnapshots(historyApp.id));
                           await refresh();
-                        });
+                        }).catch(notifyFailure("Không khôi phục được"));
                       }}
                     >
                       <RotateCcw className="size-3" aria-hidden /> Khôi phục
@@ -673,9 +686,15 @@ export function SettingsApp() {
       {confirmClear ? (
         <Dialog title="Xoá toàn bộ tệp?" onClose={() => setConfirmClear(false)}>
           <p className="text-[13px] leading-relaxed text-[var(--os-fg)]">
-            Toàn bộ tệp trong <code className="font-mono">~/</code> sẽ bị xoá và cây mẫu được tạo lại. Không thể hoàn
-            tác.
+            Toàn bộ tệp trong <code className="font-mono">~/</code> trên thiết bị này sẽ bị xoá và cây mẫu được tạo lại.
+            Không thể hoàn tác.
           </p>
+          {auth.hydratedFromSupabase ? (
+            <p className="mt-2 text-xs leading-relaxed text-slate-600">
+              Bản lưu trên đám mây không bị xoá và sẽ được tải về lại ở lần đồng bộ sau. Thay đổi chưa đồng bộ sẽ mất
+              trên thiết bị này.
+            </p>
+          ) : null}
           <div className="mt-3 flex justify-end gap-1.5">
             <ToolButton onClick={() => setConfirmClear(false)}>Huỷ</ToolButton>
             <ToolButton

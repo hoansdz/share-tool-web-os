@@ -6,6 +6,7 @@ import {
   displayPath,
   extension,
   isInside,
+  uniqueCopyPath,
   joinPath,
   normalizeFsPath,
 } from "./path";
@@ -58,5 +59,21 @@ describe("path helpers", () => {
     expect(isInside("/home/a/b.txt", "/home/a")).toBe(true);
     expect(isInside("/home/ab/b.txt", "/home/a")).toBe(false);
     expect(isInside("/home/a", "/home/a")).toBe(true);
+  });
+});
+
+describe("uniqueCopyPath", () => {
+  const taken = (...paths: string[]) => async (path: string) => paths.includes(path);
+
+  it("numbers repeated copies and keeps the extension", async () => {
+    expect(await uniqueCopyPath("/home", "a.txt", taken())).toBe("/home/a (copy).txt");
+    expect(await uniqueCopyPath("/home", "a.txt", taken("/home/a (copy).txt", "/home/a (copy 2).txt"))).toBe(
+      "/home/a (copy 3).txt",
+    );
+  });
+
+  it("keeps dotfiles and folder names whole", async () => {
+    expect(await uniqueCopyPath("/home", ".env", taken())).toBe("/home/.env (copy)");
+    expect(await uniqueCopyPath("/home", "v1.2", taken(), "dir")).toBe("/home/v1.2 (copy)");
   });
 });

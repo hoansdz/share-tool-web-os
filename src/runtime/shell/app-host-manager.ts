@@ -446,7 +446,16 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
         actionType: schedule.actionType ?? "notify",
         targetUrl: schedule.targetUrl ?? "",
         payloadJson: schedule.payloadJson ?? "{}",
-      }).then(() => syncQueueToHost(instanceId, userId, manifest.id));
+      }).then((reply) => {
+        // Reminders also run on this device; webhook and Telegram tasks only run
+        // on the server, so a refusal there means nothing will ever be sent.
+        const serverOnly = schedule.actionType === "webhook" || schedule.actionType === "telegram";
+        if (serverOnly && reply?.ok !== true) {
+          const reason = typeof reply?.error === "string" ? reply.error : "Không kết nối được máy chủ tác vụ.";
+          notifyFromApp(manifest, "error", `Chưa hẹn được "${schedule.title}": ${reason}`);
+        }
+        return syncQueueToHost(instanceId, userId, manifest.id);
+      });
     },
 
     onScheduleCancel(id) {
@@ -903,6 +912,37 @@ export function requestCloseApp(instanceId: string): void {
   });
 }
 
+/** Closes every window of an app, asking once when some hold unsaved changes. */
+export function requestCloseAllAppWindows(appId: string): void {
+  const shell = useShellStore.getState();
+  const ids = shell.order.filter((id) => shell.windows[id]?.appId === appId);
+  const dirty = ids.filter((id) => shell.windows[id]?.dirty);
+  if (dirty.length === 0) {
+    closeAllAppWindows(appId);
+    return;
+  }
+  if (ids.length === 1) {
+    requestCloseApp(ids[0]);
+    return;
+  }
+  const label = shell.apps[appId]?.name ?? appId;
+  useSystemDialogStore.getState().enqueue({
+    instanceId: dirty[0],
+    appId,
+    appName: label,
+    requestId: `__shell_close_all_${appId}`,
+    mode: "confirm",
+    title: `Đóng tất cả cửa sổ ${label}?`,
+    message: `${dirty.length} cửa sổ đang có thay đổi chưa lưu. Bạn vẫn muốn đóng tất cả?`,
+    confirmLabel: "Vẫn đóng",
+    cancelLabel: "Ở lại",
+    danger: true,
+    onResolve: (val) => {
+      if (val === "1") closeAllAppWindows(appId);
+    },
+  });
+}
+
 export function closeAllAppWindows(appId: string): void {
   ensureFocusWatch();
   const state = useShellStore.getState();
@@ -924,6 +964,38 @@ async function clearAppDataDirectory(userId: string, appId: string): Promise<voi
   } catch {
     /* ignore missing directory or unsupported OPFS in tests */
   }
+}
+
+/** Asks before `uninstallApp`: removing an app also deletes its source and its data. */
+export function requestUninstallApp(appId: string): Promise<boolean> {
+  if (isBuiltInDefaultApp(appId) || !useAuthStore.getState().can("apps.uninstall")) {
+    return uninstallApp(appId); // reports why it refuses
+  }
+  const appName = useShellStore.getState().apps[appId]?.name ?? appId;
+  return new Promise((resolve) => {
+    useSystemDialogStore.getState().enqueue({
+      instanceId: `__shell_uninstall_${appId}`,
+      appId,
+      appName,
+      requestId: `__shell_uninstall_${appId}`,
+      mode: "confirm",
+      title: `Gỡ ${appName}?`,
+      message: `Mã nguồn trong ~/Apps/${appId}, dữ liệu và lịch hẹn của ứng dụng sẽ bị xoá. Không thể hoàn tác.`,
+      confirmLabel: "Gỡ ứng dụng",
+      cancelLabel: "Huỷ",
+      danger: true,
+      onResolve: (value) => {
+        if (value !== "1") {
+          resolve(false);
+          return;
+        }
+        uninstallApp(appId).then(resolve, (cause) => {
+          notifySystem("error", `Không gỡ được ${appName}: ${cause instanceof Error ? cause.message : String(cause)}`);
+          resolve(false);
+        });
+      },
+    });
+  });
 }
 
 export async function uninstallApp(appId: string): Promise<boolean> {

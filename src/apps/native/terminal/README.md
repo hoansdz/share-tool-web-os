@@ -45,3 +45,5 @@ npm install
 Terminal và đồng bộ workspace dùng cookie Supabase cùng origin để lấy token. Client không gửi ID hoặc vai trò người dùng khi xin token.
 
 Cloud Terminal dùng UUID trong src/lib/terminal-owner.ts và token từ phiên Supabase. Kết nối lại sẽ kiểm tra session cũ trên server. Khi scan trả ephemeral=true, Studio đẩy lại file văn bản bị thiếu trên server. Cần xóa từ Studio nếu muốn xóa vĩnh viễn. Không dựa vào đồng bộ này để sao lưu file nhị phân hay cấu hình đăng nhập AGY.
+
+Lệnh đóng app từ Cloud Terminal không đóng ngay cửa sổ còn thay đổi chưa lưu: WebOS mở hộp xác nhận và trả lỗi cho lệnh.

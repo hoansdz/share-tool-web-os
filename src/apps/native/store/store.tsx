@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, Download, History, Package, RefreshCw, RotateCcw, Search, Share2, Star, Trash2 } from "lucide-react";
+import { Check, Download, History, Package, RefreshCw, RotateCcw, Search, Share2, Trash2 } from "lucide-react";
 import {
   detectPublicBundleUpdates,
   listAppRegistryEntries,
   listLocalAppSnapshots,
+  listPublicBundleIds,
   rollbackLocalApp,
   updateAppFromPublicBundle,
   updateAppFromTemplate,
@@ -23,10 +24,11 @@ import { listInstalls, recordInstall, subscribeInstalls } from "@/lib/install-re
 import { MOBILE_MEDIA_QUERY, manifestSupportsMobile } from "@/lib/mobile-support";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { buildSharedAppUrl, copySharedAppLink } from "@/runtime/shell/shared-app";
-import { closeAllAppWindows, openApp, uninstallApp } from "@/runtime/shell/app-host-manager";
+import { closeAllAppWindows, openApp, requestUninstallApp } from "@/runtime/shell/app-host-manager";
 import { useAuthStore } from "@/store/auth-store";
 import { useShellStore } from "@/store/shell-store";
 import { cn } from "@/lib/cn";
+import { formatBytes } from "@/lib/format";
 import { CATEGORIES, STORE_APPS, type StoreApp } from "./catalog";
 import { Dialog, ToolButton } from "../ui";
 
@@ -123,9 +125,6 @@ export function StoreAppView() {
           ? manifest.icon
           : "notebook") as AppIconName,
         accent: manifest.engine === "quickjs" ? "cyan" : "amber",
-        size: "Tùy chỉnh",
-        rating: 5.0,
-        downloads: "Cá nhân",
         available: true,
         builtIn: false,
         supportsMobile: manifestSupportsMobile(manifest),
@@ -155,8 +154,9 @@ export function StoreAppView() {
       if (seeded) {
         useShellStore.getState().registerApp(seeded);
       } else {
-        const bundleRes = await fetch(`/apps/${app.id}/${app.id}.webos-project.json`, { cache: "no-store" }).catch(() => null);
-        if (bundleRes?.ok) {
+        if ((await listPublicBundleIds()).has(app.id)) {
+          const bundleRes = await fetch(`/apps/${app.id}/${app.id}.webos-project.json`, { cache: "no-store" });
+          if (!bundleRes.ok) throw new Error(`Không tải được gói (${bundleRes.status}).`);
           const parsed = parseProjectBundle(await bundleRes.text());
           if (!parsed.ok) {
             throw new Error(parsed.error);
@@ -189,7 +189,7 @@ export function StoreAppView() {
     }
     setBusy(app.id);
     try {
-      const removed = await uninstallApp(app.id);
+      const removed = await requestUninstallApp(app.id);
       if (removed) {
         setInstalled((current) => {
           const next = new Set(current);
@@ -315,12 +315,12 @@ export function StoreAppView() {
                   </div>
                   <p className="mt-1 line-clamp-2 text-[13px] leading-snug text-slate-600">{app.tagline}</p>
                   <div className="mt-2 flex flex-wrap items-center gap-2 pb-3 text-[11px] text-slate-500">
-                    <span className="inline-flex items-center gap-0.5">
-                      <Star className="size-2.5 fill-[#eab308] text-[#eab308]" aria-hidden /> {app.rating.toFixed(1)}
-                    </span>
                     <span>v{regEntry?.installedVersion ?? app.version}</span>
-                    <span>{app.downloads}</span>
-                    <span>{app.size}</span>
+                    {app.builtIn ? (
+                      <span>Tích hợp</span>
+                    ) : regEntry?.sizeBytes ? (
+                      <span>{formatBytes(regEntry.sizeBytes)}</span>
+                    ) : null}
                     <span className="truncate">{app.author}</span>
                   </div>
                   <div className="mt-auto flex flex-wrap items-center gap-1.5 [&>button]:rounded-full [&>button]:px-3 [&>button]:text-xs">

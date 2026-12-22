@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { validateWebhookUrl } from "@/lib/scheduled-tasks";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,7 +37,7 @@ const requestSchema = z.discriminatedUnion("action", [
           content: z.string(),
         }),
       )
-      .max(MAX_FILES),
+      .max(MAX_FILES, `Mỗi lần chỉ đẩy được tối đa ${MAX_FILES} tệp`),
     deletes: z.array(z.string().regex(REL_PATH_RE, "Đường dẫn tệp không hợp lệ")).max(MAX_FILES).default([]),
   }),
 ]);
@@ -46,16 +47,6 @@ function normalizeSubPath(raw: string): string {
   if (!cleaned) return "";
   if (cleaned.includes("..")) throw new Error("Thư mục con không hợp lệ.");
   return cleaned;
-}
-
-function isBlockedHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  if (lower === "localhost" || lower === "127.0.0.1" || lower === "::1" || lower === "0.0.0.0") return true;
-  if (lower.endsWith(".local") || lower.endsWith(".internal")) return true;
-  if (/^10\./.test(lower) || /^192\.168\./.test(lower)) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(lower)) return true;
-  if (/^169\.254\./.test(lower)) return true;
-  return false;
 }
 
 function resolveApiBase(config: z.infer<typeof configSchema>): string {
@@ -71,18 +62,97 @@ function resolveApiBase(config: z.infer<typeof configSchema>): string {
   if (parsed.protocol !== "https:") {
     throw new Error("Chỉ hỗ trợ kết nối Git qua HTTPS.");
   }
-  if (isBlockedHost(parsed.hostname)) {
+  if (parsed.hostname.replace(/\.$/, "").endsWith(".local") || !validateWebhookUrl(parsed.origin).ok) {
     throw new Error("Không cho phép kết nối tới địa chỉ mạng nội bộ.");
   }
   return config.provider === "gitlab" ? `${parsed.origin}/api/v4` : `${parsed.origin}/api/v1`;
+}
+
+interface RemoteEntry {
+  path: string;
+  size: number;
+  sha: string;
+}
+
+interface OmittedFile {
+  path: string;
+  reason: "too-many" | "too-large" | "total-limit" | "binary";
+}
+
+const DOWNLOAD_CONCURRENCY = 6;
+const TREE_PAGE_SIZE = 100;
+const MAX_TREE_PAGES = 20;
+
+/**
+ * Downloads text files within the size limits. Everything left out is reported:
+ * the client must not mistake an omitted file for one missing from the repo.
+ */
+async function collectContents(
+  entries: RemoteEntry[],
+  download: (entry: RemoteEntry) => Promise<{ content: string; encoding: string }>,
+): Promise<{ files: Record<string, string>; omitted: OmittedFile[] }> {
+  const omitted: OmittedFile[] = [];
+  const planned: RemoteEntry[] = [];
+  let plannedBytes = 0;
+  for (const entry of entries) {
+    if (entry.size > MAX_FILE_BYTES) omitted.push({ path: entry.path, reason: "too-large" });
+    else if (planned.length >= MAX_FILES) omitted.push({ path: entry.path, reason: "too-many" });
+    else if (plannedBytes + entry.size > MAX_TOTAL_BYTES) omitted.push({ path: entry.path, reason: "total-limit" });
+    else {
+      planned.push(entry);
+      plannedBytes += entry.size;
+    }
+  }
+
+  const files: Record<string, string> = {};
+  let totalBytes = 0;
+  for (let start = 0; start < planned.length; start += DOWNLOAD_CONCURRENCY) {
+    const batch = planned.slice(start, start + DOWNLOAD_CONCURRENCY);
+    // GitLab does not list sizes, so the limits are checked again on real bytes.
+    const blobs = await Promise.all(
+      batch.map((entry) => (totalBytes > MAX_TOTAL_BYTES ? Promise.resolve(null) : download(entry))),
+    );
+    blobs.forEach((blob, index) => {
+      const { path } = batch[index];
+      const bytes = blob?.encoding === "base64" ? Buffer.from(blob.content.replace(/\s+/g, ""), "base64") : null;
+      if (!blob) omitted.push({ path, reason: "total-limit" });
+      else if (!bytes || bytes.includes(0)) omitted.push({ path, reason: "binary" });
+      else if (bytes.length > MAX_FILE_BYTES) omitted.push({ path, reason: "too-large" });
+      else if (totalBytes + bytes.length > MAX_TOTAL_BYTES) omitted.push({ path, reason: "total-limit" });
+      else {
+        files[path] = bytes.toString("utf8");
+        totalBytes += bytes.length;
+      }
+    });
+  }
+  return { files, omitted };
+}
+
+function encodeRemotePath(path: string): string {
+  return path.split("/").map(encodeURIComponent).join("/");
 }
 
 function encodeBase64Utf8(text: string): string {
   return Buffer.from(text, "utf8").toString("base64");
 }
 
-function decodeBase64Utf8(b64: string): string {
-  return Buffer.from(b64.replace(/\s+/g, ""), "base64").toString("utf8");
+class GitHttpError extends Error {
+  constructor(
+    readonly status: number,
+    detail: string,
+  ) {
+    super(`Yêu cầu kho Git thất bại: ${detail}`);
+  }
+}
+
+/** Resolves to null only on 404; any other failure must not look like a new file. */
+async function fetchJsonOrMissing<T>(url: string, init?: RequestInit): Promise<T | null> {
+  try {
+    return await fetchJson<T>(url, init);
+  } catch (cause) {
+    if (cause instanceof GitHttpError && cause.status === 404) return null;
+    throw cause;
+  }
 }
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -96,7 +166,7 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
     } catch {
       /* ignore parse failure */
     }
-    throw new Error(`Yêu cầu kho Git thất bại: ${detail}`);
+    throw new GitHttpError(res.status, detail);
   }
   return (await res.json()) as T;
 }
@@ -173,9 +243,7 @@ async function handleGithub(payload: z.infer<typeof requestSchema>) {
       truncated?: boolean;
     }>(`${api}/repos/${owner}/${repo}/git/trees/${commitData.tree.sha}?recursive=1`, { headers });
 
-    const blobs = tree.tree
-      .filter((item) => item.type === "blob" && (!prefix || item.path.startsWith(prefix)))
-      .slice(0, MAX_FILES);
+    const blobs = tree.tree.filter((item) => item.type === "blob" && (!prefix || item.path.startsWith(prefix)));
 
     const fileEntries = blobs.map((item) => ({
       path: prefix ? item.path.slice(prefix.length) : item.path,
@@ -187,21 +255,10 @@ async function handleGithub(payload: z.infer<typeof requestSchema>) {
       return { headSha, files: fileEntries, truncated: Boolean(tree.truncated) };
     }
 
-    const contents: Record<string, string> = {};
-    let totalBytes = 0;
-    for (const entry of fileEntries) {
-      if (entry.size > MAX_FILE_BYTES) continue;
-      if (totalBytes + entry.size > MAX_TOTAL_BYTES) break;
-      const blob = await fetchJson<{ content: string; encoding: string }>(
-        `${api}/repos/${owner}/${repo}/git/blobs/${entry.sha}`,
-        { headers },
-      );
-      if (blob.encoding === "base64") {
-        contents[entry.path] = decodeBase64Utf8(blob.content);
-        totalBytes += entry.size;
-      }
-    }
-    return { headSha, files: contents };
+    const pulled = await collectContents(fileEntries, (entry) =>
+      fetchJson(`${api}/repos/${owner}/${repo}/git/blobs/${entry.sha}`, { headers }),
+    );
+    return { headSha, ...pulled, truncated: Boolean(tree.truncated) };
   }
 
   // push
@@ -284,47 +341,44 @@ async function handleGitlab(payload: z.infer<typeof requestSchema>) {
 
   if (payload.action === "list" || payload.action === "pull") {
     const query = subPath ? `&path=${encodeURIComponent(subPath)}` : "";
-    const tree = await fetchJson<Array<{ path: string; type: string; id: string }>>(
-      `${api}/projects/${projectEnc}/repository/tree?ref=${branchEnc}&recursive=true&per_page=100${query}`,
-      { headers },
-    );
-    const blobs = tree.filter((item) => item.type === "blob").slice(0, MAX_FILES);
+    const tree: Array<{ path: string; type: string; id: string }> = [];
+    let truncated = true;
+    for (let page = 1; page <= MAX_TREE_PAGES; page += 1) {
+      const rows = await fetchJson<typeof tree>(
+        `${api}/projects/${projectEnc}/repository/tree?ref=${branchEnc}&recursive=true&per_page=${TREE_PAGE_SIZE}&page=${page}${query}`,
+        { headers },
+      );
+      tree.push(...rows);
+      if (rows.length < TREE_PAGE_SIZE) {
+        truncated = false;
+        break;
+      }
+    }
+    const blobs = tree.filter((item) => item.type === "blob");
     const entries = blobs.map((item) => ({
       path: prefix && item.path.startsWith(prefix) ? item.path.slice(prefix.length) : item.path,
       size: 0,
       sha: item.id,
     }));
     if (payload.action === "list") {
-      return { headSha: "", files: entries, truncated: false };
+      return { headSha: "", files: entries, truncated };
     }
-    const contents: Record<string, string> = {};
-    for (const item of blobs) {
-      const relPath = prefix && item.path.startsWith(prefix) ? item.path.slice(prefix.length) : item.path;
-      const fileData = await fetchJson<{ content: string; encoding: string }>(
-        `${api}/projects/${projectEnc}/repository/files/${encodeURIComponent(item.path)}?ref=${branchEnc}`,
-        { headers },
-      );
-      if (fileData.encoding === "base64") {
-        contents[relPath] = decodeBase64Utf8(fileData.content);
-      }
-    }
-    return { headSha: "", files: contents };
+    const pulled = await collectContents(entries, (entry) =>
+      fetchJson(`${api}/projects/${projectEnc}/repository/files/${encodeURIComponent(prefix + entry.path)}?ref=${branchEnc}`, {
+        headers,
+      }),
+    );
+    return { headSha: "", ...pulled, truncated };
   }
 
   if (!config.token) throw new Error("Cần mã truy cập (token) để đẩy thay đổi lên GitLab.");
   const actions: Array<{ action: string; file_path: string; content?: string; encoding?: string }> = [];
   for (const item of payload.updates) {
     const remotePath = `${prefix}${item.path}`;
-    let exists = false;
-    try {
-      await fetchJson(
-        `${api}/projects/${projectEnc}/repository/files/${encodeURIComponent(remotePath)}?ref=${branchEnc}`,
-        { headers },
-      );
-      exists = true;
-    } catch {
-      exists = false;
-    }
+    const exists = await fetchJsonOrMissing(
+      `${api}/projects/${projectEnc}/repository/files/${encodeURIComponent(remotePath)}?ref=${branchEnc}`,
+      { headers },
+    );
     actions.push({
       action: exists ? "update" : "create",
       file_path: remotePath,
@@ -375,9 +429,7 @@ async function handleGitea(payload: z.infer<typeof requestSchema>) {
       tree: Array<{ path: string; type: string; size?: number; sha: string }>;
       truncated?: boolean;
     }>(`${api}/repos/${owner}/${repo}/git/trees/${branchEnc}?recursive=1`, { headers });
-    const blobs = tree.tree
-      .filter((item) => item.type === "blob" && (!prefix || item.path.startsWith(prefix)))
-      .slice(0, MAX_FILES);
+    const blobs = tree.tree.filter((item) => item.type === "blob" && (!prefix || item.path.startsWith(prefix)));
     const entries = blobs.map((item) => ({
       path: prefix ? item.path.slice(prefix.length) : item.path,
       size: item.size ?? 0,
@@ -386,34 +438,21 @@ async function handleGitea(payload: z.infer<typeof requestSchema>) {
     if (payload.action === "list") {
       return { headSha: "", files: entries, truncated: Boolean(tree.truncated) };
     }
-    const contents: Record<string, string> = {};
-    for (const entry of entries) {
-      if (entry.size > MAX_FILE_BYTES) continue;
-      const blob = await fetchJson<{ content: string; encoding: string }>(
-        `${api}/repos/${owner}/${repo}/git/blobs/${entry.sha}`,
-        { headers },
-      );
-      if (blob.encoding === "base64") {
-        contents[entry.path] = decodeBase64Utf8(blob.content);
-      }
-    }
-    return { headSha: "", files: contents };
+    const pulled = await collectContents(entries, (entry) =>
+      fetchJson(`${api}/repos/${owner}/${repo}/git/blobs/${entry.sha}`, { headers }),
+    );
+    return { headSha: "", ...pulled, truncated: Boolean(tree.truncated) };
   }
 
   if (!config.token) throw new Error("Cần mã truy cập (token) để đẩy thay đổi lên Gitea.");
   let lastSha = "";
   for (const item of payload.updates) {
-    const remotePath = `${prefix}${item.path}`;
-    let existingSha: string | undefined;
-    try {
-      const existing = await fetchJson<{ sha: string }>(
-        `${api}/repos/${owner}/${repo}/contents/${remotePath}?ref=${branchEnc}`,
-        { headers },
-      );
-      existingSha = existing.sha;
-    } catch {
-      existingSha = undefined;
-    }
+    const remotePath = encodeRemotePath(`${prefix}${item.path}`);
+    const existing = await fetchJsonOrMissing<{ sha: string }>(
+      `${api}/repos/${owner}/${repo}/contents/${remotePath}?ref=${branchEnc}`,
+      { headers },
+    );
+    const existingSha = existing?.sha;
     const res = await fetchJson<{ commit?: { sha?: string } }>(
       `${api}/repos/${owner}/${repo}/contents/${remotePath}`,
       {
@@ -425,6 +464,23 @@ async function handleGitea(payload: z.infer<typeof requestSchema>) {
           content: encodeBase64Utf8(item.content),
           ...(existingSha ? { sha: existingSha } : {}),
         }),
+      },
+    );
+    if (res.commit?.sha) lastSha = res.commit.sha;
+  }
+  for (const delPath of payload.deletes) {
+    const remotePath = encodeRemotePath(`${prefix}${delPath}`);
+    const existing = await fetchJsonOrMissing<{ sha: string }>(
+      `${api}/repos/${owner}/${repo}/contents/${remotePath}?ref=${branchEnc}`,
+      { headers },
+    );
+    if (!existing) continue;
+    const res = await fetchJson<{ commit?: { sha?: string } }>(
+      `${api}/repos/${owner}/${repo}/contents/${remotePath}`,
+      {
+        method: "DELETE",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ branch: config.branch, message: payload.message, sha: existing.sha }),
       },
     );
     if (res.commit?.sha) lastSha = res.commit.sha;

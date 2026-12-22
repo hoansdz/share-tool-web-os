@@ -134,9 +134,19 @@ export async function GET(
         return NextResponse.json({ error: "INVALID_PATH: Đường dẫn không hợp lệ." }, { status: 400 });
       }
       const prefix = relDir ? `${userId}/${appId}/${relDir}` : `${userId}/${appId}`;
-      const { data, error } = await client.storage.from(bucket).list(prefix, { limit: 500 });
-      if (error) return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${error.message}` }, { status: 500 });
-      const items = (data ?? []).map((f) => ({
+      const pageSize = 500;
+      const entries = [];
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await client.storage.from(bucket).list(prefix, {
+          limit: pageSize,
+          offset,
+          sortBy: { column: "name", order: "asc" },
+        });
+        if (error) return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${error.message}` }, { status: 500 });
+        entries.push(...(data ?? []));
+        if ((data?.length ?? 0) < pageSize) break;
+      }
+      const items = entries.map((f) => ({
         name: f.name,
         path: relDir ? `${relDir}/${f.name}` : f.name,
         isDir: f.id === null,

@@ -43,9 +43,10 @@ export function ToolButton({
       className={cn(
         "inline-flex h-7 whitespace-nowrap max-md:h-9 max-md:min-w-9 justify-center items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors",
         "border-[var(--os-line)] bg-[var(--os-card-bg)] text-[var(--os-fg)] hover:bg-white disabled:cursor-not-allowed disabled:opacity-45",
-        active && "border-[var(--os-accent)]/45 bg-[var(--os-accent)]/12 text-[var(--os-accent)]",
+        active &&
+          "border-[var(--os-accent)]/45 bg-[var(--os-accent)]/12 text-[var(--os-accent)] hover:bg-[var(--os-accent)]/20",
         tone === "primary" &&
-          "border-transparent bg-[var(--os-accent)] text-white hover:opacity-90 disabled:opacity-45",
+          "border-transparent bg-[var(--os-accent)] text-white hover:bg-[var(--os-accent)] hover:opacity-90 disabled:opacity-45",
         tone === "danger" && "border-[#dc2626]/30 bg-[#fef2f2] text-[#b91c1c] hover:bg-[#fee2e2]",
       )}
     >

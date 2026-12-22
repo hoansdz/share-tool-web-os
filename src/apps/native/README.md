@@ -3,3 +3,23 @@
 Cài đặt hiển thị hồ sơ hiện tại hoặc trạng thái chưa đăng nhập. Các nút đồng bộ trong Cài đặt và Tệp chỉ hoạt động khi có phiên Supabase.
 
 Mục Cài đặt đọc phiên bản WebOS từ trường `version` trong `package.json` ở thư mục gốc. Phiên bản từng ứng dụng đã cài được lấy từ manifest của ứng dụng đó.
+
+## Editor
+
+- Đóng cửa sổ còn thay đổi chưa lưu sẽ hỏi lại.
+- Khi tệp đang sửa bị thay đổi từ nơi khác, Editor hiện thanh cảnh báo với hai lựa chọn Tải lại và Ghi đè. Lưu bị chặn cho tới khi chọn. Quy tắc nằm trong `reconcileTab()` của `editor-model.ts`.
+
+## Tệp tin
+
+- Dán nhiều lần tạo tên bản sao mới, không ghi đè. Lỗi tải lên được báo theo tệp. Phím `Delete` và `F2` tuân theo quyền giống các nút.
+
+## Kho ứng dụng
+
+- Kho chỉ hiện dữ liệu có thật: dung lượng đo từ `~/Apps/<id>`, hoặc "Tích hợp" với app hệ thống. Không hiện điểm đánh giá hay lượt tải vì WebOS không thu thập chúng.
+
+## Gỡ ứng dụng
+
+- Nút gỡ ở Cài đặt, Kho, trình khởi chạy, desktop và thanh tác vụ đều gọi `requestUninstallApp()`. Hàm này hỏi lại trước vì gỡ sẽ xóa cả mã nguồn và dữ liệu. App Studio dùng hộp xác nhận riêng.
+- "Xoá toàn bộ tệp" trong Cài đặt chỉ xóa trên thiết bị; hộp thoại nói rõ bản trên đám mây sẽ được tải về lại.
+
+`ToolButton` có màu di chuột riêng cho nút chính và nút đang bật để chữ luôn đọc được (`ui.test.ts`).

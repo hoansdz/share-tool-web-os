@@ -3,6 +3,7 @@ import {
   forwardToEdgeDispatcher,
   resolveEdgeDispatcherConfig,
 } from "@/lib/scheduled-tasks";
+import { resolveTaskAccess } from "@/lib/task-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,10 +21,15 @@ export async function POST(request: Request): Promise<Response> {
 
   const edgeCfg = resolveEdgeDispatcherConfig();
   const authorization = request.headers.get("authorization") ?? undefined;
+  const access = await resolveTaskAccess(request, typeof body.userId === "string" ? body.userId : "", {
+    edge: edgeCfg.enabled,
+  });
+  if (!access.ok) return Response.json({ ok: false, error: access.error }, { status: access.status });
+
   if (edgeCfg.enabled) {
     try {
       const remote = await forwardToEdgeDispatcher(
-        { action: "dispatch_due", ...body },
+        { ...body, action: "dispatch_due", ...(access.userId ? { userId: access.userId } : {}) },
         { authorization },
       );
       return Response.json({ ok: true, mode: "edge", ...(remote ?? {}) });
@@ -35,7 +41,8 @@ export async function POST(request: Request): Promise<Response> {
     }
   }
 
-  const userId = typeof body.userId === "string" && body.userId.trim() ? body.userId.trim() : undefined;
+  // Only a caller holding the dispatcher secret may sweep every account.
+  const userId = access.userId || undefined;
   const nowMs = typeof body.nowMs === "number" && Number.isFinite(body.nowMs) ? body.nowMs : Date.now();
   const result = await dispatchDueTasks(nowMs, userId, {
     allowLocalhost: process.env.WEBOS_ALLOW_LOCALHOST_WEBHOOK === "true",

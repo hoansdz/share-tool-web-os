@@ -40,6 +40,8 @@ export interface AppRegistryEntry {
   aliases: string[];
   supportsMobile: boolean;
   snapshotCount: number;
+  /** Source size of the installed package, or of the template when not installed. */
+  sizeBytes: number | null;
 }
 
 const HISTORY_DIR = joinPath(CUSTOM_APPS_DIR, ".history");
@@ -235,6 +237,7 @@ export async function listAppRegistryEntries(): Promise<AppRegistryEntry[]> {
       aliases: manifest.id === "editor" ? [...editorAliases] : [],
       supportsMobile: Boolean(manifest.supportsMobile),
       snapshotCount: 0,
+      sizeBytes: null,
     });
   }
 
@@ -266,13 +269,17 @@ export async function listAppRegistryEntries(): Promise<AppRegistryEntry[]> {
       aliases: [],
       supportsMobile: Boolean(installedManifest?.supportsMobile ?? tpl.supportsMobile ?? true),
       snapshotCount: snapshots.length,
+      sizeBytes: computeFilesBytes(pkg ? packageFilesMap(pkg) : tpl.files),
     });
   }
 
   for (const manifest of customManifests) {
     if (seenSandboxIds.has(manifest.id) || editorAppId(manifest.id) !== manifest.id) continue;
     const tpl = templateById.get(manifest.id);
-    const snapshots = await listLocalAppSnapshots(manifest.id);
+    const [snapshots, pkg] = await Promise.all([
+      listLocalAppSnapshots(manifest.id),
+      loadCustomApp(manifest.id).catch(() => null),
+    ]);
     entries.push({
       id: manifest.id,
       name: manifest.name,
@@ -288,6 +295,7 @@ export async function listAppRegistryEntries(): Promise<AppRegistryEntry[]> {
       aliases: [],
       supportsMobile: Boolean(manifest.supportsMobile),
       snapshotCount: snapshots.length,
+      sizeBytes: pkg ? computeFilesBytes(packageFilesMap(pkg)) : null,
     });
   }
 
@@ -407,6 +415,14 @@ export function compareFilesMaps(
   };
 }
 
+/** Apps that ship a public `<id>.webos-project.json`, so callers never probe for missing ones. */
+export async function listPublicBundleIds(): Promise<Set<string>> {
+  const response = await fetch("/api/apps/public-bundles", { cache: "no-store" });
+  if (!response.ok) throw new Error(`Không đọc được danh sách gói (${response.status}).`);
+  const list: unknown = await response.json();
+  return new Set(Array.isArray(list) ? list.filter((id): id is string => typeof id === "string") : []);
+}
+
 /**
  * Checks installed apps in `~/Apps/<id>` against public `<id>.webos-project.json` bundles
  * by measuring UTF-8 byte counts and file hashes without overwriting local changes.
@@ -414,9 +430,11 @@ export function compareFilesMaps(
 export async function detectPublicBundleUpdates(appIds?: string[]): Promise<PublicBundleDiff[]> {
   if (typeof fetch !== "function") return [];
   const customManifests = await listCustomApps().catch(() => []);
-  const targets = appIds?.length
-    ? customManifests.filter((m) => appIds.includes(m.id))
-    : customManifests;
+  if (customManifests.length === 0) return [];
+  const published = await listPublicBundleIds().catch(() => new Set<string>());
+  const targets = customManifests.filter(
+    (m) => published.has(m.id) && (!appIds?.length || appIds.includes(m.id)),
+  );
   const updates: PublicBundleDiff[] = [];
 
   for (const manifest of targets) {

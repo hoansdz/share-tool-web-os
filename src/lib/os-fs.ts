@@ -514,12 +514,16 @@ function saveMergedLocalHashes(userId: string, map: Record<string, string>): voi
   }
 }
 
+/** Files downloaded at the same time when pulling from the cloud. */
+const PULL_CONCURRENCY = 6;
+
 export class OsFileSystem {
   private readonly backend: Backend;
   private readonly listeners = new Set<FsListener>();
   private readonly enforcePermissions: boolean;
   private ready: Promise<void> | null = null;
   private cachedStats: FsStats | null = null;
+  private statsVersion = 0;
   private userId: string = LOCAL_SCOPE;
   private syncPromise: Promise<{ pulled: number; merged: number }> | null = null;
 
@@ -541,7 +545,7 @@ export class OsFileSystem {
     if (next === this.userId && this.ready) return;
     this.userId = next;
     this.ready = null;
-    this.cachedStats = null;
+    this.invalidateStats();
     this.backend.setScope?.(next);
     await this.init();
     this.emit({ path: HOME, kind: "dir", source: "system" });
@@ -579,7 +583,7 @@ export class OsFileSystem {
 
   /** Re-read external changes (for example a write from a sandboxed app). */
   notifyExternal(path: string = HOME, source?: string): void {
-    this.cachedStats = null;
+    this.invalidateStats();
     this.emit({ path, kind: "dir", source });
   }
 
@@ -630,7 +634,7 @@ export class OsFileSystem {
     if (parent && parent.kind === "file") throw new Error("Thư mục cha là một tệp");
     if (!parent) await this.backend.mkdir(dirname(normalized));
     await this.backend.write(normalized, text);
-    this.cachedStats = null;
+    this.invalidateStats();
     this.emit({ path: normalized, kind: "write" });
     if (this.shouldSyncCloud()) {
       queueUserFileUpload(this.userId, normalized, text);
@@ -644,7 +648,7 @@ export class OsFileSystem {
     const existing = await this.backend.stat(normalized);
     if (existing) throw new Error("Đã tồn tại");
     await this.backend.mkdir(normalized);
-    this.cachedStats = null;
+    this.invalidateStats();
     this.emit({ path: normalized, kind: "dir" });
   }
 
@@ -675,7 +679,7 @@ export class OsFileSystem {
       }
     }
     await this.backend.remove(normalized, Boolean(options.recursive));
-    this.cachedStats = null;
+    this.invalidateStats();
     this.emit({ path: normalized, kind: "remove" });
     if (shouldSync) {
       for (const filePath of cloudDeletePaths) {
@@ -702,10 +706,14 @@ export class OsFileSystem {
         queueUserFileMove(this.userId, source, target);
       }
     } else {
+      const movedFiles = this.shouldSyncCloud() ? await this.collectFilePaths(source) : [];
       await this.copyDirectory(source, target);
       await this.backend.remove(source, true);
+      // The copies were queued as uploads. Without these deletes the old folder
+      // would stay in the cloud and come back on the next sync.
+      for (const filePath of movedFiles) queueUserFileDelete(this.userId, filePath);
     }
-    this.cachedStats = null;
+    this.invalidateStats();
     this.emit({ path: target, kind: "write" });
     this.emit({ path: source, kind: "remove" });
   }
@@ -726,13 +734,26 @@ export class OsFileSystem {
     } else {
       await this.copyDirectory(source, target);
     }
-    this.cachedStats = null;
+    this.invalidateStats();
     this.emit({ path: target, kind: "write" });
   }
 
   async stats(): Promise<FsStats> {
     await this.init();
     if (this.cachedStats) return this.cachedStats;
+    // A file saved while the tree is being walked makes the totals stale: count again.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const version = this.statsVersion;
+      const result = await this.countTree();
+      if (version === this.statsVersion) {
+        this.cachedStats = result;
+        return result;
+      }
+    }
+    return this.countTree();
+  }
+
+  private async countTree(): Promise<FsStats> {
     const result: FsStats = { files: 0, dirs: 0, bytes: 0 };
     const walk = async (dir: string): Promise<void> => {
       const entries = await this.backend.list(dir);
@@ -751,7 +772,6 @@ export class OsFileSystem {
       }
     };
     await walk(HOME);
-    this.cachedStats = result;
     return result;
   }
 
@@ -761,7 +781,7 @@ export class OsFileSystem {
     for (const entry of await this.backend.list(HOME)) {
       await this.backend.remove(entry.path, true);
     }
-    this.cachedStats = null;
+    this.invalidateStats();
     await this.seed(true);
     this.emit({ path: HOME, kind: "dir", source: "system" });
   }
@@ -771,34 +791,46 @@ export class OsFileSystem {
     if (!auth.hydratedFromSupabase || auth.user.id !== this.userId) return { pulled: 0 };
     this.assertPermission("storage.sync");
     await this.init();
-    const remoteFiles = await listSupabaseUserObjects(this.userId);
+    const userId = this.userId;
+    const remoteFiles = await listSupabaseUserObjects(userId);
     // Edits, deletes and conflicts left from an earlier visit are newer than the
     // cloud copy as far as the user is concerned: never pull over them.
-    await hydrateSyncQueue(this.userId);
+    await hydrateSyncQueue(userId);
     const hasUnsyncedChange = (path: string) =>
-      listSyncOperations(this.userId).some((op) =>
+      listSyncOperations(userId).some((op) =>
         [op.path, op.targetPath].some((own) => own && (path === own || path.startsWith(own + "/"))),
       );
     let pulled = 0;
-    for (const remote of remoteFiles) {
-      if (hasUnsyncedChange(remote.path)) continue;
+    const pullOne = async (remote: (typeof remoteFiles)[number]): Promise<void> => {
+      if (hasUnsyncedChange(remote.path)) return;
       const local = await this.backend.stat(remote.path);
-      if (!local || local.modifiedAt < remote.updatedAt) {
-        const content = await downloadFileFromSupabaseUsers(this.userId, remote.path);
-        // The user may have saved this file while it was downloading.
-        if (content !== null && !hasUnsyncedChange(remote.path)) {
-          const parent = await this.backend.stat(dirname(remote.path));
-          if (!parent) await this.backend.mkdir(dirname(remote.path));
-          await this.backend.write(remote.path, content);
-          setKnownRemoteHash(this.userId, remote.path, computeContentHash(content));
-          pulled += 1;
-        }
+      if (local && local.modifiedAt >= remote.updatedAt) return;
+      const content = await downloadFileFromSupabaseUsers(userId, remote.path);
+      // While it was downloading the user may have saved this file, or switched
+      // account: another account's files must not land in the new home folder.
+      if (content === null || this.userId !== userId || hasUnsyncedChange(remote.path)) return;
+      const parent = await this.backend.stat(dirname(remote.path));
+      if (!parent) await this.backend.mkdir(dirname(remote.path));
+      await this.backend.write(remote.path, content);
+      setKnownRemoteHash(userId, remote.path, computeContentHash(content));
+      pulled += 1;
+    };
+    const pending = [...remoteFiles];
+    const failures: unknown[] = [];
+    const pullWorker = async (): Promise<void> => {
+      while (failures.length === 0 && this.userId === userId) {
+        const remote = pending.shift();
+        if (!remote) return;
+        await pullOne(remote).catch((cause: unknown) => failures.push(cause));
       }
-    }
+    };
+    await Promise.all(Array.from({ length: PULL_CONCURRENCY }, pullWorker));
     if (pulled > 0) {
-      this.cachedStats = null;
+      this.invalidateStats();
       this.emit({ path: HOME, kind: "dir", source: "supabase" });
     }
+    if (failures.length > 0) throw failures[0];
+    if (this.userId !== userId) return { pulled };
     // Resume interrupted uploads and show conflicts that are still open.
     if (listSyncOperations(this.userId).length > 0) void flushUserSyncQueue(this.userId);
     return { pulled };
@@ -867,7 +899,7 @@ export class OsFileSystem {
       saveMergedLocalHashes(this.userId, mergedHashes);
     }
     if (merged > 0) {
-      this.cachedStats = null;
+      this.invalidateStats();
       this.emit({ path: HOME, kind: "dir", source: "supabase" });
     }
     return merged;
@@ -897,7 +929,7 @@ export class OsFileSystem {
           const helloText = await this.backend.read("/home/Projects/hello.atl").catch(() => "");
           if (helloText.includes("os_state_get(") || helloText.includes("os_fs_write_text(")) {
             await this.backend.write("/home/Projects/hello.atl", HELLO_SAMPLE_ATL);
-            this.cachedStats = null;
+            this.invalidateStats();
           }
         }
         return;
@@ -910,7 +942,12 @@ export class OsFileSystem {
     for (const [path, text] of Object.entries(SEED_FILES)) {
       if (force || !(await this.backend.stat(path))) await this.backend.write(path, text);
     }
+    this.invalidateStats();
+  }
+
+  private invalidateStats(): void {
     this.cachedStats = null;
+    this.statsVersion += 1;
   }
 
   private emit(change: FsChangeEvent): void {

@@ -24,7 +24,7 @@ import { SystemFilePicker } from "./SystemFilePicker";
 import { EditorExplorer } from "./EditorExplorer";
 import { detectLanguage, SUPPORTED_LANGUAGES, type CodeLanguage } from "@/lib/code-formatter";
 import { osFs } from "@/lib/os-fs";
-import { basename, extension } from "@/lib/path";
+import { basename, extension, isInside } from "@/lib/path";
 import { cn } from "@/lib/cn";
 import { openApp } from "@/runtime/shell/app-host-manager";
 import { useAuthStore } from "@/store/auth-store";
@@ -35,7 +35,15 @@ import styles from "./workspace-tools.module.css";
 import type { NativeAppProps } from "./index";
 import { ToolButton, Toolbar } from "./ui";
 
-import { displayCode, editorView, recoverTabs, type EditorTab as Tab } from "./editor-model";
+import {
+  activeAfterClose,
+  displayCode,
+  editorView,
+  findTextMatches,
+  reconcileTab,
+  recoverTabs,
+  type EditorTab as Tab,
+} from "./editor-model";
 import { sanitizeUserScopeId } from "@/lib/permissions";
 import { AppDataStorage } from "@/runtime/worker/host/AppDataStorage";
 
@@ -276,25 +284,46 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
     useShellStore.getState().setWindowMeta(instanceId, { title: label });
   }, [current?.path, instanceId]);
 
+  const hasUnsaved = tabs.some((tab) => tab.text !== tab.saved);
   useEffect(() => {
+    useShellStore.getState().setWindowMeta(instanceId, { dirty: hasUnsaved });
+  }, [hasUnsaved, instanceId]);
+
+  useEffect(() => {
+    // Saves, moves, deletes and cloud pulls can all change a file under an open tab.
+    // Folder-level events carry only the folder, so check every tab inside it.
     const unsubscribe = osFs.subscribe((change) => {
-      if (change.kind !== "write") return;
-      const snapshot = tabsRef.current;
-      const changed = snapshot.some((tab) => tab.path === change.path && tab.text === tab.saved);
-      if (!changed) return;
-      void osFs
-        .readText(change.path)
-        .then((text) => {
-          commitTabs((latest) =>
-            latest.map((tab) =>
-              tab.path === change.path && tab.text === tab.saved ? { ...tab, text, saved: text } : tab,
-            ),
-          );
-          setSurfaceVersion((v) => v + 1);
-        })
-        .catch(() => undefined);
+      const affected = tabsRef.current.filter((tab) => !tab.fresh && isInside(tab.path, change.path));
+      for (const { path } of affected) {
+        void osFs
+          .exists(path)
+          .then((exists) => (exists ? osFs.readText(path) : null))
+          .then((disk) => {
+            const shown = tabsRef.current[activeRef.current];
+            const next = tabsRef.current.map((tab) => (tab.path === path ? reconcileTab(tab, disk) : tab));
+            if (next.every((tab, index) => tab === tabsRef.current[index])) return;
+            commitTabs(() => next);
+            if (next[activeRef.current]?.text !== shown?.text) setSurfaceVersion((v) => v + 1);
+          })
+          .catch(() => undefined);
+      }
     });
     return unsubscribe;
+  }, [commitTabs]);
+
+  const reloadFromDisk = useCallback(async () => {
+    const path = tabsRef.current[activeRef.current]?.path;
+    if (!path) return;
+    try {
+      const text = await osFs.readText(path);
+      commitTabs((latest) =>
+        latest.map((tab) => (tab.path === path ? { ...tab, text, saved: text, disk: undefined } : tab)),
+      );
+      setSurfaceVersion((v) => v + 1);
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
   }, [commitTabs]);
 
   useEffect(() => {
@@ -323,7 +352,7 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
   );
 
   const save = useCallback(
-    async (tabIndex = activeRef.current, path?: string): Promise<boolean> => {
+    async (tabIndex = activeRef.current, path?: string, overwrite = false): Promise<boolean> => {
       const tab = tabsRef.current[tabIndex];
       if (!tab) return false;
       const originalPath = tab.path;
@@ -338,13 +367,17 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
           setError("Tên tệp đã tồn tại. Dùng Lưu thành để chọn tên khác.");
           return false;
         }
+        if (tab.disk === "changed" && !path && !overwrite) {
+          setError("Tệp đã bị thay đổi ở nơi khác. Chọn Tải lại, Ghi đè hoặc Lưu thành.");
+          return false;
+        }
         await osFs.writeText(target, snapshotText);
         commitTabs((latest) => {
           let index = latest.indexOf(tab);
           if (index < 0) index = latest.findIndex((item) => item.path === originalPath);
           if (index < 0) return latest;
           const next = [...latest];
-          next[index] = { ...next[index], path: target, saved: snapshotText, fresh: false };
+          next[index] = { ...next[index], path: target, saved: snapshotText, fresh: false, disk: undefined };
           return next;
         });
         setNotice(`Đã lưu ${target}`);
@@ -377,7 +410,7 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
             ? currentList.indexOf(tab)
             : currentList.findIndex((item) => item.path === tab.path);
         if (targetIndex < 0) return;
-        commitTabs((latest) => latest.filter((_, i) => i !== targetIndex), targetIndex);
+        commitTabs((latest) => latest.filter((_, i) => i !== targetIndex), activeAfterClose(activeRef.current, targetIndex));
       };
       if (tab.text !== tab.saved && !canWrite) { setError("Không có quyền lưu bản nháp."); return; }
       if (tab.text !== tab.saved) {
@@ -401,18 +434,8 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
   );
 
   const findMatches = useMemo(() => {
-    if (!findOpen || !current || !find) return [];
-    const positions: number[] = [];
-    let from = 0;
-    const haystack = current.text.toLowerCase();
-    const needle = find.toLowerCase();
-    while (from <= haystack.length - needle.length) {
-      const index = haystack.indexOf(needle, from);
-      if (index < 0) break;
-      positions.push(index);
-      from = index + Math.max(1, needle.length);
-    }
-    return positions;
+    if (!findOpen || !current) return [];
+    return findTextMatches(current.text, find);
   }, [current, find, findOpen]);
 
   const jumpTo = (position: number, length: number) => {
@@ -614,6 +637,22 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
       {error ? (
         <div className="shrink-0 border-b border-[#dc2626]/20 bg-[#fef2f2] px-3 py-1.5 text-[11px] text-[#b91c1c]" role="alert">
           {error}
+        </div>
+      ) : null}
+
+      {current?.disk ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900" role="status">
+          <span className="min-w-0 flex-1">
+            {current.disk === "removed"
+              ? "Tệp này đã bị xoá hoặc đổi tên. Bấm Lưu để tạo lại ở vị trí cũ."
+              : "Tệp đã bị thay đổi ở nơi khác trong khi bạn đang sửa."}
+          </span>
+          {current.disk === "changed" ? (
+            <>
+              <ToolButton onClick={() => void reloadFromDisk()}>Tải lại</ToolButton>
+              <ToolButton disabled={!canWrite} onClick={() => void save(active, undefined, true)}>Ghi đè</ToolButton>
+            </>
+          ) : null}
         </div>
       ) : null}
 

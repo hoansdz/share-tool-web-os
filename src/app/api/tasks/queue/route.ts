@@ -8,6 +8,7 @@ import {
   type ScheduledTaskOptions,
 } from "@/lib/scheduled-tasks";
 import type { TaskActionType } from "@/runtime/contracts/host-api";
+import { resolveTaskAccess } from "@/lib/task-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,10 +21,12 @@ function resolveLocalOptions(): ScheduledTaskOptions {
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
-  const userId = (url.searchParams.get("userId") ?? "local").trim() || "local";
   const appId = (url.searchParams.get("appId") ?? "").trim() || undefined;
   const edgeCfg = resolveEdgeDispatcherConfig();
   const authorization = request.headers.get("authorization") ?? undefined;
+  const access = await resolveTaskAccess(request, url.searchParams.get("userId") ?? "", { edge: edgeCfg.enabled });
+  if (!access.ok) return Response.json({ ok: false, error: access.error }, { status: access.status });
+  const userId = access.userId || "local";
 
   if (edgeCfg.enabled) {
     try {
@@ -67,15 +70,22 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const action = String(body.action ?? "enqueue");
-  const userId = String(body.userId ?? "local").trim() || "local";
   const appId = String(body.appId ?? "").trim();
   const id = String(body.id ?? body.taskId ?? "").trim();
   const edgeCfg = resolveEdgeDispatcherConfig();
   const authorization = request.headers.get("authorization") ?? undefined;
+  const access = await resolveTaskAccess(request, String(body.userId ?? ""), { edge: edgeCfg.enabled });
+  if (!access.ok) return Response.json({ ok: false, error: access.error }, { status: access.status });
+  const userId = access.userId || "local";
+
+  // The dispatcher's own sweep covers every account, so it only runs via /api/tasks/dispatch.
+  if (!["enqueue", "cancel", "run_now"].includes(action)) {
+    return Response.json({ ok: false, error: `Không hỗ trợ hành động "${action}".` }, { status: 400 });
+  }
 
   if (edgeCfg.enabled) {
     try {
-      const remote = await forwardToEdgeDispatcher(body, { authorization });
+      const remote = await forwardToEdgeDispatcher({ ...body, action, userId }, { authorization });
       return Response.json({ ok: true, mode: "edge", ...(remote ?? {}) });
     } catch (error) {
       return Response.json(

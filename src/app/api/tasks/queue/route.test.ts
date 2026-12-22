@@ -38,6 +38,10 @@ describe("scheduled-tasks core & SSRF guard", () => {
     expect(validateWebhookUrl("http://192.168.1.20/hook").ok).toBe(false);
     expect(validateWebhookUrl("http://localhost:3000/api/hook").ok).toBe(false);
     expect(validateWebhookUrl("ftp://example.com/file").ok).toBe(false);
+    for (const host of ["[::1]", "[::ffff:127.0.0.1]", "[fd00::1]", "[fe90::1]", "localhost.", "100.64.0.1"]) {
+      expect(validateWebhookUrl(`https://${host}/hook`).ok, host).toBe(false);
+    }
+    expect(validateWebhookUrl("https://fd-example.com/hook").ok).toBe(true);
     expect(validateWebhookUrl("https://hooks.example.com/webos").ok).toBe(true);
     // allowLocalhost opens loopback for local testing but still blocks 169.254 metadata
     expect(validateWebhookUrl("http://127.0.0.1:3000/hook", { allowLocalhost: true }).ok).toBe(true);

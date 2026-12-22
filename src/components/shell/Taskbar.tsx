@@ -8,7 +8,7 @@ import { MenuBar } from "./MenuBar";
 import { AppIcon } from "@/components/shell/AppIcon";
 import { cn } from "@/lib/cn";
 import { basename } from "@/lib/path";
-import { closeAllAppWindows, minimizeAllWindows, openApp, requestCloseApp, uninstallApp } from "@/runtime/shell/app-host-manager";
+import { requestCloseAllAppWindows, minimizeAllWindows, openApp, requestCloseApp, requestUninstallApp } from "@/runtime/shell/app-host-manager";
 import { supportsMultipleInstances } from "@/runtime/shell/file-associations";
 import { useSettingsStore } from "@/store/settings-store";
 import { useShellStore } from "@/store/shell-store";
@@ -117,7 +117,7 @@ export const Taskbar = memo(function Taskbar() {
       icon: X,
       danger: true,
       separatorBefore: true,
-      onSelect: () => closeAllAppWindows(appId),
+      onSelect: () => requestCloseAllAppWindows(appId),
     });
     openContextMenu({
       x: Math.round(rect.left),
@@ -284,7 +284,7 @@ export const Taskbar = memo(function Taskbar() {
         icon: X,
         danger: true,
         separatorBefore: true,
-        onSelect: () => closeAllAppWindows(appId),
+        onSelect: () => requestCloseAllAppWindows(appId),
       });
     }
 
@@ -295,7 +295,7 @@ export const Taskbar = memo(function Taskbar() {
         icon: Trash2,
         danger: true,
         separatorBefore: appWindows.length === 0,
-        onSelect: () => void uninstallApp(appId),
+        onSelect: () => void requestUninstallApp(appId),
       });
     }
 
@@ -417,7 +417,7 @@ export const Taskbar = memo(function Taskbar() {
                     title={count > 1 ? `Đóng tất cả (${count})` : `Đóng ${label}`}
                     onClick={(event) => {
                       event.stopPropagation();
-                      if (count > 1) closeAllAppWindows(appId);
+                      if (count > 1) requestCloseAllAppWindows(appId);
                       else requestCloseApp(running.instanceId);
                     }}
                     className="grid size-4 shrink-0 place-items-center rounded text-[var(--os-muted)] opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-[#e81123] hover:text-white"

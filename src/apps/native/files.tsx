@@ -35,7 +35,7 @@ import { osFs, type FsEntry, type FsStats } from "@/lib/os-fs";
 import { getCloudStorageStatus, subscribeCloudStorageStatus, type CloudStorageStatus } from "@/lib/supabase-storage";
 import { useLazyList } from "@/lib/use-lazy-list";
 import { formatBytes } from "@/lib/format";
-import { HOME, basename, dirname, displayPath, extension, joinPath } from "@/lib/path";
+import { HOME, basename, dirname, displayPath, extension, joinPath, uniqueCopyPath } from "@/lib/path";
 import { useAuthStore } from "@/store/auth-store";
 import { useClipboardStore } from "@/store/clipboard-store";
 import { useShellStore } from "@/store/shell-store";
@@ -336,10 +336,10 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
 
   const duplicate = async (targetEntry: FsEntry | null = selectedEntry) => {
     if (!targetEntry || targetEntry.kind !== "file") return;
-    const ext = extension(targetEntry.path);
-    const stem = basename(targetEntry.path).slice(0, ext ? -(ext.length + 1) : undefined);
-    const target = joinPath(dirname(targetEntry.path), `${stem} (copy)${ext ? `.${ext}` : ""}`);
     try {
+      const target = await uniqueCopyPath(dirname(targetEntry.path), basename(targetEntry.path), (path) =>
+        osFs.exists(path),
+      );
       await osFs.copy(targetEntry.path, target);
       setSelected(target);
     } catch (cause) {
@@ -355,9 +355,8 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
         const name = basename(sourcePath);
         let dest = joinPath(targetDir, name);
         if (clip.mode === "copy" && (await osFs.exists(dest))) {
-          const ext = extension(name);
-          const stem = name.slice(0, ext ? -(ext.length + 1) : undefined);
-          dest = joinPath(targetDir, `${stem} (copy)${ext ? `.${ext}` : ""}`);
+          const source = await osFs.stat(sourcePath);
+          dest = await uniqueCopyPath(targetDir, name, (path) => osFs.exists(path), source?.kind);
         }
         if (clip.mode === "cut") {
           await osFs.move(sourcePath, dest);
@@ -559,14 +558,15 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
   const upload = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
+    const problems: string[] = [];
     for (const file of files) {
       const invalid = validateName(file.name);
       if (invalid) {
-        setError(`${file.name}: ${invalid}`);
+        problems.push(`${file.name}: ${invalid}`);
         continue;
       }
       if (!isTextFile(file.name)) {
-        setError(`Chỉ hỗ trợ tệp văn bản: ${file.name}`);
+        problems.push(`Chỉ hỗ trợ tệp văn bản: ${file.name}`);
         continue;
       }
       const path = joinPath(cwd, file.name);
@@ -574,15 +574,15 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
         if ((await osFs.exists(path)) && !window.confirm(`Ghi đè ${file.name}?`)) continue;
         const text = await file.text();
         if (text.includes("\u0000")) {
-          setError(`Tệp nhị phân không hỗ trợ: ${file.name}`);
+          problems.push(`Tệp nhị phân không hỗ trợ: ${file.name}`);
           continue;
         }
         await osFs.writeText(path, text);
-        setError(null);
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
+        problems.push(`${file.name}: ${cause instanceof Error ? cause.message : String(cause)}`);
       }
     }
+    setError(problems.length > 0 ? problems.join(" · ") : null);
   };
 
   const toggleSort = (key: SortKey) => {
@@ -788,8 +788,8 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
                 return;
               }
               if (event.key === "Enter") open(selectedEntry);
-              if (event.key === "Delete") setConfirmDelete(selectedEntry);
-              if (event.key === "F2") setDialog({ kind: "rename", value: selectedEntry.name });
+              if (event.key === "Delete" && canDelete) setConfirmDelete(selectedEntry);
+              if (event.key === "F2" && canWrite) setDialog({ kind: "rename", value: selectedEntry.name });
             }}
           >
             <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--os-line-soft)] bg-[var(--os-surface-strong)] px-3 py-1 text-[11px] font-semibold text-[var(--os-muted)]">

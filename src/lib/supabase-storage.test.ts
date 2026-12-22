@@ -12,6 +12,7 @@ import {
 } from "./sync-queue";
 import {
   flushUserSyncQueue,
+  listSupabaseUserObjects,
   queueUserFileUpload,
   resolveSyncConflict,
   retryUserSyncQueue,
@@ -30,6 +31,12 @@ const bucket = {
     return { error: null };
   }),
   download: vi.fn(async (key: string) => ({ data: files.get(key), error: null })),
+  list: vi.fn(async (prefix: string, options: { limit: number; offset?: number }) => {
+    const names = [...files.keys()]
+      .filter((key) => key.startsWith(`${prefix}/`) && !key.slice(prefix.length + 1).includes("/"))
+      .map((key) => ({ name: key.slice(prefix.length + 1), id: key, metadata: { size: 1 } }));
+    return { data: names.slice(options.offset ?? 0, (options.offset ?? 0) + options.limit), error: null };
+  }),
   remove: async ([key]: string[]) => {
     files.delete(key);
     return { error: null };
@@ -272,4 +279,11 @@ it("keeps a real conflict for the user to decide", async () => {
   await flushUserSyncQueue(userId);
   expect(await read(a)).toBe("other device");
   expect(listSyncOperations(userId)[0].status).toBe("conflict");
+});
+
+it("lists every file of a folder larger than one page", async () => {
+  for (let i = 0; i < 450; i += 1) setRemote(`/home/n${i}.txt`, "x");
+  const listed = await listSupabaseUserObjects(userId);
+  expect(listed).toHaveLength(450);
+  expect(new Set(listed.map((item) => item.path)).size).toBe(450);
 });

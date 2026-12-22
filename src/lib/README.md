@@ -33,3 +33,15 @@ appRecordsClient chỉ gửi yêu cầu đến app_records khi phiên Supabase t
 - Tải từ Supabase Storage luôn dùng `cacheNonce` và `cache: "no-store"`. Bản cache cũ trông giống chỉnh sửa từ thiết bị khác và gây xung đột giả.
 - Lưu trong lúc bản trước đang tải lên được tính là tiếp nối bản đó, không phải xung đột.
 - `releaseFalseConflicts()` kiểm tra mỗi xung đột một lần sau khi tải trang: nếu đám mây vẫn giữ đúng bản máy này đồng bộ lần cuối, bản lưu mới nhất được gửi tiếp. Xung đột thật vẫn chờ người dùng chọn.
+
+- Liệt kê tệp đám mây đọc hết từng thư mục theo trang (`listWholeFolder`, 200 mục mỗi trang). Thư mục lớn không còn bị thiếu tệp.
+- `move()` trên thư mục xếp hàng xóa từng tệp cũ trên đám mây, nên thư mục đã đổi tên không quay lại ở lần đồng bộ sau.
+- `syncWithSupabaseUsers()` tải tối đa 6 tệp cùng lúc. Nếu người dùng đổi tài khoản giữa chừng, tệp đang tải bị bỏ để không lẫn vào tài khoản mới.
+- `stats()` đếm lại (tối đa 3 lần) khi cây tệp thay đổi trong lúc đếm.
+
+## Tác vụ hẹn giờ và webhook
+
+- `task-access.ts`: `resolveTaskAccess()` quyết định yêu cầu được đụng tới tác vụ của ai. Không tin `userId` do client gửi: nó phải khớp phiên Supabase, trừ khi có header `x-dispatcher-secret` đúng với `TASK_DISPATCHER_SECRET`.
+- `validateWebhookUrl()` trong `scheduled-tasks.ts` chặn địa chỉ nội bộ, gồm dạng IPv6 bọc IPv4, `100.64.0.0/10` và tên miền có dấu chấm cuối. Webhook không đi theo chuyển hướng. Giữ cùng quy tắc với `supabase/functions/task-dispatcher/index.ts`.
+
+`path.ts` có `uniqueCopyPath()` để đặt tên bản sao không trùng.

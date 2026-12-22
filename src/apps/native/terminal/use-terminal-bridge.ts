@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { notifySystem } from "@/components/notifications/notify";
 import { HOME, normalizeFsPath } from "@/lib/path";
-import { closeApp, openApp, openFileWithApp, openFileWithDefault } from "@/runtime/shell/app-host-manager";
+import { closeApp, openApp, requestCloseApp, openFileWithApp, openFileWithDefault } from "@/runtime/shell/app-host-manager";
 import { useClipboardStore } from "@/store/clipboard-store";
 import { useSettingsStore } from "@/store/settings-store";
 import { useShellStore } from "@/store/shell-store";
@@ -104,6 +104,10 @@ async function executeBridgeCommand(req: BridgeRequest): Promise<{ ok: boolean; 
         }
         if (sub === "close" && args[1]) {
           const target = shell.order.find((id) => shell.windows[id]?.appId === args[1]);
+          if (target && shell.windows[target]?.dirty) {
+            requestCloseApp(target);
+            return { ok: false, error: "Ứng dụng có thay đổi chưa lưu. Hãy xác nhận trong hộp thoại vừa mở." };
+          }
           if (target) closeApp(target);
           return { ok: true, result: { closed: Boolean(target) } };
         }

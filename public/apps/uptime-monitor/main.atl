@@ -840,6 +840,7 @@ class UptimeMonitorApp extends Application {
                         value = this.formUrl,
                         placeholder = "https://example.com/health",
                         required = true,
+                        error = if (this.formUrl.trim() == "") "" else validateMonitorUrl(this.formUrl),
                         onChange = { v ->
                             self.formUrl = v
                             self.persistUiState()

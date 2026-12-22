@@ -4,6 +4,7 @@ import { useAuthStore } from "@/store/auth-store";
 
 const remoteFiles = new Map<string, { text: string; updatedAt: number }>();
 const queuedUploads: Array<{ userId: string; path: string; text: string }> = [];
+const queuedDeletes: string[] = [];
 const flushMock = vi.fn(async () => ({ synced: 0, failed: 0, conflicts: 0 }));
 
 vi.mock("@/lib/supabase-storage", () => ({
@@ -19,12 +20,15 @@ vi.mock("@/lib/supabase-storage", () => ({
   queueUserFileUpload: vi.fn((userId: string, path: string, text: string) => {
     queuedUploads.push({ userId, path, text });
   }),
-  queueUserFileDelete: vi.fn(),
+  queueUserFileDelete: vi.fn((_userId: string, path: string) => {
+    queuedDeletes.push(path);
+  }),
   queueUserFileMove: vi.fn(),
   flushUserSyncQueue: (...args: Parameters<typeof flushMock>) => flushMock(...args),
 }));
 
 import { OsFileSystem } from "@/lib/os-fs";
+import { downloadFileFromSupabaseUsers } from "@/lib/supabase-storage";
 import { clearSyncQueueForTests, enqueueSyncOperation } from "@/lib/sync-queue";
 
 describe("OsFileSystem syncAndMergeLocalWithSupabase", () => {
@@ -74,6 +78,24 @@ describe("OsFileSystem syncAndMergeLocalWithSupabase", () => {
     expect(flushMock).toHaveBeenCalledWith("user-1");
   });
 
+  it("removes the old cloud copies when a folder is renamed", async () => {
+    const fs = new OsFileSystem({ backend: "memory", enforcePermissions: true });
+    useAuthStore.getState().setSupabaseUser({ id: "user-1", role: "editor" });
+    await fs.setUserScope("user-1");
+    await fs.writeText("/home/Projects/old/a.txt", "a");
+    await fs.writeText("/home/Projects/old/sub/b.txt", "b");
+    queuedUploads.length = 0;
+    queuedDeletes.length = 0;
+
+    await fs.move("/home/Projects/old", "/home/Projects/new");
+
+    expect(queuedUploads.map((item) => item.path).sort()).toEqual([
+      "/home/Projects/new/a.txt",
+      "/home/Projects/new/sub/b.txt",
+    ]);
+    expect(queuedDeletes.sort()).toEqual(["/home/Projects/old/a.txt", "/home/Projects/old/sub/b.txt"]);
+  });
+
   it("skips re-merging the same local file version after it was already merged", async () => {
     const fs = new OsFileSystem({ backend: "memory", enforcePermissions: true });
 
@@ -118,6 +140,32 @@ describe("OsFileSystem syncAndMergeLocalWithSupabase", () => {
     } finally {
       clearSyncQueueForTests(userId);
     }
+  });
+
+  it("does not write one account's files into another after an account switch", async () => {
+    const fs = new OsFileSystem({ backend: "memory", enforcePermissions: true });
+    remoteFiles.set("/home/Documents/secret.txt", { text: "of user-1", updatedAt: 2000 });
+    useAuthStore.getState().setSupabaseUser({ id: "user-1", role: "editor" });
+    await fs.setUserScope("user-1");
+
+    vi.mocked(downloadFileFromSupabaseUsers).mockImplementationOnce(async () => {
+      useAuthStore.getState().setSupabaseUser({ id: "user-2", role: "editor" });
+      await fs.setUserScope("user-2");
+      return "of user-1";
+    });
+    expect(await fs.syncWithSupabaseUsers()).toEqual({ pulled: 0 });
+    expect(await fs.exists("/home/Documents/secret.txt")).toBe(false);
+  });
+
+  it("counts again when a file is saved during the count", async () => {
+    const fs = new OsFileSystem({ backend: "memory", enforcePermissions: false });
+    await fs.init();
+    const before = (await fs.stats()).files;
+    fs.notifyExternal();
+    const counting = fs.stats();
+    await fs.writeText("/home/Documents/late.txt", "x");
+    await counting;
+    expect((await fs.stats()).files).toBe(before + 1);
   });
 
   it("does nothing when cloud sync is disabled", async () => {

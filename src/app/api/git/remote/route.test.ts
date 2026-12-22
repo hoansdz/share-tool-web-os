@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { POST } from "./route";
 
 describe("/api/git/remote route validation & security", () => {
@@ -54,5 +54,110 @@ describe("/api/git/remote route validation & security", () => {
     const body = (await res.json()) as { ok: boolean; error: string };
     expect(body.ok).toBe(false);
     expect(body.error).toContain("nội bộ");
+  });
+});
+
+describe("/api/git/remote provider behaviour", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
+  const call = async (body: Record<string, unknown>) => {
+    const res = await POST(
+      new Request("http://localhost/api/git/remote", { method: "POST", body: JSON.stringify(body) }),
+    );
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+  const stub = (handler: (url: URL, init?: RequestInit) => unknown) => {
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      const result = handler(new URL(input), init);
+      return result === undefined
+        ? new Response("{}", { status: 404 })
+        : result instanceof Response
+          ? result
+          : new Response(JSON.stringify(result));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+  const config = (provider: string, extra = {}) => ({
+    provider,
+    baseUrl: "https://git.example.com",
+    repo: "team/app",
+    branch: "main",
+    token: "t",
+    ...extra,
+  });
+
+  it.each(["https://[::1]", "https://[::ffff:127.0.0.1]", "https://localhost.", "https://nas.local"])(
+    "blocks the internal address %s",
+    async (baseUrl) => {
+      const fetchMock = stub(() => ({}));
+      const res = await call({ action: "list", config: config("gitea", { baseUrl }) });
+      expect(res.status).toBe(422);
+      expect(res.body.error).toContain("nội bộ");
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reports every file it leaves out of a pull", async () => {
+    const tree = [
+      { path: "big.txt", type: "blob", size: 200 * 1024, sha: "big" },
+      { path: "logo.png", type: "blob", size: 4, sha: "bin" },
+      ...Array.from({ length: 62 }, (_, i) => ({ path: `f${i}.txt`, type: "blob", size: 2, sha: `s${i}` })),
+    ];
+    stub((url) =>
+      url.pathname.includes("/git/trees/")
+        ? { tree }
+        : { encoding: "base64", content: url.pathname.endsWith("/bin") ? b64("a\u0000b") : b64("ok") },
+    );
+    const { body } = await call({ action: "pull", config: config("gitea") });
+    expect(Object.keys(body.files as object)).toHaveLength(59);
+    const omitted = body.omitted as Array<{ path: string; reason: string }>;
+    expect(omitted).toContainEqual({ path: "big.txt", reason: "too-large" });
+    expect(omitted).toContainEqual({ path: "logo.png", reason: "binary" });
+    expect(omitted.filter((item) => item.reason === "too-many")).toHaveLength(3);
+  });
+
+  it("reads every page of a GitLab tree", async () => {
+    stub((url) => {
+      const page = Number(url.searchParams.get("page"));
+      return Array.from({ length: page === 1 ? 100 : 5 }, (_, i) => ({
+        path: `p${page}-${i}.txt`,
+        type: "blob",
+        id: "x",
+      }));
+    });
+    const { body } = await call({ action: "list", config: config("gitlab") });
+    expect(body.files).toHaveLength(105);
+    expect(body.truncated).toBe(false);
+  });
+
+  it("deletes files on Gitea", async () => {
+    const fetchMock = stub((_url, init) =>
+      init?.method === "DELETE" ? { commit: { sha: "abcdef123" } } : { sha: "old" },
+    );
+    const { body } = await call({
+      action: "push",
+      config: config("gitea"),
+      message: "m",
+      updates: [],
+      deletes: ["src/old.atl"],
+    });
+    expect(body).toMatchObject({ ok: true, commitSha: "abcdef1" });
+    const deletion = fetchMock.mock.calls.find(([, init]) => init?.method === "DELETE");
+    expect(deletion?.[0]).toBe("https://git.example.com/api/v1/repos/team/app/contents/src/old.atl");
+    expect(JSON.parse(String(deletion?.[1]?.body))).toMatchObject({ sha: "old", branch: "main" });
+  });
+
+  it("does not treat a failed lookup as a new file", async () => {
+    const fetchMock = stub(() => new Response("{}", { status: 500 }));
+    const res = await call({
+      action: "push",
+      config: config("gitlab"),
+      message: "m",
+      updates: [{ path: "a.txt", content: "x" }],
+    });
+    expect(res.status).toBe(422);
+    expect(fetchMock.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
   });
 });

@@ -74,3 +74,5 @@ Kiểm thử ứng dụng đã lưu đọc cả `schedule/*.manifest.json` để
 ## Cập nhật app đã cài
 
 Bản cài từ mẫu lưu `templateHash`. `detectTemplateStatus()` so tệp trên máy với mẫu hiện tại, và `updateAppFromTemplate()` chỉ chạy khi người dùng bấm cập nhật. Mỗi khi sửa một app mẫu đã phát hành, thêm hash cũ vào `RELEASED_STARTER_HASHES` (`src/apps/native/studio/templates.ts`) để bản cài cũ được nhận là chưa chỉnh sửa.
+
+`listPublicBundleIds()` đọc `/api/apps/public-bundles` để chỉ kiểm tra bản cập nhật của app có gói. `AppRegistryEntry.sizeBytes` là dung lượng thật của app đã cài, `null` khi không có thư mục.

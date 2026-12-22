@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { compareLocalAndRemote } from "./studio-git-remote";
+import { compareLocalAndRemote, describeOmitted } from "./studio-git-remote";
 
 describe("compareLocalAndRemote", () => {
+  it("leaves omitted remote files out instead of calling them new", () => {
+    const result = compareLocalAndRemote({ "big.txt": "local", "new.txt": "n" }, {}, ["big.txt"]);
+    expect(result.map((item) => [item.path, item.status])).toEqual([["new.txt", "added"]]);
+    expect(
+      describeOmitted({ headSha: "", files: {}, omitted: [{ path: "big.txt", reason: "too-large" }] }),
+    ).toContain("big.txt (lớn hơn 128 KB)");
+    expect(describeOmitted({ headSha: "", files: {} })).toBe("");
+  });
+
   it("classifies added, modified, deleted and unchanged files accurately", () => {
     const local = {
       "main.atl": "val x = 2",

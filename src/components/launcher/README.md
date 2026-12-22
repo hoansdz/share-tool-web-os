@@ -12,3 +12,5 @@
 Thêm app: sửa `DESCRIPTORS` trong `src/apps/registry.ts`, icon desktop, launcher và Cài đặt tự cập nhật; dock chỉ hiện app được ghim hoặc đang chạy.
 
 Tìm kiếm bỏ qua dấu tiếng Việt và chữ hoa/thường qua `foldSearchText` (`src/lib/search-text.ts`): gõ `may tinh` tìm được "Máy tính".
+
+Nút xóa ứng dụng gọi `requestUninstallApp()` nên luôn hỏi xác nhận.

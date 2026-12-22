@@ -18,6 +18,13 @@
 
 `/share/<appId>` và `/?shared=<appId>` render `SharedAppShell` — chỉ gồm `AppViewport` + `Toaster`, không MenuBar/Taskbar/DesktopIcons/Windows/Launcher/TitleBar. Shell vẫn khởi động engine, nạp manifest, kiểm tra `supportsMobile` và quyền `apps.runSandbox`, seed từ template nếu app chưa có trong `~/Apps`.
 
+## API route
+
+- `api/tasks/queue`, `api/tasks/dispatch`: yêu cầu phiên Supabase của chính chủ tác vụ, hoặc header `x-dispatcher-secret`. Xem `src/lib/task-access.ts`. `queue` chỉ nhận `enqueue`, `cancel`, `run_now`.
+- `api/git/remote`: tải nội dung repo với tối đa 6 yêu cầu cùng lúc, trả `omitted` và `truncated` khi chạm giới hạn.
+- `api/cloud/[...path]`: liệt kê thư mục theo trang 500 mục.
+- `api/apps/public-bundles`: danh sách app public có gói cập nhật.
+
 ## PWA
 
 `next.config.ts` chỉ bật `@ducanh2912/next-pwa` khi `NODE_ENV=production`. Service worker được sinh vào `public/sw.js` lúc `npm run build` (`next build --webpack`). Dev chạy Turbopack nên không có plugin webpack.

@@ -48,7 +48,7 @@ function validateWebhookUrl(rawUrl: string): { ok: true; url: URL } | { ok: fals
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     return { ok: false, error: "Chỉ hỗ trợ http:// hoặc https://." };
   }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (
     host === "localhost" ||
     host.endsWith(".localhost") ||
@@ -56,16 +56,14 @@ function validateWebhookUrl(rawUrl: string): { ok: true; url: URL } | { ok: fals
     host === "169.254.169.254" ||
     host === "::1" ||
     host === "::" ||
-    host.startsWith("fe80:") ||
-    host.startsWith("fc") ||
-    host.startsWith("fd")
+    (host.includes(":") && /^(fe[89ab]|f[cd]|::ffff:|64:ff9b:)/.test(host))
   ) {
     return { ok: false, error: "Không được phép gọi địa chỉ nội bộ." };
   }
   const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (ipv4) {
     const [a, b] = ipv4.slice(1).map(Number);
-    if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) {
+    if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)) {
       return { ok: false, error: "Không được phép gọi dải mạng nội bộ." };
     }
   }
@@ -126,6 +124,7 @@ async function executeTaskRow(row: DbTaskRow): Promise<{
             payload: parseJsonSafe(row.payload_json),
             triggeredAt: nowIso,
           }),
+          redirect: "manual",
           signal: controller.signal,
         });
         const snippet = (await res.text()).trim().replace(/\s+/g, " ").slice(0, 240);

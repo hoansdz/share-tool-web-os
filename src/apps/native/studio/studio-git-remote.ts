@@ -26,6 +26,40 @@ export interface GitFileStatus {
   remoteContent?: string;
 }
 
+export interface GitOmittedFile {
+  path: string;
+  reason: "too-many" | "too-large" | "total-limit" | "binary";
+}
+
+export interface GitPullResult {
+  headSha: string;
+  files: Record<string, string>;
+  /** Files that exist in the repository but were not downloaded. */
+  omitted?: GitOmittedFile[];
+  /** The repository listing itself was cut short. */
+  truncated?: boolean;
+}
+
+const OMITTED_REASONS: Record<GitOmittedFile["reason"], string> = {
+  "too-many": "vượt giới hạn 60 tệp",
+  "too-large": "lớn hơn 128 KB",
+  "total-limit": "vượt tổng 1 MB",
+  binary: "không phải văn bản",
+};
+
+/** Tells the user which repository files are not part of the comparison. */
+export function describeOmitted(result: GitPullResult): string {
+  const parts: string[] = [];
+  const omitted = result.omitted ?? [];
+  if (omitted.length > 0) {
+    const shown = omitted.slice(0, 3).map((item) => `${item.path} (${OMITTED_REASONS[item.reason]})`);
+    const rest = omitted.length - shown.length;
+    parts.push(`Bỏ qua ${omitted.length} tệp: ${shown.join(", ")}${rest > 0 ? ` và ${rest} tệp khác` : ""}.`);
+  }
+  if (result.truncated) parts.push("Kho quá lớn nên danh sách tệp chưa đầy đủ; hãy chọn Thư mục con.");
+  return parts.join(" ");
+}
+
 const META_STORAGE_PREFIX = "webos.studio.git-remote.v1:";
 
 /**
@@ -78,8 +112,14 @@ export function saveGitRemoteMeta(appId: string, config: Omit<GitRemoteConfig, "
 export function compareLocalAndRemote(
   localFiles: Record<string, string>,
   remoteFiles: Record<string, string>,
+  omittedPaths: readonly string[] = [],
 ): GitFileStatus[] {
-  const allPaths = Array.from(new Set([...Object.keys(localFiles), ...Object.keys(remoteFiles)])).sort();
+  // An omitted file exists remotely with unknown content: calling it "added"
+  // would push over it without the user ever seeing the remote version.
+  const omitted = new Set(omittedPaths);
+  const allPaths = Array.from(new Set([...Object.keys(localFiles), ...Object.keys(remoteFiles)]))
+    .filter((path) => !omitted.has(path))
+    .sort();
   return allPaths.map((path) => {
     const hasLocal = Object.prototype.hasOwnProperty.call(localFiles, path);
     const hasRemote = Object.prototype.hasOwnProperty.call(remoteFiles, path);
@@ -109,8 +149,8 @@ async function callGitProxy<T>(body: Record<string, unknown>): Promise<T> {
   return data;
 }
 
-export async function pullRemoteFiles(config: GitRemoteConfig): Promise<{ headSha: string; files: Record<string, string> }> {
-  return callGitProxy<{ headSha: string; files: Record<string, string> }>({ action: "pull", config });
+export async function pullRemoteFiles(config: GitRemoteConfig): Promise<GitPullResult> {
+  return callGitProxy<GitPullResult>({ action: "pull", config });
 }
 
 export async function fetchRemoteLog(config: GitRemoteConfig): Promise<{ commits: GitCommitEntry[] }> {

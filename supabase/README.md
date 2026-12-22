@@ -48,7 +48,7 @@ Supabase CLI vẫn dùng thư mục `migrations/` và `seed.sql`. Sau khi sửa 
 1. Đẩy Edge Function lên Supabase: `supabase functions deploy task-dispatcher`.
 2. Cấu hình các biến bảo mật nếu dùng Telegram hoặc kích hoạt định kỳ từ bên ngoài:
    - `TELEGRAM_BOT_TOKEN`: mã bot Telegram để gửi thông báo.
-   - `TASK_DISPATCHER_SECRET`: khóa dùng chung khi `pg_cron` hoặc máy chủ gọi `dispatch_due`.
+   - `TASK_DISPATCHER_SECRET`: khóa dùng chung khi `pg_cron` hoặc máy chủ gọi `dispatch_due`. Đặt cùng giá trị ở Next.js: API tác vụ nhận khóa này qua header `x-dispatcher-secret`.
 3. Ở phía Next.js, đặt `WEBOS_USE_SUPABASE_EDGE=true` (hoặc `SUPABASE_EDGE_DISPATCHER_URL`) để chuyển tiếp hàng đợi sang Edge Function; khi không cấu hình, WebOS tự dùng chế độ hàng đợi và quét tác vụ cục bộ.
 
 Migration 0007_app_records_access.sql cấp SELECT, INSERT, UPDATE và DELETE trên public.app_records cho authenticated. Bảng phải có chính sách app_records_owner_all từ 0001 để giới hạn dữ liệu theo auth.uid(). Không cấp quyền cho anon. Trên hệ thống đã triển khai, chỉ chạy migration còn thiếu.

@@ -5,6 +5,7 @@
 ## Tính năng chính
 
 - Quản lý monitor (thêm, sửa, tạm dừng, tiếp tục, xóa).
+- Báo URL sai ngay khi nhập trong biểu mẫu monitor.
 - Kiểm tra kết nối trực tiếp từ **Scheduler Server** trước khi lưu (không gọi từ trình duyệt).
 - Giám sát định kỳ bằng tác vụ nền `schedule/checkMonitor.atl` với tên ổn định `uptime-<monitorId>`.
 - Bảo vệ SSRF phía server qua `OsHttp` (`internal/httpguard`): chỉ cho phép HTTP/HTTPS, kiểm tra IP sau phân giải DNS, chặn địa chỉ nội bộ/metadata, giới hạn thời gian và dung lượng phản hồi.

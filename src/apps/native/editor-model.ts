@@ -8,6 +8,32 @@ export interface EditorTab {
   view?: "source" | "formatted" | "split";
   language?: CodeLanguage;
   fresh?: boolean;
+  /** The file on disk no longer matches what this tab last loaded or saved. */
+  disk?: "changed" | "removed";
+}
+
+/** Reconciles a tab with the file on disk; `null` means the file is gone. */
+export function reconcileTab(tab: EditorTab, disk: string | null): EditorTab {
+  if (tab.fresh) return tab;
+  if (disk === null) return tab.disk === "removed" ? tab : { ...tab, disk: "removed" };
+  if (disk === tab.text || tab.text === tab.saved) {
+    if (disk === tab.text && disk === tab.saved && !tab.disk) return tab;
+    return { ...tab, text: disk, saved: disk, disk: undefined };
+  }
+  const next = disk === tab.saved ? undefined : "changed";
+  return tab.disk === next ? tab : { ...tab, disk: next };
+}
+
+/** Tab to focus after closing `closed`: stay on the same tab when possible. */
+export function activeAfterClose(active: number, closed: number): number {
+  return closed < active ? active - 1 : active;
+}
+
+/** Case-insensitive matches, by the same rule Replace all uses. */
+export function findTextMatches(text: string, find: string): number[] {
+  if (!find) return [];
+  const pattern = new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  return Array.from(text.matchAll(pattern), (match) => match.index);
 }
 
 export function editorView(tab?: EditorTab | null) {

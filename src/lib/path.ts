@@ -56,6 +56,23 @@ export function extension(path: string): string {
 }
 
 /** `/home` -> `~`, `/home/Docs` -> `~/Docs`, anything else stays absolute. */
+/** First free name for a copy: `a (copy).txt`, `a (copy 2).txt`, ... */
+export async function uniqueCopyPath(
+  dir: string,
+  name: string,
+  exists: (path: string) => Promise<boolean>,
+  kind: "file" | "dir" = "file",
+): Promise<string> {
+  const ext = kind === "file" ? extension(name) : "";
+  // A name such as `.env` is all "extension": keep it whole.
+  const stem = ext && name.length > ext.length + 1 ? name.slice(0, -(ext.length + 1)) : name;
+  const suffix = stem === name ? "" : name.slice(stem.length);
+  for (let index = 1; ; index += 1) {
+    const candidate = joinPath(dir, `${stem} (copy${index === 1 ? "" : ` ${index}`})${suffix}`);
+    if (!(await exists(candidate))) return candidate;
+  }
+}
+
 export function displayPath(path: string): string {
   const normalized = normalizeFsPath(path);
   if (normalized === HOME) return "~";

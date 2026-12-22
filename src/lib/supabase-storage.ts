@@ -98,6 +98,25 @@ function classifyStorageError(message: string): string {
   return message;
 }
 
+type StorageBucket = ReturnType<NonNullable<ReturnType<typeof createClient>>["storage"]["from"]>;
+
+const LIST_PAGE_SIZE = 200;
+
+/** Reads a whole folder; one `list` call returns at most a page of entries. */
+async function listWholeFolder(bucket: StorageBucket, prefix: string) {
+  const entries: NonNullable<Awaited<ReturnType<StorageBucket["list"]>>["data"]> = [];
+  for (let offset = 0; ; offset += LIST_PAGE_SIZE) {
+    const { data, error } = await bucket.list(prefix, {
+      limit: LIST_PAGE_SIZE,
+      offset,
+      sortBy: { column: "name", order: "asc" },
+    });
+    if (error) return { data: null, error };
+    entries.push(...(data ?? []));
+    if ((data?.length ?? 0) < LIST_PAGE_SIZE) return { data: entries, error: null };
+  }
+}
+
 export async function listSupabaseUserObjects(userId: string): Promise<RemoteUserObject[]> {
   const supabase = createClient();
   const scope = sanitizeUserScopeId(userId);
@@ -110,10 +129,7 @@ export async function listSupabaseUserObjects(userId: string): Promise<RemoteUse
   const results: RemoteUserObject[] = [];
 
   const walk = async (prefix: string, virtualDir: string): Promise<void> => {
-    const { data, error } = await supabase.storage.from(SUPABASE_USERS_BUCKET).list(prefix, {
-      limit: 200,
-      sortBy: { column: "name", order: "asc" },
-    });
+    const { data, error } = await listWholeFolder(supabase.storage.from(SUPABASE_USERS_BUCKET), prefix);
     if (error) throw new Error(classifyStorageError(error.message));
     if (!data) return;
 
@@ -208,10 +224,7 @@ async function collectRemoteKeysUnderPrefix(
   const keys: string[] = [];
   const walk = async (dir: string): Promise<void> => {
     try {
-      const { data, error } = await bucket.list(dir, {
-        limit: 200,
-        sortBy: { column: "name", order: "asc" },
-      });
+      const { data, error } = await listWholeFolder(bucket, dir);
       if (error || !data) return;
       for (const entry of data) {
         if (!entry.name) continue;

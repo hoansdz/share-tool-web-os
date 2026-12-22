@@ -1046,7 +1046,14 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
             onCompleteShortcut={(info) => updateLanguageAssist(info, true)}
             onDefinitionShortcut={(offset) => onGoToDefinition?.(activeTab, getFileText(activeTab), offset)}
             onReferencesShortcut={(offset) => onFindReferences?.(activeTab, getFileText(activeTab), offset)}
-            onRenameShortcut={(offset) => onRenameSymbol?.(activeTab, getFileText(activeTab), offset)}
+            onRenameShortcut={(offset) => {
+              // The hints describe the old name: do not leave them over the renamed code.
+              if (signatureTimerRef.current) clearTimeout(signatureTimerRef.current);
+              setCompletion(null);
+              setSignatureHelp(null);
+              setCompilerSignatureHelp(null);
+              onRenameSymbol?.(activeTab, getFileText(activeTab), offset);
+            }}
             onSaveShortcut={onSaveFile}
             onFormatShortcut={formatActive}
             onFindShortcut={(selected) => openFindWidget("find", selected)}

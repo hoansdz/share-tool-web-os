@@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
 import { ToolButton, Dialog } from "../../ui";
 import {
   compareLocalAndRemote,
+  describeOmitted,
   fetchRemoteLog,
   loadGitRemoteMeta,
   pullRemoteFiles,
@@ -51,6 +52,7 @@ export function StudioGitPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [remoteFiles, setRemoteFiles] = useState<Record<string, string> | null>(null);
+  const [omittedPaths, setOmittedPaths] = useState<string[]>([]);
   const [localFiles, setLocalFiles] = useState<Record<string, string>>({});
   const [commits, setCommits] = useState<GitCommitEntry[]>([]);
   const [diffItem, setDiffItem] = useState<GitFileStatus | null>(null);
@@ -69,6 +71,12 @@ export function StudioGitPanel({
     setError(null);
     setNotice(null);
   }, [activeAppId]);
+
+  // A comparison only holds for the repository it was made against.
+  useEffect(() => {
+    setRemoteFiles(null);
+    setOmittedPaths([]);
+  }, [provider, baseUrl, repo, branch, subPath]);
 
   const buildConfig = useCallback((): GitRemoteConfig | null => {
     const trimmedRepo = repo.trim();
@@ -98,8 +106,8 @@ export function StudioGitPanel({
   }, [activeAppId, baseUrl, branch, provider, repo, subPath, token]);
 
   const statuses = useMemo(
-    () => (remoteFiles ? compareLocalAndRemote(localFiles, remoteFiles) : []),
-    [localFiles, remoteFiles],
+    () => (remoteFiles ? compareLocalAndRemote(localFiles, remoteFiles, omittedPaths) : []),
+    [localFiles, omittedPaths, remoteFiles],
   );
   const changedStatuses = useMemo(
     () => statuses.filter((item) => item.status !== "unchanged"),
@@ -116,7 +124,10 @@ export function StudioGitPanel({
       const [local, remote] = await Promise.all([readLocalProjectFiles(), pullRemoteFiles(cfg)]);
       setLocalFiles(local);
       setRemoteFiles(remote.files);
-      setNotice(`Đã đối chiếu với ${cfg.repo}@${cfg.branch} (${Object.keys(remote.files).length} tệp).`);
+      setOmittedPaths((remote.omitted ?? []).map((item) => item.path));
+      setNotice(
+        `Đã đối chiếu với ${cfg.repo}@${cfg.branch} (${Object.keys(remote.files).length} tệp). ${describeOmitted(remote)}`.trim(),
+      );
       appendOutput(`Git: đã đối chiếu ${cfg.repo}@${cfg.branch}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -141,7 +152,10 @@ export function StudioGitPanel({
       const local = await readLocalProjectFiles();
       setLocalFiles(local);
       setRemoteFiles(remote.files);
-      setNotice(`Đã kéo ${Object.keys(remote.files).length} tệp từ ${cfg.repo}@${cfg.branch}.`);
+      setOmittedPaths((remote.omitted ?? []).map((item) => item.path));
+      setNotice(
+        `Đã kéo ${Object.keys(remote.files).length} tệp từ ${cfg.repo}@${cfg.branch}. ${describeOmitted(remote)}`.trim(),
+      );
       appendOutput(`Git Pull: đã cập nhật từ ${cfg.repo}@${cfg.branch}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -162,7 +176,7 @@ export function StudioGitPanel({
       return;
     }
     const local = await readLocalProjectFiles();
-    const diffList = compareLocalAndRemote(local, remoteFiles);
+    const diffList = compareLocalAndRemote(local, remoteFiles, omittedPaths);
     const updates = diffList
       .filter((item) => item.status === "added" || item.status === "modified")
       .map((item) => ({ path: item.path, content: item.localContent ?? "" }));
@@ -186,7 +200,7 @@ export function StudioGitPanel({
     } finally {
       setBusy(false);
     }
-  }, [appendOutput, buildConfig, commitMessage, readLocalProjectFiles, remoteFiles]);
+  }, [appendOutput, buildConfig, commitMessage, omittedPaths, readLocalProjectFiles, remoteFiles]);
 
   const handleLoadHistory = useCallback(async () => {
     const cfg = buildConfig();

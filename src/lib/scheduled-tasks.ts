@@ -135,6 +135,7 @@ function isBlockedIpv4(host: string, allowLocalhost: boolean): boolean {
   if (a === 0 || a === 10) return true;
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
   return false;
 }
 
@@ -162,7 +163,7 @@ export function validateWebhookUrl(
     return { ok: false, error: "Chỉ hỗ trợ giao thức http:// hoặc https://." };
   }
 
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   const allowLocalhost = options.allowLocalhost === true;
 
   if (host === "metadata.google.internal" || host.endsWith(".internal") || host === "169.254.169.254") {
@@ -175,7 +176,8 @@ export function validateWebhookUrl(
     }
   }
 
-  if (host === "::" || host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
+  // "::ffff:" is an IPv4 address in IPv6 form, e.g. [::ffff:7f00:1] for 127.0.0.1.
+  if (host.includes(":") && (host === "::" || /^(fe[89ab]|f[cd]|::ffff:|64:ff9b:)/.test(host))) {
     return { ok: false, error: "Không được phép gọi tới dải IPv6 nội bộ." };
   }
 
@@ -409,6 +411,8 @@ export async function executeTaskRecord(
             payload: parseJsonSafe(record.payloadJson),
             triggeredAt: nowIso,
           }),
+          // A redirect could lead to an internal address that was never checked.
+          redirect: "manual",
           signal: controller.signal,
         });
         httpStatus = res.status;
