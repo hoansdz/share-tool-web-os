@@ -201,9 +201,9 @@ export async function uploadFileToSupabaseUsers(userId: string, virtualPath: str
   return true;
 }
 
-export async function downloadFileFromSupabaseUsers(userId: string, virtualPath: string): Promise<string | null> {
+async function downloadUserFile(userId: string, virtualPath: string) {
   const supabase = createClient();
-  if (!supabase) return null;
+  if (!supabase) return { text: null, error: new Error("Chưa cấu hình Supabase.") };
   const key = toUsersBucketKey(userId, virtualPath);
   const { data, error } = await supabase.storage.from(SUPABASE_USERS_BUCKET).download(
     key,
@@ -211,8 +211,23 @@ export async function downloadFileFromSupabaseUsers(userId: string, virtualPath:
     { cacheNonce: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` },
     { cache: "no-store" },
   );
-  if (error || !data) return null;
-  return data.text();
+  return { text: error || !data ? null : await data.text(), error };
+}
+
+export async function downloadFileFromSupabaseUsers(userId: string, virtualPath: string): Promise<string | null> {
+  return (await downloadUserFile(userId, virtualPath)).text;
+}
+
+/**
+ * Cloud text used to detect a conflict; `null` only when the file does not exist.
+ * Any other failure throws: treating it as "no file" would overwrite another device's edit.
+ */
+async function readRemoteForConflictCheck(userId: string, virtualPath: string): Promise<string | null> {
+  const { text, error } = await downloadUserFile(userId, virtualPath);
+  if (!error) return text;
+  const { code, statusCode } = error as { code?: string; statusCode?: string };
+  if (code === "NoSuchKey" || String(statusCode) === "404") return null;
+  throw error;
 }
 
 async function collectRemoteKeysUnderPrefix(
@@ -452,7 +467,7 @@ export async function flushUserSyncQueue(userId: string): Promise<{ synced: numb
             // Conflict detection: compare known remote hash against live remote content if present
             const knownRemote = op.remoteHash ?? getKnownRemoteHash(scope, op.path);
             if (knownRemote) {
-              const remoteNow = await downloadFileFromSupabaseUsers(scope, op.path);
+              const remoteNow = await readRemoteForConflictCheck(scope, op.path);
               if (remoteNow !== null) {
                 const remoteNowHash = computeContentHash(remoteNow);
                 if (remoteNowHash !== knownRemote && remoteNowHash !== op.localHash) {
@@ -507,7 +522,7 @@ export async function flushUserSyncQueue(userId: string): Promise<{ synced: numb
               // Check target conflict before overwriting if we have a known baseline
               const targetBaseline = getKnownRemoteHash(scope, op.targetPath);
               if (targetBaseline) {
-                const targetNow = await downloadFileFromSupabaseUsers(scope, op.targetPath);
+                const targetNow = await readRemoteForConflictCheck(scope, op.targetPath);
                 if (targetNow !== null) {
                   const targetNowHash = computeContentHash(targetNow);
                   if (targetNowHash !== targetBaseline) {

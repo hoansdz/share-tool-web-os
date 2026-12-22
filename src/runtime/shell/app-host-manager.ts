@@ -769,7 +769,7 @@ export async function refreshRunningApp(appId: string) {
       try {
         startSandbox(id, next, shell.windows[id].launchPath);
       } catch (cause) {
-        shell.setStatus(id, "error", String(cause));
+        shell.setStatus(id, "error", cause instanceof Error ? cause.message : String(cause));
       }
     }
   } catch (cause) {

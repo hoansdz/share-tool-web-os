@@ -54,3 +54,5 @@ Supabase CLI vẫn dùng thư mục `migrations/` và `seed.sql`. Sau khi sửa 
 Migration 0007_app_records_access.sql cấp SELECT, INSERT, UPDATE và DELETE trên public.app_records cho authenticated. Bảng phải có chính sách app_records_owner_all từ 0001 để giới hạn dữ liệu theo auth.uid(). Không cấp quyền cho anon. Trên hệ thống đã triển khai, chỉ chạy migration còn thiếu.
 
 Migration 0008_app_cloud_access.sql cấp quyền trên `webos_app_cloud_kv` và `webos_app_cloud_usage`. Bắt buộc để `OsCloud.set/get` hoạt động.
+
+Migration 0009_user_files_meta_access.sql cấp quyền trên `user_files_meta` (chỉ mục phân loại tệp). Thiếu nó tệp vẫn đồng bộ, chỉ mục chỉ có trên máy.

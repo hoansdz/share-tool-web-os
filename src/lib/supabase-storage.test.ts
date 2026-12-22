@@ -287,3 +287,24 @@ it("lists every file of a folder larger than one page", async () => {
   expect(listed).toHaveLength(450);
   expect(new Set(listed.map((item) => item.path)).size).toBe(450);
 });
+
+it("does not overwrite the cloud copy when the conflict check cannot read it", async () => {
+  setRemote(a, "edited elsewhere");
+  setKnownRemoteHash(userId, a, computeContentHash("v1"));
+  save(a, "mine");
+  bucket.download.mockResolvedValueOnce({ data: undefined, error: new Error("Failed to fetch") } as never);
+  expect(await flushUserSyncQueue(userId)).toMatchObject({ synced: 0, failed: 1 });
+  expect(await read(a)).toBe("edited elsewhere");
+  await retryUserSyncQueue(userId);
+  expect(listSyncOperations(userId)[0]?.status).toBe("conflict");
+  expect(await read(a)).toBe("edited elsewhere");
+});
+
+it("uploads again when the cloud copy was deleted", async () => {
+  setKnownRemoteHash(userId, a, computeContentHash("v1"));
+  save(a, "mine");
+  const missing = Object.assign(new Error("Object not found"), { status: 400, statusCode: "404", code: "NoSuchKey" });
+  bucket.download.mockResolvedValueOnce({ data: undefined, error: missing } as never);
+  expect(await flushUserSyncQueue(userId)).toMatchObject({ synced: 1, failed: 0 });
+  expect(await read(a)).toBe("mine");
+});

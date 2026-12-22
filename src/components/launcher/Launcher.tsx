@@ -177,7 +177,9 @@ export function Launcher() {
           void osFs
             .syncWithSupabaseUsers()
             .then(({ pulled }) => notifySystem("info", `Đã đồng bộ (tải về ${pulled} tệp)`))
-            .catch((cause) => notifySystem("error", String(cause))),
+            .catch((cause) =>
+              notifySystem("error", `Không đồng bộ được: ${cause instanceof Error ? cause.message : String(cause)}`),
+            ),
       },
       {
         id: "minimize",

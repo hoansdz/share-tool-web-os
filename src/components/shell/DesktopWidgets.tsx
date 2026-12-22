@@ -2,6 +2,7 @@
 
 import { memo, useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { EyeOff, Folder, RefreshCw, Settings2, Terminal } from "lucide-react";
+import { notifySystem } from "@/components/notifications/notify";
 import { useContextMenu } from "@/components/shell/ContextMenu";
 import { osFs, type FsStats } from "@/lib/os-fs";
 import { ROLE_LABELS } from "@/lib/permissions";
@@ -74,7 +75,13 @@ export const DesktopWidgets = memo(function DesktopWidgets() {
           label: "Đồng bộ kho lưu trữ trực tuyến",
           icon: RefreshCw,
           disabled: !useAuthStore.getState().can("storage.sync"),
-          onSelect: () => void osFs.syncWithSupabaseUsers().catch(() => undefined),
+          onSelect: () =>
+            void osFs
+              .syncWithSupabaseUsers()
+              .then(({ pulled }) => notifySystem("info", `Đã đồng bộ (tải về ${pulled} tệp)`))
+              .catch((cause) =>
+                notifySystem("error", `Không đồng bộ được: ${cause instanceof Error ? cause.message : String(cause)}`),
+              ),
         },
         {
           id: "hide-widgets",

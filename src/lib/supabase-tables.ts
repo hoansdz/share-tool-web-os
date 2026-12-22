@@ -94,6 +94,9 @@ function recordCompositeId(userId: string, appId: string, tableName: string, rec
   return `${sanitizeUserScopeId(userId)}::${appId}::${tableName}::${recordKey}`;
 }
 
+/** Set when the database refuses the index table, so every save does not repeat a request that cannot succeed. */
+let fileMetaDenied = false;
+
 export async function indexClassifiedFileMeta(
   userId: string,
   virtualPath: string,
@@ -124,10 +127,10 @@ export async function indexClassifiedFileMeta(
     await db.put("user_files_meta", meta);
   }
 
-  const supabase = createClient();
+  const supabase = fileMetaDenied ? null : createClient();
   if (supabase) {
     try {
-      await supabase.from("user_files_meta").upsert(
+      const { error } = await supabase.from("user_files_meta").upsert(
         {
           user_id: meta.userId,
           path: meta.path,
@@ -141,6 +144,7 @@ export async function indexClassifiedFileMeta(
         },
         { onConflict: "user_id,path" },
       );
+      if (error?.code === "42501") fileMetaDenied = true;
     } catch {
       /* remote table sync stays best-effort alongside local classification index */
     }
@@ -261,12 +265,13 @@ export async function queryAppRecords<T = Record<string, unknown>>(input: {
     .sort((a, b) => a.sortOrder - b.sortOrder || b.updatedAt - a.updatedAt);
 }
 
+/** Resolves to `true` only when the cloud copy is confirmed gone. */
 export async function deleteAppRecord(input: {
   userId: string;
   appId: string;
   tableName: string;
   recordKey: string;
-}): Promise<void> {
+}): Promise<boolean> {
   const scope = sanitizeUserScopeId(input.userId);
   const id = recordCompositeId(scope, input.appId, input.tableName, input.recordKey);
   const db = await getTablesDb();
@@ -279,12 +284,14 @@ export async function deleteAppRecord(input: {
   const supabase = await appRecordsClient(scope);
   if (supabase) {
     try {
-      await supabase
+      const { error } = await supabase
         .from("app_records")
         .delete()
         .match({ user_id: scope, app_id: input.appId, table_name: input.tableName, record_key: input.recordKey });
+      return !error;
     } catch {
       /* local deletion already succeeded */
     }
   }
+  return false;
 }

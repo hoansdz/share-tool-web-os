@@ -13,7 +13,7 @@ Khi đăng nhập Supabase và đồng bộ đám mây đang bật, `OsFileSyste
 | `sanitize.ts` | `sanitizeToolMessage`, `sanitizeLogLine`, `normalizeNotifyLevel` (chống giả mạo nhãn nguồn) |
 | `format.ts` | `formatClock`, `formatBytes`, `formatDuration` |
 | `install-repository.ts` | IndexedDB (`idb`) store `installs` — lưu cục bộ kèm hook `setInstallSyncHandler` và `mergeRemoteInstalls` để đồng bộ danh sách ứng dụng đã cài đặt lên đám mây theo tài khoản (`/home/.webos/installed-apps.json`) |
-| `app-scheduler.ts` | Quản lý **Reminders (Nhắc việc phía WebOS client)** — thông báo, mở ứng dụng và đồng bộ trên `app_records`. Khác với **Server Tasks** (`src/runtime/autolang/scheduler/`), vốn dùng để chạy chương trình nền Autolang, cron và xử lý dữ liệu phía máy chủ Go |
+| `app-scheduler.ts` | Quản lý **Reminders (Nhắc việc phía WebOS client)** — thông báo, mở ứng dụng và đồng bộ trên `app_records`. Khác với **Server Tasks** (`src/runtime/autolang/scheduler/`), vốn dùng để chạy chương trình nền Autolang, cron và xử lý dữ liệu phía máy chủ Go. Tiến độ (`fired`, lần nhắc kế tiếp) được đẩy lên đám mây; khi đồng bộ, bản mới hơn thắng. Lời nhắc hủy lúc mất mạng được ghi ở `webos:schedule-deletes:<user>` cho tới khi bản trên đám mây đã xóa. Tối đa 200 mục, bỏ mục đã xong trước |
 
 Quy ước: file ở đây không import React (trừ hook), không import runtime Worker, không có side effect khi import.
 
@@ -33,6 +33,7 @@ appRecordsClient chỉ gửi yêu cầu đến app_records khi phiên Supabase t
 - Tải từ Supabase Storage luôn dùng `cacheNonce` và `cache: "no-store"`. Bản cache cũ trông giống chỉnh sửa từ thiết bị khác và gây xung đột giả.
 - Lưu trong lúc bản trước đang tải lên được tính là tiếp nối bản đó, không phải xung đột.
 - `releaseFalseConflicts()` kiểm tra mỗi xung đột một lần sau khi tải trang: nếu đám mây vẫn giữ đúng bản máy này đồng bộ lần cuối, bản lưu mới nhất được gửi tiếp. Xung đột thật vẫn chờ người dùng chọn.
+- Trước khi tải lên, chỉ lỗi "không tìm thấy tệp" mới được coi là đám mây chưa có tệp. Lỗi đọc khác làm thao tác thử lại sau, để không ghi đè bản của thiết bị khác.
 
 - Liệt kê tệp đám mây đọc hết từng thư mục theo trang (`listWholeFolder`, 200 mục mỗi trang). Thư mục lớn không còn bị thiếu tệp.
 - `move()` trên thư mục xếp hàng xóa từng tệp cũ trên đám mây, nên thư mục đã đổi tên không quay lại ở lần đồng bộ sau.

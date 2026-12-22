@@ -9,7 +9,7 @@ Thanh tài khoản hiển thị tên của phiên Supabase hoặc “Thiết b�
 | `MenuBar.tsx` | Tài khoản, thông báo, toàn màn hình và tìm kiếm trong thanh tác vụ desktop |
 | `DesktopIcons.tsx` | Biểu tượng mọi app built-in ở bên trái desktop: click chọn, double-click/Enter mở, có chấm app đang chạy và menu riêng |
 | `DesktopWindows.tsx` | Vùng hiển thị các cửa sổ trên desktop |
-| `DesktopWidgets.tsx` | Widget bên phải: lời chào + đồng hồ, thống kê bộ nhớ OS, lối tắt Chẩn đoán |
+| `DesktopWidgets.tsx` | Widget bên phải: lời chào + đồng hồ, thống kê bộ nhớ OS, lối tắt Chẩn đoán. Menu chuột phải có lệnh đồng bộ, luôn báo kết quả hoặc lỗi |
 | `ContextMenu.tsx` | Menu chuột phải dùng chung: portal vào `body`, clamp trong viewport, điều khiển bằng `↑`/`↓`/`Home`/`End`/`Enter`/`Esc`, đóng khi click ngoài |
 | `WindowFrame.tsx` | `react-rnd`: kéo, resize, min/max; lưu rect vào store khi thả tay |
 | `WindowChrome.tsx` | Khung kính mờ bo góc nền sáng; shadow/viền đổi theo cửa sổ active |

@@ -22,6 +22,8 @@ export interface AppScheduleEntry {
 }
 
 const STORAGE_PREFIX = "webos:schedules:";
+const DELETED_PREFIX = "webos:schedule-deletes:";
+const MAX_ENTRIES = 200;
 const memoryStore = new Map<string, string>();
 const listeners = new Set<() => void>();
 let tickTimer: ReturnType<typeof setInterval> | null = null;
@@ -63,8 +65,65 @@ function loadUserSchedules(userId: string): AppScheduleEntry[] {
 }
 
 function saveUserSchedules(userId: string, entries: AppScheduleEntry[]): void {
-  writeRaw(storageKey(userId), JSON.stringify(entries.slice(-200)));
+  let kept = entries;
+  if (entries.length > MAX_ENTRIES) {
+    // Drop finished reminders first, so an upcoming one is never pushed out by history.
+    let excess = entries.length - MAX_ENTRIES;
+    kept = entries.filter((item) => !(item.fired && excess-- > 0)).slice(-MAX_ENTRIES);
+  }
+  writeRaw(storageKey(userId), JSON.stringify(kept));
   for (const listener of listeners) listener();
+}
+
+function entryKey(item: { appId: string; id: string }): string {
+  return `${item.appId}::${item.id}`;
+}
+
+/** Cancelled reminders whose cloud copy is not confirmed gone yet: record key → time cancelled. */
+function loadPendingDeletes(userId: string): Record<string, number> {
+  try {
+    const parsed = JSON.parse(readRaw(DELETED_PREFIX + sanitizeUserScopeId(userId)) || "{}") as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function setPendingDelete(userId: string, key: string, deletedAt: number | null): void {
+  const pending = loadPendingDeletes(userId);
+  if (deletedAt === null) delete pending[key];
+  else pending[key] = deletedAt;
+  // Guests never reach the cloud, so cap the list instead of letting it grow forever.
+  const kept = Object.entries(pending).slice(-MAX_ENTRIES);
+  writeRaw(DELETED_PREFIX + sanitizeUserScopeId(userId), JSON.stringify(Object.fromEntries(kept)));
+}
+
+function pushEntry(userId: string, item: AppScheduleEntry): void {
+  void upsertAppRecord({
+    userId,
+    appId: CLOUD_APP_ID,
+    tableName: CLOUD_TABLE_NAME,
+    recordKey: entryKey(item),
+    category: "schedule",
+    content: item,
+  }).catch(() => undefined);
+}
+
+async function deleteCloudEntry(userId: string, key: string, deletedAt: number): Promise<void> {
+  const removed = await deleteAppRecord({
+    userId,
+    appId: CLOUD_APP_ID,
+    tableName: CLOUD_TABLE_NAME,
+    recordKey: key,
+  }).catch(() => false);
+  if (removed && loadPendingDeletes(userId)[key] === deletedAt) setPendingDelete(userId, key, null);
+}
+
+/** True when `a` is a later edit than `b`, or the same reminder further along. */
+function isNewer(a: AppScheduleEntry, b: AppScheduleEntry): boolean {
+  if (a.createdAt !== b.createdAt) return a.createdAt > b.createdAt;
+  if (a.fired !== b.fired) return a.fired;
+  return a.triggerAtMs > b.triggerAtMs;
 }
 
 export function subscribeAppSchedules(listener: () => void): () => void {
@@ -114,14 +173,8 @@ export function upsertAppSchedule(input: {
   if (idx >= 0) current[idx] = nextItem;
   else current.push(nextItem);
   saveUserSchedules(input.userId, current);
-  void upsertAppRecord({
-    userId: input.userId,
-    appId: CLOUD_APP_ID,
-    tableName: CLOUD_TABLE_NAME,
-    recordKey: `${nextItem.appId}::${nextItem.id}`,
-    category: "schedule",
-    content: nextItem,
-  }).catch(() => undefined);
+  setPendingDelete(input.userId, entryKey(nextItem), null);
+  pushEntry(input.userId, nextItem);
 }
 
 export function cancelAppSchedule(userId: string, appId: string, id: string): void {
@@ -130,12 +183,10 @@ export function cancelAppSchedule(userId: string, appId: string, id: string): vo
   const next = current.filter((item) => !(item.appId === appId && item.id === cleanId));
   if (next.length !== current.length) {
     saveUserSchedules(userId, next);
-    void deleteAppRecord({
-      userId,
-      appId: CLOUD_APP_ID,
-      tableName: CLOUD_TABLE_NAME,
-      recordKey: `${appId}::${cleanId}`,
-    }).catch(() => undefined);
+    const key = entryKey({ appId, id: cleanId });
+    const deletedAt = Date.now();
+    setPendingDelete(userId, key, deletedAt);
+    void deleteCloudEntry(userId, key, deletedAt);
   }
 }
 
@@ -145,13 +196,10 @@ export function clearAppSchedulesForApp(userId: string, appId: string): void {
   const next = current.filter((item) => item.appId !== appId);
   if (next.length !== current.length) {
     saveUserSchedules(userId, next);
+    const deletedAt = Date.now();
     for (const item of removed) {
-      void deleteAppRecord({
-        userId,
-        appId: CLOUD_APP_ID,
-        tableName: CLOUD_TABLE_NAME,
-        recordKey: `${item.appId}::${item.id}`,
-      }).catch(() => undefined);
+      setPendingDelete(userId, entryKey(item), deletedAt);
+      void deleteCloudEntry(userId, entryKey(item), deletedAt);
     }
   }
 }
@@ -183,10 +231,21 @@ export async function syncAppSchedulesFromCloud(userId: string): Promise<void> {
 
     const merged = new Map<string, AppScheduleEntry>();
     for (const local of loadUserSchedules(userId)) {
-      merged.set(`${local.appId}::${local.id}`, local);
+      merged.set(entryKey(local), local);
     }
+    const pendingDeletes = loadPendingDeletes(userId);
     for (const remote of remoteEntries) {
-      merged.set(`${remote.appId}::${remote.id}`, remote);
+      const key = entryKey(remote);
+      const deletedAt = pendingDeletes[key];
+      if (deletedAt !== undefined && remote.createdAt <= deletedAt) {
+        void deleteCloudEntry(userId, key, deletedAt);
+        continue;
+      }
+      if (deletedAt !== undefined) setPendingDelete(userId, key, null);
+      const local = merged.get(key);
+      // The cloud copy can be older than this device: a reminder that already fired must stay fired.
+      if (local && isNewer(local, remote)) pushEntry(userId, local);
+      else merged.set(key, remote);
     }
     saveUserSchedules(userId, [...merged.values()]);
   } catch {
@@ -200,14 +259,11 @@ export function processDueAppSchedules(
   onDue: (entry: AppScheduleEntry) => void,
 ): number {
   const current = loadUserSchedules(userId);
-  let changed = false;
-  let firedCount = 0;
+  const due: AppScheduleEntry[] = [];
 
   for (const item of current) {
     if (item.fired || item.triggerAtMs > now) continue;
-    onDue(item);
-    firedCount += 1;
-    changed = true;
+    due.push({ ...item });
     if (item.repeatMinutes > 0) {
       const stepMs = item.repeatMinutes * 60_000;
       let nextTrigger = item.triggerAtMs + stepMs;
@@ -217,10 +273,13 @@ export function processDueAppSchedules(
     } else {
       item.fired = true;
     }
+    pushEntry(userId, item);
   }
 
-  if (changed) saveUserSchedules(userId, current);
-  return firedCount;
+  // Save first: a failing callback must not make the same reminder fire again.
+  if (due.length > 0) saveUserSchedules(userId, current);
+  for (const item of due) onDue(item);
+  return due.length;
 }
 
 export function startAppScheduler(

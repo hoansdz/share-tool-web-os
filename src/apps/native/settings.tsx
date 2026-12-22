@@ -622,11 +622,13 @@ export function SettingsApp() {
               <ToolButton
                 onClick={() => {
                   void createManualAppSnapshot(historyApp.id).then(async (snap) => {
-                    if (snap) {
-                      notifySystem("info", `Đã sao lưu phiên bản ${snap.version}`);
-                      setSnapshots(await listLocalAppSnapshots(historyApp.id));
-                      await refresh();
+                    if (!snap) {
+                      notifySystem("error", "Không sao lưu được: không đọc được mã nguồn của ứng dụng trên thiết bị này.");
+                      return;
                     }
+                    notifySystem("info", `Đã sao lưu phiên bản ${snap.version}`);
+                    setSnapshots(await listLocalAppSnapshots(historyApp.id));
+                    await refresh();
                   }).catch(notifyFailure("Không sao lưu được"));
                 }}
               >
@@ -706,7 +708,7 @@ export function SettingsApp() {
                     setConfirmClear(false);
                     notifySystem("info", "Đã đặt lại cây thư mục mẫu");
                   })
-                  .catch((cause) => notifySystem("error", `Không xoá được: ${String(cause)}`));
+                  .catch(notifyFailure("Không xoá được"));
               }}
             >
               Xoá
