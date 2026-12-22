@@ -204,8 +204,15 @@ func (b *SupabaseBridge) writeBytes(ownerID, projectID, rel string, data []byte)
 	if int64(len(data)) > b.maxFileBytes {
 		return fmt.Errorf("QUOTA_EXCEEDED: tệp vượt quá giới hạn %d MB", b.maxFileBytes/(1024*1024))
 	}
-	objPath, _, err := b.objectPath(ownerID, projectID, rel)
+	objPath, normRel, err := b.objectPath(ownerID, projectID, rel)
 	if err != nil {
+		return err
+	}
+	usage, err := b.readUsage(ownerID, projectID)
+	if err != nil {
+		return err
+	}
+	if err := b.checkQuota(usage.total, usage.files[encodeStorageKey(normRel)], int64(len(data))); err != nil {
 		return err
 	}
 	endpoint := fmt.Sprintf("%s/storage/v1/object/%s/%s", b.baseURL, url.PathEscape(b.bucket), encodeStoragePath(objPath))
@@ -374,30 +381,9 @@ func (b *SupabaseBridge) List(ownerID, projectID, path string) (string, error) {
 	if relDir != "" {
 		prefix += "/" + encodeStorageKey(relDir)
 	}
-	endpoint := fmt.Sprintf("%s/storage/v1/object/list/%s", b.baseURL, url.PathEscape(b.bucket))
-	payload, _ := json.Marshal(map[string]any{"prefix": prefix, "limit": 500})
-	req, err := b.newRequest(http.MethodPost, endpoint, bytes.NewReader(payload), "application/json")
+	rawItems, err := b.listFolder(prefix)
 	if err != nil {
 		return "", err
-	}
-	resp, err := b.client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("STORAGE_UNAVAILABLE: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return "", fmt.Errorf("STORAGE_UNAVAILABLE: Supabase Storage HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
-	}
-	var rawItems []struct {
-		ID        *string        `json:"id"`
-		Name      string         `json:"name"`
-		UpdatedAt string         `json:"updated_at"`
-		CreatedAt string         `json:"created_at"`
-		Metadata  map[string]any `json:"metadata"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&rawItems); err != nil {
-		return "[]", nil
 	}
 	type listEntry struct {
 		Name      string `json:"name"`
@@ -413,12 +399,6 @@ func (b *SupabaseBridge) List(ownerID, projectID, path string) (string, error) {
 		if relDir != "" {
 			itemPath = relDir + "/" + name
 		}
-		var sz int64
-		if f.Metadata != nil {
-			if n, ok := f.Metadata["size"].(float64); ok {
-				sz = int64(n)
-			}
-		}
 		updated := f.UpdatedAt
 		if updated == "" {
 			updated = f.CreatedAt
@@ -427,7 +407,7 @@ func (b *SupabaseBridge) List(ownerID, projectID, path string) (string, error) {
 			Name:      name,
 			Path:      itemPath,
 			IsDir:     f.ID == nil,
-			Size:      sz,
+			Size:      f.size(),
 			UpdatedAt: updated,
 		})
 	}
@@ -467,6 +447,17 @@ func (b *SupabaseBridge) copyOrMove(action, ownerID, projectID, src, dst string)
 }
 
 func (b *SupabaseBridge) Copy(ownerID, projectID, source, destination string) error {
+	_, normSrc, err := b.objectPath(ownerID, projectID, source)
+	if err != nil {
+		return err
+	}
+	usage, err := b.readUsage(ownerID, projectID)
+	if err != nil {
+		return err
+	}
+	if err := b.checkQuota(usage.total, 0, usage.files[encodeStorageKey(normSrc)]); err != nil {
+		return err
+	}
 	return b.copyOrMove("copy", ownerID, projectID, source, destination)
 }
 
@@ -475,49 +466,11 @@ func (b *SupabaseBridge) Move(ownerID, projectID, source, destination string) er
 }
 
 func (b *SupabaseBridge) GetUsage(ownerID, projectID string) (int64, error) {
-	appID, err := normalizeAppID(projectID)
+	usage, err := b.readUsage(ownerID, projectID)
 	if err != nil {
 		return 0, err
 	}
-	var total int64
-
-	kvURL := fmt.Sprintf("%s/rest/v1/webos_app_cloud_kv?select=size_bytes&owner_id=eq.%s&app_id=eq.%s",
-		b.baseURL, url.QueryEscape(ownerID), url.QueryEscape(appID))
-	reqKV, err := b.newRequest(http.MethodGet, kvURL, nil, "")
-	if err == nil {
-		if resp, doErr := b.client.Do(reqKV); doErr == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-				var rows []struct {
-					SizeBytes int64 `json:"size_bytes"`
-				}
-				if json.NewDecoder(resp.Body).Decode(&rows) == nil {
-					for _, r := range rows {
-						total += r.SizeBytes
-					}
-				}
-			}
-		}
-	}
-
-	usageURL := fmt.Sprintf("%s/rest/v1/webos_app_cloud_usage?select=file_bytes&owner_id=eq.%s&app_id=eq.%s",
-		b.baseURL, url.QueryEscape(ownerID), url.QueryEscape(appID))
-	reqUsage, err := b.newRequest(http.MethodGet, usageURL, nil, "")
-	if err == nil {
-		if resp, doErr := b.client.Do(reqUsage); doErr == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-				var rows []struct {
-					FileBytes int64 `json:"file_bytes"`
-				}
-				if json.NewDecoder(resp.Body).Decode(&rows) == nil && len(rows) > 0 {
-					total += rows[0].FileBytes
-				}
-			}
-		}
-	}
-
-	return total, nil
+	return usage.total, nil
 }
 
 func (b *SupabaseBridge) GetQuota(_, _ string) (int64, error) {
@@ -538,13 +491,21 @@ func (b *SupabaseBridge) SetKV(ownerID, projectID, key, value, valueType string)
 	default:
 		valueType = "string"
 	}
+	usage, err := b.readUsage(ownerID, projectID)
+	if err != nil {
+		return err
+	}
+	sizeBytes := int64(len(cleanKey) + len(value))
+	if err := b.checkQuota(usage.total, usage.kv[cleanKey], sizeBytes); err != nil {
+		return err
+	}
 	payload, _ := json.Marshal(map[string]any{
 		"owner_id":   ownerID,
 		"app_id":     appID,
 		"key":        cleanKey,
 		"value":      value,
 		"value_type": valueType,
-		"size_bytes": len(cleanKey) + len(value),
+		"size_bytes": sizeBytes,
 		"updated_at": time.Now().UTC().Format(time.RFC3339),
 	})
 	endpoint := fmt.Sprintf("%s/rest/v1/webos_app_cloud_kv?on_conflict=owner_id,app_id,key", b.baseURL)
@@ -638,26 +599,9 @@ func (b *SupabaseBridge) KeysKV(ownerID, projectID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	endpoint := fmt.Sprintf("%s/rest/v1/webos_app_cloud_kv?select=key&owner_id=eq.%s&app_id=eq.%s&order=key.asc",
-		b.baseURL, url.QueryEscape(ownerID), url.QueryEscape(appID))
-	req, err := b.newRequest(http.MethodGet, endpoint, nil, "")
+	rows, err := b.listKV(ownerID, appID, "key")
 	if err != nil {
 		return "", err
-	}
-	resp, err := b.client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("STORAGE_UNAVAILABLE: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return "", fmt.Errorf("STORAGE_UNAVAILABLE: Supabase KV HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
-	}
-	var rows []struct {
-		Key string `json:"key"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&rows); err != nil {
-		return "[]", nil
 	}
 	keys := make([]string, 0, len(rows))
 	for _, r := range rows {

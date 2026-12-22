@@ -40,7 +40,7 @@ appRecordsClient chỉ gửi yêu cầu đến app_records khi phiên Supabase t
 - `syncWithSupabaseUsers()` tải tối đa 6 tệp cùng lúc. Nếu người dùng đổi tài khoản giữa chừng, tệp đang tải bị bỏ để không lẫn vào tài khoản mới.
 - Tệp được sửa khi đồng bộ đang tắt sẽ được xếp hàng tải lên ở lần đồng bộ sau, dựa vào bản đồng bộ lần cuối. Nếu bản trên đám mây cũng đổi, người dùng được hỏi chọn bản nào.
 - `storage-key.ts` đổi tên tệp mà Supabase Storage từ chối (có dấu, emoji, `%`, `#`...) thành dạng `=u=` + byte UTF-8 `=XX`, và đổi ngược khi liệt kê. Tên hợp lệ giữ nguyên khóa cũ. Mọi chỗ tạo hoặc đọc khóa phải dùng module này; bản Go tương ứng là `server/internal/cloud/storage_key.go` và phải cho cùng kết quả.
-- `cloud-usage.ts` tính dung lượng `OsCloud` từ kích thước tệp và key thật, và chặn khi vượt hạn mức.
+- `cloud-usage.ts` tính dung lượng `OsCloud` từ kích thước tệp và key thật, và chặn khi vượt hạn mức. `readAllRows` đọc hết các trang của một truy vấn, vì PostgREST chỉ trả tối đa 1000 dòng mỗi lần.
 - `describeOpfsError()` đổi lỗi OPFS của trình duyệt thành câu tiếng Việt kèm đường dẫn.
 - `stats()` đếm lại (tối đa 3 lần) khi cây tệp thay đổi trong lúc đếm.
 

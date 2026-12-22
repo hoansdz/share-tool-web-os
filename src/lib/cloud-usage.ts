@@ -54,3 +54,16 @@ export function assertWithinQuota(usedBytes: number, replacedBytes: number, adde
     );
   }
 }
+
+/** PostgREST returns at most 1000 rows per request by default. */
+export const ROW_PAGE_SIZE = 1000;
+
+/** Reads every row of an ordered query; `fetchPage` takes an inclusive range. */
+export async function readAllRows<T>(fetchPage: (from: number, to: number) => Promise<T[]>): Promise<T[]> {
+  const rows: T[] = [];
+  for (;;) {
+    const page = await fetchPage(rows.length, rows.length + ROW_PAGE_SIZE - 1);
+    rows.push(...page);
+    if (page.length < ROW_PAGE_SIZE) return rows;
+  }
+}

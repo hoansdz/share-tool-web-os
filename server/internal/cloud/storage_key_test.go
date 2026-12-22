@@ -40,6 +40,10 @@ func TestBridgeStoresUnicodeNames(t *testing.T) {
 			_, _ = w.Write([]byte(`[{"id":"1","name":"=u=b=C3=A1o c=C3=A1o.txt","metadata":{"size":2}}]`))
 			return
 		}
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
 		uploadPath = r.URL.Path
 	}))
 	defer srv.Close()

@@ -34,16 +34,13 @@ func TestSupabaseBridgeStorageAndKV(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 		case r.Method == http.MethodGet && r.URL.Path == "/rest/v1/webos_app_cloud_kv":
 			w.Header().Set("Content-Type", "application/json")
-			if strings.Contains(r.URL.RawQuery, "select=key") {
+			if strings.Contains(r.URL.RawQuery, "select=key&") {
 				_, _ = w.Write([]byte(`[{"key":"lastBatch"}]`))
-			} else if strings.Contains(r.URL.RawQuery, "select=size_bytes") {
-				_, _ = w.Write([]byte(`[{"size_bytes":25}]`))
+			} else if strings.Contains(r.URL.RawQuery, "select=key,size_bytes") {
+				_, _ = w.Write([]byte(`[{"key":"lastBatch","size_bytes":25}]`))
 			} else {
 				_, _ = w.Write([]byte(`[{"value":"batch-1"}]`))
 			}
-		case r.Method == http.MethodGet && r.URL.Path == "/rest/v1/webos_app_cloud_usage":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`[{"file_bytes":100}]`))
 		case r.Method == http.MethodDelete && r.URL.Path == "/rest/v1/webos_app_cloud_kv":
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -108,7 +105,7 @@ func TestSupabaseBridgeStorageAndKV(t *testing.T) {
 		t.Fatalf("KeysKV unexpected: %q", keysRaw)
 	}
 	usage, err := br.GetUsage("owner-1", "demo-app")
-	if err != nil || usage != 125 {
+	if err != nil || usage != 37 {
 		t.Fatalf("GetUsage unexpected: %d err=%v", usage, err)
 	}
 	if err := br.RemoveKV("owner-1", "demo-app", "lastBatch"); err != nil {

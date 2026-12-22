@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertWithinQuota, CloudQuotaError, collectCloudFileSizes, sumSizes, type CloudObject } from "./cloud-usage";
+import { assertWithinQuota, CloudQuotaError, collectCloudFileSizes, readAllRows, sumSizes, type CloudObject } from "./cloud-usage";
 
 const file = (name: string, size: number): CloudObject => ({ name, id: `id-${name}`, metadata: { size } });
 const dir = (name: string): CloudObject => ({ name, id: null });
@@ -32,5 +32,13 @@ describe("assertWithinQuota", () => {
 
   it("lets a full app shrink a file", () => {
     expect(() => assertWithinQuota(500, 40, 10, 100)).not.toThrow();
+  });
+});
+
+describe("readAllRows", () => {
+  it("reads past the 1000-row limit of one request", async () => {
+    const all = Array.from({ length: 2000 }, (_, index) => index);
+    const rows = await readAllRows(async (from, to) => all.slice(from, to + 1));
+    expect(rows).toEqual(all);
   });
 });

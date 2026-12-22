@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { assertWithinQuota, CloudQuotaError, collectCloudFileSizes, sumSizes } from "@/lib/cloud-usage";
+import { assertWithinQuota, CloudQuotaError, collectCloudFileSizes, readAllRows, sumSizes } from "@/lib/cloud-usage";
 import { decodeStorageName, decodeStoragePath, encodeStorageName, encodeStoragePath } from "@/lib/storage-key";
 import { createClient } from "@/utils/supabase/server";
 
@@ -67,16 +67,18 @@ async function readUsage(client: CloudClient, bucket: string, userId: string, ap
       if (error) throw new Error(error.message);
       return data ?? [];
     }).then((sizes) => new Map([...sizes].map(([path, size]) => [decodeStoragePath(path), size] as const))),
-    client
-      .from("webos_app_cloud_kv")
-      .select("key, size_bytes")
-      .eq("owner_id", userId)
-      .eq("app_id", appId)
-      .then(({ data, error }) => {
-        // Without migration 0008 this role cannot store any key; files must keep working.
-        if (error && error.code !== PG_PERMISSION_DENIED) throw new Error(error.message);
-        return new Map((data ?? []).map((row) => [String(row.key), Number(row.size_bytes ?? 0)]));
-      }),
+    readAllRows(async (from, to) => {
+      const { data, error } = await client
+        .from("webos_app_cloud_kv")
+        .select("key, size_bytes")
+        .eq("owner_id", userId)
+        .eq("app_id", appId)
+        .order("key", { ascending: true })
+        .range(from, to);
+      // Without migration 0008 this role cannot store any key; files must keep working.
+      if (error && error.code !== PG_PERMISSION_DENIED) throw new Error(error.message);
+      return data ?? [];
+    }).then((rows) => new Map(rows.map((row) => [String(row.key), Number(row.size_bytes ?? 0)]))),
   ]);
   return { fileSizes, kvSizes, usedBytes: sumSizes(fileSizes.values()) + sumSizes(kvSizes.values()) };
 }
@@ -133,14 +135,18 @@ export async function GET(
     }
 
     if (route === "kv/keys") {
-      const { data, error } = await client
-        .from("webos_app_cloud_kv")
-        .select("key, value, value_type, size_bytes, updated_at")
-        .eq("owner_id", userId)
-        .eq("app_id", appId)
-        .order("key", { ascending: true });
-      if (error) return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${error.message}` }, { status: 500 });
-      return NextResponse.json(data ?? []);
+      const rows = await readAllRows(async (from, to) => {
+        const { data, error } = await client
+          .from("webos_app_cloud_kv")
+          .select("key, value, value_type, size_bytes, updated_at")
+          .eq("owner_id", userId)
+          .eq("app_id", appId)
+          .order("key", { ascending: true })
+          .range(from, to);
+        if (error) throw new Error(error.message);
+        return data ?? [];
+      });
+      return NextResponse.json(rows);
     }
 
     if (route === "files/list") {
