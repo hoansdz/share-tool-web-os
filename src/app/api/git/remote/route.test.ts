@@ -185,4 +185,61 @@ describe("/api/git/remote provider behaviour", () => {
     expect(res.status).toBe(422);
     expect(fetchMock.mock.calls.every(([, init]) => init?.method !== "POST")).toBe(true);
   });
+
+  it("pushes file names with spaces and Vietnamese letters", async () => {
+    const path = "ghi chú/Kế hoạch a..b (1).md";
+    const fetchMock = stub((_url, init) =>
+      init?.method === "POST" ? { commit: { sha: "abcdef123" } } : new Response("{}", { status: 404 }),
+    );
+    const { body } = await call({
+      action: "push",
+      config: config("gitea"),
+      message: "m",
+      updates: [{ path, content: "x" }],
+    });
+    expect(body).toMatchObject({ ok: true });
+    const creation = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+    expect(creation?.[0]).toBe(
+      `https://git.example.com/api/v1/repos/team/app/contents/${path.split("/").map(encodeURIComponent).join("/")}`,
+    );
+  });
+
+  it.each(["/a.txt", "a/../b.txt", "./a.txt", "a//b.txt", "a\\b.txt", "a\nb.txt", ".git/config", "a\ud800.txt"])(
+    "rejects the unsafe path %j and names it",
+    async (path) => {
+      const fetchMock = stub(() => ({}));
+      const { status, body } = await call({
+        action: "push",
+        config: config("github"),
+        message: "m",
+        updates: [{ path, content: "x" }],
+      });
+      expect(status).toBe(400);
+      expect(String(body.error)).toContain(JSON.stringify(path));
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps the executable mode of a script on GitHub", async () => {
+    const fetchMock = stub((url, init) => {
+      if (url.pathname.includes("/git/ref/")) return { object: { sha: "head" } };
+      if (init?.method) return { sha: "abcdef123" };
+      if (url.pathname.includes("/git/commits/")) return { tree: { sha: "tree" } };
+      return { tree: [{ path: "run.sh", mode: "100755", type: "blob", sha: "s" }] };
+    });
+    await call({
+      action: "push",
+      config: config("github"),
+      message: "m",
+      updates: [
+        { path: "run.sh", content: "x" },
+        { path: "new.txt", content: "y" },
+      ],
+    });
+    const tree = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith("/git/trees") && init?.method === "POST");
+    expect(JSON.parse(String(tree?.[1]?.body)).tree.map((item: { mode: string }) => item.mode)).toEqual([
+      "100755",
+      "100644",
+    ]);
+  });
 });

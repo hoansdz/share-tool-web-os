@@ -9,7 +9,7 @@ const MAX_FILES = 60;
 const MAX_FILE_BYTES = 128 * 1024;
 const MAX_TOTAL_BYTES = 1024 * 1024;
 
-const REL_PATH_RE = /^(?!\/)(?!.*\.\.)[A-Za-z0-9._\-\/]+$/;
+const MAX_REL_PATH_LENGTH = 512;
 const REPO_RE = /^[A-Za-z0-9_.\-]+(?:\/[A-Za-z0-9_.\-]+)+$/;
 const REPO_ERROR = "Tên kho phải theo định dạng chu-so-huu/ten-kho";
 const BRANCH_RE = /^[A-Za-z0-9._\-\/]+$/;
@@ -20,6 +20,20 @@ function isValidRepo(provider: string, repo: string): boolean {
   if (segments.some((segment) => segment === "." || segment === "..")) return false;
   return provider === "gitlab" || segments.length === 2;
 }
+
+/** Any file name Git hosts accept, spaces and Vietnamese included, that stays inside the project folder. */
+function isSafeRelPath(path: string): boolean {
+  if (!path || path.length > MAX_REL_PATH_LENGTH) return false;
+  // Lone surrogates cannot be URL-encoded.
+  if (/[\\\p{Cc}\p{Cs}]/u.test(path)) return false;
+  return path
+    .split("/")
+    .every((segment) => segment !== "" && segment !== "." && segment !== ".." && segment.toLowerCase() !== ".git");
+}
+
+const relPathSchema = z.string().refine(isSafeRelPath, {
+  error: (issue) => `Đường dẫn tệp không hợp lệ: ${JSON.stringify(String(issue.input).slice(0, 120))}`,
+});
 
 const configSchema = z.object({
   provider: z.enum(["github", "gitlab", "gitea"]),
@@ -41,12 +55,12 @@ const requestSchema = z.discriminatedUnion("action", [
     updates: z
       .array(
         z.object({
-          path: z.string().regex(REL_PATH_RE, "Đường dẫn tệp không hợp lệ"),
+          path: relPathSchema,
           content: z.string(),
         }),
       )
       .max(MAX_FILES, `Mỗi lần chỉ đẩy được tối đa ${MAX_FILES} tệp`),
-    deletes: z.array(z.string().regex(REL_PATH_RE, "Đường dẫn tệp không hợp lệ")).max(MAX_FILES).default([]),
+    deletes: z.array(relPathSchema).max(MAX_FILES).default([]),
   }),
 ]);
 
@@ -272,6 +286,15 @@ async function handleGithub(payload: z.infer<typeof requestSchema>) {
   // push
   if (!config.token) throw new Error("Cần mã truy cập (token) để đẩy thay đổi lên GitHub.");
   const treeItems: Array<{ path: string; mode: string; type: string; sha: string | null }> = [];
+  // The new tree entry replaces the old one, so an executable script must keep its mode.
+  const executables = new Set<string>();
+  if (payload.updates.length > 0) {
+    const current = await fetchJson<{ tree?: Array<{ path: string; mode?: string }> }>(
+      `${api}/repos/${owner}/${repo}/git/trees/${commitData.tree.sha}?recursive=1`,
+      { headers },
+    );
+    for (const item of current.tree ?? []) if (item.mode === "100755") executables.add(item.path);
+  }
   for (const item of payload.updates) {
     if (Buffer.byteLength(item.content, "utf8") > MAX_FILE_BYTES) {
       throw new Error(`Tệp vượt giới hạn 128 KB: ${item.path}`);
@@ -283,7 +306,7 @@ async function handleGithub(payload: z.infer<typeof requestSchema>) {
     });
     treeItems.push({
       path: `${prefix}${item.path}`,
-      mode: "100644",
+      mode: executables.has(`${prefix}${item.path}`) ? "100755" : "100644",
       type: "blob",
       sha: createdBlob.sha,
     });
