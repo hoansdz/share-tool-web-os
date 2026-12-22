@@ -14,6 +14,11 @@ function resolveJsonArray(pool: WidgetHandlePool, rawItems: string[]): unknown[]
   });
 }
 
+/** Menu entries may be `MenuItem(...)` handles or plain strings; a string is both the label and the value sent to onSelect. */
+function resolveMenuItems(pool: WidgetHandlePool, rawItems: string[]): unknown[] {
+  return resolveJsonArray(pool, rawItems).map((item) => (typeof item === "string" ? { id: item, label: item } : item));
+}
+
 function parseJsonOr<T>(raw: string, fallback: T): T {
   const trimmed = raw.trim();
   if (!trimmed) return fallback;
@@ -562,7 +567,7 @@ export function createDesignSystemUiMethods(
           type: "dropdownbutton",
           id: asString(id),
           label: asString(label),
-          items: resolveJsonArray(pool, asStringList(items)),
+          items: resolveMenuItems(pool, asStringList(items)),
           tone: asString(tone) || "outline",
           ...(asString(icon) ? { icon: asString(icon) } : {}),
           ...(asNumber(disabled) === 1 ? { disabled: true } : {}),
@@ -575,7 +580,7 @@ export function createDesignSystemUiMethods(
           type: "splitbutton",
           id: asString(id),
           label: asString(label),
-          items: resolveJsonArray(pool, asStringList(items)),
+          items: resolveMenuItems(pool, asStringList(items)),
           tone: asString(tone) || "primary",
           ...(asNumber(disabled) === 1 ? { disabled: true } : {}),
         },
@@ -635,7 +640,7 @@ export function createDesignSystemUiMethods(
         {
           type: "actionmenu",
           id: asString(id),
-          items: resolveJsonArray(pool, asStringList(items)),
+          items: resolveMenuItems(pool, asStringList(items)),
           ...(asString(label) ? { label: asString(label) } : {}),
         },
         asString(modifier),
@@ -1084,7 +1089,7 @@ export function createDesignSystemUiMethods(
       ),
 
     // 7. Chart & Graphics
-    ui_chart: (chartType, title, seriesJson, labels = [], height = 200, value = 0, max = 100, unit = "", showLegend = 1, modifier = "") =>
+    ui_chart: (chartType, title, seriesJson, labels = [], height = 200, value = 0, max = 0, unit = "", showLegend = 1, modifier = "") =>
       alloc(
         {
           type: "chart",
@@ -1094,7 +1099,8 @@ export function createDesignSystemUiMethods(
           labels: asStringList(labels),
           height: Math.max(40, Math.min(800, Math.trunc(asNumber(height)))),
           value: asNumber(value),
-          max: asNumber(max) || 100,
+          // 0 = scale to the data (a gauge falls back to 100).
+          ...(asNumber(max) > 0 ? { max: asNumber(max) } : {}),
           ...(asString(unit) ? { unit: asString(unit) } : {}),
           showLegend: asNumber(showLegend) === 1,
         },

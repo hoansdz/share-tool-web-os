@@ -158,7 +158,7 @@ export function LocalTerminalPane({
                   setHistoryIdx(next);
                   setDraft(cmdHistory[next] ?? "");
                 }
-              } else if (event.key === "Tab") {
+              } else if (event.key === "Tab" && !event.altKey) {
                 event.preventDefault();
                 void autocompleteLocalInput(draft, cwd).then((completed) => {
                   if (completed !== null) setDraft(completed);

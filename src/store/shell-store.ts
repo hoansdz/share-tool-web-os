@@ -348,8 +348,8 @@ export const useShellStore = create<ShellState>()((set, get) => ({
     const state = get();
     const candidates = state.order
       .map((id) => state.windows[id])
-      .filter((win): win is WindowRecord => Boolean(win && win.visible && !win.embedded))
-      .sort((a, b) => b.z - a.z);
+      // Opening order, not z: focusing raises z, so a z-sorted ring only ever swaps the top two windows.
+      .filter((win): win is WindowRecord => Boolean(win && win.visible && !win.embedded));
     if (candidates.length === 0) return;
     if (candidates.length === 1) {
       get().focusWindow(candidates[0].windowId);
@@ -364,9 +364,17 @@ export const useShellStore = create<ShellState>()((set, get) => ({
     set((state) => {
       const win = state.windows[windowId];
       if (!win || win.visible === visible) return state;
+      if (visible && !win.embedded) {
+        const z = nextZ(state.zCounter, win.alwaysOnTop);
+        return {
+          windows: { ...state.windows, [windowId]: { ...win, visible, minimized: false, z } },
+          activeId: windowId,
+          zCounter: state.zCounter + 1,
+          launcherOpen: false,
+        };
+      }
       const windows = { ...state.windows, [windowId]: { ...win, visible, ...(visible ? { minimized: false } : {}) } };
-      const activeId = visible ? windowId : state.activeId === windowId ? topVisible(windows, state.order) : state.activeId;
-      return { windows, activeId };
+      return { windows, activeId: state.activeId === windowId ? topVisible(windows, state.order) : state.activeId };
     });
   },
 
@@ -403,7 +411,7 @@ export const useShellStore = create<ShellState>()((set, get) => ({
       const win = state.windows[instanceId];
       if (!win) return state;
       const windows = { ...state.windows, [instanceId]: { ...win, minimized: true } };
-      return { windows, activeId: topVisible(windows, state.order) };
+      return { windows, activeId: state.activeId === instanceId ? topVisible(windows, state.order) : state.activeId };
     });
   },
 
@@ -416,8 +424,12 @@ export const useShellStore = create<ShellState>()((set, get) => ({
       const win = state.windows[instanceId];
       if (!win) return state;
       return {
-        windows: { ...state.windows, [instanceId]: { ...win, maximized: !win.maximized, minimized: false } },
+        windows: {
+          ...state.windows,
+          [instanceId]: { ...win, maximized: !win.maximized, minimized: false, z: nextZ(state.zCounter, win.alwaysOnTop) },
+        },
         activeId: instanceId,
+        zCounter: state.zCounter + 1,
       };
     });
   },
@@ -449,14 +461,14 @@ export const useShellStore = create<ShellState>()((set, get) => ({
           height: Math.max(minH, height),
         };
       }
-      const z = state.zCounter + 1;
+      const z = nextZ(state.zCounter, win.alwaysOnTop);
       return {
         windows: {
           ...state.windows,
           [instanceId]: { ...win, maximized: false, minimized: false, z, rect, unclampedRect: undefined },
         },
         activeId: instanceId,
-        zCounter: z,
+        zCounter: state.zCounter + 1,
       };
     });
   },

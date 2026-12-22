@@ -4,6 +4,7 @@ import { memo } from "react";
 import { cn } from "@/lib/cn";
 import { resolvePaint, type UINode } from "@/runtime/contracts/ui";
 import { modifierStyle } from "../modifier-style";
+import { chartLabelX, chartRange, formatChartValue } from "./chart-geometry";
 
 const DEFAULT_COLORS = [
   "#4f46e5",
@@ -36,16 +37,13 @@ export const ChartNodeView = memo(function ChartNodeView({
   const pad = node.chartType === "sparkline" ? 4 : 28;
   const series = node.series;
   const allVals = series.flatMap((s) => s.data);
-  const maxVal = Math.max(1, node.max ?? (allVals.length ? Math.max(...allVals) : 1));
-  const minVal = node.chartType === "line" || node.chartType === "area" || node.chartType === "sparkline"
-    ? Math.min(0, ...(allVals.length ? allVals : [0]))
-    : 0;
-  const span = Math.max(1, maxVal - minVal);
+  const { min: minVal, max: maxVal, span } = chartRange(allVals, node.max);
   const labels = node.labels ?? [];
 
   if (node.chartType === "gauge") {
-    const val = Math.max(0, Math.min(maxVal, node.value ?? (allVals[0] ?? 0)));
-    const pct = val / maxVal;
+    const gaugeMax = node.max !== undefined && node.max > 0 ? node.max : 100;
+    const val = Math.max(0, Math.min(gaugeMax, node.value ?? (allVals[0] ?? 0)));
+    const pct = val / gaugeMax;
     const angle = -135 + pct * 270;
     return (
       <div
@@ -53,14 +51,16 @@ export const ChartNodeView = memo(function ChartNodeView({
         style={node.modifier ? modifierStyle(node.modifier) : undefined}
       >
         {node.title ? <div className="mb-1 text-[13px] font-semibold text-[var(--os-theme-text)]">{node.title}</div> : null}
-        <svg viewBox="0 0 200 130" className="w-full max-w-[220px]" style={{ height: Math.min(height, 150) }}>
+        <svg viewBox="0 0 200 166" className="w-full max-w-[220px]" style={{ height: Math.min(height, 150) }}>
           <path d={arcPath(100, 105, 72, -135, 135)} fill="none" stroke="var(--os-theme-border-soft)" strokeWidth="14" strokeLinecap="round" />
-          <path d={arcPath(100, 105, 72, -135, angle)} fill="none" stroke="var(--os-theme-primary)" strokeWidth="14" strokeLinecap="round" />
+          {pct > 0 ? (
+            <path d={arcPath(100, 105, 72, -135, angle)} fill="none" stroke="var(--os-theme-primary)" strokeWidth="14" strokeLinecap="round" />
+          ) : null}
           <text x="100" y="98" textAnchor="middle" className="fill-[var(--os-theme-text)] text-[22px] font-bold">
-            {val}{node.unit ?? ""}
+            {formatChartValue(val)}{node.unit ?? ""}
           </text>
           <text x="100" y="116" textAnchor="middle" className="fill-[var(--os-theme-text-muted)] text-[10px]">
-            / {maxVal}{node.unit ?? ""}
+            / {formatChartValue(gaugeMax)}{node.unit ?? ""}
           </text>
         </svg>
       </div>
@@ -69,7 +69,7 @@ export const ChartNodeView = memo(function ChartNodeView({
 
   if (node.chartType === "pie" || node.chartType === "donut") {
     const values = series[0]?.data ?? [];
-    const total = Math.max(1, values.reduce((a, b) => a + Math.max(0, b), 0));
+    const total = values.reduce((a, b) => a + Math.max(0, b), 0) || 1;
     let acc = 0;
     const r = 64;
     const cx = 100;
@@ -121,7 +121,7 @@ export const ChartNodeView = memo(function ChartNodeView({
                   />
                   <span className="text-[var(--os-theme-text)]">{labels[i] ?? `Mục ${i + 1}`}</span>
                   <span className="ml-auto font-mono text-[11px] text-[var(--os-theme-text-muted)]">
-                    {v}{node.unit ?? ""}
+                    {formatChartValue(v)}{node.unit ?? ""}
                   </span>
                 </div>
               ))}
@@ -134,7 +134,8 @@ export const ChartNodeView = memo(function ChartNodeView({
 
   const maxLen = Math.max(1, ...series.map((s) => s.data.length), labels.length);
   const innerW = w - pad * 2;
-  const innerH = height - pad * 2;
+  const innerH = Math.max(1, height - pad * 2);
+  const zeroY = pad + innerH - ((0 - minVal) / span) * innerH;
 
   return (
     <div
@@ -155,9 +156,9 @@ export const ChartNodeView = memo(function ChartNodeView({
             const groupW = innerW / maxLen;
             const barW = Math.max(4, (groupW * 0.72) / Math.max(1, series.length));
             return s.data.map((v, i) => {
-              const bh = (Math.max(0, v) / span) * innerH;
+              const bh = (Math.abs(v) / span) * innerH;
               const x = pad + i * groupW + groupW * 0.14 + si * barW;
-              const y = pad + innerH - bh;
+              const y = v >= 0 ? zeroY - bh : zeroY;
               return <rect key={`${si}-${i}`} x={x} y={y} width={barW - 1} height={bh} rx={3} fill={color} />;
             });
           })
@@ -165,7 +166,7 @@ export const ChartNodeView = memo(function ChartNodeView({
           series.map((s, si) => {
             const color = resolvePaint(s.color) ?? DEFAULT_COLORS[si % DEFAULT_COLORS.length];
             const pts = s.data.map((v, i) => {
-              const x = pad + (s.data.length <= 1 ? innerW / 2 : (i / (s.data.length - 1)) * innerW);
+              const x = chartLabelX(node.chartType, i, s.data.length, pad, innerW);
               const y = pad + innerH - ((v - minVal) / span) * innerH;
               return `${x},${y}`;
             });
@@ -174,19 +175,22 @@ export const ChartNodeView = memo(function ChartNodeView({
               <g key={si}>
                 {node.chartType === "area" && pts.length > 1 ? (
                   <polygon
-                    points={`${pad},${pad + innerH} ${poly} ${pad + innerW},${pad + innerH}`}
+                    points={`${pad},${zeroY} ${poly} ${pad + innerW},${zeroY}`}
                     fill={color}
                     fillOpacity="0.18"
                   />
                 ) : null}
                 <polyline fill="none" stroke={color} strokeWidth="2.2" strokeLinejoin="round" points={poly} />
+                {pts.length === 1 ? (
+                  <circle cx={pts[0].split(",")[0]} cy={pts[0].split(",")[1]} r="3" fill={color} />
+                ) : null}
               </g>
             );
           })
         )}
         {node.chartType !== "sparkline" && labels.length > 0
           ? labels.map((lbl, i) => {
-              const x = pad + (labels.length <= 1 ? innerW / 2 : (i / (labels.length - 1)) * innerW);
+              const x = chartLabelX(node.chartType, i, node.chartType === "bar" ? maxLen : labels.length, pad, innerW);
               return (
                 <text
                   key={i}
@@ -204,7 +208,7 @@ export const ChartNodeView = memo(function ChartNodeView({
       {node.showLegend !== false && series.length > 1 && node.chartType !== "sparkline" ? (
         <div className="flex flex-wrap gap-3 text-[11.5px]">
           {series.map((s, i) => (
-            <span key={s.name} className="inline-flex items-center gap-1.5 text-[var(--os-theme-text-muted)]">
+            <span key={i} className="inline-flex items-center gap-1.5 text-[var(--os-theme-text-muted)]">
               <span
                 className="inline-block size-2.5 rounded-sm"
                 style={{ background: resolvePaint(s.color) ?? DEFAULT_COLORS[i % DEFAULT_COLORS.length] }}

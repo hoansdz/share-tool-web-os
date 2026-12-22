@@ -86,6 +86,7 @@ describe("WebOS Design System for Autolang", () => {
 @import("ui/calendar")
 @import("ui/chart")
 @import("ui/canvas")
+@import("ui/overlay")
 
 class DesignSystemDemo extends Application {
     var activeTab: String = "notes"
@@ -114,6 +115,8 @@ class DesignSystemDemo extends Application {
                 BreadcrumbItem("cur", "Ghi chú")
             ]),
             Row([
+                DropdownButton("Thao tác", ["Sửa", "Xóa"], id = "demo.menu"),
+                ActionMenu([MenuItem("Đổi tên", id = "rename"), "Nhân bản"], id = "demo.more"),
                 Button("Lưu", tone = ButtonTone.PRIMARY, icon = "save", size = ButtonSize.SM),
                 Button("Xóa", tone = ButtonTone.DANGER, disabled = true),
                 Button("Liên kết", tone = ButtonTone.LINK),
@@ -159,7 +162,8 @@ class DesignSystemDemo extends Application {
             DataGrid(
                 columnsJson = "[{\\"key\\":\\"name\\",\\"label\\":\\"Tên\\",\\"sortable\\":true}]",
                 rows = [Cells(["WebOS"])],
-                caption = "Danh mục"
+                caption = "Danh mục",
+                editable = true
             ),
             BarChart(
                 seriesJson = "[{\\"name\\":\\"Tác vụ\\",\\"data\\":[3,5,2,8]}]",
@@ -216,6 +220,14 @@ class DesignSystemDemo extends Application {
       expect(html).toContain("Họp nhóm");
       expect(html).toContain("Thiết kế UI");
       expect(html).toContain("Thống kê tuần");
+      // Scaled to the data, not to a fixed 100: the tallest bar fills the plot.
+      expect(JSON.stringify(validated.schema)).not.toMatch(/"chartType":"bar"[^}]*"max":100/);
+      // The gauge sweeps 270°, so its ends sit below the old 130-high box.
+      expect(html).toContain('viewBox="0 0 200 166"');
+      expect(html).toContain('aria-label="Tên" class="w-full rounded border border-transparent');
+      const schemaText = JSON.stringify(validated.schema);
+      expect(schemaText).toContain('"items":[{"id":"Sửa","label":"Sửa"},{"id":"Xóa","label":"Xóa"}]');
+      expect(schemaText).toContain('{"id":"Nhân bản","label":"Nhân bản"}');
       expect(html).toContain("var(--os-theme-surface)");
       expect(html).toContain("Ctrl+K");
       expect(html).toContain("os-textarea-dark");

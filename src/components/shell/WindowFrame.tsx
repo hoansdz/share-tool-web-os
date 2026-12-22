@@ -45,7 +45,7 @@ export const WindowFrame = memo(function WindowFrame({ instanceId }: { instanceI
   const rememberFocus = useCallback((event: FocusEvent<HTMLDivElement>) => {
     const target = event.target;
     if (!(target instanceof HTMLElement) || !event.currentTarget.contains(target)) return;
-    if (!target.closest(".os-titlebar-surface")) lastFocusRef.current = target;
+    if (target !== event.currentTarget && !target.closest(".os-titlebar-surface")) lastFocusRef.current = target;
   }, []);
 
   // Coming back from the taskbar or Alt+Tab, typing should go to the app again, not to the taskbar button.
@@ -55,9 +55,11 @@ export const WindowFrame = memo(function WindowFrame({ instanceId }: { instanceI
     pointerActivatedRef.current = false;
     const last = lastFocusRef.current;
     const focused = document.activeElement;
-    if (byPointer || !last?.isConnected) return;
+    if (byPointer) return;
     if (contentRef.current?.contains(focused) || focused?.closest("[aria-modal='true']")) return;
-    last.focus({ preventScroll: true });
+    if (last?.isConnected) last.focus({ preventScroll: true });
+    // Nothing in this window was ever focused: at least take the keyboard away from the window behind.
+    else if (focused?.closest(".os-window")) contentRef.current?.focus({ preventScroll: true });
   }, [active]);
 
   const onFocus = useCallback(() => {
@@ -109,7 +111,7 @@ export const WindowFrame = memo(function WindowFrame({ instanceId }: { instanceI
         });
       }}
     >
-      <div ref={contentRef} className="h-full" onFocusCapture={rememberFocus}>
+      <div ref={contentRef} tabIndex={-1} className="h-full outline-none" onFocusCapture={rememberFocus}>
         <WindowChrome instanceId={instanceId} manifest={manifest} />
       </div>
     </Rnd>

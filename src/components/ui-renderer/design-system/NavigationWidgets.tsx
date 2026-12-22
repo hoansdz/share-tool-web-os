@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import type { UINavigationItem, UINode } from "@/runtime/contracts/ui";
 import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
 import { modifierStyle } from "../modifier-style";
+import { ModalLayer, useDismiss } from "./overlay";
 import { RenderIcon } from "./icons";
 import type { RenderChildFn } from "./types";
 
@@ -180,12 +181,11 @@ export const DrawerNodeView = memo(function DrawerNodeView({
   if (!node.open) return null;
   const side = node.side === "right" ? "right" : "left";
   return (
-    <div
+    <ModalLayer
       className="fixed inset-0 z-50 flex bg-slate-950/35"
       style={{ justifyContent: side === "right" ? "flex-end" : "flex-start" }}
-      role="dialog"
-      aria-modal="true"
-      aria-label={node.title || "Ngăn điều hướng"}
+      label={node.title || "Ngăn điều hướng"}
+      onEscape={() => dispatchToolEvent(instanceId, "click", node.closeId, "")}
     >
       <div
         className="flex h-full w-72 max-w-[85vw] flex-col gap-3 border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] p-3.5 shadow-xl"
@@ -212,7 +212,7 @@ export const DrawerNodeView = memo(function DrawerNodeView({
           {node.children.map((child, i) => renderChild(child, child.id ?? `drawer-${i}`))}
         </div>
       </div>
-    </div>
+    </ModalLayer>
   );
 });
 
@@ -277,8 +277,10 @@ export const MenuBarNodeView = memo(function MenuBarNodeView({
   instanceId: string;
 }) {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const rootRef = useDismiss<HTMLDivElement>(openMenuId !== null, () => setOpenMenuId(null));
   return (
     <div
+      ref={rootRef}
       className="relative flex flex-wrap items-center gap-1 rounded-lg border border-[var(--os-theme-border-soft)] bg-[var(--os-theme-surface)] px-2 py-1"
       role="menubar"
       style={node.modifier ? modifierStyle(node.modifier) : undefined}

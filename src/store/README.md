@@ -31,7 +31,9 @@ Logs/metrics hiện chưa có UI riêng; đây là chỗ để gắn bảng "Pro
 
 `WindowRecord` tách biệt `windowId`, `instanceId` và `appId`, bổ sung `kind` (`main | secondary | dialog | modal | tool | popup | embedded`), `parentWindowId`, `visible`, `alwaysOnTop` và `embedded`. `InstanceRecord` giữ `mainWindowId`, `windowIds` và `windowSchemas` để các cửa sổ cùng phiên dùng chung runtime nhưng có cây giao diện riêng.
 
-Các action mới: `openSecondaryWindow`, `closeWindowOnly`, `setWindowVisibility`, `setWindowAlwaysOnTop`, `setWindowEmbedded`, `setWindowSchema`, `cycleFocusWindow` (hỗ trợ `Alt+Tab` / `Alt+Shift+Tab`).
+Các action mới: `openSecondaryWindow`, `closeWindowOnly`, `setWindowVisibility`, `setWindowAlwaysOnTop`, `setWindowEmbedded`, `setWindowSchema`, `cycleFocusWindow` (hỗ trợ `Alt+Tab` / `Alt+Shift+Tab`; ô nhập tự xử lý phím Tab phải bỏ qua khi `event.altKey`, nếu không sẽ chặn phím tắt này).
+
+`cycleFocusWindow` đi theo thứ tự mở cửa sổ, không theo z, để lần lượt tới được mọi cửa sổ. Mọi action kích hoạt một cửa sổ (hiện lại, phóng to, ghim cạnh) đều đưa nó lên trên qua `nextZ()`. Thu nhỏ cửa sổ nền không đổi `activeId`.
 
 ## Khôi phục kích thước cửa sổ
 

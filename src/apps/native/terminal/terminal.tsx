@@ -358,6 +358,8 @@ function TerminalWorkspace({ directory, agentLaunchRequest }: TerminalProps) {
       const searchAddon = new searchMod.SearchAddon();
       term.loadAddon(fitAddon);
       term.loadAddon(searchAddon);
+      // xterm cancels every Tab it sees, which would block the desktop's Alt+Tab.
+      term.attachCustomKeyEventHandler((event: KeyboardEvent) => !(event.altKey && event.key === "Tab"));
       term.open(hostEl);
       fitAddon.fit();
 

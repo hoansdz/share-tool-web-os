@@ -150,10 +150,16 @@ export const DataGridNodeView = memo(function DataGridNodeView({
                   const val = row.cells[ci] ?? "";
                   return (
                     <td key={col.key}>
-                      {node.editable && col.editable ? (
+                      {node.editable && col.editable !== false ? (
                         <input
+                          // Remounts when the app changes the cell, otherwise it keeps showing the old text.
+                          key={val}
                           defaultValue={val}
+                          aria-label={col.label}
                           onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
+                          }}
                           onBlur={(e) => {
                             if (e.target.value !== val) {
                               dispatchToolEvent(
@@ -174,6 +180,13 @@ export const DataGridNodeView = memo(function DataGridNodeView({
                 })}
               </tr>
             ))}
+            {visible.length === 0 ? (
+              <tr>
+                <td colSpan={node.columns.length} className="text-center text-[var(--os-theme-text-muted)]">
+                  {query.trim() ? "Không có dòng nào khớp." : "Chưa có dữ liệu."}
+                </td>
+              </tr>
+            ) : null}
           </tbody>
         </table>
       </div>
@@ -185,7 +198,7 @@ export const DataGridNodeView = memo(function DataGridNodeView({
               type="button"
               disabled={safePage <= 1}
               aria-label="Trang trước"
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              onClick={() => setPage(safePage - 1)}
               className="os-button os-button-outline os-button-sm"
             >
               <ChevronLeft className="size-3.5" aria-hidden />
@@ -194,7 +207,7 @@ export const DataGridNodeView = memo(function DataGridNodeView({
               type="button"
               disabled={safePage >= totalPages}
               aria-label="Trang sau"
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              onClick={() => setPage(safePage + 1)}
               className="os-button os-button-outline os-button-sm"
             >
               <ChevronRight className="size-3.5" aria-hidden />
@@ -329,7 +342,7 @@ export const WeekCalendarNodeView = memo(function WeekCalendarNodeView({
     const start = new Date(y || 2026, (m || 1) - 1, d || 1);
     return Array.from({ length: 7 }, (_, i) => {
       const cur = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
-      return { iso: toIsoDate(cur), label: `${WEEKDAY_LABELS[i]} ${cur.getDate()}/${cur.getMonth() + 1}` };
+      return { iso: toIsoDate(cur), label: `${WEEKDAY_LABELS[(cur.getDay() + 6) % 7]} ${cur.getDate()}/${cur.getMonth() + 1}` };
     });
   }, [node.weekStart]);
 
@@ -388,6 +401,7 @@ export const AgendaNodeView = memo(function AgendaNodeView({
       list.push(ev);
       map.set(ev.date, list);
     }
+    for (const list of map.values()) list.sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""));
     return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [node.items]);
 
@@ -779,12 +793,15 @@ export const VirtualListNodeView = memo(function VirtualListNodeView({
   const itemHeight = node.itemHeight ?? 48;
   const height = node.height ?? 340;
   const [scrollTop, setScrollTop] = useState(0);
+  const isEmpty = node.items.length === 0;
+  // The scroller is recreated at the top once an emptied list fills up again.
+  if (isEmpty && scrollTop !== 0) setScrollTop(0);
   const totalHeight = node.items.length * itemHeight;
   const start = Math.max(0, Math.floor(scrollTop / itemHeight) - 3);
   const visibleCount = Math.ceil(height / itemHeight) + 6;
   const end = Math.min(node.items.length, start + visibleCount);
 
-  if (node.items.length === 0) {
+  if (isEmpty) {
     return (
       <div className="rounded-xl border border-[var(--os-theme-border-soft)] bg-[var(--os-theme-surface)] p-4 text-center text-[12.5px] text-[var(--os-theme-text-muted)]">
         {node.emptyText || "Danh sách trống."}

@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import type { UINode } from "@/runtime/contracts/ui";
 import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
 import { modifierStyle } from "../modifier-style";
+import { useDismiss } from "./overlay";
 import { RenderIcon } from "./icons";
 import { buttonSizeClass, buttonToneClass, type RenderChildFn } from "./types";
 
@@ -41,8 +42,13 @@ export const DropdownButtonNodeView = memo(function DropdownButtonNodeView({
   instanceId: string;
 }) {
   const [open, setOpen] = useState(false);
+  const rootRef = useDismiss<HTMLDivElement>(open, () => setOpen(false));
   return (
-    <div className="relative inline-flex" style={node.modifier ? modifierStyle(node.modifier) : undefined}>
+    <div
+      ref={rootRef}
+      className="relative inline-flex"
+      style={node.modifier ? modifierStyle(node.modifier) : undefined}
+    >
       <button
         type="button"
         disabled={node.disabled}
@@ -92,8 +98,13 @@ export const SplitButtonNodeView = memo(function SplitButtonNodeView({
 }) {
   const [open, setOpen] = useState(false);
   const toneCls = buttonToneClass(node.tone);
+  const rootRef = useDismiss<HTMLDivElement>(open, () => setOpen(false));
   return (
-    <div className="relative inline-flex" style={node.modifier ? modifierStyle(node.modifier) : undefined}>
+    <div
+      ref={rootRef}
+      className="relative inline-flex"
+      style={node.modifier ? modifierStyle(node.modifier) : undefined}
+    >
       <div className="inline-flex overflow-hidden rounded-lg">
         <button
           type="button"
@@ -107,6 +118,7 @@ export const SplitButtonNodeView = memo(function SplitButtonNodeView({
           type="button"
           disabled={node.disabled}
           aria-label="Mở menu tùy chọn"
+          aria-haspopup="menu"
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
           className={cn("os-button rounded-l-none border-l border-white/20 px-2", toneCls)}
@@ -318,8 +330,13 @@ export const ActionMenuNodeView = memo(function ActionMenuNodeView({
   instanceId: string;
 }) {
   const [open, setOpen] = useState(false);
+  const rootRef = useDismiss<HTMLDivElement>(open, () => setOpen(false));
   return (
-    <div className="relative inline-flex" style={node.modifier ? modifierStyle(node.modifier) : undefined}>
+    <div
+      ref={rootRef}
+      className="relative inline-flex"
+      style={node.modifier ? modifierStyle(node.modifier) : undefined}
+    >
       <button
         type="button"
         aria-label={node.label || "Menu thao tác"}

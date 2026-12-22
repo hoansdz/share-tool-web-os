@@ -141,6 +141,62 @@ describe("ShellStore multi-instance & multi-window", () => {
   });
 });
 
+describe("focus and stacking", () => {
+  beforeEach(() => {
+    useShellStore.setState({
+      apps: {}, windows: {}, instances: {}, order: [], activeId: null, zCounter: 1, launcherOpen: false,
+    });
+    for (const id of ["w1", "w2", "w3"]) {
+      useShellStore.getState().openWindow({
+        instanceId: id,
+        appId: id,
+        rect: { x: 0, y: 0, width: 300, height: 200 },
+      });
+    }
+  });
+  const state = () => useShellStore.getState();
+  const isOnTop = (id: string) => Object.entries(state().windows).every(([key, w]) => key === id || w.z < state().windows[id].z);
+
+  it("reaches every window with Alt+Tab instead of swapping the top two", () => {
+    const visited = [1, 2, 3].map(() => {
+      state().cycleFocusWindow(1);
+      return state().activeId;
+    });
+    expect([...visited].sort()).toEqual(["w1", "w2", "w3"]);
+  });
+
+  it("raises a window that is shown again and closes the launcher", () => {
+    state().setWindowVisibility("w1", false);
+    useShellStore.setState({ launcherOpen: true });
+    state().setWindowVisibility("w1", true);
+    expect(state().activeId).toBe("w1");
+    expect(isOnTop("w1")).toBe(true);
+    expect(state().launcherOpen).toBe(false);
+  });
+
+  it("raises a background window when it is maximized", () => {
+    state().toggleMaximize("w1");
+    expect(isOnTop("w1")).toBe(true);
+  });
+
+  it("keeps the active window when another one is minimized", () => {
+    state().focusWindow("w1");
+    state().minimizeWindow("w2");
+    expect(state().activeId).toBe("w1");
+    state().minimizeWindow("w1");
+    expect(state().activeId).toBe("w3");
+  });
+
+  it("keeps an always-on-top window above the others after snapping", () => {
+    vi.stubGlobal("window", { innerWidth: 1280, innerHeight: 860 });
+    state().setWindowAlwaysOnTop("w1", true);
+    state().snapWindow("w1", "left");
+    state().focusWindow("w2");
+    vi.unstubAllGlobals();
+    expect(isOnTop("w1")).toBe(true);
+  });
+});
+
 describe("viewport changes", () => {
   afterEach(() => vi.unstubAllGlobals());
 

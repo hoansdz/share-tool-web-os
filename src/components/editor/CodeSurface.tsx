@@ -793,7 +793,7 @@ export const CodeSurface = memo(function CodeSurface({
           } else if (event.key === "F2" && onRenameShortcut) {
             event.preventDefault();
             onRenameShortcut(fileOffset(event.currentTarget.selectionStart));
-          } else if (event.key === "Tab" && !readOnly && !isComposing) {
+          } else if (event.key === "Tab" && !event.altKey && !readOnly && !isComposing) {
             event.preventDefault();
             const target = event.currentTarget;
             const indentUnit = detectIndentUnit(text, lang);

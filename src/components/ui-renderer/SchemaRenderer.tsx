@@ -27,6 +27,7 @@ import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
 import { MarkdownNode } from "@/components/editor/MarkdownNode";
 import { editorChanges } from "@/runtime/shell/editor-changes";
 import { ImageNode } from "./ImageNode";
+import { ModalLayer } from "./design-system/overlay";
 import { modifierStyle } from "./modifier-style";
 import { RenderIcon } from "./design-system/icons";
 import { buttonSizeClass, buttonToneClass } from "./design-system/types";
@@ -1633,11 +1634,10 @@ function renderNode(
     case "modal":
       if (!node.open) return null;
       return (
-        <div
+        <ModalLayer
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label={node.title}
+          label={node.title}
+          onEscape={() => dispatchToolEvent(instanceId, "click", node.closeId, "")}
         >
           <div
             className="os-modal flex w-full flex-col overflow-hidden rounded-xl border border-[var(--os-line)] bg-[var(--os-surface-strong)] shadow-xl"
@@ -1685,7 +1685,7 @@ function renderNode(
               </div>
             ) : null}
           </div>
-        </div>
+        </ModalLayer>
       );
 
     // 1. Navigation

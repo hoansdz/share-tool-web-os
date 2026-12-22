@@ -705,7 +705,7 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
         );
         return true;
       }
-      if (event.key === "Enter" || event.key === "Tab") {
+      if (event.key === "Enter" || (event.key === "Tab" && !event.altKey)) {
         const picked = completion.items[completion.activeIndex];
         if (picked) {
           event.preventDefault();

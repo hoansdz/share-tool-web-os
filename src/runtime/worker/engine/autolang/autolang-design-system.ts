@@ -1172,7 +1172,7 @@ fun Chart(
     title: String = "",
     height: Int = 200,
     value: Double = 0.0,
-    max: Double = 100.0,
+    max: Double = 0.0,
     unit: String = "",
     showLegend: Bool = true,
     modifier: String = ""
@@ -1182,27 +1182,27 @@ fun Chart(
 }
 
 fun LineChart(seriesJson: String, labels: String[] = [], title: String = "", height: Int = 200, modifier: String = ""): Widget {
-    return Chart(ChartType.LINE, seriesJson, labels, title, height, 0.0, 100.0, "", true, modifier)
+    return Chart(ChartType.LINE, seriesJson, labels, title, height, 0.0, 0.0, "", true, modifier)
 }
 
 fun BarChart(seriesJson: String, labels: String[] = [], title: String = "", height: Int = 200, modifier: String = ""): Widget {
-    return Chart(ChartType.BAR, seriesJson, labels, title, height, 0.0, 100.0, "", true, modifier)
+    return Chart(ChartType.BAR, seriesJson, labels, title, height, 0.0, 0.0, "", true, modifier)
 }
 
 fun PieChart(seriesJson: String, labels: String[] = [], title: String = "", height: Int = 200, modifier: String = ""): Widget {
-    return Chart(ChartType.PIE, seriesJson, labels, title, height, 0.0, 100.0, "", true, modifier)
+    return Chart(ChartType.PIE, seriesJson, labels, title, height, 0.0, 0.0, "", true, modifier)
 }
 
 fun DonutChart(seriesJson: String, labels: String[] = [], title: String = "", height: Int = 200, modifier: String = ""): Widget {
-    return Chart(ChartType.DONUT, seriesJson, labels, title, height, 0.0, 100.0, "", true, modifier)
+    return Chart(ChartType.DONUT, seriesJson, labels, title, height, 0.0, 0.0, "", true, modifier)
 }
 
 fun AreaChart(seriesJson: String, labels: String[] = [], title: String = "", height: Int = 200, modifier: String = ""): Widget {
-    return Chart(ChartType.AREA, seriesJson, labels, title, height, 0.0, 100.0, "", true, modifier)
+    return Chart(ChartType.AREA, seriesJson, labels, title, height, 0.0, 0.0, "", true, modifier)
 }
 
 fun Sparkline(seriesJson: String, height: Int = 48, modifier: String = ""): Widget {
-    return Chart(ChartType.SPARKLINE, seriesJson, [], "", height, 0.0, 100.0, "", false, modifier)
+    return Chart(ChartType.SPARKLINE, seriesJson, [], "", height, 0.0, 0.0, "", false, modifier)
 }
 
 fun Gauge(value: Double, max: Double = 100.0, unit: String = "%", title: String = "", height: Int = 150, modifier: String = ""): Widget {

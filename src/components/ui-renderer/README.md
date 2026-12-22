@@ -14,6 +14,8 @@ Bộ kết xuất mở rộng được tách mô-đun dưới `src/components/ui
 - `DataDisplayWidgets.tsx`: `datagrid`, `calendar` (đồng bộ `month` từ bên ngoài và hỗ trợ `showNavigation`), `weekcalendar`, `agenda`, `timeline`, `kanban`, `avatar`, `tag`, `keyvalue`, `descriptionlist`, `accordion`, `emptystate`, `skeleton`, `virtuallist`.
 - `FeedbackWidgets.tsx`: `spinner`, `loadingoverlay`, `snackbar`, `popover`, `bottomsheet`, `sidesheet`, `banner`, `confirmdialog`, `progressring`.
 - `ChartWidgets.tsx`: `chart` (`line`, `bar`, `pie`, `donut`, `area`, `sparkline`, `gauge`) và `canvas` (lệnh vẽ vector SVG an toàn).
+- `chart-geometry.ts`: hàm thuần tính khoảng giá trị và vị trí nhãn. Trục luôn chứa số 0 và mọi giá trị; `max` chỉ nâng trần nên dữ liệu không vẽ ra ngoài khung.
+- `overlay.tsx`: `useDismiss` đóng menu/popover khi bấm ra ngoài hoặc nhấn Escape. `ModalLayer` là lớp nền chung của `modal`, `drawer`, `bottomsheet`, `sidesheet`, `confirmdialog`: nhận tiêu điểm khi mở, trả lại khi đóng, Escape gửi sự kiện đóng. Lớp này không lấy tiêu điểm khỏi cửa sổ khác.
 
 ## Node cơ bản
 
@@ -35,6 +37,8 @@ Bộ kết xuất mở rộng được tách mô-đun dưới `src/components/ui
 
 - Form control luôn có `<label>` (khi node có `label`) hoặc `aria-label`; id DOM sinh bằng `useId` nên nhiều cửa sổ không đụng nhau.
 - `table` dùng `<table>`/`<caption>`/`<th scope="col">`; `alert` dùng `role="alert"|"status"`; `badge` có `aria-live="polite"`; `code` có `translate="no"`.
+- Ô sửa của `datagrid` gắn `key` theo giá trị nên hiện đúng dữ liệu mới khi app đổi bảng.
+- `resizablesplit` dọc cần `height` xác định thì tỉ lệ kéo mới có tác dụng; mỗi ngăn tự cuộn.
 - Text dùng thẻ semantic `h1`/`h2`/`p`; card title là `h3`.
 - Không render HTML thô; mọi chuỗi là text node.
 

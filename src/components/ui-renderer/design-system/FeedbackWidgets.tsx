@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import type { UINode } from "@/runtime/contracts/ui";
 import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
 import { modifierStyle } from "../modifier-style";
+import { ModalLayer, useDismiss } from "./overlay";
 import type { RenderChildFn } from "./types";
 
 export const SpinnerNodeView = memo(function SpinnerNodeView({
@@ -98,8 +99,18 @@ export const PopoverNodeView = memo(function PopoverNodeView({
   renderChild: RenderChildFn;
 }) {
   const [open, setOpen] = useState(Boolean(node.open));
+  const [declaredOpen, setDeclaredOpen] = useState(node.open);
+  if (declaredOpen !== node.open) {
+    setDeclaredOpen(node.open);
+    setOpen(Boolean(node.open));
+  }
+  const rootRef = useDismiss<HTMLDivElement>(open, () => setOpen(false));
   return (
-    <div className="relative inline-flex" style={node.modifier ? modifierStyle(node.modifier) : undefined}>
+    <div
+      ref={rootRef}
+      className="relative inline-flex"
+      style={node.modifier ? modifierStyle(node.modifier) : undefined}
+    >
       <button
         type="button"
         aria-expanded={open}
@@ -130,7 +141,11 @@ export const BottomSheetNodeView = memo(function BottomSheetNodeView({
 }) {
   if (!node.open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end bg-slate-950/35" role="dialog" aria-modal="true">
+    <ModalLayer
+      className="fixed inset-0 z-50 flex items-end bg-slate-950/35"
+      label={node.title || "Chi tiết"}
+      onEscape={() => dispatchToolEvent(instanceId, "click", node.closeId, "")}
+    >
       <div
         className="flex max-h-[85vh] w-full flex-col gap-3 rounded-t-2xl border-t border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] p-4 shadow-2xl"
         style={node.modifier ? modifierStyle(node.modifier) : undefined}
@@ -153,7 +168,7 @@ export const BottomSheetNodeView = memo(function BottomSheetNodeView({
           {node.children.map((child, i) => renderChild(child, child.id ?? `bs-${i}`))}
         </div>
       </div>
-    </div>
+    </ModalLayer>
   );
 });
 
@@ -169,11 +184,11 @@ export const SideSheetNodeView = memo(function SideSheetNodeView({
   if (!node.open) return null;
   const side = node.side === "left" ? "left" : "right";
   return (
-    <div
+    <ModalLayer
       className="fixed inset-0 z-50 flex bg-slate-950/35"
       style={{ justifyContent: side === "right" ? "flex-end" : "flex-start" }}
-      role="dialog"
-      aria-modal="true"
+      label={node.title || "Chi tiết"}
+      onEscape={() => dispatchToolEvent(instanceId, "click", node.closeId, "")}
     >
       <div
         className="flex h-full max-w-[92vw] flex-col gap-3 bg-[var(--os-theme-surface)] p-4 shadow-2xl"
@@ -201,7 +216,7 @@ export const SideSheetNodeView = memo(function SideSheetNodeView({
           {node.children.map((child, i) => renderChild(child, child.id ?? `ss-${i}`))}
         </div>
       </div>
-    </div>
+    </ModalLayer>
   );
 });
 
@@ -263,11 +278,11 @@ export const ConfirmDialogNodeView = memo(function ConfirmDialogNodeView({
 }) {
   if (!node.open) return null;
   return (
-    <div
+    <ModalLayer
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"
       role="alertdialog"
-      aria-modal="true"
-      aria-label={node.title}
+      label={node.title}
+      onEscape={() => dispatchToolEvent(instanceId, "click", node.cancelId, "cancel")}
     >
       <div className="w-full max-w-sm rounded-xl border border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] p-4 shadow-2xl">
         <h3 className="text-[14px] font-semibold text-[var(--os-theme-text)]">{node.title}</h3>
@@ -292,7 +307,7 @@ export const ConfirmDialogNodeView = memo(function ConfirmDialogNodeView({
           </button>
         </div>
       </div>
-    </div>
+    </ModalLayer>
   );
 });
 

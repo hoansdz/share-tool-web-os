@@ -181,11 +181,13 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 - **WebOS Design System (7 nhóm widget cấp cao)**:
   - **Điều hướng**: `NavigationItem`, `Sidebar`, `NavigationRail`, `BottomNavigation`, `Drawer`, `AppBar`, `MenuDefinition`, `MenuBar`, `SegmentedControl`, `BreadcrumbItem`, `Breadcrumb`, `Pagination`, `StepItem`, `Stepper`.
   - **Bố cục**: `Stack`, `Wrap`, `Center`, `Align`, `Box`, `Expanded`, `AspectRatio`, `ResponsiveLayout`, `AdaptiveScaffold` (tự chuyển Sidebar / NavigationRail / AppBar + Drawer + BottomNavigation theo kích thước cửa sổ; hỗ trợ `sidebarFooter`, `activeBar`), `ResizableSplit` (hỗ trợ `minFirstWidth`, `maxFirstWidth`), `Section`, `StickyHeader`.
-  - **Hành động**: `Icon`, `IconButton`, `ButtonGroup`, `DropdownButton`, `SplitButton`, `FloatingActionButton`, `ToggleButton`, `Link`, `Chip`, `FilterChip`, `ActionMenu`, `Tooltip`.
+  - **Hành động**: `Icon`, `IconButton`, `ButtonGroup`, `DropdownButton`, `SplitButton`, `FloatingActionButton`, `ToggleButton`, `Link`, `Chip`, `FilterChip`, `ActionMenu`, `Tooltip`. `items` của `DropdownButton`, `SplitButton`, `ActionMenu` nhận chuỗi thường (`["Sửa", "Xóa"]`) hoặc `MenuItem(label, danger, id = ...)`. `onSelect` của chính menu nhận chuỗi đó hoặc `id` của mục; `onSelect` của `MenuItem` chỉ chạy trong menu chuột phải.
   - **Biểu mẫu**: `Form`, `FormField`, `SearchBar` (hỗ trợ `shortcut`, `onShortcut`), `Autocomplete`, `ComboBox`, `MultiSelect`, `TagInput`, `ColorPicker`, `DateRangePicker`, `Rating`, `FileDropZone`, `EditorAction`, `RichTextEditor` (hỗ trợ `extraActions`, `trailingActions`).
   - **Hiển thị dữ liệu**: `DataGrid`, `CalendarEvent`, `Calendar` (hỗ trợ `showNavigation`), `WeekCalendar`, `Agenda`, `TimelineItem`, `Timeline`, `Kanban`, `Avatar`, `Tag`, `KeyValue`, `DescriptionList`, `Accordion`, `EmptyState`, `Skeleton`, `VirtualList`.
   - **Phản hồi & Lớp phủ**: `Spinner`, `LoadingOverlay`, `Snackbar`, `Popover`, `BottomSheet`, `SideSheet`, `Banner`, `ConfirmDialog`, `ProgressRing`.
-  - **Biểu đồ & Đồ họa**: `Chart(ChartType, ...)`, `LineChart`, `BarChart`, `PieChart`, `DonutChart`, `AreaChart`, `Sparkline`, `Gauge`, `Canvas`.
+  - **Biểu đồ & Đồ họa**: `Chart(ChartType, ...)`, `LineChart`, `BarChart`, `PieChart`, `DonutChart`, `AreaChart`, `Sparkline`, `Gauge`, `Canvas`. Trục giá trị tự co theo dữ liệu, kể cả số âm. Truyền `max` cho `Chart` để nâng trần của trục; bỏ trống hoặc `0.0` là tự động. Riêng `Gauge` dùng `max = 100.0` khi không khai báo.
+  - **Sửa ô trong `DataGrid`**: `editable = true` cho sửa mọi cột; đặt `"editable": false` trong `columnsJson` để khóa một cột. `onCellEdit` nhận JSON `{"row", "col", "value"}` khi nhấn Enter hoặc rời ô.
+  - **Đóng bằng bàn phím**: phím Escape gọi `onClose` của `Modal`, `Drawer`, `BottomSheet`, `SideSheet` và `onCancel` của `ConfirmDialog`. App phải đổi biến trạng thái trong callback này thì hộp thoại mới đóng.
 
 Với cây thư mục, dùng `Tree(nodes = OsFs.treeNodes(""))`. SDK đọc theo quyền của app, tối đa 4 cấp, 200 mục mỗi thư mục và tổng cộng 800 mục. Các mục vượt giới hạn không hiện trong cây.
 

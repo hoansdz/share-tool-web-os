@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import type { UINode } from "@/runtime/contracts/ui";
 import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
 import { modifierStyle } from "../modifier-style";
+import { ModalLayer } from "./overlay";
 import { RenderIcon } from "./icons";
 import type { RenderChildFn } from "./types";
 
@@ -316,11 +317,10 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
       ) : null}
 
       {drawerOpen ? (
-        <div
+        <ModalLayer
           className="fixed inset-0 z-50 flex bg-slate-950/35"
-          role="dialog"
-          aria-modal="true"
-          aria-label={node.title}
+          label={node.title}
+          onEscape={() => setDrawerOpen(false)}
         >
           <div className="flex h-full w-72 max-w-[85vw] flex-col gap-2 bg-[var(--os-theme-surface)] p-3 shadow-xl">
             <div className="flex items-center justify-between border-b border-[var(--os-theme-border-soft)] pb-2">
@@ -362,7 +362,7 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
             className="flex-1 bg-transparent"
             onClick={() => setDrawerOpen(false)}
           />
-        </div>
+        </ModalLayer>
       ) : null}
     </div>
   );
@@ -423,15 +423,16 @@ export const ResizableSplitNodeView = memo(function ResizableSplitNodeView({
       className={cn("flex min-w-0", vertical ? "flex-col" : "flex-row")}
       style={{
         gap: Math.max(0, (node.gap ?? 8) - 4),
-        ...(node.height ? { minHeight: node.height } : {}),
+        // A ratio only works against a definite height, so stacked panes need `height`.
+        ...(node.height ? (vertical ? { height: node.height } : { minHeight: node.height }) : {}),
         ...(node.modifier ? modifierStyle(node.modifier) : undefined),
       }}
     >
       <div
-        className="os-rsplit-first min-w-0"
+        className={cn("os-rsplit-first min-w-0", vertical && "os-scroll min-h-0 overflow-auto")}
         style={
           vertical
-            ? { flexBasis: `${ratio}%` }
+            ? { flex: `0 0 ${ratio}%` }
             : {
                 flex: `0 0 ${ratio}%`,
                 ...(node.minFirstWidth ?? node.first.modifier?.minWidth !== undefined
@@ -456,12 +457,13 @@ export const ResizableSplitNodeView = memo(function ResizableSplitNodeView({
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
         onKeyDown={onKeyDown}
         className={cn("os-resize-handle", vertical && "os-resize-handle-vertical")}
       >
         <span className="os-resize-grip" aria-hidden />
       </div>
-      <div className="min-w-0 flex-1">{renderChild(node.second, "rsplit-second")}</div>
+      <div className={cn("min-w-0 flex-1", vertical && "os-scroll min-h-0 overflow-auto")}>{renderChild(node.second, "rsplit-second")}</div>
     </div>
   );
 });
