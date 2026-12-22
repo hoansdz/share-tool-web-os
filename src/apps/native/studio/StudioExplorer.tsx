@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -90,7 +90,13 @@ export const StudioExplorer = memo(function StudioExplorer({
       });
       setChildrenByDir((prev) => ({ ...prev, [dirPath]: entries }));
     } catch {
-      /* ignore missing dir */
+      // Gone: drop the old listing so it cannot reappear if the folder is created again.
+      setChildrenByDir((prev) => {
+        if (!(dirPath in prev)) return prev;
+        const next = { ...prev };
+        delete next[dirPath];
+        return next;
+      });
     }
   }, []);
 
@@ -113,13 +119,14 @@ export const StudioExplorer = memo(function StudioExplorer({
   }, [refreshAllExpanded]);
 
   const toggleDir = (dirPath: string) => {
+    // Collapsed folders are not refreshed, so their cached listing may be out of date.
+    if (!expandedDirs.has(dirPath)) void loadDir(dirPath);
     setExpandedDirs((prev) => {
       const next = new Set(prev);
       if (next.has(dirPath)) {
         next.delete(dirPath);
       } else {
         next.add(dirPath);
-        if (!childrenByDir[dirPath]) void loadDir(dirPath);
       }
       return next;
     });
@@ -152,6 +159,26 @@ export const StudioExplorer = memo(function StudioExplorer({
     },
     [activeAppContext, childrenByDir],
   );
+
+  const onRowKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>, entry: FsEntry) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const isDir = entry.kind === "dir";
+    const isExpanded = isDir && expandedDirs.has(entry.path);
+    if (event.key === "Enter" || event.key === " ") {
+      if (isDir) toggleDir(entry.path);
+      else onOpenFile(entry.path);
+    } else if (event.key === "ArrowRight" && isDir && !isExpanded) {
+      toggleDir(entry.path);
+    } else if (event.key === "ArrowLeft" && isExpanded) {
+      toggleDir(entry.path);
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const rows = [...(event.currentTarget.closest("[role=tree]")?.querySelectorAll<HTMLElement>("[data-tree-row]") ?? [])];
+      rows[rows.indexOf(event.currentTarget) + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+    } else {
+      return;
+    }
+    event.preventDefault();
+  };
 
   const openEntryMenu = (event: ReactMouseEvent<HTMLElement>, entry: FsEntry) => {
     event.preventDefault();
@@ -483,6 +510,7 @@ export const StudioExplorer = memo(function StudioExplorer({
           <div
             data-tree-row
             role="treeitem"
+            tabIndex={0}
             aria-selected={isActive}
             aria-expanded={isDir ? isExpanded : undefined}
             title={titleText}
@@ -503,6 +531,7 @@ export const StudioExplorer = memo(function StudioExplorer({
               if (isDir) toggleDir(entry.path);
               else onOpenFile(entry.path);
             }}
+            onKeyDown={(event) => onRowKeyDown(event, entry)}
             onContextMenu={(event) => openEntryMenu(event, entry)}
           >
             {isDir ? (

@@ -53,11 +53,62 @@ describe("App Studio search engine", () => {
     expect(all.nextText).toBe("item:1 item:2 item:3");
   });
 
+  it("replaces regex matches that depend on the text around them", () => {
+    const re = { useRegex: true };
+    expect(replaceAllMatchesInText("foobar foo", "foo(?=bar)", "X", re)).toMatchObject({ nextText: "Xbar foo", count: 1 });
+    expect(replaceAllMatchesInText("a1 b1", "(?<=b)1", "2", re)).toMatchObject({ nextText: "a1 b2", count: 1 });
+    const found = findMatchesInText("xfoo foo", "\\Bfoo", re);
+    expect(replaceMatchAt("xfoo foo", found.matches[0], "\\Bfoo", "Y", re)).toBe("xY foo");
+  });
+
+  it("expands replacement templates like String.replace, and only for regex searches", () => {
+    const re = { useRegex: true };
+    const cases: Array<[string, string]> = [
+      ["(a)(b)?", "[$1|$2]"],
+      ["(a)", "$10-$2-$$-$&"],
+      ["(?<k>a)", "<$<k>$<none>>"],
+      ["a", "$<k>$1$0"],
+      ["a", "($`|$')"],
+    ];
+    for (const [query, replacement] of cases) {
+      expect(replaceAllMatchesInText("xay a", query, replacement, re).nextText).toBe(
+        "xay a".replace(new RegExp(query, "g"), replacement),
+      );
+    }
+    expect(replaceAllMatchesInText("a.b", ".", "$&$1").nextText).toBe("a$&$1b");
+  });
+
+  it("treats ^ and $ as line boundaries, with CRLF files too", () => {
+    const text = "import a\r\nimport b\r\n";
+    expect(findMatchesInText(text, "^import", { useRegex: true }).matches.map((m) => m.line)).toEqual([1, 2]);
+    expect(replaceAllMatchesInText(text, "$(?<=b)|b$", "c", { useRegex: true }).nextText).toBe("import a\r\nimport c\r\n");
+  });
+
+  it("reports truncation only when a match was really left out", () => {
+    expect(findMatchesInText("a a", "a", {}, 2)).toMatchObject({ truncated: false });
+    expect(findMatchesInText("a a a", "a", {}, 2)).toMatchObject({ truncated: true });
+  });
+
+  it("applies file filters before the file limit and reports what was left out", async () => {
+    const fs = createMemoryFs();
+    await fs.mkdir("/home/Projects/big");
+    for (const name of ["a.txt", "b.txt", "c.txt", "z.atl"]) await fs.writeText(`/home/Projects/big/${name}`, "hit");
+    const base = { rootDir: "/home/Projects/big", query: "hit", fs };
+    const filtered = await searchWorkspace({ ...base, includePattern: "*.atl", maxFiles: 2 });
+    expect(filtered.files.map((f) => f.name)).toEqual(["z.atl"]);
+    expect(filtered.truncated).toBe(false);
+    expect(await searchWorkspace({ ...base, maxFiles: 2 })).toMatchObject({ truncated: true, scannedFiles: 2 });
+    expect(await searchWorkspace({ ...base, maxFileBytes: 2 })).toMatchObject({ skippedLargeFiles: 4, scannedFiles: 0 });
+  });
+
   it("filters relative paths with include/exclude patterns and scores Quick Open queries", () => {
     expect(matchesFileFilter("src/main.atl", "*.atl, *.ts", "")).toBe(true);
     expect(matchesFileFilter("src/main.json", "*.atl, *.ts", "")).toBe(false);
     expect(matchesFileFilter("src/main.atl", "*.atl", "main")).toBe(false);
     expect(matchesFileFilter("src/app.atl", "", "*.json")).toBe(true);
+    expect(matchesFileFilter("main.atl", "**/main.atl", "")).toBe(true);
+    expect(matchesFileFilter("lib/ui/main.atl", "lib/**/main.atl", "")).toBe(true);
+    expect(matchesFileFilter("lib/domain.atl", "**/main.atl", "")).toBe(false);
 
     const exact = scoreFileQuickOpen("lib/app.atl", "app.atl");
     const sub = scoreFileQuickOpen("lib/my-application.atl", "app");

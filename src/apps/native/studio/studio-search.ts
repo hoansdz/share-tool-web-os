@@ -36,6 +36,8 @@ export interface WorkspaceSearchResult {
   files: WorkspaceFileResult[];
   totalMatches: number;
   scannedFiles: number;
+  /** Files left out because they exceed the size limit. */
+  skippedLargeFiles: number;
   truncated: boolean;
   error: string | null;
 }
@@ -75,7 +77,8 @@ export function buildSearchRegex(
 ): { regex: RegExp | null; error: string | null } {
   if (!query) return { regex: null, error: null };
   const source = options.useRegex ? query : escapeRegExp(query);
-  const flags = options.caseSensitive ? "g" : "gi";
+  // "m": ^ and $ mean line start and end, as in every code editor.
+  const flags = options.caseSensitive ? "gm" : "gim";
   try {
     return { regex: new RegExp(source, flags), error: null };
   } catch {
@@ -131,6 +134,11 @@ export function findMatchesInText(
       continue;
     }
 
+    if (matches.length >= maxMatches) {
+      truncated = true;
+      break;
+    }
+
     advanceTo(start);
     let lineEnd = text.indexOf("\n", currentLineStart);
     if (lineEnd < 0) lineEnd = text.length;
@@ -152,22 +160,45 @@ export function findMatchesInText(
       matchInLineStart,
       matchInLineEnd,
     });
-
-    if (matches.length >= maxMatches) {
-      truncated = true;
-      break;
-    }
   }
 
   return { matches, error: null, truncated };
 }
 
-function expandReplacement(matchedText: string, replacement: string, options: SearchOptions): string {
-  if (!options.useRegex) return replacement;
-  const { regex } = buildSearchRegex(matchedText, { ...options, useRegex: false });
-  if (!regex) return replacement;
-  const singleRegex = new RegExp(regex.source, options.caseSensitive ? "" : "i");
-  return matchedText.replace(singleRegex, replacement);
+/** Expand `$1`, `$&`, `$<name>`... the way String.replace does. */
+function expandTemplate(match: RegExpExecArray, replacement: string): string {
+  return replacement.replace(/\$(?:([$&`'])|(\d{1,2})|<([^>]*)>)/g, (token, symbol, digits, name) => {
+    if (symbol === "$") return "$";
+    if (symbol === "&") return match[0];
+    if (symbol === "`") return match.input.slice(0, match.index);
+    if (symbol === "'") return match.input.slice(match.index + match[0].length);
+    if (digits !== undefined) {
+      const groups = match.length - 1;
+      const whole = Number(digits);
+      if (whole >= 1 && whole <= groups) return match[whole] ?? "";
+      const first = Number(digits[0]);
+      if (digits.length === 2 && first >= 1 && first <= groups) return `${match[first] ?? ""}${digits[1]}`;
+      return token;
+    }
+    return match.groups ? (match.groups[name] ?? "") : token;
+  });
+}
+
+/**
+ * Text to insert for the match starting at `start`; null when nothing matches there. The pattern runs
+ * on the whole text, not on the matched slice, so lookarounds, `^` and `\b` see their surroundings.
+ */
+function replacementAt(text: string, start: number, sticky: RegExp | null, replacement: string): string | null {
+  if (!sticky) return replacement;
+  sticky.lastIndex = start;
+  const match = sticky.exec(text);
+  return match ? expandTemplate(match, replacement) : null;
+}
+
+function buildStickyRegex(query: string, options: SearchOptions): RegExp | null {
+  if (!options.useRegex) return null;
+  const { regex } = buildSearchRegex(query, options);
+  return regex ? new RegExp(regex.source, regex.flags.replace("g", "y")) : null;
 }
 
 export function replaceMatchAt(
@@ -177,17 +208,8 @@ export function replaceMatchAt(
   replacement: string,
   options: SearchOptions = {},
 ): string {
-  const segment = text.slice(match.start, match.end);
-  let inserted = replacement;
-  if (options.useRegex) {
-    const { regex } = buildSearchRegex(query, options);
-    if (regex) {
-      const single = new RegExp(regex.source, options.caseSensitive ? "" : "i");
-      inserted = segment.replace(single, replacement);
-    } else {
-      inserted = expandReplacement(segment, replacement, options);
-    }
-  }
+  const inserted = replacementAt(text, match.start, buildStickyRegex(query, options), replacement);
+  if (inserted === null) return text;
   return `${text.slice(0, match.start)}${inserted}${text.slice(match.end)}`;
 }
 
@@ -199,35 +221,31 @@ export function replaceAllMatchesInText(
 ): { nextText: string; count: number; error: string | null } {
   const { matches, error } = findMatchesInText(text, query, options, Number.MAX_SAFE_INTEGER);
   if (error) return { nextText: text, count: 0, error };
-  if (matches.length === 0) return { nextText: text, count: 0, error: null };
 
-  const { regex } = buildSearchRegex(query, options);
-  const singleRegex = regex ? new RegExp(regex.source, options.caseSensitive ? "" : "i") : null;
-
+  const sticky = buildStickyRegex(query, options);
   let cursor = 0;
+  let count = 0;
   const chunks: string[] = [];
   for (const m of matches) {
-    chunks.push(text.slice(cursor, m.start));
-    if (options.useRegex && singleRegex) {
-      chunks.push(text.slice(m.start, m.end).replace(singleRegex, replacement));
-    } else {
-      chunks.push(replacement);
-    }
+    const inserted = replacementAt(text, m.start, sticky, replacement);
+    if (inserted === null) continue;
+    chunks.push(text.slice(cursor, m.start), inserted);
     cursor = m.end;
+    count += 1;
   }
   chunks.push(text.slice(cursor));
-  return { nextText: chunks.join(""), count: matches.length, error: null };
+  return { nextText: chunks.join(""), count, error: null };
 }
 
 function globToRegExp(glob: string): RegExp {
   const normalized = glob.trim().replace(/\\/g, "/").replace(/^\/+/, "");
-  const parts = normalized.split("*").map((segment) =>
-    segment
-      .split("?")
-      .map(escapeRegExp)
-      .join("[^/]"),
-  );
-  const pattern = parts.join(".*");
+  const toPattern = (piece: string) =>
+    piece
+      .split("*")
+      .map((segment) => segment.split("?").map(escapeRegExp).join("[^/]"))
+      .join(".*");
+  // "**/" also stands for no folder at all, so "**/main.atl" finds a file at the root.
+  const pattern = normalized.split("**/").map(toPattern).join("(?:.*/)?");
   // Match either full relative path or basename when pattern has no slash.
   if (!normalized.includes("/")) {
     return new RegExp(`(^|/)${pattern}$`, "i");
@@ -278,7 +296,12 @@ export function toRelativePath(filePath: string, rootDir: string): string {
 
 export async function collectWorkspaceFiles(
   rootDir: string,
-  options?: { maxFiles?: number; textOnly?: boolean; fs?: Pick<typeof osFs, "list"> },
+  options?: {
+    maxFiles?: number;
+    textOnly?: boolean;
+    accept?(path: string): boolean;
+    fs?: Pick<typeof osFs, "list">;
+  },
 ): Promise<string[]> {
   const maxFiles = options?.maxFiles ?? DEFAULT_MAX_WORKSPACE_FILES;
   const textOnly = options?.textOnly ?? false;
@@ -303,6 +326,7 @@ export async function collectWorkspaceFiles(
         queue.push(entry.path);
       } else {
         if (textOnly && !isTextFile(entry.path)) continue;
+        if (options?.accept && !options.accept(entry.path)) continue;
         files.push(entry.path);
         if (files.length >= maxFiles) break;
       }
@@ -328,29 +352,39 @@ export async function searchWorkspace(params: WorkspaceSearchParams): Promise<Wo
   } = params;
 
   if (!query) {
-    return { files: [], totalMatches: 0, scannedFiles: 0, truncated: false, error: null };
+    return { files: [], totalMatches: 0, scannedFiles: 0, skippedLargeFiles: 0, truncated: false, error: null };
   }
 
   const { error } = buildSearchRegex(query, options);
   if (error) {
-    return { files: [], totalMatches: 0, scannedFiles: 0, truncated: false, error };
+    return { files: [], totalMatches: 0, scannedFiles: 0, skippedLargeFiles: 0, truncated: false, error };
   }
 
-  const filePaths = await collectWorkspaceFiles(rootDir, { maxFiles, textOnly: true, fs });
+  // Filter while walking, so the file limit counts only files the user asked for.
+  const filePaths = await collectWorkspaceFiles(rootDir, {
+    maxFiles: maxFiles + 1,
+    textOnly: true,
+    accept: (path) => matchesFileFilter(toRelativePath(path, rootDir), includePattern, excludePattern),
+    fs,
+  });
   const results: WorkspaceFileResult[] = [];
   let totalMatches = 0;
   let scannedFiles = 0;
-  let truncated = false;
+  let skippedLargeFiles = 0;
+  let truncated = filePaths.length > maxFiles;
 
-  for (const filePath of filePaths) {
+  for (const filePath of filePaths.slice(0, maxFiles)) {
     const relativePath = toRelativePath(filePath, rootDir);
-    if (!matchesFileFilter(relativePath, includePattern, excludePattern)) continue;
 
     let text = getDraftText?.(filePath);
     if (text === undefined) {
       try {
         const stat = await fs.stat(filePath);
-        if (!stat || stat.kind !== "file" || stat.size > maxFileBytes) continue;
+        if (!stat || stat.kind !== "file") continue;
+        if (stat.size > maxFileBytes) {
+          skippedLargeFiles += 1;
+          continue;
+        }
         text = await fs.readText(filePath);
       } catch {
         continue;
@@ -382,6 +416,7 @@ export async function searchWorkspace(params: WorkspaceSearchParams): Promise<Wo
     files: results,
     totalMatches,
     scannedFiles,
+    skippedLargeFiles,
     truncated,
     error: null,
   };

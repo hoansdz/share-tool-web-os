@@ -25,6 +25,13 @@ Studio đọc lại file đang mở khi cửa sổ lấy lại tiêu điểm ho�
 - Ứng dụng mẫu đầy đủ đặt tại `scheduler-demo/` (gồm `main.atl`, `schedule/calculate.atl`, `schedule/dailyReport.atl`, `shared/utils.atl` và các manifest).
 - Explorer tự động nhận diện thư mục đang thao tác chuột phải (`schedule`, `shared`, `components`) chỉ khi thư mục nằm trong dự án (có `manifest.json`) để hiển thị thao tác tạo phù hợp; riêng thư mục `schedule` có thao tác tạo nhanh cả 2 tệp mẫu (`<ten>.atl` và `<ten>.manifest.json`).
 
+### Tìm kiếm và cây thư mục
+
+- `studio-search.ts` tìm và thay trong toàn dự án. Khi bật biểu thức chính quy, `^`/`$` khớp theo từng dòng và ô thay thế hiểu `$1`, `$&`, `$$`, `` $` ``, `$'`, `$<tên>` như `String.replace`; khi tắt, nội dung thay thế được giữ nguyên văn.
+- Bộ lọc tệp áp dụng trước giới hạn 500 tệp. `truncated` chỉ bật khi thật sự còn kết quả hoặc tệp chưa xét; `skippedLargeFiles` đếm tệp bị bỏ qua vì quá lớn, và bảng Tìm nêu cả hai.
+- "Thay tất cả" tiếp tục khi một tệp không đọc hoặc ghi được, rồi nêu tên tệp lỗi.
+- Explorer đọc lại thư mục mỗi khi mở ra. Cây dùng được bằng bàn phím: Lên/Xuống để di chuyển, Phải/Trái để mở/thu gọn, Enter hoặc Space để mở.
+
 ### Kiểm tra lỗi dự án trong Studio
 
 - Thanh công cụ trên cùng và bảng lệnh (`Ctrl+Shift+P`) có nút/lệnh **Kiểm tra lỗi** để kiểm tra xem thư mục hiện tại có nằm trong dự án (có `manifest.json`) hay không và chạy biên dịch kiểm tra toàn bộ dự án.

@@ -29,6 +29,7 @@ const EMPTY_RESULT: WorkspaceSearchResult = {
   files: [],
   totalMatches: 0,
   scannedFiles: 0,
+  skippedLargeFiles: 0,
   truncated: false,
   error: null,
 };
@@ -128,8 +129,12 @@ export const StudioSearchPanel = memo(function StudioSearchPanel({
     }
   }, [excludePattern, getDraftText, includePattern, query, searchOptions, workspaceRoot]);
 
+  // Only a different search cancels the question; the parent re-rendering must not.
   useEffect(() => {
     setConfirmReplaceAll(false);
+  }, [excludePattern, includePattern, query, searchOptions, workspaceRoot]);
+
+  useEffect(() => {
     const timer = setTimeout(() => {
       void runSearch();
     }, 160);
@@ -151,7 +156,7 @@ export const StudioSearchPanel = memo(function StudioSearchPanel({
 
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), 2600);
+    const timer = setTimeout(() => setNotice(null), notice.includes("Không thay được") ? 10_000 : 2600);
     return () => clearTimeout(timer);
   }, [notice]);
 
@@ -179,22 +184,34 @@ export const StudioSearchPanel = memo(function StudioSearchPanel({
     if (!canWrite || !query || targets.length === 0) return;
     let replacedMatches = 0;
     let updatedFiles = 0;
+    const failed: string[] = [];
     for (const file of targets) {
       const draft = getDraftText(file.path);
       const source = draft !== undefined ? draft : await osFs.readText(file.path).catch(() => null);
-      if (source === null) continue;
+      if (source === null) {
+        failed.push(file.name);
+        continue;
+      }
       const res = replaceAllMatchesInText(source, query, replaceQuery, searchOptions);
       if (res.error || res.count === 0) continue;
       if (isFileOpen(file.path)) {
         onReplaceOpenFileText(file.path, res.nextText);
       } else {
-        await osFs.writeText(file.path, res.nextText);
+        try {
+          await osFs.writeText(file.path, res.nextText);
+        } catch {
+          failed.push(file.name);
+          continue;
+        }
       }
       replacedMatches += res.count;
       updatedFiles += 1;
     }
     setConfirmReplaceAll(false);
-    setNotice(`Đã thay ${replacedMatches} vị trí trong ${updatedFiles} tệp`);
+    setNotice(
+      `Đã thay ${replacedMatches} vị trí trong ${updatedFiles} tệp` +
+        (failed.length > 0 ? `. Không thay được: ${failed.join(", ")}` : ""),
+    );
     setRefreshTick((v) => v + 1);
   };
 
@@ -328,7 +345,9 @@ export const StudioSearchPanel = memo(function StudioSearchPanel({
         {confirmReplaceAll ? (
           <div className="rounded border border-[#f59e0b]/40 bg-[#fffbeb] p-2 text-[10px] text-[#92400e]">
             <p className="mb-1.5 font-medium">
-              Thay {result.totalMatches} vị trí trong {result.files.length} tệp?
+              {result.truncated
+                ? `Thay mọi vị trí trong ${result.files.length} tệp đang hiện? Danh sách chưa đủ, các tệp khác giữ nguyên.`
+                : `Thay ${result.totalMatches} vị trí trong ${result.files.length} tệp?`}
             </p>
             <div className="flex justify-end gap-1">
               <ToolButton onClick={() => setConfirmReplaceAll(false)}>Huỷ</ToolButton>
@@ -355,6 +374,8 @@ export const StudioSearchPanel = memo(function StudioSearchPanel({
           <span>
             {result.totalMatches}
             {result.truncated ? "+" : ""} kết quả trong {result.files.length} tệp
+            {result.truncated ? ". Còn nữa: hãy thu hẹp từ khóa hoặc bộ lọc tệp" : ""}
+            {result.skippedLargeFiles > 0 ? `. Bỏ qua ${result.skippedLargeFiles} tệp quá lớn` : ""}
           </span>
         ) : (
           <span>Nhập từ khóa để tìm trong toàn bộ thư mục</span>
