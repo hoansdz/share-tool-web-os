@@ -589,14 +589,14 @@ describe("shipped Autolang / QuickJS apps and custom app storage", () => {
     }
   });
 
-  it("upgrades only the original Notepad++ workspace and preserves local changes", async () => {
+  it("upgrades only released Notepad++ workspaces and preserves local changes", async () => {
     const tpl = PROJECT_TEMPLATES.find(t => t.id === "notepad-pro")!;
     const manifest = buildProjectManifest({ ...tpl, authorName: tpl.author });
     const path = "lib/workspace.atl";
     const current = tpl.files[path];
-    const original = recursiveWorkspace(current);
+    const released = readFileSync("src/apps/__fixtures__/notepad-workspace-released.atl", "utf8").replace(/\r\n/g, "\n");
     try {
-      for (const suffix of ["", "// local edits"]) {
+      for (const original of [released, recursiveWorkspace(released)]) for (const suffix of ["", "// local edits"]) {
         await saveCustomApp(manifest, tpl.files[tpl.entry], { [path]: original + suffix });
         await seedStarterApp(tpl.id);
         const loaded = await loadCustomApp(tpl.id);

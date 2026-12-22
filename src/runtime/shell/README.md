@@ -65,3 +65,4 @@ Khi khôi phục cài đặt, shell bỏ qua các app đã đăng ký và chỉ 
 - `keyboard-shortcuts.ts`: `Enter` đơn trong ô nhập một dòng vẫn kích hoạt phím tắt app đã đăng ký; phần tử tự xử lý `Enter` đánh dấu `data-handles-enter`. Giá trị đang gõ được gửi đi trước khi phím tắt chạy.
 - `centeredRect()` giữ cửa sổ mới trong vùng desktop, phía trên thanh tác vụ, kể cả khi xếp chồng nhiều cửa sổ.
 - Khi viewport thu nhỏ, `shell-store` ghi hình dạng gốc vào `unclampedRect` và khôi phục khi đủ chỗ. Người dùng tự kéo hoặc đổi cỡ thì giá trị này bị bỏ.
+- `unsaved-guard.ts`: trình duyệt hỏi lại khi tải lại hoặc đóng trang mà còn cửa sổ có `dirty` (gồm app gọi `OsWindow.setDirty(true)`). App Studio dùng cùng hàm cho bản nháp chưa lưu.

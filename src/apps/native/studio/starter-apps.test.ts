@@ -257,3 +257,40 @@ describe("note template saving", () => {
     expect(dbList(app.host, "note_notes")).toHaveLength(0);
   }, 60_000);
 });
+
+describe("Notepad++ template", () => {
+  afterEach(stopApp);
+
+  const tab = (path: string, text: string, saved: string) =>
+    ({ id: "tab_1", path, title: "a.txt", text, saved, lang: "auto" });
+  const start = (tabs: unknown[], files: Record<string, string>) => startApp("notepad-pro", (host) => {
+    for (const [path, text] of Object.entries(files)) host.fs.writeText(path, text);
+    host.data.writeText("npp_tabs.json", JSON.stringify(tabs));
+    host.state.set("npp.activeTabId", "tab_1");
+  });
+  const tabs = () => JSON.parse(app!.host.data.readText("npp_tabs.json")) as { id: string; path: string; text: string }[];
+
+  it("saves unsaved text when its tab is closed", async () => {
+    app = await start([tab("Documents/a.txt", "mới", "cũ")], { "Documents/a.txt": "cũ" });
+    const tabsId = app.screen().match(/"type":"tabs","id":"([^"]+)"/)![1];
+    await app.send("click", `${tabsId}:close`, "tab_1");
+    expect(tabs()).toHaveLength(0);
+    expect(app.host.fs.readText("Documents/a.txt")).toBe("mới");
+  }, 60_000);
+
+  it("shows the newest file in a tab without edits", async () => {
+    app = await start([tab("Documents/a.txt", "cũ", "cũ")], { "Documents/a.txt": "bản mới" });
+    expect(tabs()[0].text).toBe("bản mới");
+  }, 60_000);
+
+  it("does not replace an existing file through Save as", async () => {
+    app = await start([tab("Documents/a.txt", "a", "a")], { "Documents/a.txt": "a", "Documents/b.txt": "b" });
+    const button = (label: string) => app!.screen().match(new RegExp(`"type":"button","id":"([^"]+)","label":"${label}"`))![1];
+    await app.send("click", button("Lưu thành"));
+    const input = app.screen().match(/"type":"input","id":"([^"]+)","label":"Đường dẫn trong ~\/"/)![1];
+    await app.send("change", input, "Documents/b.txt");
+    await app.send("click", button("Lưu tệp"));
+    expect(app.host.fs.readText("Documents/b.txt")).toBe("b");
+    expect(tabs()[0].path).toBe("Documents/a.txt");
+  }, 60_000);
+});

@@ -61,6 +61,7 @@ Valid `icon` values: `notebook`, `plug`, `folder`, `editor`, `terminal`, `store`
 - Hỗ trợ tự động lưu trường ở cấp top-level của lớp `Application` qua `rememberSaveable("key", defaultValue)` cho các kiểu `Int`, `String`, `Bool`/`Boolean`, `Double`, `String[]`, `Int[]`, lớp dữ liệu JSON và `Array<Class>`.
 - Trường `var` thường trở về giá trị khởi tạo ở mỗi sự kiện. Dữ liệu cần giữ giữa hai lần bấm phải dùng `rememberSaveable`, `OsState` hoặc `OsPreferences`. `rememberSaveable` dùng được cả trong app tự quản lý một phần trạng thái.
 - Chỉ lưu mỗi dữ liệu ở một nơi. `OsDb.put` báo lỗi khi vượt 32 KB mỗi bản ghi hoặc 2000 bản ghi, nên chép sang `OsDb` trước khi ghi `OsData` có thể làm mất dữ liệu. Chỉ tạo dữ liệu mẫu khi tệp dữ liệu chưa tồn tại, không chỉ dựa vào cờ trong `OsState`.
+- Gọi `OsWindow.setDirty(true)` khi còn nội dung chưa lưu và `setDirty(false)` sau khi lưu. WebOS dựa vào đó để hỏi lại khi người dùng đóng cửa sổ hoặc tải lại trang.
 
 ### 2.3. Vòng đời Terminal (`class ... extends TerminalApplication`)
 

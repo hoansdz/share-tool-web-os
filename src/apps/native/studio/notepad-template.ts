@@ -149,6 +149,7 @@ class NotepadWorkspace {
 
     fun init() {
         this.tabs = loadStoredTabs()
+        this.refreshCleanTabs()
         this.grepHits = loadStoredHits()
         this.activeTabId = OsState.get("npp.activeTabId")
         this.seq = parsePositiveInt(OsState.get("npp.seq"), 0)
@@ -168,6 +169,37 @@ class NotepadWorkspace {
         this.grepQuery = OsState.get("npp.grepQuery")
         this.saveAsPath = OsState.get("npp.saveAsPath")
         this.syncWindow()
+    }
+
+    // Tệp có thể đã đổi ở app khác. Tab chưa sửa gì thì lấy bản mới nhất,
+    // nếu không lần lưu sau sẽ ghi đè bản mới bằng nội dung cũ.
+    fun refreshCleanTabs() {
+        val list = this.tabs
+        var i: Int = 0
+        while (i < list.size()) {
+            val tab = list[i]
+            if (tab.text == tab.saved && OsFs.isFile(tab.path)) {
+                try {
+                    val disk = OsFs.readText(tab.path)
+                    tab.text = disk
+                    tab.saved = disk
+                } catch (e) {
+                    println("Không đọc lại được " + tab.path)
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    fun isPathTaken(path: String, exceptId: String): Bool {
+        val list = this.tabs
+        var i: Int = 0
+        while (i < list.size()) {
+            val t = list[i]
+            if (t.path == path && t.id != exceptId) { return true }
+            i = i + 1
+        }
+        return false
     }
 
     fun persist() {
@@ -213,9 +245,14 @@ class NotepadWorkspace {
 
     fun addUntitled() {
         this.seq = this.seq + 1
+        var name = "untitled-" + this.seq.toString() + ".txt"
+        var path = "Documents/" + name
+        while (OsFs.exists(path) || this.isPathTaken(path, "")) {
+            this.seq = this.seq + 1
+            name = "untitled-" + this.seq.toString() + ".txt"
+            path = "Documents/" + name
+        }
         val id = "tab_" + this.seq.toString()
-        val name = "untitled-" + this.seq.toString() + ".txt"
-        val path = "Documents/" + name
         this.tabs.add(TabItem(id, path, name, "", "", "auto"))
         this.activeTabId = id
         this.persist()
@@ -268,6 +305,9 @@ class NotepadWorkspace {
             i = i + 1
         }
         if (idx < 0) { return }
+        // Lưu trước khi đóng; lưu lỗi thì giữ tab lại để không mất nội dung.
+        val closing = list[idx]
+        if (closing.text != closing.saved && !this.saveTabItem(closing)) { return }
         this.tabs = kept
         if (this.activeTabId == tabId) {
             if (kept.size() > 0) {
@@ -280,15 +320,17 @@ class NotepadWorkspace {
         this.persist()
     }
 
-    fun saveTabItem(tab: TabItem) {
+    fun saveTabItem(tab: TabItem): Bool {
         val tabPath = tab.path
         val tabText = tab.text
         try {
             OsFs.writeText(tabPath, tabText)
             tab.saved = tabText
             Os.notify("Đã lưu " + tabPath)
+            return true
         } catch (e) {
             Os.notify("Không thể lưu " + tabPath, Tone.ERROR)
+            return false
         }
     }
 
@@ -412,11 +454,23 @@ class NotepadWorkspace {
         val list = this.tabs
         val tab = list[idx]
         val norm = OsPath.normalize(trimmed)
+        if (this.isPathTaken(norm, tab.id)) {
+            Os.notify("Tệp này đang mở ở tab khác", Tone.ERROR)
+            return
+        }
+        if (norm != tab.path && OsFs.exists(norm)) {
+            Os.notify("Đã có tệp " + norm + ". Hãy chọn tên khác.", Tone.ERROR)
+            return
+        }
+        val oldPath = tab.path
         tab.path = norm
+        if (!this.saveTabItem(tab)) {
+            tab.path = oldPath
+            return
+        }
         val base = OsPath.basename(norm)
         tab.title = if (base != "") base else norm
         tab.lang = "auto"
-        this.saveTabItem(tab)
         this.modal = ModalKind.NONE
         this.persist()
     }

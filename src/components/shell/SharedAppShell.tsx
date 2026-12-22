@@ -7,6 +7,7 @@ import { loadManifest } from "@/apps/registry";
 import { Toaster } from "@/components/notifications/Toaster";
 import { installErrorCapture } from "@/store/error-store";
 import { useAuthStore } from "@/store/auth-store";
+import { hasUnsavedWindow, warnBeforeUnload } from "@/runtime/shell/unsaved-guard";
 import { useShellStore } from "@/store/shell-store";
 import { useSettingsStore, accentHex } from "@/store/settings-store";
 import { checkMobileSupport } from "@/lib/mobile-support";
@@ -114,11 +115,13 @@ export function SharedAppShell({ appId: requestedId, initialUser = null }: Share
       : null;
     const onPageHide = (event: PageTransitionEvent) => { if (!event.persisted) shutdownAll(); };
     window.addEventListener("pagehide", onPageHide);
+    const stopUnloadGuard = warnBeforeUnload(() => hasUnsavedWindow(useShellStore.getState().windows));
 
     return () => {
       stopCapture();
       subscription?.unsubscribe();
       window.removeEventListener("pagehide", onPageHide);
+      stopUnloadGuard();
     };
   }, [initialUser]);
 

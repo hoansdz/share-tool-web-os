@@ -91,7 +91,7 @@ Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studi
 - Lựa chọn nền Tối chỉ đổi giao diện khung xem trước; `OsTheme` trong app vẫn báo nền sáng.
 - Khi có hộp thoại đang mở, phím tắt của Studio bị bỏ qua.
 - Gợi ý mã mở ngay sau dấu chấm, không mở khi chỉ di chuyển con trỏ. Đổi tên cập nhật cả biểu thức bên trong chuỗi `"..."`.
-- `starter-apps.test.ts` biên dịch và chạy thử các app mẫu. Nó cũng kiểm tra lịch sử đã lưu trong `OsDb` còn nguyên khi mở lại Máy tính và Đồng hồ tập trung, và Lịch & Tự động hóa không làm mất ghi chú dài hay ghi chú có sẵn.
+- `starter-apps.test.ts` biên dịch và chạy thử các app mẫu. Nó cũng kiểm tra lịch sử đã lưu trong `OsDb` còn nguyên khi mở lại Máy tính và Đồng hồ tập trung, Lịch & Tự động hóa không làm mất ghi chú dài hay ghi chú có sẵn, và mẫu Notepad++ không mất nội dung khi đóng tab hay ghi đè tệp có sẵn.
 
 ## Git từ xa
 

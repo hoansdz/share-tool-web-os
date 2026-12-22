@@ -12,6 +12,7 @@ import { detectLanguage, formatCode } from "@/lib/code-formatter";
 import { osFs } from "@/lib/os-fs";
 import { basename, dirname, displayPath, extension } from "@/lib/path";
 import { parseManifest } from "@/runtime/contracts/manifest";
+import { hasUnsavedDraft, warnBeforeUnload } from "@/runtime/shell/unsaved-guard";
 import { useShellStore } from "@/store/shell-store";
 import type { ProjectDiagnostic } from "../templates";
 import {
@@ -357,6 +358,12 @@ export function useStudioFileBuffer({
       autoSaveTimerRef.current = null;
     }
   }, [studioAutoSave]);
+
+  // Closing the window saves drafts below, but a page reload never runs that cleanup.
+  useEffect(
+    () => warnBeforeUnload(() => canWrite && hasUnsavedDraft(draftFilesRef.current, savedFilesRef.current)),
+    [canWrite, draftFilesRef, savedFilesRef],
+  );
 
   useEffect(
     () => () => {

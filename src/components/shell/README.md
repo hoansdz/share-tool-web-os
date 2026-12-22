@@ -4,7 +4,7 @@ Thanh tài khoản hiển thị tên của phiên Supabase hoặc “Thiết b�
 
 | File | Vai trò |
 | --- | --- |
-| `DesktopShell.tsx` | Gốc: boot, chọn layout desktop/mobile theo `useMediaQuery("(max-width: 767px)")`, áp settings (`data-wallpaper`, `data-compact`, `--os-accent`), gắn `pagehide` → `shutdownAll()`, host menu desktop và quản lý icon đang chọn |
+| `DesktopShell.tsx` | Gốc: boot, chọn layout desktop/mobile theo `useMediaQuery("(max-width: 767px)")`, áp settings (`data-wallpaper`, `data-compact`, `--os-accent`), gắn `pagehide` → `shutdownAll()`, hỏi lại trước khi tải lại trang nếu còn thay đổi chưa lưu, host menu desktop và quản lý icon đang chọn |
 | `BootScreen.tsx` | Màn hình khởi động nền sáng với logo W, thanh tiến trình trong lúc `bootstrapShell()` chạy |
 | `MenuBar.tsx` | Tài khoản, thông báo, toàn màn hình và tìm kiếm trong thanh tác vụ desktop |
 | `DesktopIcons.tsx` | Biểu tượng mọi app built-in ở bên trái desktop: click chọn, double-click/Enter mở, có chấm app đang chạy và menu riêng |

@@ -11,6 +11,7 @@ import { Launcher } from "@/components/launcher/Launcher";
 import { useAuthStore } from "@/store/auth-store";
 import { accentHex, useSettingsStore } from "@/store/settings-store";
 import { installErrorCapture } from "@/store/error-store";
+import { hasUnsavedWindow, warnBeforeUnload } from "@/runtime/shell/unsaved-guard";
 import { useShellStore } from "@/store/shell-store";
 import { createClient } from "@/utils/supabase/client";
 import { ContextMenuProvider, useContextMenu, type ContextMenuItem } from "./ContextMenu";
@@ -129,12 +130,14 @@ function Shell({ initialUser }: { initialUser: InitialUserPayload | null }) {
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("resize", onResize);
     window.addEventListener("pagehide", onPageHide);
+    const stopUnloadGuard = warnBeforeUnload(() => hasUnsavedWindow(useShellStore.getState().windows));
     return () => {
       stopCapture();
       subscription?.unsubscribe();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("pagehide", onPageHide);
+      stopUnloadGuard();
     };
   }, [initialUser]);
 
