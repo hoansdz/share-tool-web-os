@@ -1,4 +1,4 @@
-//go:build cgo && !netgo
+//go:build cgo
 
 package worker
 

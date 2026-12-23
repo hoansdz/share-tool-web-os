@@ -88,6 +88,10 @@ func parseCORSOrigins() []string {
 }
 
 func Run() {
+	if len(os.Args) > 1 && os.Args[1] == executor.SubprocessArg {
+		executor.RunSubprocess()
+		return
+	}
 	port := strings.TrimSpace(os.Getenv("PORT"))
 	if port == "" {
 		port = "8787"
@@ -150,6 +154,12 @@ func Run() {
 	if executorPath == "" {
 		executorPath = "./bin/autolang-executor"
 	}
+	executorPath, executorArgs, err := executor.ResolveCommand(executorPath)
+	if err != nil {
+		log.Printf("[scheduler-server] ERROR schedules cannot run: %v", err)
+	} else {
+		log.Printf("[scheduler-server] schedules run with %s %v", executorPath, executorArgs)
+	}
 
 	cacheQuota := envInt64("SCHEDULER_CACHE_QUOTA_BYTES", cache.DefaultQuotaBytes)
 	cacheMaxTTL := envInt("SCHEDULER_CACHE_MAX_TTL_SECONDS", cache.DefaultMaxTTLSecond)
@@ -211,6 +221,7 @@ func Run() {
 	}
 
 	procExec := executor.NewProcessExecutor(executorPath)
+	procExec.Args = executorArgs
 	procExec.Services = &executor.RuntimeServices{
 		Cache:      cacheStore,
 		TempConfig: tempCfg,
@@ -242,6 +253,7 @@ func Run() {
 	apiSrv.Trial = &trial.Runner{
 		NewExecutor: func(services *executor.RuntimeServices) worker.JobExecutor {
 			trialExec := executor.NewProcessExecutor(executorPath)
+			trialExec.Args = executorArgs
 			trialExec.Services = services
 			return trialExec
 		},

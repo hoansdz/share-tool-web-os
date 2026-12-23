@@ -59,3 +59,19 @@ jobs:
         run: |
           go vet -tags netgo ./...
           go test -tags netgo -race -count=1 ./...
+
+  # Same build command and Debian release as the native Go service on Render.
+  render-native-build:
+    runs-on: ubuntu-latest
+    container: golang:1.25-bookworm
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build like Render
+        run: go build -buildvcs=false -tags netgo -ldflags '-s -w' -o app .
+      - name: Run Autolang scripts with the built server
+        env:
+          GOFLAGS: -buildvcs=false
+        run: go test -count=1 ./internal/executor ./internal/trial

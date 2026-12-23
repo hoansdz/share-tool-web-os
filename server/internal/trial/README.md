@@ -8,4 +8,4 @@ Chạy thử mọi lịch của một bản triển khai, mỗi lịch một l�
 - Mỗi lịch tối đa 30 giây, cả bản tối đa 100 giây, không thử lại. Quá hạn được tính là lỗi.
 - Mỗi lúc chỉ có một lượt chạy thử.
 
-`trial_script_test.go` chạy script Autolang thật và cần CGO, không dùng tag `netgo`.
+`trial_script_test.go` chạy script Autolang thật và cần CGO.

@@ -53,6 +53,7 @@ func (b *limitedBuffer) String() string {
 // parent Go Scheduler HTTP server.
 type ProcessExecutor struct {
 	BinaryPath string
+	Args       []string
 	Services   *RuntimeServices
 }
 
@@ -60,6 +61,26 @@ type ProcessExecutor struct {
 // `autolang-executor` binary path.
 func NewProcessExecutor(binaryPath string) *ProcessExecutor {
 	return &ProcessExecutor{BinaryPath: binaryPath}
+}
+
+// SubprocessArg makes the server binary act as the executor instead of serving HTTP.
+const SubprocessArg = "autolang-executor"
+
+// ResolveCommand returns the separate executor binary when it exists, otherwise this
+// binary itself when it was built with CGO.
+func ResolveCommand(path string) (string, []string, error) {
+	info, err := os.Stat(path)
+	if err == nil && !info.IsDir() {
+		return path, nil, nil
+	}
+	if !Embedded {
+		return path, nil, fmt.Errorf("không có tệp %s và bản build này không kèm Autolang (cần CGO)", path)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return path, nil, err
+	}
+	return self, []string{SubprocessArg}, nil
 }
 
 // Execute spawns the isolated executor binary, streams JSONL events to emit,
@@ -99,7 +120,7 @@ func (p *ProcessExecutor) Execute(ctx context.Context, req ExecutionRequest, emi
 		return fallback
 	}
 
-	cmd := exec.CommandContext(runCtx, p.BinaryPath)
+	cmd := exec.CommandContext(runCtx, p.BinaryPath, p.Args...)
 	// Ensure stuck subprocesses holding stdio open cannot block Wait() indefinitely.
 	cmd.WaitDelay = 3 * time.Second
 	// Do not pass server secrets (tokens, DATABASE_URL, etc.) into untrusted script subprocesses.

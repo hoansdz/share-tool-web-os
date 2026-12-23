@@ -6,4 +6,4 @@ Trước khi chạy, worker điền giá trị `default` trong schema vào input
 
 `NewTaskBridge` nối `OsTask` (tạo, chờ, hủy tác vụ con) với store. Máy chủ và bước chạy thử dùng chung.
 
-`typed_sdk_test.go` chạy script có kiểu trong `testdata` bằng Autolang thật. Test này cần CGO, không dùng tag `netgo`.
+`typed_sdk_test.go` chạy script có kiểu trong `testdata` bằng Autolang thật. Test này cần CGO.

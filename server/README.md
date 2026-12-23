@@ -87,7 +87,7 @@ go build -o bin/scheduler-server ./cmd/server
 
 - Sửa `store/execute.go` và `store/store.go`: các trigger `delay`, `at`, `interval`, `cron` không còn bị enqueue chạy ngay khi tạo; chỉ enqueue khi `EnqueueDueTasks` xác nhận `NextRunAt <= now` và `Enabled == true`.
 - Thêm regression test `internal/store/execute_regression_test.go` và test worker pool `internal/worker/pool_test.go`.
-- Tách build tag `//go:build cgo && !netgo` cho `internal/executor/runner.go` để `scheduler-server` build thuần Go trên mọi nền tảng (bao gồm Windows), trong khi `cmd/executor` vẫn link đầy đủ CGO `autolang-compiler`.
+- Autolang được gói vào máy chủ khi build có CGO (`//go:build cgo`). Không có tệp ở `SCHEDULER_EXECUTOR_PATH` thì máy chủ tự gọi lại chính nó làm tiến trình con, nên chỉ cần `app` là chạy được lịch. Build với `CGO_ENABLED=0` vẫn được nhưng phải có `autolang-executor` riêng.
 
 ## Chạy và kiểm thử
 
@@ -112,6 +112,7 @@ CGO_ENABLED=1 go build -o bin/autolang-executor ./cmd/executor
 - Cách 2 (Go native):
   - Root Directory: `server`
   - Build Command: `go build -tags netgo -ldflags '-s -w' -o app .`
+  - Cần CGO và `gcc`/`g++` lúc build (Render có sẵn). Log khởi động ghi `schedules run with …` khi chạy được lịch, `ERROR schedules cannot run` khi không.
   - Start Command: `./app`
   - Health check path: `/health/ready`
 - Biến môi trường chính:
@@ -122,7 +123,7 @@ CGO_ENABLED=1 go build -o bin/autolang-executor ./cmd/executor
   - `SCHEDULER_STORE=postgres` trong blueprint Render. Chế độ `memory` chỉ dành cho dữ liệu tạm và sẽ mất lịch khi tiến trình khởi động lại.
   - `DATABASE_URL`
   - `SCHEDULER_WORKERS` (mặc định `2`)
-  - `SCHEDULER_EXECUTOR_PATH` (mặc định `./bin/autolang-executor`)
+  - `SCHEDULER_EXECUTOR_PATH` (mặc định `./bin/autolang-executor`; thiếu tệp thì dùng bộ chạy gói sẵn trong máy chủ)
   - `SCHEDULER_CORS_ORIGINS` (mặc định `*`)
   - `SCHEDULER_QUOTA_BYTES` (mặc định `104857600`, tức 100 MB)
   - `SCHEDULER_TEMP_ROOT` (tùy chọn, mặc định thư mục tạm hệ điều hành)
