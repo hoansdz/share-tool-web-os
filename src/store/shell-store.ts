@@ -547,7 +547,7 @@ export const useShellStore = create<ShellState>()((set, get) => ({
             : {
                 ...inst,
                 status,
-                error: status === "error" ? error : inst.error,
+                error: status === "error" ? error : null,
                 exception: status === "error" ? exception : null,
               },
         },

@@ -72,9 +72,14 @@ class MockApiTesterApp extends Application {
                     Button(label = "Gửi request", modifier = Modifier(fill = 1), onClick = {
                         val cacheStr = if (this.skipCache) "1" else "0"
                         val request: String = Json.encodeToString(MockRequest(this.method, this.url, cacheStr))
-                        this.response = OsNet.fetch(request)
+                        try {
+                            this.response = OsNet.fetch(request)
+                            this.meta = "Đã trả lời bởi fixture"
+                        } catch (e) {
+                            this.response = "Lỗi: " + e.message
+                            this.meta = "Request thất bại"
+                        }
                         OsState.set("res.body", this.response)
-                        this.meta = "Đã trả lời bởi fixture"
                         OsState.set("res.meta", this.meta)
                         this.tab = "tab.response"
                         OsState.set("ui.tab", this.tab)

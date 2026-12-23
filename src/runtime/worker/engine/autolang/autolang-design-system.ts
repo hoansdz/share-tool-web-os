@@ -220,23 +220,25 @@ fun AppBar(
     title: String,
     subtitle: String = "",
     actions: String[] = [],
-    onBack: () -> Void = __os_noop,
-    onMenu: () -> Void = __os_noop,
+    onBack: (() -> Void)? = null,
+    onMenu: (() -> Void)? = null,
     backId: String = "",
     menuId: String = "",
     modifier: String = ""
 ): Widget {
-    if (backId != "" && __os_dispatch_active == 1 && OsUi.clicked(backId)) {
+    val bid = if (onBack != null || backId != "") __os_next_id(backId) else ""
+    if (bid != "" && __os_dispatch_active == 1 && OsUi.clicked(bid)) {
         __os_event_handled = 1
-        onBack()
+        if (onBack != null) { onBack() }
         OsUi.__setSkipAlloc(1)
     }
-    if (menuId != "" && __os_dispatch_active == 1 && OsUi.clicked(menuId)) {
+    val mid = if (onMenu != null || menuId != "") __os_next_id(menuId) else ""
+    if (mid != "" && __os_dispatch_active == 1 && OsUi.clicked(mid)) {
         __os_event_handled = 1
-        onMenu()
+        if (onMenu != null) { onMenu() }
         OsUi.__setSkipAlloc(1)
     }
-    return __ui_appbar(title, subtitle, backId, menuId, actions, modifier)
+    return __ui_appbar(title, subtitle, bid, mid, actions, modifier)
 }
 
 fun MenuDefinition(id: String, label: String, items: String[]): String {
@@ -1104,22 +1106,24 @@ fun Banner(
     title: String = "",
     actionLabel: String = "",
     onAction: () -> Void = __os_noop,
-    onDismiss: () -> Void = __os_noop,
+    onDismiss: (() -> Void)? = null,
     dismissId: String = "",
     actionId: String = "",
     modifier: String = ""
 ): Widget {
-    if (dismissId != "" && __os_dispatch_active == 1 && OsUi.clicked(dismissId)) {
+    val did = if (onDismiss != null || dismissId != "") __os_next_id(dismissId) else ""
+    if (did != "" && __os_dispatch_active == 1 && OsUi.clicked(did)) {
         __os_event_handled = 1
-        onDismiss()
+        if (onDismiss != null) { onDismiss() }
         OsUi.__setSkipAlloc(1)
     }
-    if (actionId != "" && __os_dispatch_active == 1 && OsUi.clicked(actionId)) {
+    val aid = if (actionLabel != "") __os_next_id(actionId) else ""
+    if (aid != "" && __os_dispatch_active == 1 && OsUi.clicked(aid)) {
         __os_event_handled = 1
         onAction()
         OsUi.__setSkipAlloc(1)
     }
-    return __ui_banner(__toneStr(tone), title, message, dismissId, actionLabel, actionId, modifier)
+    return __ui_banner(__toneStr(tone), title, message, did, actionLabel, aid, modifier)
 }
 
 fun ConfirmDialog(

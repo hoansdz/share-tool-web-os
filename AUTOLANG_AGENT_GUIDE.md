@@ -110,7 +110,7 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 | `OsPath` | `join(a, b): String`, `dirname(path): String`, `basename(path): String`, `ext(path): String`, `normalize(path): String`, `relative(from, to): String`, `withoutExtension(path): String`, `changeExtension(path, newExt): String`, `equals(a, b): Bool` | Chuẩn hóa đường dẫn |
 | `OsText` | `stats(text): TextStats`, `countCharacters(text): Int`, `truncate(text, maxChars, suffix = "..."): String`, `findCount(text, query, matchCase = false): Int`, `replaceAll(text, search, replacement, matchCase = false): ReplaceResult`, `lines(text): String[]` | Xử lý văn bản |
 | `OsFormat` | `code(text, language = "auto"): String`, `json(text, pretty = true): String`, `minifyJson(text): String`, `detect(pathOrLang): String`, `currency(amount, code = "VND"): String`, `number(value, decimals = 0): String`, `fileSize(bytes): String`, `percent(value, decimals = 1): String` | Ném ngoại lệ nếu JSON lỗi (dùng `try/catch`) |
-| `OsTime` | `now(): Int`, `iso(): String`, `local(): String`, `addMinutes(base = "", minutes = 0): String`, `addMinutesOrNull(base = "", minutes = 0): String?`, `diffMinutes(target): Int`, `diffMinutesOrNull(target): Int?`, `addDays(base = "", days = 0): String`, `diffDays(target): Int`, `timezone(): String`, `format(ms, pattern = "local"): String`, `isValid(dateStr): Bool` | Giờ địa phương dạng `YYYY-MM-DD HH:mm` |
+| `OsTime` | `now(): Int`, `iso(): String`, `local(): String`, `addMinutes(base = "", minutes = 0): String`, `addMinutesOrNull(base = "", minutes = 0): String?`, `diffMinutes(target): Int`, `diffMinutesOrNull(target): Int?`, `addDays(base = "", days = 0): String`, `diffDays(target): Int`, `format(ms, pattern = "local"): String`, `isValid(dateStr): Bool` | Giờ địa phương dạng `YYYY-MM-DD HH:mm` |
 | `OsSchedule` | `set(id, title, atTime, repeatMinutes = 0, message = ""): Bool`, `enqueue(id, title, atTime, repeatMinutes = 0, message = "", action: TaskAction = TaskAction.NOTIFY, targetUrl = "", payloadJson = ""): Bool`, `cancel(id)`, `runNow(id): Bool`, `get(id): String`, `listJson(): String` | Hàng đợi tác vụ Edge Function (`TaskAction.NOTIFY \| WEBHOOK \| TELEGRAM`) và nhắc việc định kỳ |
 | `OsDb` | `put(collection, id, valueJson): String`, `get(collection, id): String`, `exists(collection, id): Bool`, `update(collection, id, patchJson): String`, `remove(collection, id): Bool`, `list(collection, filterJson = ""): String`, `query(collection, filterJson = "", sortBy = "id", sortDir = "asc", offset = 0, limit = 50): String`, `count(collection): Int`, `clear(collection): Int` | Kho JSON riêng theo collection |
 | `OsNet` | `fetch(requestJson): String`, `get(url): String`, `post(url, body = ""): String`, `put(url, body = ""): String`, `patch(url, body = ""): String`, `del(url): String` | Chỉ gọi tới miền trong `permissions.net.allowedOrigins` |
@@ -144,8 +144,8 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 
 ### 4.2. Các Widget chuẩn hóa chính
 
-- **Khung & Bố cục**: `Render(widget)`, `Page(children, modifier)`, `Scaffold(body, topBar, bottomBar, gap, modifier)`, `Toolbar(children, gap, modifier)`, `ToolbarEx(children, gap, noWrap, modifier)`, `StatusBar(items, modifier)`, `StatusBarEx(items, right, dotColor, modifier)`, `Spacer(modifier)`, `Row(children, gap = 8, modifier)`, `RowEx(children, gap, noWrap, modifier, clickable, onClick, id)`, `RowGap(gap, children, modifier)`, `Column(children, gap = 10, modifier)`, `ColumnEx(children, gap, modifier, clickable, onClick, id)`, `ColumnGap(gap, children, modifier)`, `Grid(columns, children, gap = 10, modifier)`, `Scroll(height, children, modifier)`, `Card(title, children, modifier)`, `CardEx(title, children, subtitle, modifier, clickable, onClick, id)`, `CardSub(title, subtitle, children, modifier)`, `Panel(children, modifier)`, `Divider(modifier)`.
-- **Văn bản & Hiển thị**: `Title(value, modifier)`, `Heading(value, modifier)`, `Text(value, modifier)`, `Muted(value, modifier)`, `Code(value, modifier)`, `Markdown(value, modifier)`, `Items(items, modifier)`, `ItemsId(id, items, modifier)`, `Progress(value: Double, modifier)`, `ProgressPercent(percent: Int, modifier)`, `Table(caption, columns, rows, modifier)`, `TableId(id, caption, columns, rows, modifier)`, `Cells(values)`, `WebView(url, title, height = 360, modifier)`, `ContextMenu(node, items)`, `OnRightClick(node)`, `Tab(id, label)`.
+- **Khung & Bố cục**: `Render(widget)`, `Page(children, modifier)`, `Scaffold(body, topBar, bottomBar, gap, modifier)`, `Toolbar(children, gap, modifier)`, `ToolbarEx(children, gap, noWrap, modifier)`, `StatusBar(items, modifier)`, `StatusBarEx(items, right, dotColor, modifier)`, `Spacer(modifier)`, `Row(children, gap = 8, modifier)`, `RowEx(children, gap, noWrap, modifier, clickable, onClick, id)`, `Column(children, gap = 10, modifier)`, `ColumnEx(children, gap, modifier, clickable, onClick, id)`, `Grid(columns, children, gap = 10, modifier)`, `Scroll(height, children, modifier)`, `Card(title, children, modifier)`, `CardEx(title, children, subtitle, modifier, clickable, onClick, id)`, `CardSub(title, subtitle, children, modifier)`, `Panel(children, modifier)`, `Divider(modifier)`.
+- **Văn bản & Hiển thị**: `Title(value, modifier)`, `Heading(value, modifier)`, `Text(value, modifier)`, `Muted(value, modifier)`, `Code(value, modifier)`, `Markdown(value, modifier)`, `Items(items, modifier)`, `Progress(value: Double, modifier)`, `ProgressPercent(percent: Int, modifier)`, `Table(caption, columns, rows, modifier)`, `Cells(values)`, `WebView(url, title, height = 360, modifier)`, `ContextMenu(node, items)`, `OnRightClick(node)`, `Tab(id, label)`.
 - **Widget dùng Enum / `Bool` / Callback trực tiếp**:
   - `Button(label, onClick = ..., tone: ButtonTone = ButtonTone.PRIMARY, modifier = "", id = "", disabled: Bool = false, loading: Bool = false, icon = "", size: ButtonSize = ButtonSize.MD)`
   - `Input(label, value, onChange = ..., placeholder = "", modifier = "", id = "", required: Bool = false, disabled: Bool = false, error = "", helperText = "", maxLength = 0, prefixIcon = "", suffixIcon = "")`
@@ -156,6 +156,7 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
   - `DatePicker(label, value, onChange: (String) -> Void = ..., modifier = "", id = "")`
   - `TimePicker(label, value, onChange: (String) -> Void = ..., modifier = "", id = "")`
   - `NumberInput(label, value, onChange: (String) -> Void = ..., min = 0.0, max = 0.0, step = 1.0, placeholder = "", modifier = "", id = "")`
+  - `OsState.get(key, fallback)` chỉ dùng `fallback` khi chưa có khóa; chuỗi rỗng đã lưu được trả nguyên. `AppBar(onBack/onMenu)` và `Banner(onDismiss/onAction)` tự hiện nút khi có callback, không cần id. `Items` nhận chuỗi hoặc `ListItem(...)` (hiện thành "tiêu đề — phụ đề"). `NumberInput(min, max)`: để cả hai bằng 0 là không giới hạn; có thể chỉ đặt `min` khác 0 hoặc chỉ đặt `max` dương.
   - `PasswordInput(label, value, onChange: (String) -> Void = ..., placeholder = "", modifier = "", id = "")`
   - `RadioGroup(label, value, options: String[], onChange: (String) -> Void = ..., modifier = "", id = "")`
   - `Slider(label, value: Double, min = 0.0, max = 100.0, step = 1.0, onChange: (String) -> Void = ..., modifier = "", id = "")`
@@ -181,7 +182,7 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 - **WebOS Design System (7 nhóm widget cấp cao)**:
   - **Điều hướng**: `NavigationItem`, `Sidebar`, `NavigationRail`, `BottomNavigation`, `Drawer`, `AppBar`, `MenuDefinition`, `MenuBar`, `SegmentedControl`, `BreadcrumbItem`, `Breadcrumb`, `Pagination`, `StepItem`, `Stepper`.
   - **Bố cục**: `Stack`, `Wrap`, `Center`, `Align`, `Box`, `Expanded`, `AspectRatio`, `ResponsiveLayout`, `AdaptiveScaffold` (tự chuyển Sidebar / NavigationRail / AppBar + Drawer + BottomNavigation theo kích thước cửa sổ; hỗ trợ `sidebarFooter`, `activeBar`), `ResizableSplit` (hỗ trợ `minFirstWidth`, `maxFirstWidth`), `Section`, `StickyHeader`.
-  - **Hành động**: `Icon`, `IconButton`, `ButtonGroup`, `DropdownButton`, `SplitButton`, `FloatingActionButton`, `ToggleButton`, `Link`, `Chip`, `FilterChip`, `ActionMenu`, `Tooltip`. `items` của `DropdownButton`, `SplitButton`, `ActionMenu` nhận chuỗi thường (`["Sửa", "Xóa"]`) hoặc `MenuItem(label, danger, id = ...)`. `onSelect` của chính menu nhận chuỗi đó hoặc `id` của mục; `onSelect` của `MenuItem` chỉ chạy trong menu chuột phải.
+  - **Hành động**: `Icon`, `IconButton`, `ButtonGroup`, `DropdownButton`, `SplitButton`, `FloatingActionButton`, `ToggleButton`, `Link`, `Chip`, `FilterChip`, `ActionMenu`, `Tooltip`. `items` của `DropdownButton`, `SplitButton`, `ActionMenu` nhận chuỗi thường (`["Sửa", "Xóa"]`) hoặc `MenuItem(label, danger, id = ...)`. `onSelect` của chính menu nhận chuỗi đó hoặc `id` của mục; `onSelect` của từng `MenuItem` chạy trong mọi menu (chuột phải, `ActionMenu`, `DropdownButton`, `SplitButton`, `MenuBar`); ở menu thường nó nhận `id` của mục.
   - **Biểu mẫu**: `Form`, `FormField`, `SearchBar` (hỗ trợ `shortcut`, `onShortcut`), `Autocomplete`, `ComboBox`, `MultiSelect`, `TagInput`, `ColorPicker`, `DateRangePicker`, `Rating`, `FileDropZone`, `EditorAction`, `RichTextEditor` (hỗ trợ `extraActions`, `trailingActions`).
   - **Hiển thị dữ liệu**: `DataGrid`, `CalendarEvent`, `Calendar` (hỗ trợ `showNavigation`), `WeekCalendar`, `Agenda`, `TimelineItem`, `Timeline`, `Kanban`, `Avatar`, `Tag`, `KeyValue`, `DescriptionList`, `Accordion`, `EmptyState`, `Skeleton`, `VirtualList`.
   - **Phản hồi & Lớp phủ**: `Spinner`, `LoadingOverlay`, `Snackbar`, `Popover`, `BottomSheet`, `SideSheet`, `Banner`, `ConfirmDialog`, `ProgressRing`.
@@ -364,7 +365,8 @@ class DemoGuiApp extends Application {
 
 class TodoItem(var id: String, var title: String, var done: Bool)
 
-fun loadTodos(): Array<TodoItem> {
+// null = có tệp nhưng không đọc được: báo người dùng và đừng gọi saveTodos, kẻo ghi đè dữ liệu cũ.
+fun loadTodos(): Array<TodoItem>? {
     if (!OsData.exists("todos.json")) { return [] }
     try {
         val raw = Json.decodeArrayFromString<TodoItem>(OsData.readText("todos.json"))
@@ -377,13 +379,20 @@ fun loadTodos(): Array<TodoItem> {
         }
         return out
     } catch (e) {
-        return []
+        Os.log("Không đọc được todos.json: " + e.message)
+        return null
     }
 }
 
-fun saveTodos(items: Array<TodoItem>) {
-    val payload: String = Json.encodeToString(items)
-    OsData.writeText("todos.json", payload)
+fun saveTodos(items: Array<TodoItem>): Bool {
+    try {
+        val payload: String = Json.encodeToString(items)
+        OsData.writeText("todos.json", payload)
+        return true
+    } catch (e) {
+        Os.notify("Chưa lưu được: " + e.message)
+        return false
+    }
 }
 ```
 

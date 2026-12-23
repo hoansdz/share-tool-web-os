@@ -1,5 +1,6 @@
 "use client";
 
+import { childKey } from "../child-key";
 import { memo, useState } from "react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -122,7 +123,7 @@ export const PopoverNodeView = memo(function PopoverNodeView({
       {open ? (
         <div className="absolute left-0 top-full z-40 mt-1.5 min-w-56 rounded-xl border border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] p-3 shadow-xl">
           <div className="flex flex-col gap-2">
-            {node.children.map((child, i) => renderChild(child, child.id ?? `pop-${i}`))}
+            {node.children.map((child, i) => renderChild(child, childKey(node.children, i, "pop")))}
           </div>
         </div>
       ) : null}
@@ -165,7 +166,7 @@ export const BottomSheetNodeView = memo(function BottomSheetNodeView({
           </button>
         </div>
         <div className="os-scroll flex flex-col gap-2.5 overflow-auto">
-          {node.children.map((child, i) => renderChild(child, child.id ?? `bs-${i}`))}
+          {node.children.map((child, i) => renderChild(child, childKey(node.children, i, "bs")))}
         </div>
       </div>
     </ModalLayer>
@@ -213,7 +214,7 @@ export const SideSheetNodeView = memo(function SideSheetNodeView({
           </button>
         </div>
         <div className="os-scroll flex flex-1 flex-col gap-2.5 overflow-auto">
-          {node.children.map((child, i) => renderChild(child, child.id ?? `ss-${i}`))}
+          {node.children.map((child, i) => renderChild(child, childKey(node.children, i, "ss")))}
         </div>
       </div>
     </ModalLayer>

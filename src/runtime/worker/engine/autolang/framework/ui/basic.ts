@@ -19,7 +19,6 @@ export const UI_BASIC_SOURCE = joinParts(
   sdkNative("Spacer"),
   sdkNative("Code"),
   sdkNative("Items"),
-  sdkNative("ItemsId"),
   sdkNative("Progress"),
   sdkNative("ProgressPercent"),
   sdkNative("__ui_button"),

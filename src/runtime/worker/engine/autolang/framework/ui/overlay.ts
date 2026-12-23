@@ -7,6 +7,7 @@ export const UI_OVERLAY_SOURCE = joinParts(
   sdkNative("__ui_modal"),
   uiNative("__ui_modal_ext"),
   sdkNative("__ui_menu_item"),
+  uiNative("__ui_menu_picked"),
   uiNative("__ui_drawer"),
   uiNative("__ui_popover"),
   uiNative("__ui_bottom_sheet"),
@@ -45,7 +46,7 @@ export const UI_OVERLAY_SOURCE = joinParts(
     id: String = ""
 ): Widget {
     val mid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.rightClicked(mid)) {
+    if (__os_dispatch_active == 1 && (OsUi.rightClicked(mid) || __ui_menu_picked(mid))) {
         __os_event_handled = 1
         onSelect(OsUi.value())
         OsUi.__setSkipAlloc(1)

@@ -1,5 +1,6 @@
 "use client";
 
+import { childKey } from "../child-key";
 import { memo, useState } from "react";
 import { ChevronDown, ExternalLink, MoreVertical, X } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -29,7 +30,7 @@ export const ButtonGroupNodeView = memo(function ButtonGroupNodeView({
         ...(node.modifier ? modifierStyle(node.modifier) : undefined),
       }}
     >
-      {node.children.map((child, i) => renderChild(child, child.id ?? `btngrp-${i}`))}
+      {node.children.map((child, i) => renderChild(child, childKey(node.children, i, "btngrp")))}
     </div>
   );
 });
@@ -66,9 +67,9 @@ export const DropdownButtonNodeView = memo(function DropdownButtonNodeView({
           role="menu"
           className="absolute left-0 top-full z-40 mt-1 min-w-44 rounded-lg border border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] p-1 shadow-lg"
         >
-          {node.items.map((item) => (
+          {node.items.map((item, index) => (
             <button
-              key={item.id}
+              key={childKey(node.items, index, "item")}
               type="button"
               role="menuitem"
               onClick={() => {
@@ -131,9 +132,9 @@ export const SplitButtonNodeView = memo(function SplitButtonNodeView({
           role="menu"
           className="absolute right-0 top-full z-40 mt-1 min-w-44 rounded-lg border border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] p-1 shadow-lg"
         >
-          {node.items.map((item) => (
+          {node.items.map((item, index) => (
             <button
-              key={item.id}
+              key={childKey(node.items, index, "item")}
               type="button"
               role="menuitem"
               onClick={() => {
@@ -352,9 +353,9 @@ export const ActionMenuNodeView = memo(function ActionMenuNodeView({
           role="menu"
           className="absolute right-0 top-full z-40 mt-1 min-w-40 rounded-lg border border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] p-1 shadow-lg"
         >
-          {node.items.map((item) => (
+          {node.items.map((item, index) => (
             <button
-              key={item.id}
+              key={childKey(node.items, index, "item")}
               type="button"
               role="menuitem"
               onClick={() => {

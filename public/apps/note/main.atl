@@ -4,6 +4,7 @@
 
 class NoteApp extends Application {
     var fd: Int = 0
+    var fileReady: Bool = false
     var text: String = ""
     var status: String = "Sẵn sàng"
     var hint: String = "buffer trong RAM"
@@ -11,8 +12,14 @@ class NoteApp extends Application {
 
     constructor() {
         super()
-        this.fd = OsFs.open("note.txt", "rw")
-        val saved = OsFs.read(this.fd)
+        var saved: String = ""
+        try {
+            this.fd = OsFs.open("note.txt", "rw")
+            saved = OsFs.read(this.fd)
+            this.fileReady = true
+        } catch (e) {
+            Os.log("Không mở được note.txt: " + e.message)
+        }
         this.text = OsState.get("note.text")
         if (this.text == "") {
             this.text = saved
@@ -30,11 +37,35 @@ class NoteApp extends Application {
         }
     }
 
+    // Khi chưa đọc được tệp, không ghi đè: bản nháp vẫn nằm trong OsState.
+    fun writeNote(flush: Bool): Bool {
+        if (!this.fileReady) {
+            this.showError("không mở được note.txt")
+            return false
+        }
+        try {
+            OsFs.write(this.fd, this.text)
+            if (flush) { OsFs.flush(this.fd) }
+            return true
+        } catch (e) {
+            Os.log("Không ghi được note.txt: " + e.message)
+            this.showError("bản nháp vẫn được giữ")
+            return false
+        }
+    }
+
+    fun showError(detail: String) {
+        this.status = "Lỗi lưu tệp"
+        this.hint = detail
+        this.tone = Tone.ERROR
+    }
+
     @override
     fun onCreate() {
         this.status = "Sẵn sàng"
         this.hint = "buffer trong RAM"
         this.tone = Tone.INFO
+        if (!this.fileReady) { this.showError("không mở được note.txt") }
         OsState.set("note.status", this.status)
         OsState.set("note.hint", this.hint)
         OsWindow.setDirty(false)
@@ -58,10 +89,11 @@ class NoteApp extends Application {
                 onChange = { next ->
                     this.text = next
                     OsState.set("note.text", next)
-                    OsFs.write(this.fd, next)
-                    this.status = "Chưa flush"
-                    this.hint = "auto sau 2s"
-                    this.tone = Tone.WARN
+                    if (this.writeNote(false)) {
+                        this.status = "Chưa flush"
+                        this.hint = "auto sau 2s"
+                        this.tone = Tone.WARN
+                    }
                     OsState.set("note.status", this.status)
                     OsState.set("note.hint", this.hint)
                     OsWindow.setDirty(true)
@@ -69,15 +101,17 @@ class NoteApp extends Application {
             ),
             Row([
                 Button(label = "Lưu ngay", modifier = Modifier(fill = 1), onClick = {
-                    OsFs.write(this.fd, this.text)
-                    OsFs.flush(this.fd)
-                    this.status = "Đã flush"
-                    this.hint = "đã ghi xuống OPFS"
-                    this.tone = Tone.INFO
+                    if (this.writeNote(true)) {
+                        this.status = "Đã flush"
+                        this.hint = "đã ghi xuống OPFS"
+                        this.tone = Tone.INFO
+                        OsWindow.setDirty(false)
+                        Os.notify("Đã lưu ghi chú")
+                    } else {
+                        Os.notify("Chưa lưu được ghi chú")
+                    }
                     OsState.set("note.status", this.status)
                     OsState.set("note.hint", this.hint)
-                    OsWindow.setDirty(false)
-                    Os.notify("Đã lưu ghi chú")
                 }),
                 Button(label = "Xem env ảo", tone = ButtonTone.GHOST, modifier = Modifier(fill = 1), onClick = {
                     val profile = OsEnv.profile()

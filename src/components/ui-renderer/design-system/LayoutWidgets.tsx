@@ -1,5 +1,6 @@
 "use client";
 
+import { childKey } from "../child-key";
 import { memo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Menu, X } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -34,8 +35,8 @@ export const StackNodeView = memo(function StackNodeView({
       }}
     >
       {node.children.map((child, i) => (
-        <div key={child.id ?? `stack-${i}`} style={{ gridArea: "1 / 1" }} className="min-w-0">
-          {renderChild(child, child.id ?? `stack-child-${i}`)}
+        <div key={childKey(node.children, i, "stack")} style={{ gridArea: "1 / 1" }} className="min-w-0">
+          {renderChild(child, childKey(node.children, i, "stack-child"))}
         </div>
       ))}
     </div>
@@ -58,7 +59,7 @@ export const WrapNodeView = memo(function WrapNodeView({
         ...(node.modifier ? modifierStyle(node.modifier) : undefined),
       }}
     >
-      {node.children.map((child, i) => renderChild(child, child.id ?? `wrap-${i}`))}
+      {node.children.map((child, i) => renderChild(child, childKey(node.children, i, "wrap")))}
     </div>
   );
 });
@@ -75,7 +76,7 @@ export const CenterNodeView = memo(function CenterNodeView({
       className="flex min-w-0 flex-col items-center justify-center text-center"
       style={node.modifier ? modifierStyle(node.modifier) : undefined}
     >
-      {node.children.map((child, i) => renderChild(child, child.id ?? `center-${i}`))}
+      {node.children.map((child, i) => renderChild(child, childKey(node.children, i, "center")))}
     </div>
   );
 });
@@ -96,7 +97,7 @@ export const AlignNodeView = memo(function AlignNodeView({
         ...(node.modifier ? modifierStyle(node.modifier) : undefined),
       }}
     >
-      {node.children.map((child, i) => renderChild(child, child.id ?? `align-${i}`))}
+      {node.children.map((child, i) => renderChild(child, childKey(node.children, i, "align")))}
     </div>
   );
 });
@@ -113,7 +114,7 @@ export const BoxNodeView = memo(function BoxNodeView({
       className="flex min-w-0 flex-col"
       style={node.modifier ? modifierStyle(node.modifier) : undefined}
     >
-      {node.children.map((child, i) => renderChild(child, child.id ?? `box-${i}`))}
+      {node.children.map((child, i) => renderChild(child, childKey(node.children, i, "box")))}
     </div>
   );
 });
@@ -201,11 +202,11 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
           </div>
           <hr className="my-1 border-[var(--os-theme-border-soft)]" />
           <div className="flex flex-1 flex-col gap-0.5">
-            {node.navigation.map((item) => {
+            {node.navigation.map((item, index) => {
               const active = item.id === node.selected;
               return (
                 <button
-                  key={item.id}
+                  key={childKey(node.navigation, index, "item")}
                   type="button"
                   data-nav-id={item.id}
                   disabled={item.disabled}
@@ -225,18 +226,18 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
           </div>
           {node.sidebarFooter && node.sidebarFooter.length > 0 ? (
             <div className="os-nav-sidebar-footer mt-auto flex flex-col gap-1 border-t border-[var(--os-theme-border-soft)] pt-2">
-              {node.sidebarFooter.map((foot, i) => renderChild(foot, foot.id ?? `sb-foot-${i}`))}
+              {node.sidebarFooter.map((foot, i) => renderChild(foot, childKey(node.sidebarFooter, i, "sb-foot")))}
             </div>
           ) : null}
         </nav>
 
         {/* Tablet: NavigationRail */}
         <nav aria-label={node.title} className="os-adaptive-tablet os-nav-rail">
-          {node.navigation.map((item) => {
+          {node.navigation.map((item, index) => {
             const active = item.id === node.selected;
             return (
               <button
-                key={item.id}
+                key={childKey(node.navigation, index, "item")}
                 type="button"
                 data-nav-id={item.id}
                 disabled={item.disabled}
@@ -278,7 +279,7 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
           </div>
           {node.actions && node.actions.length > 0 ? (
             <div className="flex shrink-0 items-center gap-1">
-              {node.actions.map((act, i) => renderChild(act, act.id ?? `ad-act-${i}`))}
+              {node.actions.map((act, i) => renderChild(act, childKey(node.actions, i, "ad-act")))}
             </div>
           ) : null}
         </header>
@@ -289,11 +290,11 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
         </div>
 
         <nav aria-label="Điều hướng di động" className="os-adaptive-mobile os-bottom-nav">
-          {mobileNavItems.map((item) => {
+          {mobileNavItems.map((item, index) => {
             const active = item.id === node.selected;
             return (
               <button
-                key={item.id}
+                key={childKey(mobileNavItems, index, "item")}
                 type="button"
                 data-nav-id={item.id}
                 disabled={item.disabled}
@@ -336,11 +337,11 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
               </button>
             </div>
             <div className="flex flex-col gap-1">
-              {node.navigation.map((item) => {
+              {node.navigation.map((item, index) => {
                 const active = item.id === node.selected;
                 return (
                   <button
-                    key={item.id}
+                    key={childKey(node.navigation, index, "item")}
                     type="button"
                     data-nav-id={item.id}
                     disabled={item.disabled}
@@ -492,12 +493,12 @@ export const SectionNodeView = memo(function SectionNodeView({
         </div>
         {node.actions && node.actions.length > 0 ? (
           <div className="flex shrink-0 items-center gap-1.5">
-            {node.actions.map((act, i) => renderChild(act, act.id ?? `sec-act-${i}`))}
+            {node.actions.map((act, i) => renderChild(act, childKey(node.actions, i, "sec-act")))}
           </div>
         ) : null}
       </div>
       <div className="flex min-w-0 flex-col gap-2">
-        {node.children.map((child, i) => renderChild(child, child.id ?? `sec-${i}`))}
+        {node.children.map((child, i) => renderChild(child, childKey(node.children, i, "sec")))}
       </div>
     </section>
   );
@@ -518,7 +519,7 @@ export const StickyHeaderNodeView = memo(function StickyHeaderNodeView({
         ...(node.modifier ? modifierStyle(node.modifier) : undefined),
       }}
     >
-      {node.children.map((child, i) => renderChild(child, child.id ?? `sticky-${i}`))}
+      {node.children.map((child, i) => renderChild(child, childKey(node.children, i, "sticky")))}
     </div>
   );
 });

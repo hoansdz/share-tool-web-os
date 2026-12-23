@@ -16,7 +16,7 @@ App chỉ hiển thị/mở được trên điện thoại khi manifest khai bá
 ## App 1 — `note` (Module A + C, bản dự phòng)
 
 - Quyền: `ui`, `notifications`, `fs: { read, write, paths: ["note.txt"] }`.
-- Luồng: `OsFs.open("note.txt", "rw")` → đọc buffer → hiển thị `TextArea`.
+- Luồng: `OsFs.open("note.txt", "rw")` → đọc buffer → hiển thị `TextArea`. Mở, đọc hoặc ghi lỗi đều được bắt bằng `try/catch`: app báo "Lỗi lưu tệp", giữ bản nháp trong `OsState` và không ghi đè tệp chưa đọc được.
 - Gõ: `onChange` → `OsState.set` + `OsFs.write` (chỉ RAM) + `OsWindow.setDirty(true)`, stat "Buffer" chuyển `Chưa flush` / `Tone.WARN`.
 - "Lưu ngay": `OsFs.flush` → ghi OPFS + `OsWindow.setDirty(false)` → stat "Đã flush" + thông báo `Os.notify`.
 - "Xem env ảo": `OsEnv.profile()` → ghi log; chứng minh tool không thấy thiết bị thật.

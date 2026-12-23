@@ -20,6 +20,8 @@ export function isWidgetHandle(value: unknown): value is string {
  * of copying and re-parsing nested JSON strings on every composition step.
  */
 export class WidgetHandlePool {
+  private builtMenus = new Set<string>();
+  private shownMenus = new Set<string>();
   private pool: unknown[] = [];
   private handleChars = 0;
   private lastSerializedBytes = 0;
@@ -59,6 +61,20 @@ export class WidgetHandlePool {
     const handle = `${WIDGET_HANDLE_PREFIX}${this.pool.length}`;
     this.handleChars += handle.length;
     return handle;
+  }
+
+  /** Menus report clicks as (menu id, item id); remember which ids are menus. */
+  trackMenu(id: string): void {
+    this.builtMenus.add(id);
+  }
+
+  commitMenus(): void {
+    this.shownMenus = this.builtMenus;
+    this.builtMenus = new Set();
+  }
+
+  isMenu(id: string): boolean {
+    return this.shownMenus.has(id);
   }
 
   resolveNode(raw: string): unknown {
@@ -166,6 +182,17 @@ function withModifier(node: Record<string, unknown>, pool: WidgetHandlePool, mod
   const mod = pool.resolveModifier(modifierRaw);
   if (mod) node.modifier = mod;
   return node;
+}
+
+/** `Items` rows are plain text, so a `ListItem(...)` handle becomes "title — subtitle". */
+function listTexts(pool: WidgetHandlePool, items: string[]): string[] {
+  if (pool.isSkipAlloc()) return [];
+  return items.map((raw) => {
+    if (!isWidgetHandle(raw)) return raw;
+    const item = pool.resolveNode(raw) as { title?: unknown; subtitle?: unknown } | null;
+    if (typeof item?.title !== "string") return raw;
+    return typeof item.subtitle === "string" && item.subtitle ? `${item.title} — ${item.subtitle}` : item.title;
+  });
 }
 
 /**
@@ -288,10 +315,10 @@ export function createHandleUiMethods(
         const minNum = Number(min);
         const maxNum = Number(max);
         const stepNum = Number(step);
-        if (Number.isFinite(minNum) && Number.isFinite(maxNum) && maxNum > minNum) {
-          node.min = minNum;
-          node.max = maxNum;
-        }
+        // 0/0 means "no limits"; a max at or below min is ignored.
+        const hasMax = Number.isFinite(maxNum) && maxNum > (Number.isFinite(minNum) ? minNum : 0);
+        if (Number.isFinite(minNum) && (minNum !== 0 || hasMax)) node.min = minNum;
+        if (hasMax) node.max = maxNum;
         if (Number.isFinite(stepNum) && stepNum > 0) {
           node.step = stepNum;
         }
@@ -346,9 +373,9 @@ export function createHandleUiMethods(
     ui_code: (value, modifier = "") =>
       alloc({ type: "code", value: asString(value) }, asString(modifier)),
     ui_list: (items, modifier = "") =>
-      alloc({ type: "list", items: asStringList(items) }, asString(modifier)),
+      alloc({ type: "list", items: listTexts(pool, asStringList(items)) }, asString(modifier)),
     ui_list_id: (id, items, modifier = "") =>
-      alloc({ type: "list", id: asString(id), items: asStringList(items) }, asString(modifier)),
+      alloc({ type: "list", id: asString(id), items: listTexts(pool, asStringList(items)) }, asString(modifier)),
     ui_list_item: (title, subtitle = "", meta = "", badge = "", tone = "info", id = "") => {
       const out: Record<string, string> = { title: asString(title) };
       const cleanId = asString(id);
@@ -681,6 +708,7 @@ export function createHandleUiMethods(
     },
 
     ui_render: (widget) => {
+      pool.commitMenus();
       const raw = asString(widget);
       if (host.ui.renderSchema) {
         const resolved = pool.resolveSchemaObject(raw);
@@ -696,6 +724,8 @@ export function createHandleUiMethods(
     ui_clicked: (id) => host.ui.eventType() === "click" && host.ui.eventNode() === asString(id),
     ui_changed: (id) => host.ui.eventType() === "change" && host.ui.eventNode() === asString(id),
     ui_right_clicked: (id) => host.ui.eventType() === "contextmenu" && host.ui.eventNode() === asString(id),
+    ui_menu_picked: (id) =>
+      host.ui.eventType() === "click" && pool.isMenu(host.ui.eventNode()) && host.ui.eventValue() === asString(id),
     ui_resized: () => host.ui.eventType() === "resize",
     ui_viewport_width: () => {
       if (host.ui.eventType() !== "resize") return 0;

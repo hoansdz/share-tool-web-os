@@ -1,5 +1,6 @@
 "use client";
 
+import { childKey } from "../child-key";
 import { memo, useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Copy, X } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -302,9 +303,9 @@ export const CalendarNodeView = memo(function CalendarNodeView({
               <span className="text-[11.5px] font-semibold text-[var(--os-theme-text)]">
                 {cell.day}
               </span>
-              {evs.slice(0, 2).map((ev) => (
+              {evs.slice(0, 2).map((ev, index) => (
                 <span
-                  key={ev.id}
+                  key={childKey(evs, index, "ev")}
                   className={cn(
                     "truncate rounded px-1 py-0.5 text-[10px] font-medium",
                     ev.tone === "error"
@@ -371,9 +372,9 @@ export const WeekCalendarNodeView = memo(function WeekCalendarNodeView({
             >
               {day.label}
             </button>
-            {evs.map((ev) => (
+            {evs.map((ev, index) => (
               <div
-                key={ev.id}
+                key={childKey(evs, index, "ev")}
                 className="rounded bg-[var(--os-theme-secondary)] px-1.5 py-1 text-[10.5px]"
               >
                 <div className="font-medium text-[var(--os-theme-text)]">{ev.title}</div>
@@ -420,9 +421,9 @@ export const AgendaNodeView = memo(function AgendaNodeView({
           <div className="text-[11.5px] font-semibold uppercase tracking-wide text-[var(--os-theme-text-muted)]">
             {date}
           </div>
-          {evs.map((ev) => (
+          {evs.map((ev, index) => (
             <button
-              key={ev.id}
+              key={childKey(evs, index, "ev")}
               type="button"
               onClick={() => node.id && dispatchToolEvent(instanceId, "click", node.id, ev.id)}
               className="flex items-start justify-between gap-3 rounded-lg border border-[var(--os-theme-border-soft)] bg-[var(--os-theme-surface)] p-2.5 text-left hover:border-[var(--os-theme-accent)]"
@@ -493,8 +494,8 @@ export const KanbanNodeView = memo(function KanbanNodeView({
 }) {
   return (
     <div className="os-kanban os-scroll" style={node.modifier ? modifierStyle(node.modifier) : undefined}>
-      {node.columns.map((col) => (
-        <div key={col.id} className="os-kanban-col">
+      {node.columns.map((col, index) => (
+        <div key={childKey(node.columns, index, "col")} className="os-kanban-col">
           <div className="flex items-center justify-between px-1">
             <strong className="text-[12.5px] font-semibold text-[var(--os-theme-text)]">{col.title}</strong>
             <span className="rounded-full bg-[var(--os-theme-surface)] px-1.5 text-[10.5px] font-semibold text-[var(--os-theme-text-muted)]">
@@ -502,9 +503,9 @@ export const KanbanNodeView = memo(function KanbanNodeView({
             </span>
           </div>
           <div className="flex flex-col gap-2">
-            {col.cards.map((card) => (
+            {col.cards.map((card, index) => (
               <button
-                key={card.id}
+                key={childKey(col.cards, index, "card")}
                 type="button"
                 onClick={() =>
                   dispatchToolEvent(instanceId, "click", node.id, `${col.id}:${card.id}`)
@@ -670,10 +671,10 @@ export const AccordionNodeView = memo(function AccordionNodeView({
       className="divide-y divide-[var(--os-theme-border-soft)] overflow-hidden rounded-xl border border-[var(--os-theme-border-soft)] bg-[var(--os-theme-surface)]"
       style={node.modifier ? modifierStyle(node.modifier) : undefined}
     >
-      {node.items.map((item) => {
+      {node.items.map((item, index) => {
         const isOpen = openIds.has(item.id);
         return (
-          <div key={item.id}>
+          <div key={childKey(node.items, index, "item")}>
             <button
               type="button"
               aria-expanded={isOpen}

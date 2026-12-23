@@ -1,5 +1,6 @@
 "use client";
 
+import { childKey } from "../child-key";
 import { memo, useState } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, Menu, X } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -59,11 +60,11 @@ export const SidebarNodeView = memo(function SidebarNodeView({
             {group.label && !node.collapsed ? (
               <div className="os-nav-group-label">{group.label}</div>
             ) : null}
-            {group.items.map((item) => {
+            {group.items.map((item, index) => {
               const active = item.id === node.selected;
               return (
                 <button
-                  key={item.id}
+                  key={childKey(group.items, index, "item")}
                   type="button"
                   disabled={item.disabled}
                   aria-current={active ? "page" : undefined}
@@ -104,11 +105,11 @@ export const NavigationRailNodeView = memo(function NavigationRailNodeView({
       className="os-nav-rail"
       style={node.modifier ? modifierStyle(node.modifier) : undefined}
     >
-      {node.items.map((item) => {
+      {node.items.map((item, index) => {
         const active = item.id === node.selected;
         return (
           <button
-            key={item.id}
+            key={childKey(node.items, index, "item")}
             type="button"
             disabled={item.disabled}
             aria-label={item.label}
@@ -149,11 +150,11 @@ export const BottomNavigationNodeView = memo(function BottomNavigationNodeView({
       className="os-bottom-nav"
       style={node.modifier ? modifierStyle(node.modifier) : undefined}
     >
-      {node.items.map((item) => {
+      {node.items.map((item, index) => {
         const active = item.id === node.selected;
         return (
           <button
-            key={item.id}
+            key={childKey(node.items, index, "item")}
             type="button"
             disabled={item.disabled}
             aria-current={active ? "page" : undefined}
@@ -209,7 +210,7 @@ export const DrawerNodeView = memo(function DrawerNodeView({
           </button>
         </div>
         <div className="os-scroll flex flex-1 flex-col gap-2 overflow-auto">
-          {node.children.map((child, i) => renderChild(child, child.id ?? `drawer-${i}`))}
+          {node.children.map((child, i) => renderChild(child, childKey(node.children, i, "drawer")))}
         </div>
       </div>
     </ModalLayer>
@@ -262,7 +263,7 @@ export const AppBarNodeView = memo(function AppBarNodeView({
       </div>
       {node.actions && node.actions.length > 0 ? (
         <div className="flex shrink-0 items-center gap-1.5">
-          {node.actions.map((action, i) => renderChild(action, action.id ?? `appbar-act-${i}`))}
+          {node.actions.map((action, i) => renderChild(action, childKey(node.actions, i, "appbar-act")))}
         </div>
       ) : null}
     </header>
@@ -285,10 +286,10 @@ export const MenuBarNodeView = memo(function MenuBarNodeView({
       role="menubar"
       style={node.modifier ? modifierStyle(node.modifier) : undefined}
     >
-      {node.menus.map((menu) => {
+      {node.menus.map((menu, index) => {
         const isOpen = openMenuId === menu.id;
         return (
-          <div key={menu.id} className="relative">
+          <div key={childKey(node.menus, index, "menu")} className="relative">
             <button
               type="button"
               role="menuitem"
@@ -306,9 +307,9 @@ export const MenuBarNodeView = memo(function MenuBarNodeView({
                 role="menu"
                 className="absolute left-0 top-full z-40 mt-1 min-w-44 rounded-lg border border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] p-1 shadow-lg"
               >
-                {menu.items.map((item) => (
+                {menu.items.map((item, index) => (
                   <button
-                    key={item.id}
+                    key={childKey(menu.items, index, "item")}
                     type="button"
                     role="menuitem"
                     onClick={() => {
@@ -345,11 +346,11 @@ export const SegmentedControlNodeView = memo(function SegmentedControlNodeView({
       role="radiogroup"
       style={node.modifier ? modifierStyle(node.modifier) : undefined}
     >
-      {node.options.map((option) => {
+      {node.options.map((option, idx) => {
         const active = option === node.value;
         return (
           <button
-            key={option}
+            key={`${option}#${idx}`}
             type="button"
             role="radio"
             aria-checked={active}
@@ -377,7 +378,7 @@ export const BreadcrumbNodeView = memo(function BreadcrumbNodeView({
         {node.items.map((item, idx) => {
           const isLast = idx === node.items.length - 1;
           return (
-            <li key={item.id} className="inline-flex items-center gap-1">
+            <li key={childKey(node.items, idx, "item")} className="inline-flex items-center gap-1">
               {idx > 0 ? <span className="text-[var(--os-theme-text-muted)]">/</span> : null}
               {isLast ? (
                 <span className="font-semibold text-[var(--os-theme-text)]" aria-current="page">
@@ -461,7 +462,7 @@ export const StepperNodeView = memo(function StepperNodeView({
         const done = idx < node.activeStep;
         const active = idx === node.activeStep;
         return (
-          <li key={step.id} className="flex min-w-[120px] flex-1 items-start gap-2">
+          <li key={childKey(node.steps, idx, "step")} className="flex min-w-[120px] flex-1 items-start gap-2">
             <button
               type="button"
               onClick={() => node.id && dispatchToolEvent(instanceId, "click", node.id, step.id)}

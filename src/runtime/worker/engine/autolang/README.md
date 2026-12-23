@@ -8,6 +8,7 @@
 | `autolang-design-system.ts` | Nguồn định nghĩa các enum (`ButtonSize`, `Overflow`, `Cursor`, `ChartType`), `Theme`, `ModifierEx` và widget Design System được tách vào từng module `framework/ui/*` |
 | `os_sdk.auto.ts` | Adapter mỏng: re-export `OS_SDK_SOURCE` + `createOsSdkMethods(host)` từ `src/runtime/api` |
 | `os_sdk_ui.test.ts` | Compile các app mẫu thật bằng `registerAutolangModules`, validate schema + kiểm tra escape |
+| `sdk-behavior.test.ts` | Chạy app trên engine thật và gửi sự kiện: `MenuItem.onSelect`, nút của `AppBar`/`Banner`, `OsState.get`, `Items`, `try/catch` |
 
 ## Cấu hình cố định
 

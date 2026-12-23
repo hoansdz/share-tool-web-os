@@ -1,5 +1,6 @@
 "use client";
 
+import { childKey } from "../child-key";
 import { memo, useEffect, useId, useRef, useState } from "react";
 import { Bold, Italic, Search, Star, Upload, X } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -25,7 +26,7 @@ export const FormNodeView = memo(function FormNodeView({
         ...(node.modifier ? modifierStyle(node.modifier) : undefined),
       }}
     >
-      {node.children.map((child, i) => renderChild(child, child.id ?? `form-${i}`))}
+      {node.children.map((child, i) => renderChild(child, childKey(node.children, i, "form")))}
     </form>
   );
 });
@@ -187,11 +188,11 @@ export const MultiSelectNodeView = memo(function MultiSelectNodeView({
     <div className="os-field-wrap" style={node.modifier ? modifierStyle(node.modifier) : undefined}>
       {node.label ? <span className="os-field-label">{node.label}</span> : null}
       <div className="flex flex-wrap gap-1.5 rounded-lg border border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] p-2">
-        {node.options.map((opt) => {
+        {node.options.map((opt, idx) => {
           const active = selected.has(opt);
           return (
             <button
-              key={opt}
+              key={`${opt}#${idx}`}
               type="button"
               aria-pressed={active}
               onClick={() => toggle(opt)}
@@ -240,9 +241,9 @@ export const TagInputNodeView = memo(function TagInputNodeView({
     <div className="os-field-wrap" style={node.modifier ? modifierStyle(node.modifier) : undefined}>
       {node.label ? <span className="os-field-label">{node.label}</span> : null}
       <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] p-1.5">
-        {node.tags.map((tag) => (
+        {node.tags.map((tag, idx) => (
           <span
-            key={tag}
+            key={`${tag}#${idx}`}
             className="inline-flex items-center gap-1 rounded-full bg-[var(--os-theme-secondary)] px-2 py-0.5 text-[12px] text-[var(--os-theme-text)]"
           >
             {tag}
@@ -337,11 +338,11 @@ export const ColorPickerNodeView = memo(function ColorPickerNodeView({
           className="os-field w-24! font-mono text-[12px] uppercase"
         />
         <div className="flex flex-wrap items-center gap-1.5 pl-1">
-          {presets.map((c) => {
+          {presets.map((c, idx) => {
             const active = node.value.toLowerCase() === c.toLowerCase();
             return (
               <button
-                key={c}
+                key={`${c}#${idx}`}
                 type="button"
                 title={c.toUpperCase()}
                 aria-label={`Chọn màu ${c}`}
@@ -580,9 +581,9 @@ export const FileDropZoneNodeView = memo(function FileDropZoneNodeView({
       </div>
       {pickedNames.length > 0 ? (
         <ul className="flex w-full max-w-md flex-wrap justify-center gap-1.5 pt-1">
-          {pickedNames.map((fileName) => (
+          {pickedNames.map((fileName, idx) => (
             <li
-              key={fileName}
+              key={`${fileName}#${idx}`}
               className="max-w-full truncate rounded-md border border-[var(--os-theme-border)] bg-[var(--os-theme-background)] px-2 py-0.5 text-[11px] text-[var(--os-theme-text)]"
               title={fileName}
             >
@@ -697,7 +698,7 @@ export const RichTextEditorNodeView = memo(function RichTextEditorNodeView({
           ) : null}
           {node.trailingActions && node.trailingActions.length > 0 && renderChild ? (
             <div className="ml-auto flex shrink-0 items-center gap-1 pl-2">
-              {node.trailingActions.map((child, idx) => renderChild(child, child.id ?? `rte-act-${idx}`))}
+              {node.trailingActions.map((child, idx) => renderChild(child, childKey(node.trailingActions, idx, "rte-act")))}
             </div>
           ) : null}
         </div>

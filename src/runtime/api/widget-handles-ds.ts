@@ -243,11 +243,13 @@ export function createDesignSystemUiMethods(
         items: resolveJsonArray(pool, asStringList(items)),
       });
     },
-    ui_menubar: (id, menus, modifier = "") =>
-      alloc(
+    ui_menubar: (id, menus, modifier = "") => {
+      pool.trackMenu(asString(id));
+      return alloc(
         { type: "menubar", id: asString(id), menus: resolveJsonArray(pool, asStringList(menus)) },
         asString(modifier),
-      ),
+      );
+    },
     ui_segmented: (id, options, value, modifier = "") =>
       alloc(
         {
@@ -561,8 +563,9 @@ export function createDesignSystemUiMethods(
         },
         asString(modifier),
       ),
-    ui_dropdown_button: (id, label, items, tone = "outline", icon = "", disabled = 0, modifier = "") =>
-      alloc(
+    ui_dropdown_button: (id, label, items, tone = "outline", icon = "", disabled = 0, modifier = "") => {
+      pool.trackMenu(asString(id));
+      return alloc(
         {
           type: "dropdownbutton",
           id: asString(id),
@@ -573,9 +576,11 @@ export function createDesignSystemUiMethods(
           ...(asNumber(disabled) === 1 ? { disabled: true } : {}),
         },
         asString(modifier),
-      ),
-    ui_split_button: (id, label, items, tone = "primary", disabled = 0, modifier = "") =>
-      alloc(
+      );
+    },
+    ui_split_button: (id, label, items, tone = "primary", disabled = 0, modifier = "") => {
+      pool.trackMenu(asString(id));
+      return alloc(
         {
           type: "splitbutton",
           id: asString(id),
@@ -585,7 +590,8 @@ export function createDesignSystemUiMethods(
           ...(asNumber(disabled) === 1 ? { disabled: true } : {}),
         },
         asString(modifier),
-      ),
+      );
+    },
     ui_fab: (id, icon = "plus", label = "", position = "bottom-right", tone = "primary", modifier = "") =>
       alloc(
         {
@@ -635,8 +641,9 @@ export function createDesignSystemUiMethods(
         },
         asString(modifier),
       ),
-    ui_action_menu: (id, items, label = "", modifier = "") =>
-      alloc(
+    ui_action_menu: (id, items, label = "", modifier = "") => {
+      pool.trackMenu(asString(id));
+      return alloc(
         {
           type: "actionmenu",
           id: asString(id),
@@ -644,7 +651,8 @@ export function createDesignSystemUiMethods(
           ...(asString(label) ? { label: asString(label) } : {}),
         },
         asString(modifier),
-      ),
+      );
+    },
     ui_tooltip: (text, child, position = "top", modifier = "") =>
       alloc(
         {

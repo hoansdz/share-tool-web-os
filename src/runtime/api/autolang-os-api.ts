@@ -214,8 +214,6 @@ class OsFs {
     @native("__os_oop_fs_move")
     static fun move(src: String, dest: String): Void
 
-    @native("__os_oop_fs_rename")
-    static fun rename(src: String, dest: String): Void
 
     @native("__os_oop_fs_append_text")
     static fun appendText(path: String, data: String): Void
@@ -447,8 +445,6 @@ class OsTime {
     @native("__os_oop_time_diff_days")
     static fun diffDays(target: String): Int
 
-    @native("__os_oop_time_timezone")
-    static fun timezone(): String
 
     @native("__os_oop_time_format")
     static fun format(ms: Int, pattern: String = "local"): String
@@ -1068,6 +1064,9 @@ fun __ui_link(id: String, label: String, href: String, external: Int, disabled: 
 @native("__ui_chip")
 fun __ui_chip(id: String, label: String, selected: Int, removable: Int, tone: String, icon: String, modifier: String): String
 
+@native("__ui_menu_picked")
+fun __ui_menu_picked(id: String): Bool
+
 @native("__ui_action_menu")
 fun __ui_action_menu(id: String, items: String[], label: String, modifier: String): String
 
@@ -1271,9 +1270,6 @@ export function createAutolangOsMethods(
     __os_oop_fs_move: (src, dest) => {
       api.fs.move(asString(src), asString(dest));
     },
-    __os_oop_fs_rename: (src, dest) => {
-      api.fs.rename(asString(src), asString(dest));
-    },
     __os_oop_fs_append_text: (path, data) => {
       api.fs.appendText(asString(path), asString(data));
     },
@@ -1338,8 +1334,8 @@ export function createAutolangOsMethods(
 
     // OsState
     __os_oop_state_get: (key, fallback) => {
-      const value = api.state.get(asString(key));
-      return value !== "" ? value : asString(fallback);
+      // A stored "" is a real value; only a missing key uses the fallback.
+      return api.state.getOrNull(asString(key)) ?? asString(fallback);
     },
     __os_oop_state_get_or_null: (key) => api.state.getOrNull(asString(key)),
     __os_oop_state_has: (key) => api.state.has(asString(key)),
@@ -1396,7 +1392,6 @@ export function createAutolangOsMethods(
     __os_oop_time_diff_minutes_or_null: (target) => api.time.diffMinutesOrNull(asString(target)),
     __os_oop_time_add_days: (base, days) => api.time.addDays(asString(base), asNumber(days)),
     __os_oop_time_diff_days: (target) => api.time.diffDays(asString(target)),
-    __os_oop_time_timezone: () => api.time.timezone(),
     __os_oop_time_format: (ms, pattern) => api.time.format(asNumber(ms), asString(pattern || "local")),
     __os_oop_time_is_valid: (dateStr) => api.time.isValid(asString(dateStr)),
 

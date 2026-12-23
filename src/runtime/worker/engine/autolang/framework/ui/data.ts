@@ -5,7 +5,6 @@ export const UI_DATA_SOURCE = joinParts(
   osEnum("TreeNodeKind"),
   osFun("__treeKindStr"),
   sdkNative("Table"),
-  sdkNative("TableId"),
   sdkNative("Cells"),
   sdkNative("__ui_lazy_table"),
   sdkNative("__ui_lazy_list"),

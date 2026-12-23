@@ -65,7 +65,7 @@ export const FRAMEWORK_MODULES: readonly AutolangModuleDef[] = [
   appMod("app/terminal", false, "TerminalApplication và các hàm dòng lệnh CLI", [], FRAMEWORK_TERMINAL_SOURCE),
   uiMod("ui/navigation", false, "Tabs, Tab, Sidebar, NavigationRail, BottomNavigation, AppBar, MenuBar, SegmentedControl, Breadcrumb, Pagination, Stepper", ["app/core", "os/core"], UI_NAVIGATION_SOURCE),
   uiMod("ui/forms", false, "DatePicker, TimePicker, NumberInput, PasswordInput, Slider, RadioGroup, Form, FormField, SearchBar, Autocomplete, ComboBox, MultiSelect, TagInput, ColorPicker, DateRangePicker, Rating, FileDropZone, RichTextEditor", ["app/core", "os/core"], UI_FORMS_SOURCE),
-  uiMod("ui/data", false, "Table, TableId, Cells, LazyTable, LazyList, Tree, TreeNode, TreeNodeKind, DataGrid, Kanban, VirtualList", ["app/core", "os/core"], UI_DATA_SOURCE),
+  uiMod("ui/data", false, "Table, Cells, LazyTable, LazyList, Tree, TreeNode, TreeNodeKind, DataGrid, Kanban, VirtualList", ["app/core", "os/core"], UI_DATA_SOURCE),
   uiMod("ui/overlay", false, "Modal, ContextMenu, OnRightClick, MenuItem, Drawer, Popover, BottomSheet, SideSheet, Snackbar, ConfirmDialog", ["app/core", "os/core"], UI_OVERLAY_SOURCE),
   uiMod("ui/editor", false, "CodeEditor, Markdown", ["app/core", "os/core"], UI_EDITOR_SOURCE),
   uiMod("ui/calendar", false, "CalendarEvent, Calendar, WeekCalendar, Agenda, TimelineItem, Timeline", ["app/core", "os/core"], UI_CALENDAR_SOURCE),

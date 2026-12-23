@@ -1,5 +1,6 @@
 "use client";
 
+import { childKey } from "./child-key";
 import {
   memo,
   useCallback,
@@ -465,7 +466,7 @@ const TabsNode = memo(function TabsNode({
       <div role="tablist" aria-label={node.id} className="os-tablist os-scroll overflow-x-auto" onKeyDown={onKeyDown}>
         {node.tabs.map((tab, index) => (
           <div
-            key={tab.id}
+            key={childKey(node.tabs, index, "tab")}
             className={cn("inline-flex shrink-0 items-center", index === activeIndex && "os-tab-active-wrap")}
           >
             <button
@@ -849,12 +850,12 @@ const TreeNodeView = memo(function TreeNodeView({
   };
 
   const renderBranch = (items: readonly UITreeNode[], depth: number): ReactNode =>
-    items.map((item) => {
+    items.map((item, index) => {
       const isDir = item.kind === "dir" || (item.children && item.children.length > 0);
       const isExpanded = (item.expanded ?? true) && !collapsed.has(item.id);
       const isSelected = node.selected === item.id;
       return (
-        <div key={item.id}>
+        <div key={childKey(items, index, "item")}>
           <button
             type="button"
             onClick={() => {
@@ -1274,7 +1275,7 @@ const CollapsibleNodeView = memo(function CollapsibleNodeView({
         <div className="flex min-w-0 flex-col gap-2.5 border-t border-[var(--os-line-soft)] p-3">
           {node.children.map((child, index) => (
             <NodeView
-              key={child.id ?? `coll-${index}`}
+              key={childKey(node.children, index, "coll")}
               node={child}
               instanceId={instanceId}
               allowedOrigins={allowedOrigins}
@@ -1371,7 +1372,7 @@ function renderNode(
           {...clickProps}
         >
           {node.children.map((child, index) => (
-            <NodeView key={child.id ?? `${node.type}-${index}`} node={child} instanceId={instanceId} allowedOrigins={allowedOrigins} />
+            <NodeView key={childKey(node.children, index, node.type)} node={child} instanceId={instanceId} allowedOrigins={allowedOrigins} />
           ))}
         </div>
       );
@@ -1399,7 +1400,7 @@ function renderNode(
           {...clickProps}
         >
           {node.children.map((child, index) => (
-            <NodeView key={child.id ?? `${node.type}-${index}`} node={child} instanceId={instanceId} allowedOrigins={allowedOrigins} />
+            <NodeView key={childKey(node.children, index, node.type)} node={child} instanceId={instanceId} allowedOrigins={allowedOrigins} />
           ))}
         </div>
       );
@@ -1430,7 +1431,7 @@ function renderNode(
           {node.subtitle ? <p className="os-card-subtitle">{node.subtitle}</p> : null}
           <div className="flex min-w-0 flex-col gap-2.5">
             {node.children.map((child, index) => (
-              <NodeView key={child.id ?? `${node.type}-${index}`} node={child} instanceId={instanceId} allowedOrigins={allowedOrigins} />
+              <NodeView key={childKey(node.children, index, node.type)} node={child} instanceId={instanceId} allowedOrigins={allowedOrigins} />
             ))}
           </div>
         </section>
@@ -1503,7 +1504,7 @@ function renderNode(
         >
           {node.children.map((child, index) => (
             <NodeView
-              key={child.id ?? `grid-${index}`}
+              key={childKey(node.children, index, "grid")}
               node={child}
               instanceId={instanceId}
               allowedOrigins={allowedOrigins}
@@ -1521,7 +1522,7 @@ function renderNode(
         >
           {node.children.map((child, index) => (
             <NodeView
-              key={child.id ?? `scroll-${index}`}
+              key={childKey(node.children, index, "scroll")}
               node={child}
               instanceId={instanceId}
               allowedOrigins={allowedOrigins}
@@ -1588,7 +1589,7 @@ function renderNode(
         >
           {node.children.map((child, index) => (
             <NodeView
-              key={child.id ?? `toolbar-${index}`}
+              key={childKey(node.children, index, "toolbar")}
               node={child}
               instanceId={instanceId}
               allowedOrigins={allowedOrigins}
@@ -1665,7 +1666,7 @@ function renderNode(
             >
               {node.children.map((child, index) => (
                 <NodeView
-                  key={child.id ?? `modal-${index}`}
+                  key={childKey(node.children, index, "modal")}
                   node={child}
                   instanceId={instanceId}
                   allowedOrigins={allowedOrigins}
@@ -1676,7 +1677,7 @@ function renderNode(
               <div className="os-modal-footer flex shrink-0 items-center gap-2 border-t border-[var(--os-line-soft)] bg-[var(--os-theme-background)] px-4 py-2.5">
                 {node.footer.map((child, index) => (
                   <NodeView
-                    key={child.id ?? `modal-footer-${index}`}
+                    key={childKey(node.footer, index, "modal-footer")}
                     node={child}
                     instanceId={instanceId}
                     allowedOrigins={allowedOrigins}
