@@ -4,9 +4,8 @@ import {
   emitSchemaClasses,
   formatAutolangType,
   formatDefaultLiteral,
-  modelNeedsStdJson,
   orderFieldsRequiredFirst,
-  renderObjectJsonBuilder,
+  renderPayloadDeclaration,
   toGetterName,
   type GeneratedClientSdk,
   type GeneratedScheduleMetadata,
@@ -53,7 +52,7 @@ export function generateClientSdk(schedules: readonly ScheduleEntry[]): Generate
       if (parsed.model) {
         hasInputSchema = true;
         inputClassName = parsed.model.rootClassName;
-        if (modelNeedsStdJson(parsed.model)) needsStdJson = true;
+        needsStdJson = true; // generated classes are `@json`
         classSections.push(...emitSchemaClasses(parsed.model));
 
         const ordered = orderFieldsRequiredFirst(parsed.model.root);
@@ -237,11 +236,10 @@ ${dispatchCallbackBlock}
         }),
         `        taskName: String = "none"`,
       ];
-      const payloadExpr = renderObjectJsonBuilder(ordered, "__sched_json_quote");
 
       methods.push(`    static fun ${entry.name}(\n${paramDecls.join(",\n")}\n    ): ${builderClassName} {
-        val __payload = ${payloadExpr}
-        return ${builderClassName}(__payload, taskName)
+        ${renderPayloadDeclaration(`__Scheduler_${entry.name}_Input`, ordered)}
+        return ${builderClassName}(__payload.toString(), taskName)
     }`);
     } else {
       methods.push(`    static fun ${entry.name}(\n        data: String = "{}",\n        taskName: String = "none"\n    ): ${builderClassName} {

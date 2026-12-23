@@ -42,7 +42,6 @@ export interface GeneratedClientSdk {
 export interface GeneratedServerSdk {
   scriptName: string;
   source: string;
-  needsStdJson: boolean;
   inputClassName?: string;
   outputClassName?: string;
 }
@@ -157,7 +156,7 @@ export function defaultFallbackForField(field: SchemaFieldDef): string {
 
 export function renderAutolangClass(className: string, fields: SchemaFieldDef[]): string {
   if (fields.length === 0) {
-    return `class ${className}()`;
+    return `@json\nclass ${className}()`;
   }
   const ordered = orderFieldsRequiredFirst(fields);
   const params = ordered.map((f) => {
@@ -170,7 +169,7 @@ export function renderAutolangClass(className: string, fields: SchemaFieldDef[])
     }
     return `    val ${f.name}: ${t}`;
   });
-  return `class ${className}(\n${params.join(",\n")}\n)`;
+  return `@json\nclass ${className}(\n${params.join(",\n")}\n)`;
 }
 
 export function orderFieldsRequiredFirst(fields: SchemaFieldDef[]): SchemaFieldDef[] {
@@ -188,53 +187,7 @@ export function emitSchemaClasses(model: ParsedSchemaModel): string[] {
   return parts;
 }
 
-export function modelNeedsStdJson(model: ParsedSchemaModel): boolean {
-  const hasComplex = (fields: SchemaFieldDef[]): boolean =>
-    fields.some((f) => f.type.kind === "object" || f.type.kind === "array" || f.type.kind === "number");
-  return hasComplex(model.root) || model.nestedClasses.some((c) => hasComplex(c.fields));
-}
-
-export function renderJsonFieldExpr(
-  expr: string,
-  field: SchemaFieldDef,
-  quoteFn: string,
-): string {
-  const isNullable = field.nullable || (!field.required && !field.hasDefault);
-  if (isNullable) {
-    switch (field.type.kind) {
-      case "string":
-        return `(if (${expr} == null) "null" else ${quoteFn}(${expr} + ""))`;
-      case "integer":
-      case "boolean":
-        return `(if (${expr} == null) "null" else (${expr}).toString())`;
-      case "number": // Double.toString() keeps only six decimals
-      case "array":
-      case "object":
-        return `(if (${expr} == null) "null" else Json.encodeToString(${expr}))`;
-    }
-  }
-  switch (field.type.kind) {
-    case "string":
-      return `${quoteFn}(${expr} + "")`;
-    case "integer":
-    case "boolean":
-      return `(${expr}).toString()`;
-    case "number":
-    case "array":
-    case "object":
-      return `Json.encodeToString(${expr})`;
-  }
-}
-
-export function renderObjectJsonBuilder(
-  fields: SchemaFieldDef[],
-  quoteFn: string,
-): string {
-  if (fields.length === 0) return '"{}"';
-  const parts = fields.map((f) => {
-    const key = JSON.stringify(f.name);
-    const valExpr = renderJsonFieldExpr(f.name, f, quoteFn);
-    return `${JSON.stringify(key + ":")} + ${valExpr}`;
-  });
-  return `"{" + ${parts.join(' + "," + ')} + "}"`;
+/** Statements that turn the fields in scope into `__payload: Json` through the generated `@json` class. */
+export function renderPayloadDeclaration(className: string, orderedFields: SchemaFieldDef[]): string {
+  return `val __payload: Json = ${className}(${orderedFields.map((f) => f.name).join(", ")})`;
 }

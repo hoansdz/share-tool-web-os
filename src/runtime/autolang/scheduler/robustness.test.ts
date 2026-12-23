@@ -79,6 +79,34 @@ describe("Generated SDK on the real compiler", () => {
     expect(res.output).toEqual({ text, list: ["$x", "y"], big: 1e21, tiny: 1.5e-7, whole: -3, grid: [[1], [2, 3]] });
   });
 
+  it("round-trips nested objects, nulls and precise numbers through the generated classes", async () => {
+    const line = { type: "object", properties: { name: { type: "string" }, price: { type: "number" }, note: { type: "string" } }, required: ["name", "price"] };
+    const shape = { type: "object", properties: { head: line, lines: { type: "array", items: line } }, required: ["head", "lines"] };
+    const input = {
+      head: { name: 'a"\\\n\u0001é😀', price: 1.23456789012345 },
+      lines: [{ name: "b", price: 1.5e-7, note: "n" }, { name: "c", price: 1234567890123.5 }],
+    };
+    const res = await run(`val all: Json = getInput()\nsetOutput(all)`, { input: shape, output: shape }, input);
+    expect(res.error).toBeUndefined();
+    expect(res.output).toMatchObject(input);
+  });
+
+  it("hands the input of a schedule without a manifest to the script's own @json class", async () => {
+    const source = `@json
+class In(val id: String, val count: Int, val note: String?)
+@json
+class Out(val label: String, val total: Int)
+val inp: In = getInput()
+setOutput(Out(if (inp.note == null) inp.id else "noted", inp.count * 2))`;
+    const entry = discoverScheduleProject({ "main.atl": "", "schedule/job.atl": source }).schedules[0];
+    const ok = await executeScheduleLocally(entry, { taskName: "t", input: { id: "a", count: 21 } });
+    expect(ok.error).toBeUndefined();
+    expect(ok.output).toEqual({ label: "a", total: 42 });
+    const missing = await executeScheduleLocally(entry, { taskName: "t", input: { id: "a" } });
+    expect(missing.status).toBe("FAILED");
+    expect(missing.error).toContain("count");
+  });
+
   it("reports a script that never returns as TIMEOUT", async () => {
     const res = await run(`var i = 0\nwhile (true) { i = i + 1 }`, { execution: { timeoutSeconds: 1 } });
     // The instruction limit may end the loop first on a fast machine.

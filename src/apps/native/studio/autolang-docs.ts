@@ -620,7 +620,7 @@ OsFs.writeText("Documents/note.txt", content + "\\nDòng mới")`,
         items: [
           "Khi mở hộp thoại, truyền requestId riêng. Trong lượt xử lý sự kiện tiếp theo, kiểm tra OsDialog.responded(requestId) trước khi đọc OsDialog.result(requestId) hoặc OsDialog.confirmed(requestId).",
           "Các hàm phẳng kiểu cũ (os_* / ui_*) và overload chuỗi đã được loại bỏ khỏi Autolang; QuickJS vẫn giữ đầy đủ os.*.",
-          "Với JSON, dùng @import(\"std/json\") với Json.encodeToString và Json.decodeArrayFromString<T>; bắt lỗi từ Os* hoặc JSON bằng try { ... } catch (e) { ... }.",
+          "Với JSON, dùng lớp @json và @import(\"std/json\") với Json.encodeToString và Json.decodeArrayFromString<T>; bắt lỗi từ Os* hoặc JSON bằng try { ... } catch (e) { ... }.",
           "Mọi lời gọi đều đi qua WorkerHostAPI: kiểm tra quyền, giới hạn kích thước, làm sạch chuỗi, chặn path ngoài phạm vi.",
           "Nếu manifest thiếu quyền cần thiết, lời gọi sẽ lỗi hoặc bị từ chối; luôn khai báo permissions khớp tính năng.",
         ],
@@ -712,17 +712,20 @@ https://<host>/?shared=calculator`,
   {
     id: "compiler",
     title: "Quy tắc biên dịch và JSON",
-    summary: "Các lưu ý khi dùng autolang-compiler 0.0.36 (Golang v0.0.3) với JSON, mảng đối tượng, chẩn đoán có cấu trúc và ngoại lệ runtime.",
+    summary: "Các lưu ý khi dùng autolang-compiler 0.0.37 (Golang v0.0.4) với JSON, mảng đối tượng, chẩn đoán có cấu trúc và ngoại lệ runtime.",
     blocks: [
       {
         kind: "bullets",
         items: [
-          "Đã xác minh trên 0.0.36: Json.decodeArrayFromString<T> hoạt động trực tiếp với lớp @json (hoặc lớp dữ liệu chuẩn), không cần sao chép từng trường bằng + \"\". Riêng khi truyền kết quả Json.encodeToString(...) vào hàm/method native có overload (như OsCloud.writeText), vẫn phải gán val payload: String = Json.encodeToString(items) trước.",
-          "Đã hỗ trợ for (x in arr) trên Array<Class>, truyền trực tiếp thuộc tính đối tượng vào hàm và lambda / higher-order function.",
+          "Khai báo lớp dữ liệu bằng @json và đọc bằng Json.decodeFromString<T> hoặc Json.decodeArrayFromString<T>. Dùng thẳng đối tượng nhận được, không sao chép từng trường bằng + \"\" và không tự ghép chuỗi JSON.",
+          "Ghi một đối tượng @json: val json: Json = item, rồi json.toString(). Ghi một mảng: val payload: String = Json.encodeToString(items), gán vào biến trước khi truyền cho hàm có overload như OsData.writeText.",
+          "Trường có thể vắng mặt phải là T? và nhận null. Giá trị mặc định trong constructor không áp dụng khi giải mã; thiếu trường bắt buộc sẽ ném lỗi nêu tên trường.",
+          "Trong schedule/, khai báo input và output ở manifest: getInput() trả đối tượng có kiểu với giá trị mặc định đã điền, còn setOutput(...) nhận tham số có tên hoặc một đối tượng @json. Không có manifest, viết val input: JobInput = getInput() với lớp @json của bạn.",
+          "for (x in arr) trên Array<Class>, truyền trực tiếp thuộc tính đối tượng vào hàm và lambda đều dùng được.",
           "Dùng OsFs.treeNodes(\"\") để lấy các nút cho Tree và giảm cấp phát trong WASM. Native DTO từ OsFs vẫn được SDK sao chép an toàn phía trong.",
           "s[i] trả về Char. So sánh ký tự với '0' và '9', tránh dùng > hoặc < giữa hai String.",
           "Khi dùng when để trả về giá trị, thêm nhánh else. Bọc điều kiện có && trong ngoặc hoặc dùng when { cond -> ... }. Sau khi kiểm tra khác null, truy cập trực tiếp để tránh cảnh báo về ?.",
-          "Compiler 0.0.36 / Go v0.0.3 cung cấp structured diagnostics (file, line, col, endLine, endCol, code, severity) và runtime exception kèm stack trace.",
+          "Compiler 0.0.37 / Go v0.0.4 cung cấp structured diagnostics (file, line, col, endLine, endCol, code, severity) và runtime exception kèm stack trace.",
         ],
       },
       {

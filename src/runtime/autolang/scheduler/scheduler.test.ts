@@ -493,7 +493,7 @@ class DemoApp extends Application {
     const client = generateClientSdk(discovery.schedules);
     const server = generateServerSdkForSchedule(discovery.schedules[0]);
     expect(client.source).toContain('data: String = "{}"');
-    expect(server.source).toContain("fun getInput(): String");
+    expect(server.source).toContain("fun getInput(): Json");
     expect(server.source).toContain("fun setOutput(data: String): Void");
   });
 });

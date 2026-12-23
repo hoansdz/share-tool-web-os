@@ -2,10 +2,12 @@
 
 // Generated Server SDK for schedule/job.atl
 
+@json
 class __Scheduler_job_Input_Opts(
     val retries: Int = 2
 )
 
+@json
 class __Scheduler_job_Input(
     val id: String,
     val limit: Int = 40,
@@ -18,6 +20,7 @@ fun getInput(): __Scheduler_job_Input {
     return Json.decodeFromString<__Scheduler_job_Input>(__raw)
 }
 
+@json
 class __Scheduler_job_Output(
     val id: String,
     val total: Int,
@@ -29,6 +32,10 @@ fun setOutput(
     total: Int,
     label: String
 ): Void {
-    val __payload = "{" + "\"id\":" + __task_json_quote(id + "") + "," + "\"total\":" + (total).toString() + "," + "\"label\":" + __task_json_quote(label + "") + "}"
-    __task_set_output_json(__payload)
+    val __payload: Json = __Scheduler_job_Output(id, total, label)
+    __task_set_output_json(__payload.toString())
+}
+
+fun setOutput(data: Json): Void {
+    __task_set_output_json(data.toString())
 }

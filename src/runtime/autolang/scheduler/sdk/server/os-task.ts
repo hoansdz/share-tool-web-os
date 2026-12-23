@@ -47,9 +47,6 @@ fun __task_get_input_json(): String
 @native("__task_set_output_json")
 fun __task_set_output_json(outputJson: String): Void
 
-@native("__task_json_quote")
-fun __task_json_quote(value: String): String
-
 @native("__task_parent_id")
 fun __task_parent_id(): String
 
@@ -202,7 +199,6 @@ export function createServerTaskNativeMethods(
       bindings.setOutputJson(String(json ?? "{}"));
       return undefined;
     },
-    __task_json_quote: (v) => JSON.stringify(String(v ?? "")),
     __task_parent_id: () => "",
     __task_root_id: () => bindings.getRunId(),
     __task_spawn: () => "",

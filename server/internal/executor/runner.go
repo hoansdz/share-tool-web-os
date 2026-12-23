@@ -158,8 +158,14 @@ class OsTask {
 `
 
 const defaultUntypedServerSDK = `
-fun getInput(): String {
-    return __task_get_input_json()
+@import("std/json")
+
+fun getInput(): Json {
+    return Json.parse(__task_get_input_json())
+}
+
+fun setOutput(data: Json): Void {
+    __task_set_output_json(data.toString())
 }
 
 fun setOutput(data: String): Void {

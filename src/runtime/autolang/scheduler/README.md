@@ -14,7 +14,7 @@ Module cung cấp nền tảng biên dịch, sinh mã tự động và thực th
 | `manifest/parser.ts` | Phân tích và xác thực `<name>.manifest.json` kèm mã chẩn đoán `SCH001`–`SCH012` |
 | `manifest/discovery.ts` | Phát hiện `schedule/*.atl`, `schedule/*.manifest.json`, `shared/*.atl`; kiểm tra tên hợp lệ, trùng tên và manifest mồ côi (`SCH011`) |
 | `manifest/boundaries.ts` | Kiểm tra ranh giới import trực tiếp và gián tiếp giữa `client`, `schedule` và `shared` |
-| `codegen/` | Sinh mã trong bộ nhớ cho Client Builder SDK (`Scheduler.<script>(...).start/last/lastOrStart`, `Scheduler.get<Script>()`) và Server SDK (`getInput()`, `setOutput()`) |
+| `codegen/` | Sinh mã trong bộ nhớ cho Client Builder SDK (`Scheduler.<script>(...).start/last/lastOrStart`, `Scheduler.get<Script>()`) và Server SDK (`getInput()`, `setOutput()`). Lớp sinh ra đều là `@json`; script không có manifest nhận `getInput(): Json` |
 | `sdk/client/os-scheduler.ts` | Dịch vụ tĩnh `OsScheduler` (`list`, `get`, `cancel`, `restart`, `delete`, `enable`, `disable`, `getLogs`, `getHistory`, `getOutput`) và `ScheduleTrigger` (chỉ có trên target `client`) |
 | `sdk/server/os-task.ts` | Dịch vụ tĩnh `OsTask` (chỉ có trên target `schedule`) |
 | `compiler/target-compiler.ts` | Pipeline biên dịch tách biệt theo target (`compileScheduleEntry`, `buildProjectSchedules`) |

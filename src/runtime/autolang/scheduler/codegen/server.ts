@@ -4,11 +4,15 @@ import {
   emitSchemaClasses,
   formatAutolangType,
   formatDefaultLiteral,
-  modelNeedsStdJson,
   orderFieldsRequiredFirst,
-  renderObjectJsonBuilder,
+  renderPayloadDeclaration,
   type GeneratedServerSdk,
 } from "./types";
+
+/** Lets a script return one of its own `@json` objects, for example a class from `shared/`. */
+const SET_JSON_OUTPUT = `fun setOutput(data: Json): Void {
+    __task_set_output_json(data.toString())
+}`;
 
 /**
  * Generate the per-script Server SDK (`getInput()`, `setOutput(...)`, and typed classes)
@@ -16,7 +20,6 @@ import {
  */
 export function generateServerSdkForSchedule(entry: ScheduleEntry): GeneratedServerSdk {
   const sections: string[] = [];
-  let needsStdJson = false;
   let inputClassName: string | undefined;
   let outputClassName: string | undefined;
 
@@ -29,7 +32,6 @@ export function generateServerSdkForSchedule(entry: ScheduleEntry): GeneratedSer
     });
     if (parsed.model) {
       inputClassName = parsed.model.rootClassName;
-      needsStdJson = true; // Json.decodeFromString decodes validated runtime JSON into typed object
       sections.push(...emitSchemaClasses(parsed.model));
       sections.push(`
 fun getInput(): ${inputClassName} {
@@ -39,8 +41,8 @@ fun getInput(): ${inputClassName} {
     }
   } else {
     sections.push(`
-fun getInput(): String {
-    return __task_get_input_json()
+fun getInput(): Json {
+    return Json.parse(__task_get_input_json())
 }`.trim());
   }
 
@@ -50,7 +52,6 @@ fun getInput(): String {
     });
     if (parsed.model) {
       outputClassName = parsed.model.rootClassName;
-      if (modelNeedsStdJson(parsed.model)) needsStdJson = true;
       sections.push(...emitSchemaClasses(parsed.model));
 
       const ordered = orderFieldsRequiredFirst(parsed.model.root);
@@ -65,26 +66,25 @@ fun getInput(): String {
         return `    ${f.name}: ${t}`;
       });
 
-      const payloadExpr = renderObjectJsonBuilder(ordered, "__task_json_quote");
       const sig = paramList.length > 0 ? `\n${paramList.join(",\n")}\n` : "";
       sections.push(`
 fun setOutput(${sig}): Void {
-    val __payload = ${payloadExpr}
-    __task_set_output_json(__payload)
+    ${renderPayloadDeclaration(outputClassName, ordered)}
+    __task_set_output_json(__payload.toString())
 }`.trim());
+      sections.push(SET_JSON_OUTPUT);
     }
   } else {
+    sections.push(SET_JSON_OUTPUT);
     sections.push(`
 fun setOutput(data: String): Void {
     __task_set_output_json(data)
 }`.trim());
   }
 
-  const header = needsStdJson ? `@import("std/json")\n\n` : "";
   return {
     scriptName: entry.name,
-    source: `${header}// Generated Server SDK for schedule/${entry.name}.atl\n\n${sections.join("\n\n")}\n`,
-    needsStdJson,
+    source: `@import("std/json")\n\n// Generated Server SDK for schedule/${entry.name}.atl\n\n${sections.join("\n\n")}\n`,
     ...(inputClassName ? { inputClassName } : {}),
     ...(outputClassName ? { outputClassName } : {}),
   };

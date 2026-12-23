@@ -204,17 +204,19 @@ Các hàm và overload dưới đây **sẽ báo lỗi biên dịch**, tuyệt �
 
 ## 5. Quy tắc bắt buộc cho `autolang-compiler` 0.0.37
 
-Trình biên dịch Autolang 0.0.36 (NPM/WASM) và v0.0.3 (Golang) đã xác minh hỗ trợ structured diagnostics, runtime exception kèm stack trace, reflection symbols, @json, or (x in arr) trên mảng lớp đối tượng, truyền trực tiếp thuộc tính đối tượng, và lambda / higher-order function:
+Các quy tắc dưới đây đã kiểm chứng trên `autolang-compiler` 0.0.37 (NPM/WASM) và v0.0.4 (Golang).
 
-1. **Tái tạo đối tượng sau `Json.decodeArrayFromString<T>`**:
-   Sau khi giải mã JSON sang mảng lớp đối tượng, phải tạo lại từng phần tử bằng constructor của lớp đó kèm `+ ""` trên mỗi trường `String` trước khi giữ lâu qua các lượt render.
-   **`OsDb` bọc dữ liệu trong `value`**: `get` trả `{ id, value, createdAt, updatedAt }`, `list` trả mảng các bản ghi đó, `query` trả `{ items, total, offset, limit, hasMore }`. Khai báo lớp bọc, ví dụ `class NoteRecord(var id: String, var value: Note)`, rồi đọc `raw[i].value`. Giải mã thẳng sang `Note` sẽ không đọc được dữ liệu đã lưu. Mỗi bộ sưu tập tối đa 2000 bản ghi; app ghi liên tục phải tự xóa bản ghi cũ.
-2. **Gán trường đối tượng vào biến `val` cục bộ trước khi truyền vào hàm**:
-   Khi đọc một trường `String` từ đối tượng trong mảng hoặc từ đối tượng JSON/DTO (ví dụ `item.title`, `entry.path`), gán ra biến `val localTitle = item.title` rồi mới truyền `localTitle` vào hàm hoặc widget.
-3. **Duyệt `Array<Class>` bằng vòng lặp `while` theo chỉ số**:
-   Dùng `var i: Int = 0; while (i < arr.size()) { val x = arr[i]; ...; i = i + 1 }`. Không dùng `for (x in arr)` trên mảng lớp tự định nghĩa (`for (s in String[])` vẫn dùng được).
-4. **Gán kết quả `Json.encodeToString` vào biến `val payload: String`**:
-   Luôn gán `val payload: String = Json.encodeToString(items)` trước khi truyền vào `OsData.writeText(...)` hoặc hàm khác.
+1. **Dữ liệu JSON luôn đi qua lớp `@json`**, không tự ghép chuỗi JSON và không tự viết hàm escape:
+   - Đọc: `Json.decodeFromString<T>(raw)`, `Json.decodeArrayFromString<T>(raw)`, hoặc gán `val item: T = json` khi đã có `Json`.
+   - Ghi một đối tượng: `val json: Json = item`, rồi `json.toString()`. `Json.encodeToString(item)` báo `Ambiguous Call` với lớp `@json`.
+   - Ghi một mảng: `val payload: String = Json.encodeToString(items)`, gán vào biến trước khi truyền cho hàm có overload như `OsData.writeText`.
+   - Truyền thẳng đối tượng `@json` vào tham số kiểu `Json` được.
+   - Mọi trường phải là `Int`, `Float`, `Bool`, `String`, `Json`, lớp `@json` khác, hoặc dạng nullable, `Array`, `Map<String, T>`, `Set` của các kiểu đó. Lớp generic không dùng được `@json`.
+2. **Trường có thể vắng mặt phải khai báo `T?`**:
+   - Thiếu trường `T?` thì nhận `null`. Thiếu trường không nullable thì ném lỗi nêu tên trường và lớp. Trường lạ bị bỏ qua.
+   - Giá trị mặc định trong constructor **không** được áp dụng khi giải mã. Khi thêm trường mới vào dữ liệu đã lưu, khai báo `T?` rồi thay `null` ở nơi đọc.
+3. **Dùng đối tượng giải mã trực tiếp**: `for (x in items)`, truyền `item.title` vào hàm hoặc widget và giữ đối tượng qua nhiều lượt render đều an toàn. Không sao chép từng trường bằng `+ ""`.
+4. **`OsDb` bọc dữ liệu trong `value`**: `get` trả `{ id, value, createdAt, updatedAt }`, `list` trả mảng các bản ghi đó, `query` trả `{ items, total, offset, limit, hasMore }`. Khai báo lớp bọc, ví dụ `@json class NoteRecord(val id: String, val value: Note)`, rồi đọc `record.value`. Mỗi bộ sưu tập tối đa 2000 bản ghi; app ghi liên tục phải tự xóa bản ghi cũ.
 5. **Thao tác ký tự bằng `Char`, không so sánh `String > String`**:
    - Dùng `s[i]` trả về `Char`, so sánh với `'0'`, `'9'`, `'#'`, `' '` hoặc chuyển số bằng `(ch - '0')`.
    - Không so sánh bất đẳng thức `>` / `<` giữa hai `String`.
@@ -363,21 +365,14 @@ class DemoGuiApp extends Application {
 ```kotlin
 @import("std/json")
 
+@json
 class TodoItem(var id: String, var title: String, var done: Bool)
 
 // null = có tệp nhưng không đọc được: báo người dùng và đừng gọi saveTodos, kẻo ghi đè dữ liệu cũ.
 fun loadTodos(): Array<TodoItem>? {
     if (!OsData.exists("todos.json")) { return [] }
     try {
-        val raw = Json.decodeArrayFromString<TodoItem>(OsData.readText("todos.json"))
-        var out: Array<TodoItem> = []
-        var i: Int = 0
-        while (i < raw.size()) {
-            val r = raw[i]
-            out.add(TodoItem(r.id + "", r.title + "", r.done))
-            i = i + 1
-        }
-        return out
+        return Json.decodeArrayFromString<TodoItem>(OsData.readText("todos.json"))
     } catch (e) {
         Os.log("Không đọc được todos.json: " + e.message)
         return null
@@ -428,6 +423,18 @@ Dự án Autolang có thể khai báo thêm thư mục `schedule/` cho các tác
 - Hỗ trợ khai báo tường minh `@import("os/cache")`, `@import("os/temp")`, `@import("os/cloud")`, `@import("os/http")` trong script nền để bộ thực thi chỉ đăng ký những SDK thực sự cần dùng (giữ tương thích ngược cho script cũ chưa ghi `@import`).
 - `execution` trong `*.manifest.json` hỗ trợ thêm `recovery` (`restart` | `resume` | `manual` | `none`), `retryDelaySeconds`, `target` (`auto` | `edge` | `server` | `prefer-edge` | `prefer-server`), `workload` (`auto` | `io` | `cpu` | `memory` | `mixed`), `memoryMB`, `priority`, `misfirePolicy` (`skip` | `run-once` | `catch-up`), `maxCatchUp` và `childConcurrency`.
 - Tên trường trong `input`/`output` và tên tệp lịch không được trùng từ khóa hoặc kiểu có sẵn của Autolang (`in`, `import`, `Int`, `String`, ...). Trường không bắt buộc và không có `default` nhận `null` khi bị bỏ trống, nên cần kiểm tra `null` trước khi dùng.
+- **Cách viết chuẩn cho input và output**:
+  - Khai báo `input`/`output` trong `<ten>.manifest.json`, kể cả `default`. App Studio sinh lớp `@json` từ đó, nên `val input = getInput()` trả về đối tượng có kiểu và máy chủ điền sẵn giá trị mặc định. Đọc thẳng `input.url`, không chép từng trường ra biến riêng và không giải mã lại.
+  - Trả kết quả bằng tham số có tên: `setOutput(status = check.status, durationMs = check.durationMs)`. Nếu app và script dùng chung một lớp `@json` trong `shared/`, truyền thẳng đối tượng: `setOutput(CheckOutput(...))`.
+  - Script không có manifest: `getInput()` trả `Json`, nhận bằng lớp của mình `val input: JobInput = getInput()`.
+  - Phía app đọc `Scheduler.get<Ten>(taskName)?.getOutput()`; hàm này trả đối tượng có kiểu hoặc `null` khi chưa có kết quả.
+
+```kotlin
+val input = getInput()
+val label = if (input.note == null) "không ghi chú" else "có ghi chú"
+setOutput(id = input.id, label = label)
+```
+
 - Sau khi nâng cấp Scheduler Server, triển khai lại từ App Studio các lịch có `input` hoặc `output` để gửi kèm mã `getInput()`/`setOutput()`.
 - Dự án không có `schedule/` tiếp tục hoạt động bình thường.
 - Các tên thuộc tính cấp gốc `taskName`, `trigger`, `autoDelete`, `maxAgeSeconds` được dành riêng cho hệ thống.

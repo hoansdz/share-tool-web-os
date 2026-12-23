@@ -188,3 +188,36 @@ while (i >= 0) {
 		t.Fatalf("expected CANCELLED or TIMEOUT for runaway subprocess, got %+v", timeoutRes)
 	}
 }
+
+// Without a manifest `getInput()` is `Json`, which converts into the script's own `@json` class.
+func TestExecuteScriptUntypedInputIntoJsonClass(t *testing.T) {
+	source := `
+@json
+class In(val id: String, val count: Int, val note: String?)
+@json
+class Out(val label: String, val total: Int, val price: Float)
+val inp: In = getInput()
+setOutput(Out(if (inp.note == null) inp.id else "noted", inp.count * 2, 1.23456789012345))
+`
+	run := func(input string) ExecutionResult {
+		return ExecuteScript(ExecutionRequest{TaskID: "t", RunID: "r", ScriptName: "job", TaskName: "n", InputJSON: input, Source: source}, func(StreamEvent) {})
+	}
+	res := run(`{"id":"a","count":21}`)
+	if res.Status != "COMPLETED" {
+		t.Fatalf("status=%s err=%s", res.Status, res.Error)
+	}
+	var out struct {
+		Label string
+		Total int
+		Price float64
+	}
+	if err := json.Unmarshal([]byte(res.OutputJSON), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Label != "a" || out.Total != 42 || out.Price != 1.23456789012345 {
+		t.Fatalf("unexpected output: %+v", out)
+	}
+	if res = run(`{"id":"a"}`); res.Status != "FAILED" || !strings.Contains(res.Error, "count") {
+		t.Fatalf("a missing field must be named: status=%s err=%s", res.Status, res.Error)
+	}
+}
