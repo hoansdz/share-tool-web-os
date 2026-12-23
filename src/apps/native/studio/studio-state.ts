@@ -140,3 +140,20 @@ export function saveStudioState(
     /* private mode */
   }
 }
+
+export type SaveDecision = "write" | "conflict" | "missing";
+
+/**
+ * Decides what saving a tab may do. `disk` is null when the file no longer exists:
+ * an explicit save brings it back, the autosave timer must not undo a deletion.
+ */
+export function decideSave(input: {
+  base: string | undefined;
+  draft: string;
+  disk: string | null;
+  autoSave: boolean;
+}): SaveDecision {
+  if (input.base === undefined) return "write";
+  if (input.disk === null) return input.autoSave ? "missing" : "write";
+  return input.disk !== input.base && input.disk !== input.draft ? "conflict" : "write";
+}

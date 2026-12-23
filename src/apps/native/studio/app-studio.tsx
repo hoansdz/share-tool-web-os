@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CUSTOM_APPS_DIR, readProjectFiles, readProjectFilesWithDrafts, removeCustomApp, saveCustomApp } from "@/apps/custom-apps";
 import { isBuiltInDefaultApp } from "@/apps/registry";
-import type { CodeRevealTarget } from "@/components/editor/CodeSurface";
 import { notifySystem } from "@/components/notifications/notify";
 import { osFs } from "@/lib/os-fs";
 import { dirname, joinPath } from "@/lib/path";
@@ -28,7 +27,7 @@ import {
   StudioReferencesDialog,
   StudioRenameSymbolDialog,
 } from "./components/StudioIdeDialogs";
-import { StudioEditorTabs } from "./StudioEditorTabs";
+import { StudioEditorTabs, type StudioRevealTarget } from "./StudioEditorTabs";
 import { StudioExplorer } from "./StudioExplorer";
 import { StudioHeader } from "./components/StudioHeader";
 import { StudioGitPanel } from "./components/StudioGitPanel";
@@ -92,7 +91,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
   const autoDeployTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoDeployFnRef = useRef<(savedPath: string) => void>(() => {});
   const [bufferRevision, setBufferRevision] = useState(0);
-  const [revealTarget, setRevealTarget] = useState<(CodeRevealTarget & { path: string }) | null>(null);
+  const [revealTarget, setRevealTarget] = useState<StudioRevealTarget | null>(null);
   const [findCommand, setFindCommand] = useState<{ mode: "find" | "replace"; seq: number } | null>(null);
   const [searchFocusSeq, setSearchFocusSeq] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -199,7 +198,8 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     runDiagnostics,
     scheduleCompileCheck,
     onExternalConflict: (nextConflict) => {
-      setConflict(nextConflict);
+      // Never swap the file under an open dialog; the other one is reported again later.
+      setConflict((open) => (open && open.path !== nextConflict.path ? open : nextConflict));
     },
     onFileSaved: ({ path, content }) => {
       recordFileSnapshot(userId, path, content, "Lưu tệp");
@@ -1571,7 +1571,10 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
         onConfirm={() => void confirmModal()}
         onOpenFolderPicker={(path) => void openFolderPicker(path)}
         onSetWorkspace={(dir) => setValidatedWorkspace(dir)}
-        onSelectFile={(path) => void openFile(path)}
+        onSelectFile={(path) => {
+          // Quick open: carry on typing in the file, not on the header button.
+          void openFile(path).then(() => setRevealTarget({ path, focus: true, seq: ++revealSeqRef.current }));
+        }}
         setModal={setModal}
       />
 

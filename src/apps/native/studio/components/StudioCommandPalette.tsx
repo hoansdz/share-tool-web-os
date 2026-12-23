@@ -60,11 +60,6 @@ export function StudioCommandPalette({
 }: StudioCommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    requestAnimationFrame(() => inputRef.current?.focus());
-  }, []);
 
   const commands = useMemo<PaletteCommand[]>(() => {
     const list: PaletteCommand[] = [
@@ -234,7 +229,7 @@ export function StudioCommandPalette({
     <Dialog title="Bảng lệnh (Ctrl+Shift+P)" onClose={onClose} width="max-w-lg">
       <div className="space-y-2">
         <input
-          ref={inputRef}
+          autoFocus
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {

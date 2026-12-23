@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { lineColumnToOffset } from "@/components/editor/CodeSurface";
 import { HOME } from "@/lib/path";
-import { cleanBuffersUnder, loadStudioState, movedPath, moveOpenBuffers, saveStudioState } from "./studio-state";
+import { cleanBuffersUnder, decideSave, loadStudioState, movedPath, moveOpenBuffers, saveStudioState } from "./studio-state";
 
 function createMemoryStorage(): Pick<Storage, "getItem" | "setItem"> {
   const map = new Map<string, string>();
@@ -80,5 +80,20 @@ describe("following a moved or renamed file or folder", () => {
     const saved = { "/home/a/x.txt": "x", "/home/a/y.txt": "y", "/home/ab.txt": "z" };
     expect(cleanBuffersUnder(drafts, saved, "/home/a")).toEqual(["/home/a/x.txt"]);
     expect(cleanBuffersUnder(drafts, saved, "/home/ab.txt")).toEqual(["/home/ab.txt"]);
+  });
+
+  it("lets an explicit save bring back a deleted file, but not the autosave timer", () => {
+    const gone = { base: "old", draft: "typed", disk: null };
+    expect(decideSave({ ...gone, autoSave: false })).toBe("write");
+    expect(decideSave({ ...gone, autoSave: true })).toBe("missing");
+  });
+
+  it("reports a conflict only when the disk holds text this tab has never seen", () => {
+    const tab = { base: "old", draft: "typed", autoSave: true };
+    expect(decideSave({ ...tab, disk: "other" })).toBe("conflict");
+    expect(decideSave({ ...tab, disk: "" })).toBe("conflict");
+    expect(decideSave({ ...tab, disk: "old" })).toBe("write");
+    expect(decideSave({ ...tab, disk: "typed" })).toBe("write");
+    expect(decideSave({ ...tab, base: undefined, disk: null })).toBe("write");
   });
 });

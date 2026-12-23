@@ -122,3 +122,5 @@ Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studi
 Đổi tên bằng phím tắt sẽ đóng gợi ý hoàn tất và gợi ý tham số đang mở.
 
 Khi đổi tên bằng F2, Studio ẩn gợi ý và thanh thông tin của tên cũ cho đến khi con trỏ di chuyển.
+
+Mở nhanh (Ctrl+P) và Bảng lệnh (Ctrl+Shift+P) nhận chữ gõ ngay khi mở. Chọn tệp trong Mở nhanh đưa tiêu điểm vào trình soạn thảo và giữ nguyên vị trí con trỏ.

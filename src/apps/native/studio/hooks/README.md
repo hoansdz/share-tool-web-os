@@ -8,3 +8,9 @@ Studio đọc lại file đang mở khi cửa sổ lấy lại tiêu điểm ho�
 Khi tệp hoặc thư mục được đổi tên hay di chuyển, ở Studio, Tệp tin hoặc Terminal, sự kiện `movedTo` của `osFs` đưa tab, bản nháp và thư mục dự án sang đường dẫn mới (`moveOpenBuffers`, `movedPath` trong `studio-state.ts`). Khi tệp bị xóa từ bên ngoài, tab không có bản nháp tự đóng (`cleanBuffersUnder`), tab còn bản nháp vẫn mở.
 
 Tải lại hoặc đóng trang khi còn bản nháp chưa lưu thì trình duyệt hỏi lại. Đóng cửa sổ Studio vẫn tự lưu như trước.
+
+### Tự lưu và lưu tất cả
+
+`saveAllFiles` lưu tiếp các tệp còn lại khi một tệp lỗi hoặc xung đột, rồi trả `false` và giữ thông báo lỗi. `decideSave` trong `studio-state.ts` quyết định ghi, báo xung đột hay báo tệp đã bị xóa.
+
+Khi tệp đã bị xóa ở nơi khác, tự lưu không tạo lại tệp. Ctrl+S trong tab đó, hoặc đóng tab, ghi bản nháp thành tệp mới. Chọn "giữ bản của tôi" trong hộp thoại xung đột sẽ hẹn lại tự lưu.

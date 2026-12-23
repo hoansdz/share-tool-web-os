@@ -23,7 +23,6 @@ export const StudioQuickOpen = memo(function StudioQuickOpen({
   const [files, setFiles] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -38,7 +37,6 @@ export const StudioQuickOpen = memo(function StudioQuickOpen({
       .catch(() => {
         if (!cancelled) setLoading(false);
       });
-    requestAnimationFrame(() => inputRef.current?.focus());
     return () => {
       cancelled = true;
     };
@@ -91,7 +89,8 @@ export const StudioQuickOpen = memo(function StudioQuickOpen({
     <Dialog title="Mở nhanh tệp (Ctrl+P)" onClose={onClose} width="max-w-lg">
       <div className="space-y-2">
         <input
-          ref={inputRef}
+          // On mount, not a frame later: keys typed right after Ctrl+P must land here.
+          autoFocus
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {

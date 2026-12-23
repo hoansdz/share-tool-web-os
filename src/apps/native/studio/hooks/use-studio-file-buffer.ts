@@ -21,7 +21,7 @@ import {
   assertStudioTextSize,
   isInsideStudioHome,
 } from "../studio-limits";
-import { cleanBuffersUnder, moveOpenBuffers } from "../studio-state";
+import { cleanBuffersUnder, decideSave, moveOpenBuffers } from "../studio-state";
 
 export interface ExternalFileConflict {
   path: string;
@@ -33,6 +33,10 @@ export interface ExternalFileConflict {
 interface SaveOptions {
   silent?: boolean;
   skipDiagnostics?: boolean;
+  /** Started by the timer, so it must not bring back a file deleted elsewhere. */
+  autoSave?: boolean;
+  /** Leaves an error reported by another file of the same batch on screen. */
+  keepError?: boolean;
 }
 
 interface UseStudioFileBufferOptions {
@@ -101,8 +105,11 @@ export function useStudioFileBuffer({
         await assertStudioFileReadable(filePath);
         const text = await osFs.readText(filePath);
         assertStudioTextSize(text);
-        draftFilesRef.current[filePath] = text;
-        savedFilesRef.current[filePath] = text;
+        // A second open of the same file may have finished first and been edited since.
+        if (draftFilesRef.current[filePath] === undefined) {
+          draftFilesRef.current[filePath] = text;
+          savedFilesRef.current[filePath] = text;
+        }
         setOpenTabs((prev) => (prev.includes(filePath) ? prev : [...prev, filePath]));
         setActiveTab(filePath);
         setBufferRevision((v) => v + 1);
@@ -151,8 +158,18 @@ export function useStudioFileBuffer({
         assertInsideStudioHome(path);
         assertStudioTextSize(content);
         if (previousContent !== undefined) {
-          const diskText = await osFs.readText(path);
-          if (diskText !== previousContent && diskText !== content) {
+          const diskText = (await osFs.exists(path)) ? await osFs.readText(path) : null;
+          const decision = decideSave({
+            base: previousContent,
+            draft: content,
+            disk: diskText,
+            autoSave: Boolean(options?.autoSave),
+          });
+          if (decision === "missing") {
+            setError(`${basename(path)} đã bị xóa ở nơi khác. Nhấn Ctrl+S trong tab đó để tạo lại tệp từ bản nháp.`);
+            return false;
+          }
+          if (decision === "conflict" && diskText !== null) {
             onExternalConflictRef.current?.({ path, baseText: previousContent, draftText: content, diskText });
             return false;
           }
@@ -194,7 +211,7 @@ export function useStudioFileBuffer({
         if (!options?.silent) {
           appendOutput(`Đã lưu ${displayPath(path)}`);
         }
-        setError(null);
+        if (!options?.keepError) setError(null);
         return true;
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
@@ -212,9 +229,14 @@ export function useStudioFileBuffer({
       }
       const dirtyList = [...dirtyFilesRef.current];
       let needsDiagnostics = false;
+      let allSaved = true;
       for (const path of dirtyList) {
-        const ok = await saveFile(path, { ...options, skipDiagnostics: true });
-        if (!ok) return false;
+        const ok = await saveFile(path, { ...options, skipDiagnostics: true, keepError: true });
+        // One file that cannot be saved must not hold back the others.
+        if (!ok) {
+          allSaved = false;
+          continue;
+        }
         if (basename(path) === "manifest.json" || extension(path) === "atl") {
           needsDiagnostics = true;
         }
@@ -222,9 +244,10 @@ export function useStudioFileBuffer({
       if (needsDiagnostics && !options?.skipDiagnostics) {
         void runDiagnostics();
       }
-      return true;
+      if (allSaved && dirtyList.length > 0) setError(null);
+      return allSaved;
     },
-    [runDiagnostics, saveFile],
+    [runDiagnostics, saveFile, setError],
   );
 
   /** Closes a tab from the UI. Unsaved text is saved first; the tab stays open if that fails. */
@@ -250,7 +273,7 @@ export function useStudioFileBuffer({
     autoSaveTimerRef.current = setTimeout(() => {
       autoSaveTimerRef.current = null;
       if (dirtyFilesRef.current.size > 0) {
-        void saveAllFiles({ silent: true });
+        void saveAllFiles({ silent: true, autoSave: true });
       }
     }, studioAutoSaveSeconds * 1000);
   }, [canWrite, saveAllFiles, studioAutoSave, studioAutoSaveSeconds]);
@@ -331,8 +354,9 @@ export function useStudioFileBuffer({
         return next;
       });
       appendOutput(`Giữ bản nháp cục bộ cho ${displayPath(path)}`);
+      if (draftText !== diskText) scheduleAutoSave();
     },
-    [appendOutput, draftFilesRef, savedFilesRef],
+    [appendOutput, draftFilesRef, savedFilesRef, scheduleAutoSave],
   );
 
   const resolveConflictReload = useCallback(

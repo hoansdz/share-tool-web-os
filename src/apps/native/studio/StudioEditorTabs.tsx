@@ -51,6 +51,9 @@ import { LanguageRequestManager, resolveVirtualProjectPath } from "./language-re
 import { findMatchesInText, replaceAllMatchesInText, replaceMatchAt, type SearchOptions } from "./studio-search";
 import { languageLabel, type ProjectDiagnostic } from "./templates";
 
+/** Without `line`, only focuses the editor and leaves the caret where it is. */
+export type StudioRevealTarget = Omit<CodeRevealTarget, "line"> & { path: string; line?: number };
+
 interface StudioEditorTabsProps {
   openTabs: readonly string[];
   activeTab: string | null;
@@ -62,7 +65,7 @@ interface StudioEditorTabsProps {
   bufferRevision: number;
   autoSaveHint?: string;
   diagnostics?: readonly ProjectDiagnostic[];
-  revealTarget?: (CodeRevealTarget & { path: string }) | null;
+  revealTarget?: StudioRevealTarget | null;
   findCommand?: { mode: "find" | "replace"; seq: number } | null;
   onSelectTab(path: string): void;
   onCloseTab(path: string): void;
@@ -331,6 +334,10 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
     if (!revealTarget || !activeTab || revealTarget.path !== activeTab) return;
     if (revealTarget.seq === lastExternalRevealSeqRef.current) return;
     lastExternalRevealSeqRef.current = revealTarget.seq;
+    if (revealTarget.line === undefined) {
+      if (revealTarget.focus) editorInputRef.current?.focus({ preventScroll: true });
+      return;
+    }
     setActiveReveal({
       line: revealTarget.line,
       column: revealTarget.column,
