@@ -712,7 +712,7 @@ https://<host>/?shared=calculator`,
   {
     id: "compiler",
     title: "Quy tắc biên dịch và JSON",
-    summary: "Các lưu ý khi dùng autolang-compiler 0.0.37 (Golang v0.0.4) với JSON, mảng đối tượng, chẩn đoán có cấu trúc và ngoại lệ runtime.",
+    summary: "Các lưu ý khi dùng autolang-compiler 0.0.38 (Golang v0.0.5) với JSON, mảng đối tượng, chẩn đoán có cấu trúc và ngoại lệ runtime.",
     blocks: [
       {
         kind: "bullets",
@@ -725,7 +725,8 @@ https://<host>/?shared=calculator`,
           "Dùng OsFs.treeNodes(\"\") để lấy các nút cho Tree và giảm cấp phát trong WASM. Native DTO từ OsFs vẫn được SDK sao chép an toàn phía trong.",
           "s[i] trả về Char. So sánh ký tự với '0' và '9', tránh dùng > hoặc < giữa hai String.",
           "Khi dùng when để trả về giá trị, thêm nhánh else. Bọc điều kiện có && trong ngoặc hoặc dùng when { cond -> ... }. Sau khi kiểm tra khác null, truy cập trực tiếp để tránh cảnh báo về ?.",
-          "Compiler 0.0.37 / Go v0.0.4 cung cấp structured diagnostics (file, line, col, endLine, endCol, code, severity) và runtime exception kèm stack trace.",
+          "Lỗi UNCLOSED_BRACKET chỉ đúng dấu ngoặc chưa được đóng. Sửa lỗi này trước các lỗi khác trong cùng tệp.",
+          "Compiler 0.0.38 / Go v0.0.5 cung cấp structured diagnostics (file, line, col, endLine, endCol, code, severity) và runtime exception kèm stack trace.",
         ],
       },
       {
@@ -791,7 +792,7 @@ fun saveTodos(items: Array<TodoItem>) {
           "Trong .env.local, đặt token riêng theo quyền cần dùng rồi khởi động lại WebOS. WEBOS_MCP_READ_TOKEN cho phép đọc, WEBOS_MCP_PREVIEW_TOKEN thêm biên dịch và chạy thử, WEBOS_MCP_WRITE_TOKEN thêm tạo app, WEBOS_MCP_OVERWRITE_TOKEN thêm ghi đè app do MCP tạo.",
           "Với stdio, chạy node scripts/webos-mcp.mjs và cấp WEBOS_MCP_TOKEN qua môi trường của client. Giữ token ngoài mã nguồn và manifest.",
           "Đọc webos://docs/autolang-guide để xem hướng dẫn đầy đủ hoặc webos://sdk/autolang-api để tra khai báo SDK.",
-          "Dùng get_autolang_guide để tìm hướng dẫn, list_autolang_apps để liệt kê app, compile_autolang để kiểm tra và run_autolang_preview để mô phỏng sự kiện.",
+          "Dùng get_autolang_guide để tìm hướng dẫn, list_autolang_apps để liệt kê app, compile_autolang để kiểm tra (partial: true cho mã đang viết dở) và run_autolang_preview để mô phỏng sự kiện.",
           "Để cập nhật, dùng read_autolang_app với public/<id>, rồi gọi create_autolang_app với id gốc, overwrite: true, expectedRevision bằng revision vừa đọc và toàn bộ cấu hình cùng tệp cần giữ. Nếu có xung đột, đọc lại và đối chiếu trước khi ghi.",
         ],
       },

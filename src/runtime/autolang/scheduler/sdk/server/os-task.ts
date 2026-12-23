@@ -211,20 +211,3 @@ export function createServerTaskNativeMethods(
     __task_retry_child: () => "",
   };
 }
-
-export function createServerTaskStubs(): Record<string, AutolangNativeFunc> {
-  return createServerTaskNativeMethods({
-    getId: () => "stub-task-id",
-    getName: () => "stub-task",
-    getRunId: () => "stub-run-id",
-    log: () => {},
-    setMessage: () => {},
-    setProgress: () => {},
-    isCancelled: () => false,
-    fail: () => {},
-    getCheckpoint: () => "",
-    setCheckpoint: () => {},
-    getInputJson: () => "{}",
-    setOutputJson: () => {},
-  });
-}

@@ -88,7 +88,7 @@ Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studi
 - Hỗ trợ `Pop Out` / `Dock` giữa khung nhúng trong Studio và cửa sổ Desktop không cần biên dịch lại.
 - Giới hạn hiện tại: chỉ khôi phục trạng thái đi qua native binding (`OsState`, dữ liệu cô lập `OsData` và trạng thái UI phía renderer như input/checkbox/tab/scroll); chưa khôi phục biến thuần Autolang trong RAM, closure, callback, execution stack, timer hay tác vụ bất đồng bộ đang chạy.
 
-## Language Intelligence (`autolang-compiler@0.0.37`)
+## Language Intelligence (`autolang-compiler@0.0.38`)
 
 - `autolang-check.ts` cung cấp `detectLanguageServiceCapabilities()`, phiên phân tích `analyzeProject()` / `disposeAnalysis()` và các hàm ngữ nghĩa: `getAutolangDefinitionAt`, `findAutolangReferences`, `prepareAutolangRename`, `getAutolangRenameEdits`, `getAutolangCompletionsAt`, `getAutolangSignatureHelpAt`.
 - Phân tích nhiều tệp: các module phụ được truyền vào `analyzeProject()` theo tên không có đuôi `.atl` (khớp nội dung `@import("...")`), tệp entry giữ nguyên đuôi `.atl`; mọi đường dẫn trong kết quả (diagnostics, ranges, symbols, definitions, references, edits) được ánh xạ ngược về đường dẫn tệp `.atl` thực. Cache biểu tượng phụ thuộc toàn bộ các tệp trong dự án.
@@ -97,7 +97,10 @@ Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studi
   - Tham chiếu / Đổi tên: quét các lần xuất hiện ngoài chuỗi và chú thích trên toàn bộ tệp dự án và kiểm tra từng vị trí qua phân tích của chính tệp đó. Nếu còn bất kỳ vị trí cùng tên nào chưa xác định được ngữ nghĩa, thao tác đổi tên bị từ chối kèm lý do tiếng Việt và không sửa tệp nào. Biểu tượng tích hợp sẵn của SDK vẫn không được phép đổi tên.
   - Đổi tên cũng bị từ chối khi tên mới đã được dùng trong cùng phạm vi, khi hàm là `@override`, hoặc khi mã `schedule/` dùng tên khai báo trong `shared/`. Biến cục bộ và tham số chỉ được tìm trong khối chứa nó.
   - `autolang-analysis-shadow.ts` tạo bản sao mã để hỏi vị trí: compiler không trả lời vị trí bên trong `constructor`, và gán số dòng của tệp SDK cho các hàm kế thừa. Bản sao lặp lại constructor dưới dạng hàm thường và đẩy mã xuống dưới các dòng đó; kết quả được ánh xạ về mã gốc.
-  - Giới hạn của `autolang-compiler@0.0.37`: `getDefinitionAtPosition` hiện trả về `null` cho truy cập thành viên trên đối tượng của lớp nhập từ tệp khác; Studio giữ nguyên `null` để fallback văn bản xử lý. Tên lớp và enum duy nhất trong dự án được Studio tự tìm nơi khai báo.
+  - Giới hạn của `autolang-compiler@0.0.38`: `getDefinitionAtPosition` hiện trả về `null` cho truy cập thành viên trên đối tượng của lớp nhập từ tệp khác; Studio giữ nguyên `null` để fallback văn bản xử lý. Tên lớp và enum duy nhất trong dự án được Studio tự tìm nơi khai báo.
+- Thư viện SDK được nạp với `checkOnly: true`, nên việc kiểm mã không cần hàm native giả.
+- `autolang-brackets.ts` báo ngoặc chưa đóng ngay tại dấu mở, mã lỗi `UNCLOSED_BRACKET`. Compiler báo thiếu `}` ở dòng 1, báo thiếu `)` ở các dấu `}` phía sau, và không báo gì khi chỉ thiếu `}` ở cuối tệp (app mở lên trống).
+- `checkAutolangPartial()` kiểm mã đang viết dở bằng `checkPartialScript`: chỉ báo lỗi chắc chắn sai và trả về các khối còn mở. Không dùng cho tệp trong `schedule/`.
 - `autolang-check.worker.ts` và `autolang-check-client.ts` chuyển toàn bộ các truy vấn ngữ nghĩa sang Web Worker.
 - `language-request-manager.ts` quản lý vòng đời độc lập cho từng loại yêu cầu (`symbols`, `hover`, `scope`, `completion`, `signature`, `definition`, `references`, `rename`), chuẩn hóa đường dẫn ảo giữ nguyên thư mục con (`resolveVirtualProjectPath`) và kiểm tra chồng lấn edit trước khi áp dụng rename (`applyNonOverlappingTextEdits`).
 - Thanh công cụ bên trái bổ sung tab **Cấu trúc** (`components/StudioOutline.tsx`) lọc biểu tượng, thu gọn/mở rộng, đánh dấu theo dòng caret và nhảy tới khai báo khi có source range. Cả Outline và breadcrumb trong `StudioEditorTabs.tsx` so khớp theo đường dẫn tương đối đầy đủ để không lẫn các tệp trùng tên ở thư mục khác nhau.

@@ -4,7 +4,7 @@ import { inspect, inspectorTools, testSteps } from "./inspector";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, readdirSync, readFileSync, lstatSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
-import { compileInWorker as checkAutolangSyntaxAndTypes, previewInWorker as runAppPreviewInternal } from "./worker-client";
+import { compileInWorker as checkAutolangSyntaxAndTypes, partialCheckInWorker, previewInWorker as runAppPreviewInternal } from "./worker-client";
 import {
   buildProjectManifest,
   PROJECT_TEMPLATES,
@@ -60,7 +60,7 @@ export const MCP_RESOURCE_DEFS = [
     uri: "webos://docs/autolang-guide",
     name: "WebOS Autolang Agent Guide",
     description:
-      "Hướng dẫn đầy đủ cho Agent viết ứng dụng Autolang: dịch vụ tĩnh Os*, enum, Widget, quy tắc compiler 0.0.37 và quy trình kiểm thử.",
+      "Hướng dẫn đầy đủ cho Agent viết ứng dụng Autolang: dịch vụ tĩnh Os*, enum, Widget, quy tắc compiler 0.0.38 và quy trình kiểm thử.",
     mimeType: "text/markdown",
   },
   {
@@ -133,6 +133,11 @@ export const MCP_TOOL_DEFS = [
           type: "object",
           additionalProperties: { type: "string" },
           description: "Bản đồ đường dẫn tương đối -> nội dung mã nguồn .atl.",
+        },
+        partial: {
+          type: "boolean",
+          description:
+            "Dùng với `files` khi tệp entry còn đang viết dở: khối chưa đóng được coi như đóng ở cuối, trả về khối còn mở và lỗi nào có thể tự hết khi viết tiếp (`provisional`). Bản hoàn chỉnh vẫn phải biên dịch lại không có `partial`.",
         },
       },
       additionalProperties: false,
@@ -578,6 +583,10 @@ async function handleToolCall(
         const entryFile =
           typeof args.entryFile === "string" && args.entryFile.trim() ? args.entryFile.trim() : "main.atl";
         const files = sanitizeSourceFiles(args.files, entryFile, { requireAtlOnly: true });
+        if (args.partial === true) {
+          const result = await partialCheckInWorker({ entryFile, files });
+          return formatToolResult({ entryFile, partial: true, ...result }, !result.ok);
+        }
         const diagnostics = await checkAutolangSyntaxAndTypes({ entryFile, files });
         const errorCount = diagnostics.filter((d) => d.severity === "error").length;
         const warningCount = diagnostics.filter((d) => d.severity === "warn").length;

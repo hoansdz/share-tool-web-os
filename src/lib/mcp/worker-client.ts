@@ -1,11 +1,11 @@
 import { Worker } from "node:worker_threads";
 import { resolve } from "node:path";
-import type { checkAutolangSyntaxAndTypes } from "@/apps/native/studio/autolang-check";
+import type { checkAutolangPartial, checkAutolangSyntaxAndTypes } from "@/apps/native/studio/autolang-check";
 import type { runAppPreviewInternal } from "./preview";
 
 let active = 0;
 
-async function execute<T>(operation: "compile" | "preview", input: unknown): Promise<T> {
+async function execute<T>(operation: "compile" | "partial" | "preview", input: unknown): Promise<T> {
   if (active >= 4) throw new Error("MCP workers busy. Retry later.");
   const worker = new Worker(resolve(process.cwd(), "scripts/webos-worker.mjs"), {
     workerData: { operation, input },
@@ -29,4 +29,5 @@ async function execute<T>(operation: "compile" | "preview", input: unknown): Pro
 }
 
 export const compileInWorker: typeof checkAutolangSyntaxAndTypes = input => execute("compile", input);
+export const partialCheckInWorker: typeof checkAutolangPartial = input => execute("partial", input);
 export const previewInWorker: typeof runAppPreviewInternal = input => execute("preview", input);

@@ -1,5 +1,3 @@
-import type { AutolangNativeFunc } from "autolang-compiler";
-
 /**
  * Server-side static service `OsHttp` for SSRF-guarded HTTP GET/HEAD requests.
  * Registered ONLY in `schedule` and `server` compiler targets.
@@ -28,18 +26,3 @@ class OsHttp {
     }
 }
 `;
-
-export function createServerHttpStubs(): Record<string, AutolangNativeFunc> {
-  return {
-    __http_request: () =>
-      JSON.stringify({
-        ok: false,
-        statusCode: 0,
-        statusText: "",
-        durationMs: 0,
-        finalUrl: "",
-        errorType: "PERMISSION_DENIED",
-        error: "OsHttp chỉ khả dụng trên Scheduler Server",
-      }),
-  };
-}

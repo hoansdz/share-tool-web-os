@@ -1,5 +1,3 @@
-import type { AutolangNativeFunc } from "autolang-compiler";
-
 /**
  * Server-side static service `OsTemp` (ephemeral filesystem on Render).
  * Registered ONLY in `schedule` and `server` compiler targets.
@@ -111,25 +109,3 @@ class OsTemp {
     }
 }
 `;
-
-export function createServerTempStubs(): Record<string, AutolangNativeFunc> {
-  return {
-    __temp_write_text: () => true,
-    __temp_read_text: () => "",
-    __temp_append_text: () => true,
-    __temp_write_base64: () => true,
-    __temp_read_base64: () => "",
-    __temp_exists: () => false,
-    __temp_delete: () => true,
-    __temp_list: () => "[]",
-    __temp_size: () => 0,
-    __temp_mkdir: () => true,
-    __temp_copy: () => true,
-    __temp_move: () => true,
-    __temp_clear: () => true,
-    __temp_get_usage: () => 0,
-    __temp_get_quota: () => 50 * 1024 * 1024,
-    __temp_download_from_cloud: () => true,
-    __temp_upload_to_cloud: () => true,
-  };
-}

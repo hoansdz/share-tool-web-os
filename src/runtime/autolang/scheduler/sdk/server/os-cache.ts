@@ -1,5 +1,3 @@
-import type { AutolangNativeFunc } from "autolang-compiler";
-
 /**
  * Server-side static service `OsCache` (shared TTL cache between Schedule runs).
  * Registered ONLY in `schedule` and `server` compiler targets.
@@ -63,17 +61,3 @@ class OsCache {
     }
 }
 `;
-
-export function createServerCacheStubs(): Record<string, AutolangNativeFunc> {
-  return {
-    __cache_set: () => true,
-    __cache_get: (_key, def) => String(def ?? ""),
-    __cache_has: () => false,
-    __cache_remove: () => true,
-    __cache_clear: () => true,
-    __cache_keys: () => "[]",
-    __cache_ttl: () => -1,
-    __cache_get_usage: () => 0,
-    __cache_get_quota: () => 10 * 1024 * 1024,
-  };
-}

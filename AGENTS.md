@@ -18,7 +18,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 ## Autolang App Authoring & Verification Guide
 
-- When creating, editing, or reviewing any Autolang (`.atl`) app or SDK capability in this repository, read [`AUTOLANG_AGENT_GUIDE.md`](AUTOLANG_AGENT_GUIDE.md) first (standardized static `Os*` services, UI enums, removed legacy APIs, and `autolang-compiler` 0.0.37 / Golang `v0.0.4` rules).
+- When creating, editing, or reviewing any Autolang (`.atl`) app or SDK capability in this repository, read [`AUTOLANG_AGENT_GUIDE.md`](AUTOLANG_AGENT_GUIDE.md) first (standardized static `Os*` services, UI enums, removed legacy APIs, and `autolang-compiler` 0.0.38 / Golang `v0.0.5` rules).
 - Verify edits via `npm run test:autolang`, `npm run typecheck`, or the internal compiler endpoint `GET|POST /api/autolang/compile-all` (`src/app/api/autolang/compile-all/route.ts`).
 
 ## Non-Native App Ownership & App Studio Placement (Mandatory)

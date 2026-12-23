@@ -1,10 +1,10 @@
 import type { ACompiler } from "autolang-compiler";
-import { createClientSchedulerStubs, OS_SCHEDULER_CLIENT_SDK_SOURCE } from "../sdk/client/os-scheduler";
-import { createServerTaskStubs, OS_TASK_SERVER_SDK_SOURCE } from "../sdk/server/os-task";
-import { createServerTempStubs, OS_TEMP_SERVER_SDK_SOURCE } from "../sdk/server/os-temp";
-import { createServerCacheStubs, OS_CACHE_SERVER_SDK_SOURCE } from "../sdk/server/os-cache";
-import { createServerHttpStubs, OS_HTTP_SERVER_SDK_SOURCE } from "../sdk/server/os-http";
-import { createCloudStubs, OS_CLOUD_SDK_SOURCE } from "../sdk/shared/os-cloud";
+import { OS_SCHEDULER_CLIENT_SDK_SOURCE } from "../sdk/client/os-scheduler";
+import { OS_TASK_SERVER_SDK_SOURCE } from "../sdk/server/os-task";
+import { OS_TEMP_SERVER_SDK_SOURCE } from "../sdk/server/os-temp";
+import { OS_CACHE_SERVER_SDK_SOURCE } from "../sdk/server/os-cache";
+import { OS_HTTP_SERVER_SDK_SOURCE } from "../sdk/server/os-http";
+import { OS_CLOUD_SDK_SOURCE } from "../sdk/shared/os-cloud";
 import { generateClientSdk, generateServerSdkForSchedule, type GeneratedClientSdk } from "../codegen";
 import type {
   ScheduleDiagnostic,
@@ -103,32 +103,27 @@ export async function compileScheduleEntry(
     compiler.registerBuiltInLibrary(
       "os_task_sdk",
       OS_TASK_SERVER_SDK_SOURCE,
-      { autoImport: true },
-      createServerTaskStubs(),
+      { autoImport: true, checkOnly: true },
     );
     compiler.registerBuiltInLibrary(
       "os_temp_sdk",
       OS_TEMP_SERVER_SDK_SOURCE,
-      { autoImport: true },
-      createServerTempStubs(),
+      { autoImport: true, checkOnly: true },
     );
     compiler.registerBuiltInLibrary(
       "os_cache_sdk",
       OS_CACHE_SERVER_SDK_SOURCE,
-      { autoImport: true },
-      createServerCacheStubs(),
+      { autoImport: true, checkOnly: true },
     );
     compiler.registerBuiltInLibrary(
       "os_cloud_sdk",
       OS_CLOUD_SDK_SOURCE,
-      { autoImport: true },
-      createCloudStubs(),
+      { autoImport: true, checkOnly: true },
     );
     compiler.registerBuiltInLibrary(
       "os_http_sdk",
       OS_HTTP_SERVER_SDK_SOURCE,
-      { autoImport: true },
-      createServerHttpStubs(),
+      { autoImport: true, checkOnly: true },
     );
     compiler.registerBuiltInLibrary(
       `__scheduler_server_${entry.name}`,
@@ -225,4 +220,4 @@ export async function buildProjectSchedules(
   };
 }
 
-export { OS_SCHEDULER_CLIENT_SDK_SOURCE, createClientSchedulerStubs };
+export { OS_SCHEDULER_CLIENT_SDK_SOURCE };

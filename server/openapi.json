@@ -138,7 +138,7 @@
               },
               "example": {
                 "projectId": "demo-app",
-                "compilerVersion": "0.0.34",
+                "compilerVersion": "0.0.38",
                 "sdkVersion": "1",
                 "schedules": [
                   {

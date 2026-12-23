@@ -29,6 +29,8 @@ if (operation === "runtime") {
 } else {
   const result = operation === "compile"
     ? await (await import("../src/apps/native/studio/autolang-check.ts")).checkAutolangSyntaxAndTypes(input)
+    : operation === "partial"
+    ? await (await import("../src/apps/native/studio/autolang-check.ts")).checkAutolangPartial(input)
     : await (await import("../src/lib/mcp/preview.ts")).runAppPreviewInternal(input);
   parentPort.postMessage(result);
 }

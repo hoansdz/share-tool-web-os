@@ -292,6 +292,18 @@ class FolderApp extends Application {
     expect(okEnv.isError).toBeUndefined();
     expect(okEnv.structuredContent.ok).toBe(true);
 
+    const unfinished = VALID_COUNTER_ATL.trimEnd().slice(0, -1);
+    for (const partial of [true, false]) {
+      const call = await callMcpPost({
+        jsonrpc: "2.0",
+        id: 71,
+        method: "tools/call",
+        params: { name: "compile_autolang", arguments: { files: { "main.atl": unfinished }, partial } },
+      });
+      const env = call.json.result as unknown as ToolCallEnvelope<{ ok: boolean }>;
+      expect(env.structuredContent.ok).toBe(partial);
+    }
+
     const badCall = await callMcpPost({
       jsonrpc: "2.0",
       id: 8,

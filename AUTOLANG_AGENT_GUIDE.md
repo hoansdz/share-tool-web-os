@@ -1,6 +1,6 @@
 # WebOS Autolang Agent & MCP Specification Guide
 
-Tài liệu đặc tả ngữ cảnh chuẩn cho AI Agent, Skill hoặc MCP Server khi tạo mới, nâng cấp hoặc kiểm lỗi ứng dụng **Autolang** (`.atl`) chạy trên nền tảng WebOS. Ngôn ngữ và bề mặt SDK trong tài liệu này khớp 1-1 với bộ kiểm thử và trình biên dịch tích hợp (`autolang-compiler` 0.0.37).
+Tài liệu đặc tả ngữ cảnh chuẩn cho AI Agent, Skill hoặc MCP Server khi tạo mới, nâng cấp hoặc kiểm lỗi ứng dụng **Autolang** (`.atl`) chạy trên nền tảng WebOS. Ngôn ngữ và bề mặt SDK trong tài liệu này khớp 1-1 với bộ kiểm thử và trình biên dịch tích hợp (`autolang-compiler` 0.0.38).
 
 ---
 
@@ -204,9 +204,9 @@ Các hàm và overload dưới đây **sẽ báo lỗi biên dịch**, tuyệt �
 
 ---
 
-## 5. Quy tắc bắt buộc cho `autolang-compiler` 0.0.37
+## 5. Quy tắc bắt buộc cho `autolang-compiler` 0.0.38
 
-Các quy tắc dưới đây đã kiểm chứng trên `autolang-compiler` 0.0.37 (NPM/WASM) và v0.0.4 (Golang).
+Các quy tắc dưới đây đã kiểm chứng trên `autolang-compiler` 0.0.38 (NPM/WASM) và v0.0.5 (Golang).
 
 1. **Dữ liệu JSON luôn đi qua lớp `@json`**, không tự ghép chuỗi JSON và không tự viết hàm escape:
    - Đọc: `Json.decodeFromString<T>(raw)`, `Json.decodeArrayFromString<T>(raw)`, hoặc gán `val item: T = json` khi đã có `Json`.
@@ -227,7 +227,8 @@ Các quy tắc dưới đây đã kiểm chứng trên `autolang-compiler` 0.0.3
    - Biểu thức `when` trả về giá trị **bắt buộc** có nhánh `else`.
    - Nhánh kiểm tra phức hợp trong `when` (có `&&`) cần bọc trong ngoặc đơn `(...)` hoặc tách rõ bằng `when { cond -> ... }`.
    - Không đặt `?.` lên biến đã được kiểm tra khác `null` (`smart cast` sẽ phát cảnh báo trình biên dịch).
-7. **Khuyến nghị dùng `OsFs.treeNodes("")` cho cây thư mục**:
+7. **Đóng đủ ngoặc**: lỗi `UNCLOSED_BRACKET` chỉ đúng dấu mở chưa được đóng. Sửa lỗi này trước, vì các lỗi khác trong tệp có thể do nó gây ra.
+8. **Khuyến nghị dùng `OsFs.treeNodes("")` cho cây thư mục**:
    - Lỗi hỏng chuỗi con khi kết hợp DTO đệ quy và `String[]` trên `0.0.32` đã được khắc phục ở `0.0.34` (`node scripts/check-autolang-native-strings.mjs`).
    - Tuy vậy, để dựng cây thư mục cho `Tree`, nên ưu tiên `OsFs.treeNodes("")` vì SDK dựng sẵn node giới hạn an toàn bằng Widget Handle, giảm cấp phát trong WASM.
 
@@ -259,7 +260,7 @@ Route Handler đặt tại `src/app/api/autolang/compile-all/route.ts` cho phép
 ### 6.3. Quy trình chuẩn dành cho Agent khi sửa hoặc tạo ứng dụng `.atl`
 
 1. Kiểm tra mục tiêu: GUI (`Application`), CLI (`TerminalApplication`), hay Hybrid; xác định quyền cần thiết cho `manifest.json`.
-2. Soạn mã chỉ dùng dịch vụ tĩnh `Os*`, enum chuẩn (`Tone`, `ButtonTone`, `SplitDirection`, `TreeNodeKind`, `ImageFit`, `FilePickerMode`), kiểu `Bool`, và tuân thủ đầy đủ các quy tắc `autolang-compiler` 0.0.37 ở mục 5.
+2. Soạn mã chỉ dùng dịch vụ tĩnh `Os*`, enum chuẩn (`Tone`, `ButtonTone`, `SplitDirection`, `TreeNodeKind`, `ImageFit`, `FilePickerMode`), kiểu `Bool`, và tuân thủ đầy đủ các quy tắc `autolang-compiler` 0.0.38 ở mục 5.
 3. Gửi mã qua `POST /api/autolang/compile-all` (hoặc `GET /api/autolang/compile-all` nếu sửa app có sẵn) để xác nhận `errorCount == 0` và `warningCount == 0`.
 4. Chạy `npm run test:autolang` và `npm run typecheck` để xác nhận không chỉ biên dịch sạch mà còn dựng schema giao diện hợp lệ khi chạy thực tế.
 
@@ -307,7 +308,7 @@ Mọi POST cần header `Authorization: Bearer <token>`. Stdio lấy token từ 
     - `get_autolang_guide`: tra cứu hướng dẫn (có lọc `query`).
     - `list_autolang_apps`: liệt kê mọi ứng dụng Autolang trong Studio và `public/apps`.
     - `read_autolang_app`: đọc `manifest.json`, mã nguồn `.atl` và mã phiên bản (`revision`) hiện tại theo `id`.
-    - `compile_autolang`: biên dịch kiểm lỗi mã dự án gửi lên hoặc ứng dụng tích hợp sẵn.
+    - `compile_autolang`: biên dịch kiểm lỗi mã dự án gửi lên hoặc ứng dụng tích hợp sẵn. Thêm `partial: true` cùng `files` để kiểm mã đang viết dở: ngoặc hay chuỗi chưa đóng không bị tính là lỗi. Luôn chạy lại không có `partial` khi viết xong. Không dùng cho tệp trong `schedule/`.
     - `run_autolang_preview`: chạy thử thực tế trong sandbox RAM kèm mô phỏng sự kiện UI hoặc tham số CLI, kiểm tra schema giao diện và lịch hàng đợi (`scheduledTasks`).
     - `create_autolang_app`: kiểm tra manifest, biên dịch sạch, chạy thử schema (và kịch bản `steps` nếu truyền vào), gán chủ sở hữu là quản trị viên rồi ghi gói vào `public/apps/<id>/` (cần `expectedRevision` khi `overwrite: true`).
   - Nhóm MCP Runtime Inspector & kiểm thử hành vi (8):

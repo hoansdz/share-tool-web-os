@@ -11,10 +11,8 @@ import type {
   ASymbolLocation,
   ATypeMeta,
   AVarMeta,
-  AutolangNativeFunc,
+  APartialCheckResult,
 } from "autolang-compiler";
-import { AUTOLANG_OS_NATIVE_NAMES } from "@/runtime/api/autolang-os-api";
-import { OS_SDK_SPECS } from "@/runtime/api/os-sdk";
 import {
   prepareAutolangEntrySource,
   sortAutolangModules,
@@ -23,56 +21,17 @@ import { ALL_AUTOLANG_MODULES } from "@/runtime/worker/engine/autolang/framework
 import { registerAutolangModules, validateModuleImports } from "@/runtime/worker/engine/autolang/framework/resolver";
 import {
   buildProjectSchedules,
-  createClientSchedulerStubs,
   discoverScheduleProject,
   generateClientSdk,
   OS_SCHEDULER_CLIENT_SDK_SOURCE,
 } from "@/runtime/autolang/scheduler";
 import { buildAnalysisShadow, matchingClose } from "./autolang-analysis-shadow";
+import { locateUnclosedBrackets } from "./autolang-brackets";
 import { maskAutolangSource } from "./autolang-source-mask";
 import { autolangRangeToUtf16Range, utf16OffsetToAutolangPosition } from "./source-range";
 import type { ProjectDiagnostic } from "./templates";
 
 const DIAG_LOC_RE = /^([^\n:]+?):(\d+)(?::(\d+))?:\s*([\s\S]+)$/;
-
-function createCompileTimeSdkStubs(): Record<string, AutolangNativeFunc> {
-  const stubs: Record<string, AutolangNativeFunc> = {};
-  for (const spec of OS_SDK_SPECS) {
-    stubs[spec.name] = () => {
-      switch (spec.returns) {
-        case "Void":
-          return undefined;
-        case "Int":
-        case "Double":
-          return 0;
-        case "Boolean":
-          return false;
-        case "String[]":
-          return [];
-        default:
-          return "";
-      }
-    };
-  }
-  for (const nativeName of AUTOLANG_OS_NATIVE_NAMES) {
-    stubs[nativeName] = () => undefined;
-  }
-  for (const spec of OS_SDK_SPECS) {
-    if (spec.name.startsWith("ui_") && !(`__${spec.name}` in stubs)) {
-      stubs[`__${spec.name}`] = stubs[spec.name];
-    }
-  }
-  for (const mod of ALL_AUTOLANG_MODULES) {
-    for (const nativeName of mod.nativeNames ?? []) {
-      if (!(nativeName in stubs)) {
-        stubs[nativeName] = () => undefined;
-      }
-    }
-  }
-  return stubs;
-}
-
-const SDK_STUBS = createCompileTimeSdkStubs();
 
 export interface AutolangCompileMetrics {
   durationMs: number;
@@ -696,6 +655,11 @@ function localScope(code: string, offset: number): { start: number; end: number 
   return { start: Math.max(0, opener), end: end < 0 ? code.length : end };
 }
 
+/** Kinds visible only inside one block. */
+function isLocalKind(kind: string): boolean {
+  return kind === "local" || kind === "parameter";
+}
+
 /** True for `.name` that cannot mean `target`: a member of an SDK class, or `target` is no member. */
 function isUnrelatedMember(
   source: string,
@@ -705,7 +669,7 @@ function isUnrelatedMember(
 ): boolean {
   const before = /(\w*)\s*\.\s*$/.exec(maskedCode(source).slice(Math.max(0, offset - 200), offset));
   if (!before) return false;
-  if (target.kind === "local" || target.kind === "class" || target.kind === "function") return true;
+  if (isLocalKind(target.kind) || target.kind === "class" || target.kind === "function") return true;
   const receiver = before[1];
   if (!/^[A-Z]/.test(receiver)) return false;
   const isSdkClass = ALL_AUTOLANG_MODULES.some((item) =>
@@ -756,7 +720,7 @@ function localScopeOf(
   clientFiles: Record<string, string>,
 ): { file: string; start: number; end: number } | null {
   const range = target.selectionRange ?? target.range;
-  if (target.kind !== "local" || !range) return null;
+  if (!isLocalKind(target.kind) || !range) return null;
   const file = range.file || target.module;
   const source = clientFiles[file];
   if (source === undefined) return null;
@@ -845,14 +809,13 @@ async function ensureCompiler(
 
   compiler.setOnError((msg: string) => collectedMessages.push({ severity: "error", text: msg }));
   compiler.setOnWarning((msg: string) => collectedMessages.push({ severity: "warn", text: msg }));
-  registerAutolangModules(compiler, SDK_STUBS);
+  registerAutolangModules(compiler, "checkOnly");
 
   if (clientSchedulerSource) {
     compiler.registerBuiltInLibrary(
       "os_scheduler_sdk",
       OS_SCHEDULER_CLIENT_SDK_SOURCE,
-      { autoImport: true },
-      createClientSchedulerStubs(),
+      { autoImport: true, checkOnly: true },
     );
     compiler.registerBuiltInLibrary(
       "__scheduler_client_generated",
@@ -1120,7 +1083,7 @@ async function executeCheck(
             parseAutolangCompilerMessage(item.text, entryFile, files, item.severity, idx),
           );
 
-    const diagnostics = [...extraDiagnostics, ...compilerDiagnostics];
+    const diagnostics = locateUnclosedBrackets([...extraDiagnostics, ...compilerDiagnostics], files);
 
     return {
       diagnostics,
@@ -1219,6 +1182,23 @@ export async function checkAutolangSyntaxAndTypes(options: {
 }): Promise<ProjectDiagnostic[]> {
   const result = await checkAutolangSyntaxAndTypesWithMetrics(options);
   return result.diagnostics;
+}
+
+/**
+ * Check client code that is still being written: blocks left open count as closed at the
+ * end, and problems that later code may still fix are marked `provisional`.
+ */
+export async function checkAutolangPartial(options: {
+  entryFile: string;
+  files: Record<string, string>;
+}): Promise<APartialCheckResult> {
+  const source = options.files[options.entryFile];
+  if (source === undefined) throw new Error(`Missing ${options.entryFile}`);
+  if (normalizeRelPath(options.entryFile).startsWith("schedule/")) {
+    throw new Error("Chưa hỗ trợ kiểm tra mã viết dở trong schedule/.");
+  }
+  const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+  return compiler.checkPartialScript(options.entryFile, source);
 }
 
 const symbolCache = new Map<string, { key: string; symbols: AScriptSymbols | null }>();

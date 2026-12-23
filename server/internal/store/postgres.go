@@ -91,7 +91,7 @@ func (p *PostgresStore) CreateDeployment(in CreateDeploymentInput) (*Deployment,
 
 	compilerVer := in.CompilerVersion
 	if compilerVer == "" {
-		compilerVer = "0.0.34"
+		compilerVer = "0.0.38"
 	}
 	sdkVer := in.SDKVersion
 	if sdkVer == "" {

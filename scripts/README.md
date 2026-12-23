@@ -4,7 +4,7 @@
 | --- | --- |
 | `generate-icons.mjs` | Sinh `public/icons/icon-192.png`, `icon-512.png`, `icon-maskable.png` |
 | `webos-mcp.mjs` | Cầu nối stdio MCP JSON-RPC 2.0 chuyển tiếp tới `POST /api/mcp` và tùy chọn gắn công cụ trình duyệt |
-| `webos-worker.mjs` | Worker tiến trình cô lập phục vụ `compile`, `preview` và MCP Runtime Inspector |
+| `webos-worker.mjs` | Worker tiến trình cô lập phục vụ `compile`, `partial` (mã viết dở), `preview` và MCP Runtime Inspector |
 | `webos-browser.mjs` | Công cụ MCP chạy Chromium cục bộ cho `capture_screenshot` và `run_browser_tests` |
 | `check-editor-browser.mjs` | Kiểm thử hồi quy offline trên Chromium cho Editor (định dạng, lưu tệp, File Picker) |
 | `check-autolang-recursion.mjs` | Ca kiểm tra đệ quy Autolang thuần (`autolang-compiler`) |

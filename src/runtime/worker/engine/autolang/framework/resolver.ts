@@ -71,7 +71,7 @@ export function validateModuleImports(sources: readonly string[]): string | null
  */
 export function registerAutolangModules(
   compiler: ACompiler,
-  allNativeMethods: Record<string, AutolangNativeFunc>,
+  allNativeMethods: Record<string, AutolangNativeFunc> | "checkOnly",
 ): void {
   const ordered = resolveOrderedModules(ALL_AUTOLANG_MODULES);
   const registered = new Set<string>();
@@ -79,6 +79,10 @@ export function registerAutolangModules(
   for (const mod of ordered) {
     if (registered.has(mod.id)) continue;
     registered.add(mod.id);
+    if (allNativeMethods === "checkOnly") {
+      compiler.registerBuiltInLibrary(mod.id, mod.source, { autoImport: mod.autoImport, checkOnly: true });
+      continue;
+    }
     const methods =
       mod.nativeNames && mod.nativeNames.length > 0
         ? pickNativeMethods(allNativeMethods, mod.nativeNames)

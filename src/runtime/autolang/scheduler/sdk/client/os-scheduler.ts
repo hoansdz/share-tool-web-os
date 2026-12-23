@@ -1,5 +1,3 @@
-import type { AutolangNativeFunc } from "autolang-compiler";
-
 /**
  * Client-side static service `OsScheduler` and `ScheduleTrigger` helper.
  * Registered ONLY in the `client` compiler target (never in `schedule` or `shared`).
@@ -97,21 +95,3 @@ class OsScheduler {
     }
 }
 `;
-
-export function createClientSchedulerStubs(): Record<string, AutolangNativeFunc> {
-  return {
-    __sched_invoke: () => "stub-task-id",
-    __sched_execute: (_script, _op, taskName) => String(taskName || "none1"),
-    __sched_list: () => "[]",
-    __sched_get: () => "",
-    __sched_cancel: () => false,
-    __sched_restart: () => false,
-    __sched_delete: () => false,
-    __sched_enable: () => false,
-    __sched_disable: () => false,
-    __sched_get_logs: () => "[]",
-    __sched_get_history: () => "[]",
-    __sched_get_output: () => "",
-    __sched_json_quote: (v) => JSON.stringify(String(v ?? "")),
-  };
-}
