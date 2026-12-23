@@ -982,6 +982,13 @@ func (s *MemoryStore) SetTaskEnabled(ownerID, taskID string, enabled bool) (*Tas
 	return s.toSummaryLocked(t), true
 }
 
+// cloneRun gives callers a run they can read without holding s.mu; workers keep
+// changing the stored one.
+func cloneRun(r *Run) *Run {
+	c := *r
+	return &c
+}
+
 func (s *MemoryStore) GetTaskRuns(ownerID, taskID string) ([]*Run, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -992,7 +999,7 @@ func (s *MemoryStore) GetTaskRuns(ownerID, taskID string) ([]*Run, bool) {
 	out := make([]*Run, 0)
 	for _, r := range s.runs {
 		if r.TaskID == taskID {
-			out = append(out, r)
+			out = append(out, cloneRun(r))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].seq > out[j].seq })
@@ -1010,7 +1017,7 @@ func (s *MemoryStore) GetRun(ownerID, runID string) (*Run, bool) {
 	if !ok || t.OwnerID != ownerID {
 		return nil, false
 	}
-	return r, true
+	return cloneRun(r), true
 }
 
 func (s *MemoryStore) GetRunLogs(ownerID, runID string) ([]LogEntry, bool) {

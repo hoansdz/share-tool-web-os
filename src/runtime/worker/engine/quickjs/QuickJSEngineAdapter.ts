@@ -43,6 +43,7 @@ export class QuickJSEngineAdapter implements RuntimeEngine {
   private checkedWasmBytes = 0;
   private memoryExceeded = false;
   private limitError: RunError | null = null;
+  private interrupted = false;
   private readonly ctx: RuntimeContext;
 
   constructor(ctx: RuntimeContext) {
@@ -200,6 +201,12 @@ export class QuickJSEngineAdapter implements RuntimeEngine {
    * that is the value of the script itself (`main();`).
    */
   private evalStep(context: QuickJSContext, code: string, filename: string): RunError | undefined {
+    // An interrupt inside an async function can leave its promise pending
+    // forever without any error, so a step that was cut short is never a success.
+    return this.evalStepUnchecked(context, code, filename) ?? (this.interrupted ? this.interruptError() : undefined);
+  }
+
+  private evalStepUnchecked(context: QuickJSContext, code: string, filename: string): RunError | undefined {
     this.activeContext = context;
     const evaluated = context.evalCode(code, filename, { type: "global", strict: false });
     if (evaluated.error) {
@@ -254,7 +261,12 @@ export class QuickJSEngineAdapter implements RuntimeEngine {
     this.deadline = Date.now() + this.ctx.manifest.limits.timeoutMs;
     this.memoryExceeded = false;
     this.limitError = null;
-    runtime.setInterruptHandler(() => this.shouldInterrupt());
+    this.interrupted = false;
+    runtime.setInterruptHandler(() => {
+      if (!this.shouldInterrupt()) return false;
+      this.interrupted = true;
+      return true;
+    });
   }
 
   /**

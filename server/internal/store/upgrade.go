@@ -428,7 +428,7 @@ func (s *MemoryStore) SpawnChildRun(in SpawnChildInput) (*Run, bool, error) {
 	if in.ChildKey != "" {
 		for _, r := range s.runs {
 			if r.ParentRunID == parent.ID && r.ChildKey == in.ChildKey {
-				return r, true, nil
+				return cloneRun(r), true, nil
 			}
 		}
 	}
@@ -506,7 +506,7 @@ func (s *MemoryStore) SpawnChildRun(in SpawnChildInput) (*Run, bool, error) {
 	if run.ExecutionTarget == "" {
 		run.ExecutionTarget = string(TargetServer)
 	}
-	return run, false, nil
+	return cloneRun(run), false, nil
 }
 
 func (s *MemoryStore) ListChildRuns(parentRunID string) []*Run {
@@ -515,7 +515,7 @@ func (s *MemoryStore) ListChildRuns(parentRunID string) []*Run {
 	out := make([]*Run, 0)
 	for _, r := range s.runs {
 		if r.ParentRunID == parentRunID {
-			out = append(out, r)
+			out = append(out, cloneRun(r))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].seq < out[j].seq })
@@ -660,7 +660,7 @@ func (s *MemoryStore) RetryChildRun(parentRunID, childRunID string, now time.Tim
 	child.LeaseExpiresAt = nil
 	child.WaitReason = ""
 	child.Message = fmt.Sprintf("Đang chờ chạy lại (lần thử %d)", child.Attempt)
-	return child, nil
+	return cloneRun(child), nil
 }
 
 func (s *MemoryStore) cancelSubtreeLocked(runID string, now time.Time) int {

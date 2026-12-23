@@ -81,9 +81,9 @@ describe("Generated SDK on the real compiler", () => {
 
   it("reports a script that never returns as TIMEOUT", async () => {
     const res = await run(`var i = 0\nwhile (true) { i = i + 1 }`, { execution: { timeoutSeconds: 1 } });
-    // The opcode limit may end the loop first on a fast machine.
-    if (/opcode/i.test(res.error ?? "")) return;
-    expect(res.status).toBe("TIMEOUT");
+    // The instruction limit may end the loop first on a fast machine.
+    if (/instruction limit/i.test(res.error ?? "")) return;
+    expect(res).toMatchObject({ status: "TIMEOUT" });
   }, 15000);
 
   it("matches the SDK that the Go executor tests run", () => {
