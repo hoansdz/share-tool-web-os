@@ -147,11 +147,16 @@ export const ResponsiveLayoutNodeView = memo(function ResponsiveLayoutNodeView({
 }) {
   return (
     <div className="min-w-0" style={node.modifier ? modifierStyle(node.modifier) : undefined}>
-      <div className="os-resp-desktop">{renderChild(node.desktop, "resp-desktop")}</div>
-      <div className="os-resp-tablet">{renderChild(node.tablet ?? node.desktop, "resp-tablet")}</div>
-      <div className="os-resp-mobile">
-        {renderChild(node.mobile ?? node.tablet ?? node.desktop, "resp-mobile")}
+      {/* A size without its own layout reuses a larger one, which must not be mounted twice. */}
+      <div className={cn("os-resp os-resp-desktop", !node.tablet && "os-resp-tablet", !node.tablet && !node.mobile && "os-resp-mobile")}>
+        {renderChild(node.desktop, "resp-desktop")}
       </div>
+      {node.tablet ? (
+        <div className={cn("os-resp os-resp-tablet", !node.mobile && "os-resp-mobile")}>
+          {renderChild(node.tablet, "resp-tablet")}
+        </div>
+      ) : null}
+      {node.mobile ? <div className="os-resp os-resp-mobile">{renderChild(node.mobile, "resp-mobile")}</div> : null}
     </div>
   );
 });
@@ -172,13 +177,6 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
     dispatchToolEvent(instanceId, "click", node.id, navId);
   };
 
-  const mainArea = (
-    <div className="os-adaptive-main flex min-h-0 min-w-0 flex-1 flex-col gap-2.5">
-      {node.topBar ? renderChild(node.topBar, "adaptive-topbar") : null}
-      <div className="min-h-0 min-w-0 flex-1">{renderChild(node.body, "adaptive-body")}</div>
-    </div>
-  );
-
   const mobileNavItems = node.navigation.slice(0, 5);
 
   return (
@@ -186,9 +184,11 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
       className="os-adaptive-root flex min-h-0 min-w-0 flex-1 flex-col"
       style={node.modifier ? modifierStyle(node.modifier) : undefined}
     >
-      {/* Desktop: full Sidebar + body */}
-      <div className="os-adaptive-desktop min-h-0 min-w-0 flex-1 items-stretch gap-3">
-        <nav aria-label={node.title} className="os-nav-sidebar">
+      {/* CSS shows the navigation for the current size. The body is mounted once, so its
+          inputs, focus and scroll position survive a resize. */}
+      <div className="os-adaptive-layout min-h-0 min-w-0 flex-1 items-stretch">
+        {/* Desktop: full Sidebar */}
+        <nav aria-label={node.title} className="os-adaptive-desktop os-nav-sidebar">
           <div className="px-2 pb-1.5 pt-0.5">
             <div className="truncate text-[14px] font-bold tracking-tight text-[var(--os-theme-text)]">
               {node.title}
@@ -229,12 +229,9 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
             </div>
           ) : null}
         </nav>
-        {mainArea}
-      </div>
 
-      {/* Tablet: NavigationRail + body */}
-      <div className="os-adaptive-tablet min-h-0 min-w-0 flex-1 items-stretch gap-2.5">
-        <nav aria-label={node.title} className="os-nav-rail">
+        {/* Tablet: NavigationRail */}
+        <nav aria-label={node.title} className="os-adaptive-tablet os-nav-rail">
           {node.navigation.map((item) => {
             const active = item.id === node.selected;
             return (
@@ -265,12 +262,9 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
             );
           })}
         </nav>
-        {mainArea}
-      </div>
 
-      {/* Mobile: AppBar (with drawer button) + body + BottomNavigation */}
-      <div className="os-adaptive-mobile min-h-0 min-w-0 flex-1 flex-col gap-2.5">
-        <header className="flex items-center gap-2 rounded-xl border border-[var(--os-theme-border-soft)] bg-[var(--os-theme-surface)] px-2.5 py-2">
+        {/* Mobile: AppBar (with drawer button) above the body, BottomNavigation below */}
+        <header className="os-adaptive-mobile flex items-center gap-2 rounded-xl border border-[var(--os-theme-border-soft)] bg-[var(--os-theme-surface)] px-2.5 py-2">
           <button
             type="button"
             aria-label="Mở điều hướng"
@@ -288,8 +282,13 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
             </div>
           ) : null}
         </header>
-        {mainArea}
-        <nav aria-label="Điều hướng di động" className="os-bottom-nav">
+
+        <div className="os-adaptive-main flex min-h-0 min-w-0 flex-1 flex-col gap-2.5">
+          {node.topBar ? renderChild(node.topBar, "adaptive-topbar") : null}
+          <div className="min-h-0 min-w-0 flex-1">{renderChild(node.body, "adaptive-body")}</div>
+        </div>
+
+        <nav aria-label="Điều hướng di động" className="os-adaptive-mobile os-bottom-nav">
           {mobileNavItems.map((item) => {
             const active = item.id === node.selected;
             return (

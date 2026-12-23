@@ -1,0 +1,53 @@
+name: Web
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "server/**"
+      - "docs/**"
+  pull_request:
+    paths-ignore:
+      - "server/**"
+      - "docs/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: |
+          npx next typegen
+          npm run typecheck
+      - name: Public app bundles
+        run: npm run check:bundles
+      - name: Tests
+        run: npm test
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"

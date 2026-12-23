@@ -142,6 +142,35 @@ describe("OsFileSystem syncAndMergeLocalWithSupabase", () => {
     }
   });
 
+  it("leaves a local file it cannot read alone and still pulls the others", async () => {
+    const userId = "user-unreadable";
+    const path = "/home/Documents/locked.txt";
+    const fs = new OsFileSystem({ backend: "memory", enforcePermissions: true });
+    useAuthStore.getState().setSupabaseUser({ id: userId, role: "editor" });
+    await fs.setUserScope(userId);
+    await fs.writeText(path, "edited while off");
+    setKnownRemoteHash(userId, path, computeContentHash("synced"));
+    remoteFiles.set(path, { text: "other device", updatedAt: Date.now() + 60_000 });
+    remoteFiles.set("/home/Documents/other.txt", { text: "other", updatedAt: Date.now() + 60_000 });
+    const backend = (fs as unknown as { backend: { read(path: string): Promise<string> } }).backend;
+    const read = backend.read.bind(backend);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    backend.read = async (target) => {
+      if (target === path) throw new Error("locked");
+      return read(target);
+    };
+    try {
+      expect((await fs.syncAndMergeLocalWithSupabase()).pulled).toBe(1);
+      expect(warn).toHaveBeenCalled();
+      backend.read = read;
+      expect(await fs.readText(path)).toBe("edited while off");
+      expect(await fs.readText("/home/Documents/other.txt")).toBe("other");
+    } finally {
+      warn.mockRestore();
+      clearSyncQueueForTests(userId);
+    }
+  });
+
   it("never drops an edit made while sync was off", async () => {
     const userId = "user-off";
     const path = "/home/Documents/note.txt";

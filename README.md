@@ -138,6 +138,10 @@ Vitest bỏ qua thư mục sao lưu ~/Apps/.history và đọc cả schedule/*.m
 
 WebOS không tự cài template khi khởi động hoặc mở liên kết chia sẻ. Tài khoản thật chỉ được tạo các thư mục cơ bản. Các file đã lưu được giữ nguyên. Template Studio và kiểm thử riêng cho SDK không thay thế dữ liệu cá nhân.
 
+### Kiểm tra tự động
+
+`.github/workflows/web.yml` chạy kiểm tra kiểu, bundle, test và build cho phần web khi đẩy lên `main` hoặc mở pull request; `postgres-integration.yml` chạy cho `server/`.
+
 ### Tự tải lại ứng dụng
 
 Khi cập nhật bằng AI, sửa đúng dự án đang chạy. `~/Apps/<id>` được ưu tiên trước `public/apps/<id>`. Bản public cùng tên không ghi đè bản cá nhân. Nếu dự án cá nhân hỏng, kiểm tra manifest và entry trong App Studio.

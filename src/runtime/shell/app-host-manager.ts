@@ -513,7 +513,14 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
             void osFs
               .readText(virtualPath)
               .then((text) => queueUserFileUpload(scope, virtualPath, text))
-              .catch(() => undefined);
+              .catch(async (cause: unknown) => {
+                // Removed again right after the save: its own change event covers that.
+                if (!(await osFs.exists(virtualPath).catch(() => true))) return;
+                notifySystem(
+                  "error",
+                  `Đã lưu ${virtualPath} trên máy nhưng chưa đưa được lên đám mây: ${cause instanceof Error ? cause.message : String(cause)}`,
+                );
+              });
           }
         }
       }
@@ -1151,6 +1158,11 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
     const activeUser = useAuthStore.getState().user;
     const INSTALLED_APPS_SYNC_PATH = "/home/.webos/installed-apps.json";
 
+    // Startup carries on without these steps, but the reason must stay findable.
+    const warnStartup = (step: string) => (cause: unknown) => {
+      console.warn(`Khởi động WebOS: không ${step} được`, cause);
+    };
+
     const registerCustomAppsFromDisk = async () => {
       const customs = await listCustomApps().catch(() => []);
       for (const manifest of customs) {
@@ -1185,26 +1197,26 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
         return;
       }
       const own = syncableInstalls(records, osFs.getUserScope());
-      await osFs.writeText(INSTALLED_APPS_SYNC_PATH, JSON.stringify(own)).catch(() => undefined);
+      await osFs.writeText(INSTALLED_APPS_SYNC_PATH, JSON.stringify(own)).catch(warnStartup("lưu danh sách ứng dụng đã cài"));
     };
 
     const syncInstalledAppsWithCloud = async () => {
       const auth = useAuthStore.getState();
       if (!auth.hydratedFromSupabase || !auth.cloudSyncEnabled || auth.user.id !== osFs.getUserScope()) return;
+      // A failed read or merge must throw: writing the list below would then drop
+      // the apps that were installed on other devices.
+      const raw = (await osFs.exists(INSTALLED_APPS_SYNC_PATH)) ? await osFs.readText(INSTALLED_APPS_SYNC_PATH) : "[]";
       let remoteRecords: InstallRecord[] = [];
       try {
-        if (await osFs.exists(INSTALLED_APPS_SYNC_PATH)) {
-          const raw = await osFs.readText(INSTALLED_APPS_SYNC_PATH);
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) remoteRecords = parsed as InstallRecord[];
-        }
+        const parsed: unknown = JSON.parse(raw);
+        if (Array.isArray(parsed)) remoteRecords = parsed as InstallRecord[];
       } catch {
-        remoteRecords = [];
+        /* a damaged list is replaced by the one from this device */
       }
       if (remoteRecords.length > 0) {
         await mergeRemoteInstalls(remoteRecords, auth.user.id, (appId) =>
           osFs.exists(`${CUSTOM_APPS_DIR}/${appId}/manifest.json`),
-        ).catch(() => 0);
+        );
       }
       const merged = await listSyncableInstalls(auth.user.id).catch(() => []);
       if (merged.length > 0) {
@@ -1243,20 +1255,21 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
         void osFs
           .syncAndMergeLocalWithSupabase()
           .then(async () => {
-            await registerCustomAppsFromDisk().catch(() => undefined);
-            await syncInstalledAppsWithCloud().catch(() => undefined);
-            await checkPublicBundleUpdates().catch(() => undefined);
+            await registerCustomAppsFromDisk().catch(warnStartup("nạp ứng dụng tự tạo"));
+            await syncInstalledAppsWithCloud().catch(warnStartup("đồng bộ danh sách ứng dụng"));
           })
-          .catch(() => undefined);
+          .catch(warnStartup("đồng bộ tệp"))
+          .then(checkPublicBundleUpdates)
+          .catch(warnStartup("kiểm tra bản cập nhật"));
       } else {
-        void checkPublicBundleUpdates().catch(() => undefined);
+        void checkPublicBundleUpdates().catch(warnStartup("kiểm tra bản cập nhật"));
       }
     } catch {
       /* private mode / OPFS unavailable: shell still boots with registered apps */
     }
 
     // Non-blocking background tasks: install records + sandbox manifest warmup.
-    void hydratePublicInstalls().catch(() => undefined);
+    void hydratePublicInstalls().catch(warnStartup("nạp ứng dụng đã cài"));
 
     void Promise.all(
       descriptors

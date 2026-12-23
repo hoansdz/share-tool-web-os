@@ -350,14 +350,18 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
           throw new Error("Hãy lưu bản nháp trước khi kéo từ Git: " + path);
         }
       }
+      // Read everything first: a file that exists but cannot be read stops the pull
+      // before anything is replaced without a history entry.
+      const changes: Array<{ fullPath: string; content: string; previous: string | null }> = [];
       for (const [relPath, content] of Object.entries(remoteFiles)) {
         const fullPath = joinPath(activeAppContext.appDir, relPath);
         if (!isInsideStudioHome(fullPath)) continue;
         const previous =
-          draftFilesRef.current[fullPath] !== undefined
-            ? draftFilesRef.current[fullPath]
-            : await osFs.readText(fullPath).catch(() => null);
-        if (previous === content) continue;
+          draftFilesRef.current[fullPath] ??
+          ((await osFs.exists(fullPath)) ? await osFs.readText(fullPath) : null);
+        if (previous !== content) changes.push({ fullPath, content, previous });
+      }
+      for (const { fullPath, content, previous } of changes) {
         if (previous) {
           recordFileSnapshot(userId, fullPath, previous, "Trước khi kéo từ Git");
         }

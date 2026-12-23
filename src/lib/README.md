@@ -6,6 +6,8 @@ Khi sao chép hoặc di chuyển thư mục bị lỗi giữa chừng, `os-fs.ts
 
 Hàng đợi đồng bộ chỉ gộp các lần lưu khi chưa có thao tác di chuyển, xóa, xung đột hay yêu cầu đang chạy xen giữa trên cùng đường dẫn. Trước khi gửi, hệ thống đọc phiên bản mới nhất trong hàng đợi. Trước khi đánh dấu xung đột tải lên, `flushUserSyncQueue` đọc lại baseline đã lưu trong IndexedDB để tránh hiểu nhầm bản tải lên từ tab khác cùng trình duyệt khi thao tác hiện tại mới hơn. Khi xảy ra xung đột, `resolveSyncConflict` hỗ trợ hai lựa chọn: giữ bản trên máy (tải bản mới nhất trong hàng đợi và gộp các bản cũ) hoặc dùng bản trên đám mây (sao lưu bản trên máy vào `/home/Documents` trước khi ghi đè cục bộ mà không xếp hàng tải lên lại). Yêu cầu mạng bị từ chối được đưa vào trạng thái thử lại. Kiểm thử mô phỏng lưu ngoại tuyến và kết nối lại nằm trong `supabase-storage.test.ts` và `sync-queue.test.ts`.
 
+`stat()` chỉ trả `null` khi tệp thật sự không có. Tệp có mà không đọc được sẽ báo lỗi, và lượt đồng bộ bỏ qua tệp đó thay vì ghi đè bằng bản trên đám mây.
+
 Khi đăng nhập Supabase và đồng bộ đám mây đang bật, `OsFileSystem.syncAndMergeLocalWithSupabase()` sẽ tự động kéo các tệp cũ từ đám mây về không gian tài khoản hiện tại (kèm lưu hash đối chiếu xung đột), sau đó gộp các tệp ở phạm vi `local` chưa tồn tại trong tài khoản và đưa vào hàng đợi tải lên. Tệp mẫu mặc định chưa chỉnh sửa và các phiên bản tệp cục bộ đã từng được gộp cho tài khoản đó sẽ được bỏ qua để tránh ghi đè hoặc khôi phục lại tệp đã xóa. Kiểm thử nằm trong `os-fs-sync.test.ts`.
 
 | File | Vai trò |

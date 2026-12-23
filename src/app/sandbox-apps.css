@@ -128,15 +128,16 @@
   min-height: 0;
 }
 
-[data-app="note"] .os-adaptive-desktop,
-[data-app="note"] .os-adaptive-tablet {
+[data-app="note"] .os-adaptive-layout {
   padding: 12px 14px;
   overflow: hidden;
 }
 
-[data-app="note"] .os-adaptive-mobile {
-  padding: 10px 12px;
-  overflow: auto;
+@container tool (width < 620px) {
+  [data-app="note"] .os-adaptive-layout {
+    padding: 10px 12px;
+    overflow: auto;
+  }
 }
 
 [data-app="note"] .os-adaptive-main {

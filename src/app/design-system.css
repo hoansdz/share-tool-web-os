@@ -122,36 +122,34 @@
 }
 
 /* AdaptiveScaffold & ResponsiveLayout via CSS container queries */
-.os-adaptive-desktop { display: flex; }
-.os-adaptive-tablet { display: none; }
-.os-adaptive-mobile { display: none; }
+/* The parts keep their own display; these rules only hide the ones for other sizes. */
+.os-adaptive-layout { display: flex; gap: 12px; }
+.os-adaptive-layout > .os-adaptive-tablet,
+.os-adaptive-layout > .os-adaptive-mobile { display: none; }
 
 @container tool (width >= 620px) and (width < 900px) {
-  .os-adaptive-desktop { display: none; }
-  .os-adaptive-tablet { display: flex; }
-  .os-adaptive-mobile { display: none; }
+  .os-adaptive-layout { gap: 10px; }
+  .os-adaptive-layout > .os-adaptive-desktop { display: none; }
+  .os-adaptive-layout > .os-adaptive-tablet { display: flex; }
 }
 
 @container tool (width < 620px) {
-  .os-adaptive-desktop { display: none; }
-  .os-adaptive-tablet { display: none; }
-  .os-adaptive-mobile { display: flex; }
+  .os-adaptive-layout { flex-direction: column; gap: 10px; }
+  .os-adaptive-layout > .os-adaptive-desktop { display: none; }
+  .os-adaptive-layout > .os-adaptive-mobile { display: flex; }
 }
 
-/* ResponsiveLayout */
+/* ResponsiveLayout: one element may carry several size classes. */
+.os-resp { display: none; }
 .os-resp-desktop { display: block; }
-.os-resp-tablet { display: none; }
-.os-resp-mobile { display: none; }
 
 @container tool (width >= 620px) and (width < 900px) {
-  .os-resp-desktop { display: none; }
+  .os-resp { display: none; }
   .os-resp-tablet { display: block; }
-  .os-resp-mobile { display: none; }
 }
 
 @container tool (width < 620px) {
-  .os-resp-desktop { display: none; }
-  .os-resp-tablet { display: none; }
+  .os-resp { display: none; }
   .os-resp-mobile { display: block; }
 }
 

@@ -349,6 +349,20 @@ export function describeOpfsError(cause: unknown, path: string): Error {
   return cause instanceof Error ? cause : new Error(String(cause));
 }
 
+/** The path holds no such file or folder. Any other failure says nothing about what is there. */
+function isMissingEntry(cause: unknown): boolean {
+  const name = (cause as { name?: unknown } | null)?.name;
+  // TypeError: the browser refuses the name, so nothing can be stored under it.
+  return name === "NotFoundError" || name === "TypeMismatchError" || name === "TypeError";
+}
+
+function missingAsNull(path: string): (cause: unknown) => null {
+  return (cause) => {
+    if (isMissingEntry(cause)) return null;
+    throw describeOpfsError(cause, path);
+  };
+}
+
 async function resolveDir(
   root: FileSystemDirectoryHandle,
   path: string,
@@ -440,22 +454,15 @@ class OpfsBackend implements Backend {
     const normalized = normalizeFsPath(path);
     if (normalized === HOME) return { kind: "dir", text: "", modifiedAt: 0 };
     const parent = await resolveDir(this.handle(), dirname(normalized).slice(HOME.length + 1), false).catch(
-      () => null,
+      missingAsNull(path),
     );
     if (!parent) return null;
     const name = normalized.slice(normalized.lastIndexOf("/") + 1);
-    try {
-      const file = await (await parent.getFileHandle(name)).getFile();
-      return { kind: "file", text: "", size: file.size, modifiedAt: file.lastModified };
-    } catch {
-      /* not a file */
-    }
-    try {
-      await parent.getDirectoryHandle(name);
-      return { kind: "dir", text: "", modifiedAt: 0 };
-    } catch {
-      return null;
-    }
+    // Reporting an unreadable file as missing would let a sync or a save replace it.
+    const file = await parent.getFileHandle(name).then((handle) => handle.getFile()).catch(missingAsNull(path));
+    if (file) return { kind: "file", text: "", size: file.size, modifiedAt: file.lastModified };
+    const dir = await parent.getDirectoryHandle(name).catch(missingAsNull(path));
+    return dir ? { kind: "dir", text: "", modifiedAt: 0 } : null;
   }
 
   private async readRaw(path: string): Promise<string> {
@@ -843,11 +850,19 @@ export class OsFileSystem {
       // Edits made while sync was off are in no queue. They show up as text that
       // differs from the version this device last synced.
       const baseline = getKnownRemoteHash(userId, remote.path);
-      const localText =
-        local?.kind === "file" && baseline ? await this.backend.read(remote.path).catch(() => null) : null;
+      let localText: string | null = null;
+      if (local?.kind === "file" && baseline) {
+        try {
+          localText = await this.backend.read(remote.path);
+        } catch (cause) {
+          // It may hold an edit that cannot be seen now: leave it for the next sync.
+          console.warn(`Bỏ qua đồng bộ ${remote.path}: không đọc được bản trên máy`, cause);
+          return;
+        }
+      }
       const editedOffQueue = localText !== null && computeContentHash(localText) !== baseline;
       if (local && local.modifiedAt >= remote.updatedAt) {
-        if (editedOffQueue && this.userId === userId && !hasUnsyncedChange(remote.path)) {
+        if (localText !== null && editedOffQueue && this.userId === userId && !hasUnsyncedChange(remote.path)) {
           queueUserFileUpload(userId, remote.path, localText);
         }
         return;
@@ -856,7 +871,7 @@ export class OsFileSystem {
       // While it was downloading the user may have saved this file, or switched
       // account: another account's files must not land in the new home folder.
       if (content === null || this.userId !== userId || hasUnsyncedChange(remote.path)) return;
-      if (editedOffQueue && content !== localText) {
+      if (localText !== null && editedOffQueue && content !== localText) {
         // Both sides may have changed: the upload compares with the cloud and
         // raises a conflict for the user instead of losing either version.
         queueUserFileUpload(userId, remote.path, localText);
@@ -923,7 +938,10 @@ export class OsFileSystem {
 
   private async mergeLocalScopeFiles(): Promise<number> {
     if (!this.backend.readScopeFiles || this.userId === LOCAL_SCOPE) return 0;
-    const localFiles = await this.backend.readScopeFiles(LOCAL_SCOPE).catch(() => []);
+    const localFiles = await this.backend.readScopeFiles(LOCAL_SCOPE).catch((cause: unknown) => {
+      console.warn("Chưa gộp được tệp tạo trước khi đăng nhập, sẽ thử lại lần sau", cause);
+      return [];
+    });
     if (localFiles.length === 0) return 0;
 
     const mergedHashes = loadMergedLocalHashes(this.userId);

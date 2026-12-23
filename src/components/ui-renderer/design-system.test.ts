@@ -215,6 +215,9 @@ class DesignSystemDemo extends Application {
       expect(html).toContain("os-adaptive-desktop");
       expect(html).toContain("os-adaptive-tablet");
       expect(html).toContain("os-adaptive-mobile");
+      // One body for every size: a copy per size would duplicate inputs and their state.
+      expect(html.split("os-adaptive-main").length - 1).toBe(1);
+      expect(html.split("Tháng 12/2026").length - 1).toBe(1);
       expect(html).toContain("Lịch &amp; Tự động hóa");
       expect(html).toContain("Tháng 12/2026");
       expect(html).toContain("Họp nhóm");
