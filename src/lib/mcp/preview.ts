@@ -5,6 +5,56 @@ import { validateUiJson, type UISchema } from "@/runtime/contracts/ui";
 import {
   AutolangEngineAdapter,
 } from "@/runtime/worker/engine/autolang/AutolangEngineAdapter";
+import { normalizeVirtualPath } from "@/runtime/worker/host/PathSandbox";
+
+/** Files in a map, with the parent folders of every file and those made by `mkdir`. */
+function memoryFs(files: Map<string, string>) {
+  const dirs = new Set<string>();
+  // Same rules as the real storage, so a path that fails there also fails here.
+  const clean = (path: string) => normalizeVirtualPath(path);
+  const isDir = (path: string) => dirs.has(path) || [...files.keys(), ...dirs].some((k) => k.startsWith(`${path}/`));
+  const entry = (path: string) => {
+    const text = files.get(path);
+    if (text !== undefined) return { path, kind: "file", size: Buffer.byteLength(text), updatedAt: 1 };
+    return isDir(path) ? { path, kind: "dir", size: 0, updatedAt: 1 } : null;
+  };
+  return {
+    exists: (p: string) => (entry(clean(p)) ? 1 : 0),
+    list: (dir: string) => {
+      const path = normalizeVirtualPath(dir, { allowEmpty: true });
+      const prefix = path ? `${path}/` : "";
+      const names = new Set<string>();
+      for (const key of [...files.keys(), ...dirs]) {
+        if (key.startsWith(prefix)) names.add(prefix + key.slice(prefix.length).split("/")[0]);
+      }
+      return JSON.stringify([...names].map(entry));
+    },
+    remove: (p: string) => {
+      const path = clean(p);
+      if (!entry(path)) return 0;
+      for (const key of [...files.keys()]) if (key === path || key.startsWith(`${path}/`)) files.delete(key);
+      for (const key of [...dirs]) if (key === path || key.startsWith(`${path}/`)) dirs.delete(key);
+      return 1;
+    },
+    readText: (p: string) => {
+      const text = files.get(clean(p));
+      if (text === undefined) throw new Error(`missing: ${p}`);
+      return text;
+    },
+    writeText: (p: string, text: string) => void files.set(clean(p), text),
+    mkdir: (p: string) => {
+      const path = clean(p);
+      if (files.has(path)) throw new Error(`file exists at path: ${path}`);
+      if (dirs.has(path)) return 0;
+      dirs.add(path);
+      return 1;
+    },
+    stat: (p: string) => {
+      const found = entry(clean(p));
+      return found ? JSON.stringify(found) : "";
+    },
+  };
+}
 
 function createSandboxHarness(seedFiles?: Record<string, string>, cli?: { command: string; args: string[] }) {
   let schemaJson = "";
@@ -32,7 +82,7 @@ function createSandboxHarness(seedFiles?: Record<string, string>, cli?: { comman
 
   if (seedFiles) {
     for (const [k, v] of Object.entries(seedFiles)) {
-      files.set(k.replace(/^\/+/, ""), v);
+      files.set(normalizeVirtualPath(k), v);
     }
   }
 
@@ -55,56 +105,14 @@ function createSandboxHarness(seedFiles?: Record<string, string>, cli?: { comman
       remove: (k) => void state.delete(k),
       clear: () => void state.clear(),
     },
-    data: {
-      exists: (p) => (dataFiles.has(p) ? 1 : 0),
-      list: (dir) =>
-        JSON.stringify(
-          [...dataFiles.keys()]
-            .filter((k) => !dir || k.startsWith(`${dir}/`))
-            .map((path) => ({ path, kind: "file", size: dataFiles.get(path)?.length ?? 0, updatedAt: 1 })),
-        ),
-      remove: (p) => (dataFiles.delete(p) ? 1 : 0),
-      readText: (p) => {
-        const val = dataFiles.get(p);
-        if (val === undefined) throw new Error(`missing data: ${p}`);
-        return val;
-      },
-      writeText: (p, d) => void dataFiles.set(p, d),
-      mkdir: () => 1,
-      stat: (p) => (dataFiles.has(p) ? JSON.stringify({ path: p, kind: "file" }) : ""),
-    },
+    data: memoryFs(dataFiles),
     fs: {
       open: () => 1,
       read: () => "",
       write: () => undefined,
       flush: () => undefined,
       close: () => undefined,
-      exists: (p) => (files.has(p) ? 1 : 0),
-      list: (dir) => {
-        const px = dir ? `${dir.replace(/\/+$/, "")}/` : "";
-        const out = new Map<string, { path: string; kind: "dir" | "file"; size: number; updatedAt: number }>();
-        for (const [k, v] of files) {
-          if (px && !k.startsWith(px)) continue;
-          const rest = px ? k.slice(px.length) : k;
-          const slash = rest.indexOf("/");
-          if (slash >= 0) {
-            const d = px + rest.slice(0, slash);
-            out.set(d, { path: d, kind: "dir", size: 0, updatedAt: 1 });
-          } else {
-            out.set(k, { path: k, kind: "file", size: v.length, updatedAt: 1 });
-          }
-        }
-        return JSON.stringify([...out.values()]);
-      },
-      remove: (p) => (files.delete(p) ? 1 : 0),
-      readText: (p) => {
-        const val = files.get(p);
-        if (val === undefined) throw new Error(`missing: ${p}`);
-        return val;
-      },
-      writeText: (p, d) => void files.set(p, d),
-      mkdir: () => 1,
-      stat: (p) => (files.has(p) ? JSON.stringify({ path: p, kind: "file" }) : ""),
+      ...memoryFs(files),
     },
     clipboard: { get: () => "", set: () => undefined },
     env: { profileJson: () => '{"platform":"WebOS"}' },

@@ -1,6 +1,6 @@
 # WebOS Autolang Agent & MCP Specification Guide
 
-Tài liệu đặc tả ngữ cảnh chuẩn cho AI Agent, Skill hoặc MCP Server khi tạo mới, nâng cấp hoặc kiểm lỗi ứng dụng **Autolang** (`.atl`) chạy trên nền tảng WebOS. Ngôn ngữ và bề mặt SDK trong tài liệu này khớp 1-1 với bộ kiểm thử và trình biên dịch tích hợp (`autolang-compiler` 0.0.34).
+Tài liệu đặc tả ngữ cảnh chuẩn cho AI Agent, Skill hoặc MCP Server khi tạo mới, nâng cấp hoặc kiểm lỗi ứng dụng **Autolang** (`.atl`) chạy trên nền tảng WebOS. Ngôn ngữ và bề mặt SDK trong tài liệu này khớp 1-1 với bộ kiểm thử và trình biên dịch tích hợp (`autolang-compiler` 0.0.37).
 
 ---
 
@@ -201,7 +201,7 @@ Các hàm và overload dưới đây **sẽ báo lỗi biên dịch**, tuyệt �
 
 ---
 
-## 5. Quy tắc bắt buộc cho `autolang-compiler` 0.0.34
+## 5. Quy tắc bắt buộc cho `autolang-compiler` 0.0.37
 
 Trình biên dịch Autolang 0.0.36 (NPM/WASM) và v0.0.3 (Golang) đã xác minh hỗ trợ structured diagnostics, runtime exception kèm stack trace, reflection symbols, @json, or (x in arr) trên mảng lớp đối tượng, truyền trực tiếp thuộc tính đối tượng, và lambda / higher-order function:
 
@@ -253,7 +253,7 @@ Route Handler đặt tại `src/app/api/autolang/compile-all/route.ts` cho phép
 ### 6.3. Quy trình chuẩn dành cho Agent khi sửa hoặc tạo ứng dụng `.atl`
 
 1. Kiểm tra mục tiêu: GUI (`Application`), CLI (`TerminalApplication`), hay Hybrid; xác định quyền cần thiết cho `manifest.json`.
-2. Soạn mã chỉ dùng dịch vụ tĩnh `Os*`, enum chuẩn (`Tone`, `ButtonTone`, `SplitDirection`, `TreeNodeKind`, `ImageFit`, `FilePickerMode`), kiểu `Bool`, và tuân thủ đầy đủ các quy tắc `autolang-compiler` 0.0.34 ở mục 5.
+2. Soạn mã chỉ dùng dịch vụ tĩnh `Os*`, enum chuẩn (`Tone`, `ButtonTone`, `SplitDirection`, `TreeNodeKind`, `ImageFit`, `FilePickerMode`), kiểu `Bool`, và tuân thủ đầy đủ các quy tắc `autolang-compiler` 0.0.37 ở mục 5.
 3. Gửi mã qua `POST /api/autolang/compile-all` (hoặc `GET /api/autolang/compile-all` nếu sửa app có sẵn) để xác nhận `errorCount == 0` và `warningCount == 0`.
 4. Chạy `npm run test:autolang` và `npm run typecheck` để xác nhận không chỉ biên dịch sạch mà còn dựng schema giao diện hợp lệ khi chạy thực tế.
 
@@ -303,12 +303,15 @@ Mọi POST cần header `Authorization: Bearer <token>`. Stdio lấy token từ 
     - `read_autolang_app`: đọc `manifest.json`, mã nguồn `.atl` và mã phiên bản (`revision`) hiện tại theo `id`.
     - `compile_autolang`: biên dịch kiểm lỗi mã dự án gửi lên hoặc ứng dụng tích hợp sẵn.
     - `run_autolang_preview`: chạy thử thực tế trong sandbox RAM kèm mô phỏng sự kiện UI hoặc tham số CLI, kiểm tra schema giao diện và lịch hàng đợi (`scheduledTasks`).
-    - `create_autolang_app`: kiểm tra manifest, biên dịch sạch, chạy thử schema (và kịch bản `steps` nếu truyền vào) rồi ghi gói vào `public/apps/<id>/` (cần `expectedRevision` khi `overwrite: true`).
+    - `create_autolang_app`: kiểm tra manifest, biên dịch sạch, chạy thử schema (và kịch bản `steps` nếu truyền vào), gán chủ sở hữu là quản trị viên rồi ghi gói vào `public/apps/<id>/` (cần `expectedRevision` khi `overwrite: true`).
   - Nhóm MCP Runtime Inspector & kiểm thử hành vi (8):
     - `launch_app`: khởi chạy ứng dụng Autolang trong tiến trình cô lập và trả về `sessionId`.
     - `inspect_ui`, `interact_ui`, `assert_ui`: đọc cây UI hiện tại, thao tác (`click`, `change`, `contextmenu`, `restart`) và kiểm tra widget mong đợi.
     - `get_runtime_logs`, `get_app_metrics`, `close_app`: đọc log runtime, đo thời gian/bộ nhớ và đóng phiên kiểm tra.
     - `run_app_tests`: chạy chuỗi 1–50 bước thao tác kèm `assert_ui` / `assert_file` trên hệ thống tệp ảo thật.
+    - `click` và `change` dùng được với mọi widget có sự kiện tương ứng, kể cả nút trong chân `Modal`, `Tooltip` và nút đóng, xác nhận, hủy của hộp thoại. Ô nằm trong `FormField` tìm được theo nhãn của `FormField`.
+    - Hộp thoại, drawer và sheet đang đóng không có trong kết quả. Nội dung `Collapsible` và `Popover` luôn tìm được vì mở chúng không tạo sự kiện cho app.
+    - `change` trên `Switch`, `Checkbox`, `ToggleButton` nhận `"1"`/`"0"` hoặc `"true"`/`"false"`. Danh sách nhiều giá trị dùng chuỗi JSON.
   - Nhóm quản lý phiên bản & danh mục (3):
     - `list_app_registry`: liệt kê danh mục ứng dụng (native, Studio template, gói `public/` và alias).
     - `list_app_versions`, `rollback_app`: xem lịch sử phiên bản và khôi phục bản ổn định trước đó của ứng dụng MCP.

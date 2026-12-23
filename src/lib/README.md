@@ -55,3 +55,8 @@ appRecordsClient chỉ gửi yêu cầu đến app_records khi phiên Supabase t
 `path.ts` có `uniqueCopyPath()` để đặt tên bản sao không trùng.
 
 `hydrateSyncQueue()` dùng chung một lượt đọc cho mỗi tài khoản: mọi nơi gọi đều chờ hàng đợi đã lưu nạp xong, không nhận danh sách rỗng.
+
+## Kiểm thử app qua MCP
+
+- `mcp/scenario.ts` tìm widget đang hiện và đổi mỗi bước kiểm thử thành sự kiện giống giao diện thật. Khi thêm widget có vùng con hoặc sự kiện mới vào `ui-renderer`, cập nhật các danh sách ở đầu tệp này.
+- `mcp/preview.ts` giữ tệp trong RAM, theo cùng quy tắc đường dẫn và thư mục với bộ lưu trữ thật.

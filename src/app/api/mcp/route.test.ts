@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleWebosMcpRequest } from "@/lib/mcp/webos-mcp-server";
+import { TERMINAL_OWNER_ID } from "@/lib/terminal-owner";
 import { loadApp } from "@/apps/registry";
 import { GET, POST } from "./route";
 
@@ -118,6 +119,56 @@ describe("/api/mcp WebOS Autolang MCP Server", () => {
     });
     expect(result).toMatchObject({ok:true});
     expect(result.trace).toHaveLength(6);
+  },60000);
+
+  it("inspector drives a switch, a modal footer and its close button", async () => {
+    const source = `
+@import("ui/overlay")
+class DialogApp extends Application {
+    constructor() { super() }
+
+    @override
+    fun onBuild(): Widget {
+        return Column([
+            Switch(label = "Bat", checked = OsState.get("on") == "1", onChange = { next -> OsState.set("on", if (next) "1" else "0") }),
+            Button(label = "Mo", onClick = { OsState.set("open", "1") }),
+            Stat(label = "Da luu", value = OsState.get("saved", "0"), tone = Tone.INFO),
+            Modal(title = "Hop thoai", open = OsState.get("open") == "1", children = [Text("Noi dung")],
+                onClose = { OsState.set("open", "0") },
+                footer = [Button(label = "Luu", onClick = { OsState.set("saved", "1") })])
+        ])
+    }
+}
+`;
+    const result = await tool("run_app_tests",{files:{"main.atl":source},steps:[
+      {action:"change",target:{label:"Bat"},value:"true"},
+      {action:"assert_ui",target:{label:"Bat"},field:"checked",equals:true},
+      {action:"click",target:{label:"Mo"}},
+      {action:"click",target:{label:"Luu"}},
+      {action:"assert_ui",target:{label:"Da luu"},equals:"1"},
+      {action:"click",target:{label:"Đóng"}},
+    ]});
+    expect(result).toMatchObject({ok:true});
+  },60000);
+
+  it("preview storage knows folders like the real one", async () => {
+    const source = `
+@import("os/fs")
+
+class FolderApp extends Application {
+    constructor() { super() }
+
+    @override
+    fun onBuild(): Widget {
+        OsFs.mkdir("Documents/moi")
+        return Column([
+            Text("dir=" + OsFs.exists("Documents/moi").toString() + " parent=" + OsFs.exists("Documents").toString())
+        ])
+    }
+}
+`;
+    const result = await tool("run_autolang_preview",{files:{"main.atl":source}});
+    expect(JSON.stringify(result)).toContain("dir=true parent=true");
   },60000);
 
   it("registry identifies aliases and keeps Studio and public packages distinct", async () => {
@@ -393,6 +444,7 @@ class PreviewQueueApp extends Application {
       const writtenManifest = JSON.parse(readFileSync(join(sandboxAppsDir, "mcp-counter", "manifest.json"), "utf8"));
       expect(writtenManifest.engine).toBe("autolang");
       expect(writtenManifest.id).toBe("mcp-counter");
+      expect(writtenManifest.author.id).toBe(TERMINAL_OWNER_ID);
       vi.stubGlobal("fetch", async (url: string) =>
         new Response(readFileSync(join(sandboxAppsDir, url.slice("/apps/".length)), "utf8")));
       const loaded = await loadApp("mcp-counter");

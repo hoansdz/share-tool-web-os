@@ -10,6 +10,8 @@ import {
   PROJECT_TEMPLATES,
   validateProjectFiles,
 } from "@/apps/native/studio/templates";
+import { foldSearchText } from "@/lib/search-text";
+import { TERMINAL_OWNER_ID } from "@/lib/terminal-owner";
 import { buildAllModulesSourceText } from "@/runtime/worker/engine/autolang/framework/registry";
 import { parseManifest, type ToolManifest } from "@/runtime/contracts/manifest";
 
@@ -58,7 +60,7 @@ export const MCP_RESOURCE_DEFS = [
     uri: "webos://docs/autolang-guide",
     name: "WebOS Autolang Agent Guide",
     description:
-      "Hướng dẫn đầy đủ cho Agent viết ứng dụng Autolang: dịch vụ tĩnh Os*, enum, Widget, quy tắc compiler 0.0.34 và quy trình kiểm thử.",
+      "Hướng dẫn đầy đủ cho Agent viết ứng dụng Autolang: dịch vụ tĩnh Os*, enum, Widget, quy tắc compiler 0.0.37 và quy trình kiểm thử.",
     mimeType: "text/markdown",
   },
   {
@@ -450,12 +452,12 @@ function formatToolResult(payload: unknown, isError = false) {
 
 function readGuideText(guidePath: string, query?: string): string {
   const full = readFileSync(guidePath, "utf8");
-  const cleanQuery = query?.trim().toLowerCase() ?? "";
+  const cleanQuery = foldSearchText(query?.trim() ?? "");
   if (!cleanQuery) return full;
 
   const sections = full.split(/\n(?=##\s+)/);
-  const matched = sections.filter((sec) => sec.toLowerCase().includes(cleanQuery));
-  return matched.length > 0 ? matched.join("\n") : full;
+  const matched = sections.filter((sec) => foldSearchText(sec).includes(cleanQuery));
+  return matched.length > 0 ? matched.join("\n") : `> Không có mục nào khớp "${query?.trim()}". Dưới đây là toàn bộ tài liệu.\n\n${full}`;
 }
 
 async function handleToolCall(
@@ -644,6 +646,8 @@ async function handleToolCall(
         args.seedFiles && typeof args.seedFiles === "object" && !Array.isArray(args.seedFiles)
           ? (args.seedFiles as Record<string, string>)
           : undefined;
+      if (seedFiles && Object.values(seedFiles).some(value => typeof value !== "string"))
+        return formatToolResult({ok:false,error:"seedFiles must map paths to text"},true);
       if (Array.isArray(args.events) && args.events.length > 50) throw new Error("Maximum 50 preview events");
       const events = Array.isArray(args.events)
         ? (args.events as Array<{ type: string; nodeId: string; value?: string }>)
@@ -687,8 +691,6 @@ async function handleToolCall(
       }
 
       if (name !== "run_autolang_preview") {
-        if (seedFiles && Object.values(seedFiles).some(value => typeof value !== "string"))
-          return formatToolResult({ok:false,error:"seedFiles must map paths to text"},true);
         const result = await inspect(name,args,{
           manifest, files, seedFiles: seedFiles ?? {},
           launchPath: typeof args.launchPath === "string" ? args.launchPath : undefined,
@@ -773,6 +775,7 @@ async function handleToolCall(
 
       const manifest = parseManifest({
         ...builtManifest,
+        author: { ...builtManifest.author, id: TERMINAL_OWNER_ID },
         modules: Object.keys(cleanFiles).filter(path => path !== entryFile),
         ...(typeof args.icon === "string" && args.icon.trim() ? { icon: args.icon.trim() } : {}),
       });
