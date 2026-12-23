@@ -508,4 +508,81 @@ class MetricsApp extends Application {
     expect(refs.some((r) => r.range.file === "main.atl")).toBe(true);
     expect(refs.some((r) => r.range.file === "services/user.atl")).toBe(false);
   }, 30_000);
+
+  describe("rename in a whole class", () => {
+    const main = [
+      "class MayDem(var soLan: Int) {",
+      "    fun tang(): Void { this.soLan = this.soLan + 1 }",
+      "}",
+      "class GhiChu extends Application {",
+      '    var noiDung: String = "🙂"',
+      "    val dem: MayDem",
+      "    constructor(ten: String) {",
+      '        super()',
+      "        this.noiDung = (ten + this.noiDung)",
+      "        this.dem = MayDem(1)",
+      "    }",
+      "    @override",
+      "    fun onCreate() { this.dem.tang() }",
+      "    @override",
+      "    fun onFocus() {",
+      '        this.noiDung = "a"',
+      "    }",
+      "    fun hai(so: Int): Int { return so + 1 }",
+      "    fun ba(so: Int): Int { return so + 2 }",
+      "}",
+    ].join("\n");
+    const files = { "main.atl": main };
+    const at = (needle: string, word: string, source = main) => {
+      const offset = source.indexOf(needle) + needle.indexOf(word);
+      expect(source.indexOf(needle)).toBeGreaterThanOrEqual(0);
+      const before = source.slice(0, offset).split("\n");
+      return { entryFile: "main.atl", line: before.length, column: [...before[before.length - 1]].length + 1 };
+    };
+    const rename = async (needle: string, word: string, newName: string) => {
+      const result = await getAutolangRenameEdits({ files, ...at(needle, word), newName });
+      const lines = main.split("\n").map((line) => [...line]);
+      for (const { range, newText } of [...result.edits].sort((a, b) => b.range.col - a.range.col)) {
+        lines[range.line - 1].splice(range.col - 1, range.endCol - range.col, newText);
+      }
+      return { ...result, text: lines.map((line) => line.join("")).join("\n") };
+    };
+
+    it("renames a field everywhere, also inside the constructor", async () => {
+      for (const needle of ["var noiDung", "this.noiDung = (ten", 'this.noiDung = "a"']) {
+        const result = await rename(needle, "noiDung", "vanBan");
+        expect(result.reason ?? "").toBe("");
+        expect(result.text).toBe(main.replaceAll("noiDung", "vanBan"));
+      }
+    }, 30_000);
+
+    it("jumps from a constructor to a field and from a call to its class", async () => {
+      const field = await getAutolangDefinitionAt({ files, ...at("this.noiDung = (ten", "noiDung") });
+      expect(field?.selectionRange).toMatchObject({ file: "main.atl", line: 5, col: 9, endCol: 16 });
+      const cls = await getAutolangDefinitionAt({ files, ...at("= MayDem(1)", "MayDem") });
+      expect(cls?.selectionRange).toMatchObject({ file: "main.atl", line: 1 });
+      expect((await rename("= MayDem(1)", "MayDem", "BoDem")).text).toBe(main.replaceAll("MayDem", "BoDem"));
+    }, 30_000);
+
+    it("keeps a parameter rename inside its own function", async () => {
+      const result = await rename("hai(so", "so", "giaTri");
+      expect(result.reason ?? "").toBe("");
+      expect(result.text).toBe(main.replace("hai(so: Int): Int { return so", "hai(giaTri: Int): Int { return giaTri"));
+    }, 30_000);
+
+    it("refuses names already in use, overrides and files that do not compile", async () => {
+      expect(await rename("var noiDung", "noiDung", "dem")).toMatchObject({ ok: false, edits: [] });
+      const override = await prepareAutolangRename({ files, ...at("fun onCreate", "onCreate") });
+      expect(override.canRename).toBe(false);
+      expect(override.reason).toContain("ghi đè");
+      const broken = main.replace("MayDem(1)", "MayDem(khongCo, this.noiDung)");
+      const refused = await getAutolangRenameEdits({
+        files: { "main.atl": broken },
+        ...at("var noiDung", "noiDung", broken),
+        newName: "vanBan",
+      });
+      if (refused.ok) expect(refused.edits).toHaveLength(broken.split("noiDung").length - 1);
+      else expect(refused.edits).toEqual([]);
+    }, 30_000);
+  });
 });

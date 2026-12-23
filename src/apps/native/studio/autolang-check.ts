@@ -24,9 +24,13 @@ import { registerAutolangModules, validateModuleImports } from "@/runtime/worker
 import {
   buildProjectSchedules,
   createClientSchedulerStubs,
+  discoverScheduleProject,
+  generateClientSdk,
   OS_SCHEDULER_CLIENT_SDK_SOURCE,
 } from "@/runtime/autolang/scheduler";
-import { autolangRangeToUtf16Range } from "./source-range";
+import { buildAnalysisShadow, matchingClose } from "./autolang-analysis-shadow";
+import { maskAutolangSource } from "./autolang-source-mask";
+import { autolangRangeToUtf16Range, utf16OffsetToAutolangPosition } from "./source-range";
 import type { ProjectDiagnostic } from "./templates";
 
 const DIAG_LOC_RE = /^([^\n:]+?):(\d+)(?::(\d+))?:\s*([\s\S]+)$/;
@@ -460,16 +464,14 @@ function sameRange(a: ASymbolLocation["range"], b: ASymbolLocation["range"]): bo
 }
 
 function sameResolvedTarget(a: ASymbolLocation, b: ASymbolLocation): boolean {
-  if (a.isBuiltin || b.isBuiltin) return false;
+  if (a.isBuiltin !== b.isBuiltin) return false;
+  if (a.isBuiltin) {
+    return a.module === b.module && a.kind === b.kind && a.name === b.name && a.signature === b.signature;
+  }
   const aRange = a.selectionRange ?? a.range;
   const bRange = b.selectionRange ?? b.range;
   if (aRange && bRange && sameRange(aRange, bRange)) return true;
   return a.module === b.module && a.kind === b.kind && a.name === b.name && a.signature === b.signature;
-}
-
-function isRealSdkBuiltin(def: ASymbolLocation | null, clientFiles: Record<string, string>): boolean {
-  if (!def || !def.isBuiltin) return false;
-  return resolveProjectModulePath(def.module, clientFiles) === null;
 }
 
 async function resolveProjectBuiltinDefinition(
@@ -547,6 +549,72 @@ async function resolveProjectBuiltinDefinition(
   };
 }
 
+/** Masked code of the sources seen last. */
+const maskedCodeCache = new Map<string, string>();
+
+function maskedCode(source: string): string {
+  const cached = maskedCodeCache.get(source);
+  if (cached !== undefined) return cached;
+  if (maskedCodeCache.size >= 64) maskedCodeCache.clear();
+  const { code } = maskAutolangSource(source);
+  maskedCodeCache.set(source, code);
+  return code;
+}
+
+/** Longer than any SDK file that declares a class an app can extend. */
+const LINES_ABOVE_SHADOW = 2000;
+
+function positionToOffset(source: string, line: number, column: number): number {
+  return autolangRangeToUtf16Range(source, { startLine: line, startColumn: column }).start;
+}
+
+function offsetsToRange(
+  source: string,
+  file: string,
+  start: number,
+  end: number,
+): NonNullable<ASymbolLocation["range"]> {
+  const from = utf16OffsetToAutolangPosition(source, start);
+  const to = utf16OffsetToAutolangPosition(source, end);
+  return { file, line: from.line, col: from.column, endLine: to.line, endCol: to.column };
+}
+
+/**
+ * The compiler returns nothing for a class name, or line 1 for `Name(...)`.
+ * A name that one class of the project declares is that class wherever it stands alone.
+ */
+function resolveProjectClassName(
+  source: string,
+  offset: number,
+  clientFiles: Record<string, string>,
+): ASymbolLocation | null {
+  const code = maskedCode(source);
+  let start = offset;
+  let end = offset;
+  while (start > 0 && isIdentChar(code.charCodeAt(start - 1))) start -= 1;
+  while (end < code.length && isIdentChar(code.charCodeAt(end))) end += 1;
+  const name = code.slice(start, end);
+  if (!/^[A-Za-z_]/.test(name) || /\.\s*$/.test(code.slice(0, start))) return null;
+
+  const found: ASymbolLocation[] = [];
+  for (const [file, text] of Object.entries(clientFiles)) {
+    for (const match of maskedCode(text).matchAll(new RegExp(`\\b(class|enum)(\\s+)${name}\\b`, "g"))) {
+      const nameStart = match.index + match[1].length + match[2].length;
+      const range = offsetsToRange(text, file, nameStart, nameStart + name.length);
+      found.push({
+        symbolId: `${file}#${name}`,
+        name,
+        kind: match[1],
+        module: file,
+        isBuiltin: false,
+        range,
+        selectionRange: range,
+      } as ASymbolLocation);
+    }
+  }
+  return found.length === 1 ? found[0] : null;
+}
+
 async function resolveDefinitionInFile(
   compiler: ACompiler,
   entryFile: string,
@@ -554,17 +622,145 @@ async function resolveDefinitionInFile(
   column: number,
   clientFiles: Record<string, string>,
 ): Promise<ASymbolLocation | null> {
-  const analyzed = await ensureAnalysisSession(compiler, entryFile, clientFiles);
+  const source = clientFiles[entryFile];
+  if (source === undefined) return null;
+  const offset = positionToOffset(source, line, column);
+  const classDef = resolveProjectClassName(source, offset, clientFiles);
+  if (classDef) return classDef;
+
+  const linesAbove = Math.max(LINES_ABOVE_SHADOW, ...Object.values(clientFiles).map((text) => text.split("\n").length));
+  const shadow = buildAnalysisShadow(source, linesAbove);
+  const analyzed = await ensureAnalysisSession(compiler, entryFile, { ...clientFiles, [entryFile]: shadow.source });
   if (!analyzed) return null;
-  const rawDef = await compiler.getDefinitionAtPosition(entryFile, line, column);
+  const at = utf16OffsetToAutolangPosition(shadow.source, shadow.toShadow(offset));
+  const rawDef = await compiler.getDefinitionAtPosition(entryFile, at.line, at.column);
   if (!rawDef) return null;
-  if (!rawDef.isBuiltin) {
-    return mapDefinitionToProjectFile(rawDef, entryFile, clientFiles);
+  const module = resolveProjectModulePath(rawDef.module, clientFiles);
+  if (!rawDef.isBuiltin && module === entryFile) {
+    const shadowRange = rawDef.selectionRange ?? rawDef.range;
+    if (!shadowRange) return null;
+    const start = shadow.toOriginal(positionToOffset(shadow.source, shadowRange.line, shadowRange.col));
+    const end = start === null ? 0 : start + rawDef.name.length;
+    if (start !== null && maskedCode(source).slice(start, end) === rawDef.name) {
+      const range = offsetsToRange(source, entryFile, start, end);
+      return { ...rawDef, module: entryFile, range, selectionRange: range };
+    }
+    // An inherited or overridden member: its position belongs to the file of the parent class.
+    return findOnlyDeclaration(rawDef, clientFiles);
   }
-  if (resolveProjectModulePath(rawDef.module, clientFiles) === null) {
+  if (!rawDef.isBuiltin || module === null) {
     return mapDefinitionToProjectFile(rawDef, entryFile, clientFiles);
   }
   return await resolveProjectBuiltinDefinition(compiler, rawDef, clientFiles);
+}
+
+/** The declaration of a member whose reported position is not usable, when only one has its name. */
+function findOnlyDeclaration(def: ASymbolLocation, clientFiles: Record<string, string>): ASymbolLocation | null {
+  const found: ASymbolLocation[] = [];
+  for (const [file, text] of Object.entries(clientFiles)) {
+    for (const match of maskedCode(text).matchAll(new RegExp(`\\b(?:fun|var|val)\\s+${def.name}\\b`, "g"))) {
+      const end = match.index + match[0].length;
+      const range = offsetsToRange(text, file, end - def.name.length, end);
+      found.push({ ...def, isBuiltin: false, module: file, range, selectionRange: range });
+    }
+  }
+  return found.length === 1 ? found[0] : null;
+}
+
+/** Index of the bracket that directly encloses `offset`, or -1. */
+function enclosingOpener(code: string, offset: number): number {
+  let depth = 0;
+  for (let i = offset - 1; i >= 0; i -= 1) {
+    if (")]}".includes(code[i])) depth += 1;
+    else if ("([{".includes(code[i])) {
+      if (depth === 0) return i;
+      depth -= 1;
+    }
+  }
+  return -1;
+}
+
+/** The block in which a local variable or parameter declared at `offset` is visible. */
+function localScope(code: string, offset: number): { start: number; end: number } {
+  let opener = enclosingOpener(code, offset);
+  while (opener >= 0 && code[opener] !== "{") {
+    const close = matchingClose(code, opener);
+    const body = close < 0 ? null : /^[^\n{}=;]*\{/.exec(code.slice(close + 1));
+    if (code[opener] === "(" && body) {
+      const end = matchingClose(code, close + body[0].length);
+      return { start: opener, end: end < 0 ? code.length : end };
+    }
+    opener = enclosingOpener(code, opener);
+  }
+  const end = opener < 0 ? -1 : matchingClose(code, opener);
+  return { start: Math.max(0, opener), end: end < 0 ? code.length : end };
+}
+
+/** True for `.name` that cannot mean `target`: a member of an SDK class, or `target` is no member. */
+function isUnrelatedMember(
+  source: string,
+  offset: number,
+  target: ASymbolLocation,
+  clientFiles: Record<string, string>,
+): boolean {
+  const before = /(\w*)\s*\.\s*$/.exec(maskedCode(source).slice(Math.max(0, offset - 200), offset));
+  if (!before) return false;
+  if (target.kind === "local" || target.kind === "class" || target.kind === "function") return true;
+  const receiver = before[1];
+  if (!/^[A-Z]/.test(receiver)) return false;
+  const isSdkClass = ALL_AUTOLANG_MODULES.some((item) =>
+    new RegExp(`\\b(?:class|enum)\\s+${receiver}\\b`).test(item.source),
+  );
+  return (
+    isSdkClass &&
+    !Object.values(clientFiles).some((text) =>
+      new RegExp(`\\b(?:class|enum|var|val)\\s+${receiver}\\b`).test(maskedCode(text)),
+    )
+  );
+}
+
+/**
+ * True for `label` in `Text(label = ...)` when it cannot mean `target`: it names a
+ * parameter of the function being called, not a variable of the project.
+ */
+function isUnrelatedArgumentLabel(
+  source: string,
+  offset: number,
+  target: ASymbolLocation,
+  clientFiles: Record<string, string>,
+): boolean {
+  const code = maskedCode(source);
+  if (!/^\w+\s*=(?!=)/.test(code.slice(offset, offset + target.name.length + 200))) return false;
+  if (!/[(,]\s*$/.test(code.slice(0, offset))) return false;
+  const opener = enclosingOpener(code, offset);
+  if (opener < 0 || code[opener] !== "(") return false;
+  const callee = /([A-Za-z_]\w*)\s*$/.exec(code.slice(0, opener))?.[1];
+  if (!callee) return false;
+  const declares = (keyword: string) => {
+    const pattern = new RegExp(`\\b${keyword}\\s+${callee}\\b`);
+    return Object.values(clientFiles).some((text) => pattern.test(maskedCode(text)));
+  };
+  // In `fun name(label: T = value)` the name is a declaration, not a label.
+  if (/\bfun\s+\w+\s*$/.test(code.slice(0, opener)) || callee === "constructor") return false;
+  if (declares("class")) return false;
+  if (!declares("fun")) return true;
+  const declRange = target.selectionRange ?? target.range;
+  const declSource = declRange && clientFiles[declRange.file || target.module];
+  if (!declRange || !declSource) return false;
+  const declCode = maskedCode(declSource);
+  return declCode[enclosingOpener(declCode, positionToOffset(declSource, declRange.line, declRange.col))] !== "(";
+}
+
+function localScopeOf(
+  target: ASymbolLocation,
+  clientFiles: Record<string, string>,
+): { file: string; start: number; end: number } | null {
+  const range = target.selectionRange ?? target.range;
+  if (target.kind !== "local" || !range) return null;
+  const file = range.file || target.module;
+  const source = clientFiles[file];
+  if (source === undefined) return null;
+  return { file, ...localScope(maskedCode(source), positionToOffset(source, range.line, range.col)) };
 }
 
 interface CrossFileCollectResult {
@@ -583,6 +779,7 @@ async function collectCrossFileReferences(
   const unresolved: Array<{ file: string; line: number; col: number }> = [];
   const declRange = target.selectionRange ?? target.range;
   const filePaths = Object.keys(clientFiles).sort();
+  const scope = localScopeOf(target, clientFiles);
 
   for (const filePath of filePaths) {
     const source = clientFiles[filePath];
@@ -590,6 +787,10 @@ async function collectCrossFileReferences(
     if (occurrences.length === 0) continue;
 
     for (const occ of occurrences) {
+      const offset = positionToOffset(source, occ.line, occ.col);
+      if (scope && (filePath !== scope.file || offset < scope.start || offset > scope.end)) continue;
+      if (isUnrelatedMember(source, offset, target, clientFiles)) continue;
+      if (isUnrelatedArgumentLabel(source, offset, target, clientFiles)) continue;
       const resolved = await resolveDefinitionInFile(compiler, filePath, occ.line, occ.col, clientFiles);
       if (!resolved) {
         unresolved.push({ file: filePath, line: occ.line, col: occ.col });
@@ -1022,6 +1223,14 @@ export async function checkAutolangSyntaxAndTypes(options: {
 
 const symbolCache = new Map<string, { key: string; symbols: AScriptSymbols | null }>();
 
+/** The generated `Schedules` SDK that client code of a project with `schedule/` compiles against. */
+function clientSchedulerSourceOf(files: Record<string, string>): string {
+  if (!Object.keys(files).some((path) => /^(schedule|shared)\//.test(normalizeRelPath(path)))) return "";
+  const discovery = discoverScheduleProject(files);
+  if (discovery.schedules.length === 0 || discovery.errors.length > 0) return "";
+  return generateClientSdk(discovery.schedules).source;
+}
+
 async function ensureCompilerForProject(
   entryFile: string,
   files: Record<string, string>,
@@ -1033,7 +1242,7 @@ async function ensureCompilerForProject(
     }
   }
   const modules = sortAutolangModules(clientOnlyFiles, entryFile);
-  const ensured = await ensureCompiler(modules, "");
+  const ensured = await ensureCompiler(modules, clientSchedulerSourceOf(files));
   return ensured.compiler;
 }
 
@@ -1282,11 +1491,10 @@ export async function findAutolangReferences(options: {
     if (typeof compiler.findReferences !== "function") return [];
     const includeDeclaration = options.includeDeclaration ?? true;
     const { entry, clientFiles } = normalizeProjectFilesMap(options.entryFile, options.files);
-    const hasMultipleFiles = Object.keys(clientFiles).length > 1;
 
-    if (hasMultipleFiles && typeof compiler.getDefinitionAtPosition === "function") {
+    if (typeof compiler.getDefinitionAtPosition === "function") {
       const target = await resolveDefinitionInFile(compiler, entry, options.line, options.column, clientFiles);
-      if (target && !target.isBuiltin) {
+      if (target) {
         const collected = await collectCrossFileReferences(compiler, target, clientFiles, includeDeclaration);
         if (collected.references.length > 0) {
           return collected.references;
@@ -1305,6 +1513,77 @@ export async function findAutolangReferences(options: {
   }
 }
 
+type RenamePlan =
+  | { ok: true; target: ASymbolLocation; range: NonNullable<ASymbolLocation["range"]>; references: AReference[] }
+  | { ok: false; reason: string };
+
+/**
+ * Every place a rename has to change, or the reason it is not safe. The compiler's own
+ * `getRenameEdits()` skips constructors and code after an error without saying so, and its
+ * ranges after `this.` are one character too long, so each occurrence is resolved here.
+ */
+async function planAutolangRename(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  line: number;
+  column: number;
+}): Promise<RenamePlan & { clientFiles: Record<string, string> }> {
+  const compiler = await ensureCompilerForWholeProject(options.files);
+  const { entry, clientFiles } = normalizeProjectFilesMap(options.entryFile, options.files);
+  const refuse = (reason: string) => ({ ok: false as const, reason, clientFiles });
+  if (typeof compiler.prepareRename !== "function" || typeof compiler.getDefinitionAtPosition !== "function") {
+    return refuse("Trình biên dịch hiện tại chưa hỗ trợ rename an toàn.");
+  }
+  const hintFor = async (file: string): Promise<string> => {
+    const analyzed = await ensureAnalysisSession(compiler, file, clientFiles);
+    return analyzed?.diagnostics.some((item) => item.severity === "error")
+      ? " Hãy sửa lỗi biên dịch của tệp này rồi thử lại."
+      : "";
+  };
+
+  const target = await resolveDefinitionInFile(compiler, entry, options.line, options.column, clientFiles);
+  if (!target) {
+    const source = clientFiles[entry] ?? "";
+    const before = maskedCode(source).slice(0, positionToOffset(source, options.line, options.column));
+    if (/@override\s+fun\s+\w*$/.test(before)) {
+      return refuse("Không thể đổi tên hàm ghi đè (@override) vì tên phải khớp với lớp cha.");
+    }
+    return refuse(`Không xác định được biểu tượng này trong ${entry}.${await hintFor(entry)}`);
+  }
+  if (target.isBuiltin) {
+    return refuse(`Không thể đổi tên biểu tượng tích hợp sẵn '${target.name}'.`);
+  }
+  const declRange = target.selectionRange ?? target.range;
+  const declFile = declRange?.file || target.module;
+  if (!declRange || declRange.line <= 0 || clientFiles[declFile] === undefined) {
+    return refuse(`Không tìm thấy nơi khai báo '${target.name}'.`);
+  }
+  const overrides = new RegExp(`@override\\s+fun\\s+${target.name}\\b`);
+  if (target.kind === "method" && Object.values(clientFiles).some((text) => overrides.test(maskedCode(text)))) {
+    return refuse(`Không thể đổi tên '${target.name}' vì hàm này ghi đè hoặc bị ghi đè ở lớp khác.`);
+  }
+  const serverFile = Object.keys(options.files).find(
+    (path) =>
+      normalizeRelPath(path).startsWith("schedule/") &&
+      clientFiles[normalizeRelPath(path)] === undefined &&
+      findIdentifierOccurrences(options.files[path], target.name).length > 0,
+  );
+  if (declFile.startsWith("shared/") && serverFile) {
+    return refuse(`Không thể đổi tên '${target.name}' vì ${serverFile} chạy trên máy chủ cũng dùng tên này.`);
+  }
+  const { references, unresolved } = await collectCrossFileReferences(compiler, target, clientFiles, true);
+  if (unresolved.length > 0) {
+    const first = unresolved[0];
+    return refuse(
+      `Không thể đổi tên '${target.name}' vì còn vị trí cùng tên chưa xác định được ngữ nghĩa tại ${first.file}:${first.line}:${first.col}.${await hintFor(first.file)}`,
+    );
+  }
+  if (references.length === 0) {
+    return refuse(`Không tìm thấy vị trí an toàn nào để đổi tên '${target.name}'.`);
+  }
+  return { ok: true, target, range: { ...declRange, file: declFile }, references, clientFiles };
+}
+
 export async function prepareAutolangRename(options: {
   entryFile: string;
   files: Record<string, string>;
@@ -1312,69 +1591,35 @@ export async function prepareAutolangRename(options: {
   column: number;
 }): Promise<APrepareRenameResult> {
   try {
-    const compiler = await ensureCompilerForWholeProject(options.files);
-    if (typeof compiler.prepareRename !== "function") {
-      return { canRename: false, reason: "Trình biên dịch hiện tại chưa hỗ trợ rename an toàn." };
-    }
-    const { entry, clientFiles } = normalizeProjectFilesMap(options.entryFile, options.files);
-    const hasMultipleFiles = Object.keys(clientFiles).length > 1;
-
-    if (hasMultipleFiles && typeof compiler.getDefinitionAtPosition === "function") {
-      const target = await resolveDefinitionInFile(compiler, entry, options.line, options.column, clientFiles);
-      if (isRealSdkBuiltin(target, clientFiles)) {
-        return {
-          canRename: false,
-          reason: `Không thể đổi tên biểu tượng tích hợp sẵn '${target!.name}'.`,
-        };
-      }
-      if (target && !target.isBuiltin) {
-        const declRange = target.selectionRange ?? target.range;
-        const declFile = declRange?.file || target.module;
-        if (declFile && clientFiles[declFile] !== undefined && declRange && declRange.line > 0) {
-          const declAnalyzed = await ensureAnalysisSession(compiler, declFile, clientFiles);
-          if (!declAnalyzed) {
-            return { canRename: false, reason: `Không thể phân tích tệp khai báo ${declFile}.` };
-          }
-          const declPrep = await compiler.prepareRename(declFile, declRange.line, declRange.col);
-          if (!declPrep.canRename) {
-            return {
-              canRename: false,
-              reason: declPrep.reason || `Không thể đổi tên '${target.name}'.`,
-            };
-          }
-          const collected = await collectCrossFileReferences(compiler, target, clientFiles, true);
-          if (collected.unresolved.length > 0) {
-            const first = collected.unresolved[0];
-            return {
-              canRename: false,
-              reason: `Không thể đổi tên '${target.name}' vì còn vị trí cùng tên chưa xác định được ngữ nghĩa tại ${first.file}:${first.line}:${first.col}.`,
-            };
-          }
-          const localRange =
-            target.module === entry
-              ? mapRangeToProjectFile(declPrep.range, declFile, clientFiles)
-              : declRange;
-          return {
-            canRename: true,
-            placeholder: declPrep.placeholder || target.name,
-            range: localRange,
-          };
-        }
-      }
-    }
-
-    const analyzed = await ensureAnalysisSession(compiler, entry, clientFiles);
-    if (!analyzed) {
-      return { canRename: false, reason: "Không thể phân tích mã nguồn để kiểm tra đổi tên." };
-    }
-    const prep = await compiler.prepareRename(entry, options.line, options.column);
-    if (prep.range) {
-      return { ...prep, range: mapRangeToProjectFile(prep.range, entry, clientFiles) };
-    }
-    return prep;
+    const plan = await planAutolangRename(options);
+    if (!plan.ok) return { canRename: false, reason: plan.reason };
+    return { canRename: true, placeholder: plan.target.name, range: plan.range };
   } catch {
     return { canRename: false, reason: "Lỗi khi kiểm tra khả năng đổi tên." };
   }
+}
+
+/** Where `newName` is already used so that the renamed symbol would clash with it. */
+function findRenameClash(
+  newName: string,
+  target: ASymbolLocation,
+  references: AReference[],
+  clientFiles: Record<string, string>,
+): { file: string; line: number } | null {
+  const scope = localScopeOf(target, clientFiles);
+  for (const file of new Set(references.map((ref) => ref.range.file))) {
+    const source = clientFiles[file];
+    const clash = findIdentifierOccurrences(source, newName).find((occ) => {
+      const offset = positionToOffset(source, occ.line, occ.col);
+      return (
+        (!scope || (offset >= scope.start && offset <= scope.end)) &&
+        !isUnrelatedMember(source, offset, target, clientFiles) &&
+        !isUnrelatedArgumentLabel(source, offset, target, clientFiles)
+      );
+    });
+    if (clash) return { file, line: clash.line };
+  }
+  return null;
 }
 
 export async function getAutolangRenameEdits(options: {
@@ -1385,79 +1630,19 @@ export async function getAutolangRenameEdits(options: {
   newName: string;
 }): Promise<ARenameResult> {
   try {
-    const compiler = await ensureCompilerForWholeProject(options.files);
-    if (typeof compiler.getRenameEdits !== "function") {
-      return { ok: false, edits: [], reason: "Trình biên dịch hiện tại chưa hỗ trợ rename an toàn." };
+    const plan = await planAutolangRename(options);
+    if (!plan.ok) return { ok: false, edits: [], reason: plan.reason };
+    const clash = findRenameClash(options.newName, plan.target, plan.references, plan.clientFiles);
+    if (clash) {
+      return {
+        ok: false,
+        edits: [],
+        reason: `Tên '${options.newName}' đã được dùng tại ${clash.file}:${clash.line}.`,
+      };
     }
-    const { entry, clientFiles } = normalizeProjectFilesMap(options.entryFile, options.files);
-    const hasMultipleFiles = Object.keys(clientFiles).length > 1;
-
-    if (hasMultipleFiles && typeof compiler.getDefinitionAtPosition === "function") {
-      const target = await resolveDefinitionInFile(compiler, entry, options.line, options.column, clientFiles);
-      if (isRealSdkBuiltin(target, clientFiles)) {
-        return {
-          ok: false,
-          edits: [],
-          reason: `Không thể đổi tên biểu tượng tích hợp sẵn '${target!.name}'.`,
-        };
-      }
-      if (target && !target.isBuiltin) {
-        const declRange = target.selectionRange ?? target.range;
-        const declFile = declRange?.file || target.module;
-        if (declFile && clientFiles[declFile] !== undefined && declRange && declRange.line > 0) {
-          const declAnalyzed = await ensureAnalysisSession(compiler, declFile, clientFiles);
-          if (!declAnalyzed) {
-            return { ok: false, edits: [], reason: `Không thể phân tích tệp khai báo ${declFile}.` };
-          }
-          const declPrep = await compiler.prepareRename(declFile, declRange.line, declRange.col);
-          if (!declPrep.canRename) {
-            return {
-              ok: false,
-              edits: [],
-              reason: declPrep.reason || `Không thể đổi tên '${target.name}'.`,
-            };
-          }
-          const collected = await collectCrossFileReferences(compiler, target, clientFiles, true);
-          if (collected.unresolved.length > 0) {
-            const first = collected.unresolved[0];
-            return {
-              ok: false,
-              edits: [],
-              reason: `Không thể đổi tên '${target.name}' vì còn vị trí cùng tên chưa xác định được ngữ nghĩa tại ${first.file}:${first.line}:${first.col}.`,
-            };
-          }
-          if (collected.references.length === 0) {
-            return {
-              ok: false,
-              edits: [],
-              reason: `Không tìm thấy vị trí an toàn nào để đổi tên '${target.name}'.`,
-            };
-          }
-          return {
-            ok: true,
-            edits: collected.references.map((ref) => ({
-              range: ref.range,
-              newText: options.newName,
-            })),
-          };
-        }
-      }
-    }
-
-    const analyzed = await ensureAnalysisSession(compiler, entry, clientFiles);
-    if (!analyzed) {
-      return { ok: false, edits: [], reason: "Không thể phân tích mã nguồn để tạo danh sách chỉnh sửa." };
-    }
-    const res = await compiler.getRenameEdits(entry, options.line, options.column, options.newName);
     return {
-      ...res,
-      edits: (res.edits ?? []).map((edit) => ({
-        ...edit,
-        range: {
-          ...edit.range,
-          file: mapModulePathToProjectFile(edit.range.file, entry, clientFiles),
-        },
-      })),
+      ok: true,
+      edits: plan.references.map((ref) => ({ range: ref.range, newText: options.newName })),
     };
   } catch {
     return { ok: false, edits: [], reason: "Lỗi khi tạo danh sách chỉnh sửa đổi tên." };
