@@ -108,6 +108,9 @@ Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studi
 - Bản xem trước tự nạp lại sau mỗi lần lưu. Nếu bản mới lỗi, màn hình cũ được giữ. Nút Dừng xóa màn hình để không còn nút bấm vô tác dụng.
 - Lựa chọn nền Tối chỉ đổi giao diện khung xem trước; `OsTheme` trong app vẫn báo nền sáng.
 - Khi có hộp thoại đang mở, phím tắt của Studio bị bỏ qua.
+- `autolang-source-mask.ts` che chú thích và chữ trong chuỗi (giữ nguyên vị trí và mã trong `${...}`). Gợi ý, gợi ý tham số, F12, tìm tham chiếu và đổi tên theo văn bản đều dùng nó, nên không nhầm chữ trong chuỗi hay chú thích là mã.
+- Gợi ý tham số vẫn hiện khi đang gõ dở một chuỗi, chọn đúng tham số khi viết `ten = `, và ẩn trong thân lambda. `this.` gợi ý thành viên của lớp và lớp cha. `@import("` gợi ý cả tệp trong dự án; F12 trên dòng `@import` mở tệp đó.
+- Đổi tên từ chối từ khóa, kiểu có sẵn và tên đã dùng trong dự án, kèm lý do. Nội dung trước khi đổi được lưu vào lịch sử tệp.
 - Gợi ý mã mở ngay sau dấu chấm, không mở khi chỉ di chuyển con trỏ. Đổi tên cập nhật cả biểu thức bên trong chuỗi `"..."`.
 - `starter-apps.test.ts` biên dịch và chạy thử các app mẫu. Nó cũng kiểm tra lịch sử đã lưu trong `OsDb` còn nguyên khi mở lại Máy tính và Đồng hồ tập trung, Lịch & Tự động hóa không làm mất ghi chú dài hay ghi chú có sẵn, và mẫu Notepad++ không mất nội dung khi đóng tab hay ghi đè tệp có sẵn.
 

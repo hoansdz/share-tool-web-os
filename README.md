@@ -100,7 +100,7 @@ Bốn module thiết kế:
 
 - Manifest là thứ duy nhất OS tin; source, schema UI và nội dung toast đều là **dữ liệu không tin cậy**.
 - App sandbox chỉ gọi được các hàm có spec trong `src/runtime/api/` (sinh ra `OS_SDK_SOURCE`). Không có built-in `std/file`, `std/http`; `loadBuiltInLibraries()` không được gọi.
-- QuickJS chạy trong Worker riêng với `QuickJSRuntime` riêng: memory limit, stack limit, interrupt deadline mỗi lần chạy, context mới cho từng event; global chỉ có `os_*`/`ui_*`/alias Compose, `os`, `ui`, `console` và JS thuần — không `fetch`, DOM, `localStorage`, `std`, `require`, `process`.
+- QuickJS chạy trong Worker riêng với `QuickJSRuntime` riêng: memory limit, stack limit, interrupt deadline mỗi lần chạy. App có lớp `Application` giữ một context suốt phiên, script thường nhận context mới cho từng event; global chỉ có `os_*`/`ui_*`/alias Compose, `os`, `ui`, `console` và JS thuần — không `fetch`, DOM, `localStorage`, `std`, `process`. `require` chỉ nạp tệp `.js` trong gói app.
 - Native apps là mã nguồn tin cậy của shell, bỏ qua Worker/sandbox nhưng dùng chung window chrome, settings và cây FS.
 - Nhãn toast do OS tạo từ manifest: `[Hệ thống]` hoặc `[Nguồn: <Tên App> • Wasm]`; chuỗi từ tool được sanitize để không giả mạo nhãn.
 - `os.fs` chặn `../`, ký tự lạ, path quá dài/quá sâu, và kiểm tra permission theo từng path.
@@ -128,8 +128,7 @@ Bốn module thiết kế:
 | Thư viện app/Store | `src/apps/native/store/catalog.ts` → thay bằng Supabase/query (`app_packages`, `app_releases`, `app_installs`) |
 
 Mỗi thư mục kiến trúc có `README.md` riêng mô tả nội dung và hợp đồng của nó. Bắt đầu từ [`src/README.md`](src/README.md).
-#   s h a r e - t o o l - w e b - o s  
- 
+
 
 ### Kiểm tra app đã lưu
 

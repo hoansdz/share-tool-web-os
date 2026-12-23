@@ -40,6 +40,8 @@ import {
   getAutolangTypeInWorker,
 } from "./autolang-check-client";
 import {
+  canCompleteAt,
+  completionInsertText,
   getCompletions,
   getHoverInfo,
   getSignatureHelp,
@@ -452,21 +454,21 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
     (item: CompletionItem) => {
       if (!activeTab || !completion || !canWrite) return;
       const surface = codeSurfaceRef.current;
+      const source = getFileText(activeTab);
+      const insertText = completionInsertText(item.insertText, source, completion.replaceEnd);
       if (surface) {
-        const source = getFileText(activeTab);
         const next =
-          source.slice(0, completion.replaceStart) + item.insertText + source.slice(completion.replaceEnd);
-        surface.replaceRange(completion.replaceStart, completion.replaceEnd, item.insertText);
+          source.slice(0, completion.replaceStart) + insertText + source.slice(completion.replaceEnd);
+        surface.replaceRange(completion.replaceStart, completion.replaceEnd, insertText);
         const nextDirty = next !== savedText;
         setLocalDirty(nextDirty);
         onDirtyChange(activeTab, nextDirty);
-        if (!item.insertText.endsWith(".")) {
+        if (!insertText.endsWith(".")) {
           setCompletion(null);
         }
       } else {
-        const source = getFileText(activeTab);
         const next =
-          source.slice(0, completion.replaceStart) + item.insertText + source.slice(completion.replaceEnd);
+          source.slice(0, completion.replaceStart) + insertText + source.slice(completion.replaceEnd);
         onReplaceText(activeTab, next);
         setCompletion(null);
       }
@@ -557,7 +559,7 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
       const isMember = wordMatch !== null && info.text[info.offset - wordMatch[0].length - 1] === ".";
       const shouldShow =
         force || charBefore === "." || isMember || (wordMatch !== null && wordMatch[0].length >= 2);
-      if (!shouldShow) {
+      if (!shouldShow || !canCompleteAt(info.text, info.offset)) {
         setCompletion(null);
         return;
       }

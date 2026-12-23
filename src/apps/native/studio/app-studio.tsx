@@ -894,14 +894,20 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
         return;
       }
 
-      const { updatedFiles, changeCount } = renameSymbolAcrossFiles(
+      const { updatedFiles, changeCount, reason } = renameSymbolAcrossFiles(
         current.symbol,
         newName,
         current.files,
       );
-      if (changeCount === 0) return;
+      if (changeCount === 0) {
+        const msg = `Không thể đổi tên "${current.symbol}": ${reason}`;
+        appendOutput(msg);
+        notifySystem("error", msg);
+        return;
+      }
       for (const [filePath, nextContent] of Object.entries(updatedFiles)) {
         if (draftFilesRef.current[filePath] !== undefined) {
+          recordFileSnapshot(userId, filePath, draftFilesRef.current[filePath], `Trước khi đổi tên ${current.symbol}`);
           replaceFileText(filePath, nextContent);
         } else if (isInsideStudioHome(filePath)) {
           recordFileSnapshot(userId, filePath, await osFs.readText(filePath).catch(() => ""), `Trước khi đổi tên ${current.symbol}`);

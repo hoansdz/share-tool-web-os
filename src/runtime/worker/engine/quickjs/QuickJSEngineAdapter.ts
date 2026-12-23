@@ -1,6 +1,5 @@
 import {
   getQuickJS,
-  shouldInterruptAfterDeadline,
   type QuickJSContext,
   type QuickJSHandle,
   type QuickJSRuntime,
@@ -20,16 +19,17 @@ const RUNTIME_MEMORY_FLOOR = 8 * 1024 * 1024;
  *
  * The WASM module is shared process-wide (`getQuickJS()`), but every app
  * instance owns its own `QuickJSRuntime` so the manifest memory limit and the
- * interrupt deadline are enforced per app. A fresh `QuickJSContext` is created
- * for every run: apps re-execute their whole script on each event (the same
- * model as Autolang), and reusing a context would make the second run die on
- * `const` redeclarations.
+ * interrupt deadline are enforced per app. A class that extends `Application`
+ * (or `TerminalApplication`) keeps one `QuickJSContext` for its whole life, so
+ * its fields survive between events. A plain script gets a fresh context for
+ * every run and is executed again on each event.
  *
- * The only globals injected are the API from `src/runtime/api` and a
- * `console` shim that writes to the instance log. QuickJS's own `eval` and
- * `Function` can still evaluate app JavaScript, but there are no host objects
- * attached beyond the SDK: `fetch`, DOM, `std`, `require` and `process` are
- * not reachable from evaluated code either.
+ * Promise jobs are drained before a step ends. There are no timers or async
+ * host calls in the sandbox, so nothing is left to wait for afterwards.
+ *
+ * The only globals injected are the API from `src/runtime/api`, `console`, and
+ * `require` limited to the app's own package files. `fetch`, DOM, `std` and
+ * `process` are not reachable from evaluated code.
  */
 export class QuickJSEngineAdapter implements RuntimeEngine {
   private module: QuickJSWASMModule | null = null;
@@ -38,6 +38,11 @@ export class QuickJSEngineAdapter implements RuntimeEngine {
   private persistentHandles: QuickJSHandle[] = [];
   private persistentClass: string | null = null;
   private persistentSaves = "";
+  private activeContext: QuickJSContext | null = null;
+  private deadline = 0;
+  private checkedWasmBytes = 0;
+  private memoryExceeded = false;
+  private limitError: RunError | null = null;
   private readonly ctx: RuntimeContext;
 
   constructor(ctx: RuntimeContext) {
@@ -65,7 +70,7 @@ export class QuickJSEngineAdapter implements RuntimeEngine {
 
   async run(): Promise<RunResult> {
     if (this.ctx.host.terminal) {
-      const cli = /\bclass\s+([A-Za-z_$][\w$]*)\s+extends\s+TerminalApplication\b/.exec(this.ctx.source);
+      const cli = /\bclass\s+([A-Za-z_$][\w$]*)\s+extends\s+TerminalApplication\b/.exec(maskJs(this.ctx.source));
       if (!cli) return { ok: false, error: { kind: "compile", message: "Missing TerminalApplication" }, durationMs: 0, memoryBytes: 0 };
       return this.runStatefulApp(cli[1]);
     }
@@ -78,152 +83,206 @@ export class QuickJSEngineAdapter implements RuntimeEngine {
 
   private async runStatefulApp(appClass: string): Promise<RunResult> {
     const started = performance.now();
-    const runtime = await this.ensureRuntime();
+    const terminal = Boolean(this.ctx.host.terminal);
+    const finish = (error?: RunError): RunResult => ({
+      ok: !error,
+      ...(error ? { error } : {}),
+      durationMs: performance.now() - started,
+      memoryBytes: this.persistentContext ? this.memoryBytes(this.persistentContext) : 0,
+    });
+
+    let bootContext: QuickJSContext | null = null;
+    let bootHandles: QuickJSHandle[] = [];
     try {
-      runtime.setInterruptHandler(
-        shouldInterruptAfterDeadline(Date.now() + this.ctx.manifest.limits.timeoutMs),
-      );
+      const runtime = await this.ensureRuntime();
+      this.armLimits(runtime);
 
       if (!this.persistentContext) {
+        // The app never started, so there is nothing to close.
+        if (!terminal && this.ctx.host.ui.hasEvent() && this.ctx.host.ui.eventType() === "close") {
+          return finish();
+        }
+        let prepared: { source: string; saves: string };
+        try {
+          prepared = terminal
+            ? { source: this.ctx.source, saves: "" }
+            : extractQuickJsSaveables(this.ctx.source, appClass);
+        } catch (error) {
+          return finish({ kind: "compile", message: messageOf(error) });
+        }
+
         const context = runtime.newContext();
-        const handles: QuickJSHandle[] = [];
-        this.installGlobals(context, handles);
+        bootContext = context;
+        this.installGlobals(context, bootHandles);
 
-        const prepared = this.ctx.host.terminal
-          ? { source: this.ctx.source, saves: "" }
-          : extractQuickJsSaveables(this.ctx.source, appClass);
-
-        const evaluated = context.evalCode(prepared.source, this.ctx.manifest.entry, {
-          type: "global",
-          strict: false,
-        });
-        if (evaluated.error) {
-          const error = this.describeError(context, evaluated.error);
-          evaluated.dispose();
-          this.disposeHandlesList(handles);
-          this.disposeContext(context);
-          return {
-            ok: false,
-            error,
-            durationMs: performance.now() - started,
-            memoryBytes: 0,
-          };
-        }
-        evaluated.dispose();
-
-        const bootStep = context.evalCode(this.ctx.host.terminal
-          ? `__osAppInstance = new ${appClass}(); __osAppInstance.onStart();`
-          : buildPersistentInit(appClass, prepared.saves), "__os_app_init.js", {
-          type: "global",
-          strict: false,
-        });
-        if (bootStep.error) {
-          const error = this.describeError(context, bootStep.error);
-          bootStep.dispose();
-          this.disposeHandlesList(handles);
-          this.disposeContext(context);
-          return {
-            ok: false,
-            error,
-            durationMs: performance.now() - started,
-            memoryBytes: 0,
-          };
-        }
-        bootStep.dispose();
+        const error =
+          this.evalStep(context, prepared.source, this.ctx.manifest.entry) ??
+          (terminal
+            ? this.evalStep(context, `__osAppInstance = new ${appClass}(); __osTrack(__osAppInstance.onStart());`, "__os_app_init.js")
+            : (this.evalStep(context, buildPersistentInit(appClass), "__os_app_init.js") ??
+              this.evalStep(context, "__osRenderApp();", "__os_app_render.js") ??
+              this.saveStep(context, prepared.saves)));
+        if (error) return finish(error);
 
         this.persistentContext = context;
-        this.persistentHandles = handles;
+        this.persistentHandles = bootHandles;
         this.persistentClass = appClass;
         this.persistentSaves = prepared.saves;
-        return {
-          ok: true,
-          durationMs: performance.now() - started,
-          memoryBytes: this.memoryBytes(context),
-        };
+        bootContext = null;
+        bootHandles = [];
+        return finish();
       }
 
       const context = this.persistentContext;
-      const step = context.evalCode(this.ctx.host.terminal
-        ? 'os_ui_event_node() === "interrupt" ? __osAppInstance.onInterrupt() : __osAppInstance.onInput(os_ui_event_value())'
-        : buildPersistentStep(this.persistentClass ?? appClass, this.persistentSaves), "__os_app_step.js", {
-        type: "global",
-        strict: false,
-      });
-      if (step.error) {
-        const error = this.describeError(context, step.error);
-        step.dispose();
-        return {
-          ok: false,
-          error,
-          durationMs: performance.now() - started,
-          memoryBytes: this.memoryBytes(context),
-        };
+      if (terminal) {
+        return finish(
+          this.evalStep(
+            context,
+            '__osTrack(os_ui_event_node() === "interrupt" ? __osAppInstance.onInterrupt() : __osAppInstance.onInput(os_ui_event_value()))',
+            "__os_app_step.js",
+          ),
+        );
       }
-      step.dispose();
-
-      return {
-        ok: true,
-        durationMs: performance.now() - started,
-        memoryBytes: this.memoryBytes(context),
-      };
+      const closing = this.ctx.host.ui.hasEvent() && this.ctx.host.ui.eventType() === "close";
+      return finish(
+        this.evalStep(context, buildPersistentStep(this.persistentClass ?? appClass), "__os_app_step.js") ??
+          (closing ? undefined : this.evalStep(context, "__osRenderApp();", "__os_app_render.js")) ??
+          this.saveStep(context, this.persistentSaves),
+      );
     } catch (error) {
-      return {
-        ok: false,
-        error: { kind: "internal", message: messageOf(error) },
-        durationMs: performance.now() - started,
-        memoryBytes: this.persistentContext ? this.memoryBytes(this.persistentContext) : 0,
-      };
+      return finish({ kind: "internal", message: messageOf(error) });
     } finally {
       this.runtime?.setInterruptHandler(() => false);
+      if (bootContext) {
+        const pendingJobs = this.runtime?.hasPendingJob() ?? false;
+        this.disposeHandlesList(bootHandles);
+        this.disposeContext(bootContext);
+        if (pendingJobs) this.resetRuntime();
+      }
     }
+  }
+
+  private saveStep(context: QuickJSContext, saves: string): RunError | undefined {
+    return saves ? this.evalStep(context, `if (__osAppInstance) { ${saves} }`, "__os_app_save.js") : undefined;
   }
 
   private async runImperativeScript(): Promise<RunResult> {
     const started = performance.now();
     let context: QuickJSContext | null = null;
     const moduleHandles: QuickJSHandle[] = [];
+    const finish = (error?: RunError): RunResult => ({
+      ok: !error,
+      ...(error ? { error } : {}),
+      durationMs: performance.now() - started,
+      memoryBytes: context ? this.memoryBytes(context) : 0,
+    });
     try {
       const runtime = await this.ensureRuntime();
+      this.armLimits(runtime);
       context = runtime.newContext();
       this.installGlobals(context, moduleHandles);
-
-      runtime.setInterruptHandler(
-        shouldInterruptAfterDeadline(Date.now() + this.ctx.manifest.limits.timeoutMs),
-      );
-
-      const evaluated = context.evalCode(this.ctx.source, this.ctx.manifest.entry, {
-        type: "global",
-        strict: false,
-      });
-      if (evaluated.error) {
-        const error = this.describeError(context, evaluated.error);
-        evaluated.dispose();
-        return {
-          ok: false,
-          error,
-          durationMs: performance.now() - started,
-          memoryBytes: this.memoryBytes(context),
-        };
-      }
-      evaluated.dispose();
-
-      return {
-        ok: true,
-        durationMs: performance.now() - started,
-        memoryBytes: this.memoryBytes(context),
-      };
+      return finish(this.evalStep(context, this.ctx.source, this.ctx.manifest.entry));
     } catch (error) {
-      return {
-        ok: false,
-        error: { kind: "internal", message: messageOf(error) },
-        durationMs: performance.now() - started,
-        memoryBytes: context ? this.memoryBytes(context) : 0,
-      };
+      return finish({ kind: "internal", message: messageOf(error) });
     } finally {
       this.runtime?.setInterruptHandler(() => false);
+      // Jobs left by a failed run would execute inside the next one.
+      const pendingJobs = this.runtime?.hasPendingJob() ?? false;
       this.disposeHandlesList(moduleHandles);
       if (context) this.disposeContext(context);
+      if (pendingJobs) this.resetRuntime();
     }
+  }
+
+  /**
+   * Evaluates code, runs every promise job it queued, then reports the first
+   * failure: a thrown error, a rejected handler promise, or a rejected promise
+   * that is the value of the script itself (`main();`).
+   */
+  private evalStep(context: QuickJSContext, code: string, filename: string): RunError | undefined {
+    this.activeContext = context;
+    const evaluated = context.evalCode(code, filename, { type: "global", strict: false });
+    if (evaluated.error) {
+      try {
+        return this.describeError(context, evaluated.error);
+      } finally {
+        evaluated.dispose();
+      }
+    }
+    try {
+      const jobError = this.drainJobs();
+      if (jobError) return jobError;
+      const state = context.getPromiseState(evaluated.value);
+      if (state.type === "rejected") {
+        try {
+          return this.describeError(context, state.error);
+        } finally {
+          state.error.dispose();
+        }
+      }
+      if (state.type === "fulfilled" && !state.notAPromise) state.value.dispose();
+    } finally {
+      evaluated.dispose();
+    }
+    const raised = context.evalCode("__osRaiseAsyncError();", "__os_async.js", { type: "global", strict: false });
+    try {
+      return raised.error ? this.describeError(context, raised.error) : undefined;
+    } finally {
+      raised.dispose();
+    }
+  }
+
+  private drainJobs(): RunError | undefined {
+    const runtime = this.runtime;
+    while (runtime?.hasPendingJob()) {
+      // Short jobs may never reach the interrupt handler, so check here too.
+      if (this.shouldInterrupt()) return this.interruptError();
+      const result = runtime.executePendingJobs(100);
+      if (result.error) {
+        try {
+          return this.describeError(result.error.context, result.error);
+        } finally {
+          result.dispose();
+        }
+      }
+      result.dispose();
+    }
+    return undefined;
+  }
+
+  private armLimits(runtime: QuickJSRuntime): void {
+    this.deadline = Date.now() + this.ctx.manifest.limits.timeoutMs;
+    this.memoryExceeded = false;
+    this.limitError = null;
+    runtime.setInterruptHandler(() => this.shouldInterrupt());
+  }
+
+  /**
+   * QuickJS's own memory limit barely counts small allocations in the WASM
+   * build, so an app could grow far past it. Whenever WASM memory has grown,
+   * measure what this app really uses.
+   */
+  private shouldInterrupt(): boolean {
+    if (this.memoryExceeded || Date.now() > this.deadline) return true;
+    const limit = this.effectiveMemoryLimit();
+    const wasmBytes = this.module?.getWasmMemory().buffer.byteLength ?? 0;
+    if (wasmBytes <= limit || wasmBytes <= this.checkedWasmBytes) return false;
+    if (this.activeContext && this.memoryBytes(this.activeContext) > limit) {
+      this.memoryExceeded = true;
+      return true;
+    }
+    this.checkedWasmBytes = wasmBytes;
+    return false;
+  }
+
+  private interruptError(): RunError {
+    this.limitError = {
+      kind: "limit",
+      message: this.memoryExceeded
+        ? `Vượt giới hạn bộ nhớ (${this.effectiveMemoryLimit()} byte)`
+        : `Vượt giới hạn thời gian (${this.ctx.manifest.limits.timeoutMs} ms)`,
+    };
+    return this.limitError;
   }
 
   private disposeHandlesList(handles: QuickJSHandle[]): void {
@@ -269,6 +328,7 @@ export class QuickJSEngineAdapter implements RuntimeEngine {
   }
 
   private resetRuntime(): void {
+    this.activeContext = null;
     this.disposeHandlesList(this.persistentHandles);
     if (this.persistentContext) {
       try {
@@ -291,6 +351,7 @@ export class QuickJSEngineAdapter implements RuntimeEngine {
   }
 
   private disposeContext(context: QuickJSContext): void {
+    if (this.activeContext === context) this.activeContext = null;
     try {
       context.dispose();
     } catch (error) {
@@ -348,8 +409,9 @@ export class QuickJSEngineAdapter implements RuntimeEngine {
       strict: false,
     });
     if (res.error) {
+      const error = this.describeError(context, res.error);
       res.dispose();
-      return;
+      throw new Error(`Không nạp được khung ứng dụng QuickJS: ${error.message}`);
     }
     res.value.dispose();
   }
@@ -382,7 +444,12 @@ export class QuickJSEngineAdapter implements RuntimeEngine {
 
         const modSource = modules[resolved];
         if (resolved.toLowerCase().endsWith(".json")) {
-          const parsed = JSON.parse(modSource) as unknown;
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(modSource);
+          } catch (error) {
+            throw new Error(`${resolved}: JSON không hợp lệ: ${messageOf(error)}`);
+          }
           const jsonHandle = this.toHandle(context, parsed);
           cache.set(resolved, jsonHandle);
           moduleHandles.push(jsonHandle);
@@ -398,7 +465,7 @@ export class QuickJSEngineAdapter implements RuntimeEngine {
 
         const nestedRequire = makeRequireFn(resolved);
         const filenameHandle = context.newString(resolved);
-        const wrapper = `(function(module, exports, require, __filename) {\n${modSource}\n})`;
+        const wrapper = `(function(module, exports, require, __filename) {${modSource}\n})`;
         const compiled = context.evalCode(wrapper, resolved, { type: "global", strict: false });
 
         if (compiled.error) {
@@ -408,6 +475,7 @@ export class QuickJSEngineAdapter implements RuntimeEngine {
           filenameHandle.dispose();
           modObj.dispose();
           activeStack.delete(resolved);
+          cache.delete(resolved);
           throw new Error(`${resolved}: ${err.message}`);
         }
 
@@ -429,6 +497,8 @@ export class QuickJSEngineAdapter implements RuntimeEngine {
           const err = this.describeError(context, callResult.error);
           callResult.dispose();
           modObj.dispose();
+          // The next require must fail again instead of seeing half-built exports.
+          cache.delete(resolved);
           throw new Error(`${resolved}: ${err.message}`);
         }
         callResult.value.dispose();
@@ -555,43 +625,59 @@ export class QuickJSEngineAdapter implements RuntimeEngine {
   private describeError(context: QuickJSContext, handle: QuickJSHandle): RunError {
     let name = "";
     let raw = "";
+    let stack = "";
+    let line = 0;
     try {
-      const dumped = context.dump(handle) as
-        | { name?: unknown; message?: unknown }
-        | string
-        | undefined;
+      const dumped: unknown = context.dump(handle);
       if (dumped && typeof dumped === "object") {
-        name = typeof dumped.name === "string" ? dumped.name : "";
-        raw = typeof dumped.message === "string" ? dumped.message : "";
-      } else if (typeof dumped === "string") {
+        const info = dumped as { name?: unknown; message?: unknown; stack?: unknown; lineNumber?: unknown };
+        name = typeof info.name === "string" ? info.name : "";
+        raw = typeof info.message === "string" ? info.message : "";
+        stack = typeof info.stack === "string" ? info.stack : "";
+        line = typeof info.lineNumber === "number" ? info.lineNumber : 0;
+        if (!name && !raw) raw = `Giá trị bị ném: ${JSON.stringify(dumped)}`;
+      } else if (typeof dumped === "string" && dumped) {
         raw = dumped;
+      } else {
+        raw = `Giá trị bị ném: ${dumped === "" ? '""' : String(dumped)}`;
       }
     } catch {
       raw = "QuickJS error";
     }
 
-    const message = (name && raw && !raw.startsWith(name) ? `${name}: ${raw}` : raw || name).slice(
-      0,
-      4000,
-    );
+    // Only the engine raises InternalError, so an app error whose text merely
+    // contains "interrupted" is not mistaken for a limit.
+    if (name === "InternalError" && /^(interrupted|out of memory)$/i.test(raw)) {
+      if (/memory/i.test(raw)) this.memoryExceeded = true;
+      return this.interruptError();
+    }
+    // A limit hit inside require() comes back wrapped in a host error.
+    if (this.limitError && raw.includes(this.limitError.message)) return this.limitError;
 
-    if (/interrupted|out of memory/i.test(message)) {
-      if (/memory/i.test(message)) {
-        return {
-          kind: "limit",
-          message: `Vượt giới hạn bộ nhớ (${this.effectiveMemoryLimit()} byte)`,
-        };
-      }
-      return {
-        kind: "limit",
-        message: `Vượt giới hạn thời gian (${this.ctx.manifest.limits.timeoutMs} ms)`,
-      };
+    let message = name && raw && !raw.startsWith(name) ? `${name}: ${raw}` : raw || name;
+    if (!/\.(?:js|mjs|cjs|json):\d/.test(message)) {
+      const location = appLocation(stack) || (line > 0 ? `${this.ctx.manifest.entry}:${line}` : "");
+      if (location) message = `${message.slice(0, 3800)} (${location})`;
     }
-    if (name === "SyntaxError") {
-      return { kind: "compile", message: message || "SyntaxError" };
-    }
-    return { kind: "runtime", message: message || "QuickJS runtime error" };
+    message = message.slice(0, 4000);
+    return { kind: name === "SyntaxError" ? "compile" : "runtime", message };
   }
+}
+
+/**
+ * First stack frame that belongs to the app rather than to the framework.
+ * QuickJS leaves the line out when the code is on the first line of its
+ * function: that is line 1 for a script, and unknown for a named function.
+ */
+function appLocation(stack: string): string {
+  for (const frame of stack.split("\n")) {
+    const match = /(?:at\s+(\S+)\s+\()?([^\s()]+\.(?:js|mjs|cjs))((?::\d+){0,2})\)?\s*$/.exec(frame);
+    if (!match || match[2].startsWith("__os_")) continue;
+    if (match[3]) return match[2] + match[3];
+    if (match[1] === "<eval>") return `${match[2]}:1`;
+    return match[1] && !match[1].startsWith("<") ? `${match[1]}, ${match[2]}` : match[2];
+  }
+  return "";
 }
 
 function parseDefault(literal: string): unknown {
@@ -606,6 +692,9 @@ function stringify(context: QuickJSContext, handle: QuickJSHandle): string {
   const value = context.dump(handle);
   if (typeof value === "string") return value;
   if (value === undefined) return "undefined";
+  if (value && typeof value === "object" && typeof value.stack === "string" && typeof value.message === "string") {
+    return `${value.name || "Error"}: ${value.message}`;
+  }
   try {
     const json = JSON.stringify(value);
     return json ?? String(value);
@@ -624,6 +713,58 @@ var __osRendered = false;
 var __osWidgetSeq = 0;
 var __osHandlers = {};
 var __osAppInstance = null;
+var __osAsyncError = null;
+
+// Text for a widget: 0 is a real value, only missing values become "".
+function __osStr(value) {
+  return value === null || value === undefined || value === false ? "" : String(value);
+}
+
+// Remembers the first rejection of an async handler so the host can report it.
+function __osTrack(result) {
+  if (result && typeof result.then === "function") {
+    result.then(undefined, function (error) {
+      if (!__osAsyncError) __osAsyncError = { error: error };
+    });
+  }
+}
+
+function __osRaiseAsyncError() {
+  var failed = __osAsyncError;
+  __osAsyncError = null;
+  if (failed) throw failed.error;
+}
+
+function __osHandleEvent(evt) {
+  var app = __osAppInstance;
+  var call = function (name, a, b, c) {
+    if (typeof app[name] === "function") __osTrack(app[name](a, b, c));
+  };
+  var value = __osStr(evt.value);
+  if (evt.type === "close") return call("onClose");
+  if (evt.type === "focus") return call("onFocus");
+  if (evt.type === "blur") return call("onBlur");
+  if (evt.type === "openfile") return call("onOpenFile", value);
+  if (evt.type === "filechanged") return call("onFileChanged", value);
+  if (evt.type === "timer") call("onTimer", evt.nodeId);
+  else if (evt.type === "shortcut") call("onShortcut", evt.nodeId);
+  else if (evt.type === "themechanged") call("onThemeChanged");
+  else if (evt.type === "appresult") call("onAppResult", evt.nodeId, value);
+  else if (evt.type === "dialogresult") call("onDialogResult", evt.nodeId, value);
+  else if (evt.type === "resize") {
+    var viewport = os.ui.viewport();
+    if (viewport) call("onResize", viewport.width, viewport.height);
+  }
+  __osDispatchCapturedHandler(evt);
+  call("onEvent", evt.type, evt.nodeId, evt.value);
+}
+
+function __osRenderApp() {
+  if (!__osAppInstance) return;
+  __osHandlers = {};
+  __osWidgetSeq = 0;
+  Render(__osAppInstance.onBuild());
+}
 
 // A live JSON value backed by this app's private state store.
 globalThis.rememberSaveable = function (key, initial) {
@@ -656,7 +797,7 @@ function __osRegisterHandler(wid, eventType, fn) {
 function __osDispatchCapturedHandler(evt) {
   var entry = __osHandlers[evt.nodeId];
   if (entry && typeof entry[evt.type] === "function") {
-    entry[evt.type](evt.value);
+    __osTrack(entry[evt.type](evt.value));
     return true;
   }
   return false;
@@ -669,7 +810,7 @@ function __osRunClick(wid, onClick) {
 function __osRunChange(wid, onChange, parseBool) {
   if (typeof onChange !== "function") return;
   __osRegisterHandler(wid, "change", function (val) {
-    onChange(parseBool ? val === "1" : val);
+    return onChange(parseBool ? val === "1" : val);
   });
 }
 
@@ -679,7 +820,7 @@ function __osRunRightClick(wid, onRightClick) {
 
 globalThis.Button = function (labelOrProps, toneOrOnClick, modifierArg, onClickArg) {
   var props = typeof labelOrProps === "object" && labelOrProps !== null ? labelOrProps : null;
-  var label = props ? String(props.label || "") : String(labelOrProps || "");
+  var label = props ? __osStr(props.label) : __osStr(labelOrProps);
   var onClick = props
     ? props.onClick
     : typeof toneOrOnClick === "function"
@@ -693,7 +834,7 @@ globalThis.Button = function (labelOrProps, toneOrOnClick, modifierArg, onClickA
       ? toneOrOnClick
       : "primary";
   var modifier = props
-    ? String(props.modifier || "")
+    ? __osStr(props.modifier)
     : typeof modifierArg === "string"
       ? modifierArg
       : "";
@@ -709,8 +850,8 @@ globalThis.Button = function (labelOrProps, toneOrOnClick, modifierArg, onClickA
 
 globalThis.Input = function (labelOrProps, value, onChangeOrPlaceholder, modifierArg) {
   var props = typeof labelOrProps === "object" && labelOrProps !== null ? labelOrProps : null;
-  var label = props ? String(props.label || "") : String(labelOrProps || "");
-  var val = String(props ? (props.value || "") : (value || ""));
+  var label = props ? __osStr(props.label) : __osStr(labelOrProps);
+  var val = __osStr(props ? props.value : value);
   var onChange = props
     ? props.onChange
     : typeof onChangeOrPlaceholder === "function"
@@ -719,12 +860,12 @@ globalThis.Input = function (labelOrProps, value, onChangeOrPlaceholder, modifie
         ? modifierArg
         : null;
   var placeholder = props
-    ? String(props.placeholder || "")
+    ? __osStr(props.placeholder)
     : typeof onChangeOrPlaceholder === "string"
       ? onChangeOrPlaceholder
       : "";
   var modifier = props
-    ? String(props.modifier || "")
+    ? __osStr(props.modifier)
     : typeof modifierArg === "string"
       ? modifierArg
       : "";
@@ -735,8 +876,8 @@ globalThis.Input = function (labelOrProps, value, onChangeOrPlaceholder, modifie
 
 globalThis.TextArea = function (labelOrProps, value, rowsOrOnChange, placeholderArg, modifierArg, onChangeArg) {
   var props = typeof labelOrProps === "object" && labelOrProps !== null ? labelOrProps : null;
-  var label = props ? String(props.label || "") : String(labelOrProps || "");
-  var val = String(props ? (props.value || "") : (value || ""));
+  var label = props ? __osStr(props.label) : __osStr(labelOrProps);
+  var val = __osStr(props ? props.value : value);
   var onChange = props
     ? props.onChange
     : typeof rowsOrOnChange === "function"
@@ -748,12 +889,12 @@ globalThis.TextArea = function (labelOrProps, value, rowsOrOnChange, placeholder
           : onChangeArg;
   var rows = props ? (props.rows != null ? props.rows : 8) : typeof rowsOrOnChange === "number" ? rowsOrOnChange : 8;
   var placeholder = props
-    ? String(props.placeholder || "")
+    ? __osStr(props.placeholder)
     : typeof placeholderArg === "string"
       ? placeholderArg
       : "";
   var modifier = props
-    ? String(props.modifier || "")
+    ? __osStr(props.modifier)
     : typeof modifierArg === "string"
       ? modifierArg
       : "";
@@ -764,8 +905,8 @@ globalThis.TextArea = function (labelOrProps, value, rowsOrOnChange, placeholder
 
 globalThis.Select = function (labelOrProps, value, options, onChangeOrModifier) {
   var props = typeof labelOrProps === "object" && labelOrProps !== null ? labelOrProps : null;
-  var label = props ? String(props.label || "") : String(labelOrProps || "");
-  var val = String(props ? (props.value || "") : (value || ""));
+  var label = props ? __osStr(props.label) : __osStr(labelOrProps);
+  var val = __osStr(props ? props.value : value);
   var opts = props ? (props.options || []) : (options || []);
   var onChange = props
     ? props.onChange
@@ -773,7 +914,7 @@ globalThis.Select = function (labelOrProps, value, options, onChangeOrModifier) 
       ? onChangeOrModifier
       : null;
   var modifier = props
-    ? String(props.modifier || "")
+    ? __osStr(props.modifier)
     : typeof onChangeOrModifier === "string"
       ? onChangeOrModifier
       : "";
@@ -784,7 +925,7 @@ globalThis.Select = function (labelOrProps, value, options, onChangeOrModifier) 
 
 globalThis.Checkbox = function (labelOrProps, checked, onChangeOrModifier) {
   var props = typeof labelOrProps === "object" && labelOrProps !== null ? labelOrProps : null;
-  var label = props ? String(props.label || "") : String(labelOrProps || "");
+  var label = props ? __osStr(props.label) : __osStr(labelOrProps);
   var chk = props ? (props.checked ? 1 : 0) : checked ? 1 : 0;
   var onChange = props
     ? props.onChange
@@ -792,7 +933,7 @@ globalThis.Checkbox = function (labelOrProps, checked, onChangeOrModifier) {
       ? onChangeOrModifier
       : null;
   var modifier = props
-    ? String(props.modifier || "")
+    ? __osStr(props.modifier)
     : typeof onChangeOrModifier === "string"
       ? onChangeOrModifier
       : "";
@@ -809,17 +950,17 @@ globalThis.CodeEditor = function (propsOrValue, language, onChangeArg) {
   if (props) {
     return ui_code_editor(
       wid,
-      String(props.value || ""),
+      __osStr(props.value),
       String(props.language || "txt"),
       props.height != null ? props.height : 380,
       props.wrap ? 1 : 0,
       props.fontSize != null ? props.fontSize : 12,
       props.readOnly ? 1 : 0,
-      String(props.label || ""),
-      String(props.modifier || ""),
+      __osStr(props.label),
+      __osStr(props.modifier),
     );
   }
-  return ui_code_editor(wid, String(propsOrValue || ""), String(language || "txt"), 380, 0, 12, 0, "", "");
+  return ui_code_editor(wid, __osStr(propsOrValue), String(language || "txt"), 380, 0, 12, 0, "", "");
 };
 
 globalThis.Tabs = function (props) {
@@ -827,7 +968,7 @@ globalThis.Tabs = function (props) {
   var wid = __osNextId(props.id);
   if (typeof props.onClose === "function") {
     __osRegisterHandler(wid + ":close", "click", function (tabId) {
-      props.onClose(tabId);
+      return props.onClose(tabId);
     });
   }
   if (typeof props.onSelect === "function") {
@@ -837,7 +978,7 @@ globalThis.Tabs = function (props) {
         if (parsedTab && parsedTab.id) {
           (function (tid) {
             __osRegisterHandler(tid, "click", function () {
-              props.onSelect(tid);
+              return props.onSelect(tid);
             });
           })(parsedTab.id);
         }
@@ -847,9 +988,9 @@ globalThis.Tabs = function (props) {
   return ui_tabs(
     wid,
     tabs,
-    String(props.active || ""),
+    __osStr(props.active),
     String(props.content || Muted("")),
-    String(props.modifier || ""),
+    __osStr(props.modifier),
     props.closable ? 1 : 0,
   );
 };
@@ -861,10 +1002,10 @@ globalThis.Tree = function (props) {
   return ui_tree(
     wid,
     props.nodes || [],
-    String(props.selected || ""),
+    __osStr(props.selected),
     props.height != null ? props.height : 380,
-    String(props.emptyText || ""),
-    String(props.modifier || ""),
+    __osStr(props.emptyText),
+    __osStr(props.modifier),
   );
 };
 
@@ -878,7 +1019,7 @@ globalThis.LazyList = function (props) {
     props.pageSize != null ? props.pageSize : 40,
     props.height != null ? props.height : 340,
     props.searchable === false ? 0 : 1,
-    String(props.modifier || ""),
+    __osStr(props.modifier),
   );
 };
 
@@ -888,13 +1029,13 @@ globalThis.LazyTable = function (props) {
   __osRegisterHandler(wid, "contextmenu", props.onRightClick);
   return ui_lazy_table(
     wid,
-    String(props.caption || ""),
+    __osStr(props.caption),
     props.columns || [],
     props.rows || [],
     props.pageSize != null ? props.pageSize : 40,
     props.height != null ? props.height : 340,
     props.searchable === false ? 0 : 1,
-    String(props.modifier || ""),
+    __osStr(props.modifier),
   );
 };
 
@@ -902,18 +1043,18 @@ globalThis.Modal = function (props) {
   var cid = __osNextId(props.closeId);
   __osRunClick(cid, props.onClose);
   return ui_modal(
-    String(props.title || ""),
+    __osStr(props.title),
     cid,
     props.open ? 1 : 0,
     props.children || [],
-    String(props.modifier || ""),
+    __osStr(props.modifier),
   );
 };
 
 globalThis.MenuItem = function (labelOrProps, dangerArg, onSelectArg) {
   var props = typeof labelOrProps === "object" && labelOrProps !== null ? labelOrProps : null;
   var mid = __osNextId(props && props.id);
-  var label = props ? String(props.label || "") : String(labelOrProps || "");
+  var label = props ? __osStr(props.label) : __osStr(labelOrProps);
   var danger = props ? (props.danger ? 1 : 0) : typeof dangerArg === "number" || typeof dangerArg === "boolean" ? (dangerArg ? 1 : 0) : 0;
   var onSelect = props ? props.onSelect : typeof dangerArg === "function" ? dangerArg : onSelectArg;
   __osRunRightClick(mid, onSelect);
@@ -940,6 +1081,11 @@ class Application {
   onClose() {}
   onEvent(eventType, nodeId, value) {}
   onResize(width, height) {}
+  onTimer(id) {}
+  onShortcut(id) {}
+  onThemeChanged() {}
+  onAppResult(id, result) {}
+  onDialogResult(id, result) {}
   onBuild() {
     return Column([]);
   }
@@ -948,11 +1094,8 @@ class Application {
 
 function extractQuickJsSaveables(source: string, className: string): { source: string; saves: string } {
   if (!source.includes("rememberSaveable")) return { source, saves: "" };
-  const masked = source.replace(
-    /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
-    (part) => part.replace(/[^\n]/g, " "),
-  );
-  const start = masked.search(new RegExp(`\\bclass\\s+${className}\\s+extends\\s+Application\\b`));
+  const masked = maskJs(source);
+  const start = masked.search(new RegExp(`\\bclass\\s+${className.replace(/\$/g, "\\$&")}\\s+extends\\s+Application\\b`));
   if (start < 0) return { source, saves: "" };
   const open = masked.indexOf("{", start);
   const saves: string[] = [];
@@ -988,10 +1131,11 @@ function extractQuickJsSaveables(source: string, className: string): { source: s
 const JS_APP_SUBCLASS_RE = /\bclass\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+extends\s+Application\b/g;
 
 function detectQuickJsAppClassName(source: string): string | null {
+  const masked = maskJs(source);
   JS_APP_SUBCLASS_RE.lastIndex = 0;
   const matches: string[] = [];
   let match: RegExpExecArray | null;
-  while ((match = JS_APP_SUBCLASS_RE.exec(source)) !== null) {
+  while ((match = JS_APP_SUBCLASS_RE.exec(masked)) !== null) {
     matches.push(match[1]);
   }
   if (matches.length === 0) return null;
@@ -999,61 +1143,117 @@ function detectQuickJsAppClassName(source: string): string | null {
   return matches[matches.length - 1];
 }
 
-function buildPersistentInit(className: string, saves = ""): string {
+function buildPersistentInit(className: string): string {
   return `
 if (!__osRendered && typeof ${className} === "function") {
   __osAppInstance = new ${className}();
-  if (typeof __osAppInstance.onCreate === "function") {
-    __osAppInstance.onCreate();
-  }
-  __osHandlers = {};
-  __osWidgetSeq = 0;
-  Render(__osAppInstance.onBuild());
-  ${saves}
+  if (typeof __osAppInstance.onCreate === "function") __osTrack(__osAppInstance.onCreate());
+  if (os.ui.event().hasEvent) __osHandleEvent(os.ui.event());
 }
 `;
 }
 
-function buildPersistentStep(className: string, saves = ""): string {
+function buildPersistentStep(className: string): string {
   return `
 if (__osAppInstance || typeof ${className} === "function") {
   if (!__osAppInstance) __osAppInstance = new ${className}();
-  var __evt = os.ui.event();
-  if (__evt.hasEvent && __evt.type === "close") {
-    if (typeof __osAppInstance.onClose === "function") {
-      __osAppInstance.onClose();
-    }
-    ${saves}
-  } else {
-    if (__evt.hasEvent) {
-      if (__evt.type === "focus") {
-        if (typeof __osAppInstance.onFocus === "function") __osAppInstance.onFocus();
-      } else if (__evt.type === "blur") {
-        if (typeof __osAppInstance.onBlur === "function") __osAppInstance.onBlur();
-      } else if (__evt.type === "openfile") {
-        if (typeof __osAppInstance.onOpenFile === "function") __osAppInstance.onOpenFile(__evt.value || "");
-      } else if (__evt.type === "filechanged") {
-        if (typeof __osAppInstance.onFileChanged === "function") __osAppInstance.onFileChanged(__evt.value || "");
-      } else {
-        if (__evt.type === "resize" && typeof __osAppInstance.onResize === "function") {
-          var __vp = os.ui.viewport();
-          if (__vp) __osAppInstance.onResize(__vp.width, __vp.height);
-        }
-        __osDispatchCapturedHandler(__evt);
-        if (typeof __osAppInstance.onEvent === "function") {
-          __osAppInstance.onEvent(__evt.type, __evt.nodeId, __evt.value);
-        }
-      }
-    } else if (typeof __osAppInstance.onCreate === "function") {
-      __osAppInstance.onCreate();
-    }
-    __osHandlers = {};
-    __osWidgetSeq = 0;
-    Render(__osAppInstance.onBuild());
-    ${saves}
-  }
+  if (os.ui.event().hasEvent) __osHandleEvent(os.ui.event());
+  else if (typeof __osAppInstance.onCreate === "function") __osTrack(__osAppInstance.onCreate());
 }
 `;
+}
+
+/**
+ * Blanks comments, strings, template literals and regular expressions while
+ * keeping every offset and line break, so class names and braces found in the
+ * result are real code.
+ */
+function maskJs(source: string): string {
+  const out = source.split("");
+  const len = source.length;
+  const blank = (from: number, to: number) => {
+    for (let k = from; k < to && k < len; k += 1) if (out[k] !== "\n" && out[k] !== "\r") out[k] = " ";
+  };
+  const skipString = (start: number): number => {
+    const quote = source[start];
+    let i = start + 1;
+    while (i < len && source[i] !== quote) {
+      if (source[i] === "\\") i += 2;
+      else if (quote === "`" && source.startsWith("${", i)) i = scan(i + 2, true);
+      else if (quote !== "`" && source[i] === "\n") return i;
+      else i += 1;
+    }
+    return Math.min(i + 1, len);
+  };
+  const skipRegex = (start: number): number => {
+    let inClass = false;
+    for (let i = start + 1; i < len && source[i] !== "\n"; i += 1) {
+      const ch = source[i];
+      if (ch === "\\") i += 1;
+      else if (ch === "[") inClass = true;
+      else if (ch === "]") inClass = false;
+      else if (ch === "/" && !inClass) return i + 1;
+    }
+    return start + 1;
+  };
+  /** With `nested`, returns just after the brace that closes a template `${`. */
+  const scan = (from: number, nested: boolean): number => {
+    let depth = 0;
+    // Last code token; decides whether "/" divides or starts a regex.
+    let previous = "";
+    let i = from;
+    while (i < len) {
+      const ch = source[i];
+      if (/\s/.test(ch)) {
+        i += 1;
+        continue;
+      }
+      let end = i + 1;
+      if (source.startsWith("//", i)) {
+        const newline = source.indexOf("\n", i);
+        end = newline < 0 ? len : newline;
+        blank(i, end);
+        i = end;
+        continue;
+      }
+      if (source.startsWith("/*", i)) {
+        const close = source.indexOf("*/", i + 2);
+        end = close < 0 ? len : close + 2;
+        blank(i, end);
+        i = end;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === "`") {
+        end = skipString(i);
+        blank(i, end);
+        previous = '"';
+      } else if (ch === "/" && startsRegex(previous)) {
+        end = skipRegex(i);
+        blank(i, end);
+        previous = '"';
+      } else if (/[\w$]/.test(ch)) {
+        while (end < len && /[\w$]/.test(source[end])) end += 1;
+        previous = source.slice(i, end);
+      } else {
+        previous = ch;
+        if (nested && ch === "{") depth += 1;
+        else if (nested && ch === "}") {
+          if (depth === 0) return end;
+          depth -= 1;
+        }
+      }
+      i = end;
+    }
+    return len;
+  };
+  scan(0, false);
+  return out.join("");
+}
+
+function startsRegex(previous: string): boolean {
+  if (!previous) return true;
+  if (/^[\w$]/.test(previous)) return /^(return|typeof|case|in|of|do|else|void|delete|throw|new|await|yield)$/.test(previous);
+  return !/^[)\]}"]$/.test(previous);
 }
 
 function resolveModulePath(

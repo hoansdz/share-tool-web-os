@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { basename, displayPath } from "@/lib/path";
 import { Dialog, TextField, ToolButton } from "../../ui";
-import type { ReferenceLocation } from "../autolang-language-service";
+import { identifierProblem, type ReferenceLocation } from "../autolang-language-service";
 import type { ExternalFileConflict } from "../hooks/use-studio-file-buffer";
 import {
   clearFileHistory,
@@ -209,7 +209,8 @@ interface RenameSymbolDialogProps {
 
 export function StudioRenameSymbolDialog({ symbol, matchCount, onConfirm, onClose }: RenameSymbolDialogProps) {
   const [value, setValue] = useState(symbol);
-  const valid = /^[A-Za-z_][A-Za-z0-9_]*$/.test(value.trim()) && value.trim() !== symbol;
+  const problem = identifierProblem(value.trim());
+  const valid = !problem && value.trim() !== symbol;
 
   return (
     <Dialog title={`Đổi tên biểu tượng "${symbol}"`} onClose={onClose} width="max-w-md">
@@ -227,6 +228,9 @@ export function StudioRenameSymbolDialog({ symbol, matchCount, onConfirm, onClos
           }}
           mono
         />
+        {problem && value.trim() ? (
+          <p role="alert" className="text-[var(--os-theme-danger)]">{problem}</p>
+        ) : null}
         <div className="flex justify-end gap-1.5">
           <ToolButton onClick={onClose}>Huỷ</ToolButton>
           <ToolButton

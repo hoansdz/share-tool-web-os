@@ -338,3 +338,175 @@ it("persists rememberSaveable assignments across QuickJS restarts", async () => 
     }
   }
 }, 30000);
+
+describe("QuickJS promises, limits and error reports", () => {
+  type Limits = { timeoutMs?: number; maxMemoryBytes?: number };
+  function start(source: string, modules?: Record<string, string>, limits: Limits = {}) {
+    const harness = createHost();
+    const manifest = loadManifest("quickjs-lab");
+    const engine = new QuickJSEngineAdapter({
+      instanceId: "t",
+      manifest: { ...manifest, entry: "main.js", limits: { ...manifest.limits, ...limits } },
+      source,
+      modules,
+      host: harness.host,
+      setEvent: (evt) => harness.setEvent(evt),
+    });
+    let seq = 0;
+    const send = (type: string, nodeId = "", value = "") =>
+      engine.dispatchEvent({ type, nodeId, value, seq: ++seq } as ToolEvent);
+    return { ...harness, engine, send };
+  }
+
+  it("shows state changed after await in an async handler", async () => {
+    const t = start(`class App extends Application {
+      onCreate() { this.n = 0; Promise.resolve().then(() => { this.n = 5; }); }
+      onBuild() { return Column([Title("n=" + this.n), Button("x", async () => { await null; await null; this.n += 1; })]); }
+    }`);
+    try {
+      expect((await t.engine.run()).error).toBeUndefined();
+      expect(t.schema()).toContain("n=5");
+      expect((await t.send("click", "__w_0")).error).toBeUndefined();
+      expect(t.schema()).toContain("n=6");
+    } finally {
+      t.engine.destroy();
+    }
+  });
+
+  it("reports rejected handlers and rejected scripts with a location", async () => {
+    const t = start(`class App extends Application {
+      onBuild() { return Button("x", async () => {
+        await null;
+        throw new Error("hỏng");
+      }); }
+    }`);
+    const script = start(`async function main() { await null; throw new TypeError("sai"); }\nmain();`);
+    try {
+      expect((await t.engine.run()).ok).toBe(true);
+      expect((await t.send("click", "__w_0")).error).toMatchObject({ kind: "runtime", message: expect.stringMatching(/hỏng.*main\.js:4/) });
+      expect((await t.send("focus")).ok).toBe(true);
+      expect((await script.engine.run()).error?.message).toMatch(/TypeError: sai \(main, main\.js\)/);
+    } finally {
+      t.engine.destroy();
+      script.engine.destroy();
+    }
+  });
+
+  it("stops endless promise jobs and starts clean afterwards", async () => {
+    const t = start(`(async () => { while (true) await null; })();`, undefined, { timeoutMs: 100 });
+    try {
+      expect((await t.engine.run()).error).toMatchObject({ kind: "limit", message: expect.stringContaining("thời gian") });
+      expect((await t.engine.run()).error?.kind).toBe("limit");
+    } finally {
+      t.engine.destroy();
+    }
+  });
+
+  it("enforces the memory limit for many small allocations", async () => {
+    const t = start(`const a = []; while (true) a.push({ x: "v" + a.length });`, undefined, {
+      maxMemoryBytes: 8 * 1024 * 1024,
+      timeoutMs: 20_000,
+    });
+    try {
+      const result = await t.engine.run();
+      expect(result.error).toMatchObject({ kind: "limit", message: expect.stringContaining("bộ nhớ") });
+      expect(result.memoryBytes).toBeLessThan(64 * 1024 * 1024);
+    } finally {
+      t.engine.destroy();
+    }
+  }, 30_000);
+
+  it("describes thrown values and does not confuse app text with a limit", async () => {
+    for (const [source, kind, text] of [
+      ["throw 5;", "runtime", "5"],
+      ["throw null;", "runtime", "null"],
+      ['throw { code: 7 };', "runtime", '"code":7'],
+      ['throw new Error("Upload interrupted");', "runtime", "Upload interrupted (main.js:1"],
+      ["let a = 1;\nlet = = 2;", "compile", "main.js:2"],
+    ]) {
+      const t = start(source);
+      try {
+        const { error } = await t.engine.run();
+        expect(error?.kind).toBe(kind);
+        expect(error?.message).toContain(text);
+      } finally {
+        t.engine.destroy();
+      }
+    }
+  });
+
+  it("keeps failing on a broken module and names its file and line", async () => {
+    const t = start(
+      `for (const name of ["./lib/bad", "./lib/bad", "./data.json"]) {
+        try { require(name); console.log("ok"); } catch (e) { console.log(e.message); }
+      }
+      console.log(new Error("x"));`,
+      { "lib/bad.js": `exports.a = 1;\nthrow new Error("lỗi");`, "data.json": "{" },
+    );
+    try {
+      expect((await t.engine.run()).ok).toBe(true);
+      expect(t.logs[0]).toMatch(/lỗi.*lib\/bad\.js:2/);
+      expect(t.logs[1]).toBe(t.logs[0]);
+      expect(t.logs[2]).toContain("data.json: JSON không hợp lệ");
+      expect(t.logs[3]).toBe("Error: x");
+    } finally {
+      t.engine.destroy();
+    }
+  });
+
+  it("reports a time limit reached inside a module as a limit", async () => {
+    const t = start(`require("./loop");`, { "loop.js": "while (true) {}" }, { timeoutMs: 100 });
+    try {
+      expect((await t.engine.run()).error?.kind).toBe("limit");
+    } finally {
+      t.engine.destroy();
+    }
+  });
+
+  it("delivers lifecycle events, including one that arrives before boot", async () => {
+    const t = start(`class App extends Application {
+      onCreate() { this.log = []; }
+      onOpenFile(p) { this.log.push("open:" + p); }
+      onTimer(id) { this.log.push("timer:" + id); }
+      onShortcut(id) { this.log.push("key:" + id); }
+      onDialogResult(id, v) { this.log.push(id + "=" + v); }
+      onAppResult(id, v) { this.log.push(id + "=" + v); }
+      onThemeChanged() { this.log.push("theme"); }
+      onClose() { console.log("closed"); }
+      onBuild() { return Text(this.log.join("|")); }
+    }`);
+    try {
+      expect((await t.send("close")).ok).toBe(true);
+      expect(t.logs).toEqual([]);
+      await t.send("openfile", "", "~/a.txt");
+      await t.send("timer", "t1");
+      await t.send("shortcut", "s1");
+      await t.send("dialogresult", "d1", "yes");
+      await t.send("appresult", "a1", "1");
+      await t.send("themechanged");
+      expect(t.schema()).toContain("open:~/a.txt|timer:t1|key:s1|d1=yes|a1=1|theme");
+      await t.send("close");
+      expect(t.logs).toEqual(["closed"]);
+    } finally {
+      t.engine.destroy();
+    }
+  });
+
+  it("shows the number 0 and ignores class names in comments and strings", async () => {
+    const t = start(`// class App extends Application
+      const re = /["'\`{]/; const s = \`class App extends Application { \${"}"}\`;
+      class Main extends Application {
+        count = rememberSaveable("count", 0);
+        onBuild() { return Column([Button(0, () => { this.count += 1; }), Input({ label: "Số", value: this.count })]); }
+      }`);
+    try {
+      expect((await t.engine.run()).error).toBeUndefined();
+      expect(t.schema()).toMatch(/"label":"0"/);
+      expect(t.schema()).toMatch(/"value":"0"/);
+      expect((await t.send("click", "__w_0")).ok).toBe(true);
+      expect(t.host.state.get("save:count")).toBe("1");
+    } finally {
+      t.engine.destroy();
+    }
+  });
+});
