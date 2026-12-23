@@ -29,6 +29,10 @@ async function withApp(build: string, use: (app: {
 @import("ui/data")
 @import("ui/chart")
 @import("os/fs")
+@import("ui/forms")
+@import("std/json")
+@json
+class Item(var name: String, var count: Int)
 class SdkApp extends Application {
     var log: String = rememberSaveable("log", "")
     constructor() { super() }
@@ -113,7 +117,7 @@ it("returns a stored empty string and shows ListItem rows in Items", async () =>
             Items(["thường", ListItem("Tên", "phụ")])
         ])`, async (app) => {
     expect(app.texts()[0]).toBe("[mặc định]");
-    expect(app.nodes("list")[0]!.items).toEqual(["thường", "Tên — phụ"]);
+    expect(app.nodes("list")[0]!.items).toEqual(["thường", { title: "Tên", subtitle: "phụ" }]);
   }, 'OsState.set("e", "")');
 });
 
@@ -185,4 +189,73 @@ it("returns typed entries from OsData.list and OsData.stat", async () => {
         return Text(entries[0].path + "|" + kind + "|" + gone)`, async (app) => {
     expect(app.texts()[0]).toBe("a.txt|file|null");
   });
+});
+
+it("gives Slider, Rating and NumberInput callbacks a number", async () => {
+  await withApp(`return Column([
+            Text(this.log),
+            Slider("S", 0.1, id = "s", onChange = { v -> this.log = this.log + (v * 2.0).toInt() + ";" }),
+            Rating("R", 3.0, id = "r", onChange = { v -> this.log = this.log + v.toInt() + ";" }),
+            NumberInput("N", 25.0, id = "n", min = 1.0, onChange = { v -> this.log = this.log + (v + 1.0).toInt() + ";" }),
+            NumberInput("Giá", 0.1),
+            NumberInput("Trống", null)
+        ])`, async (app) => {
+    expect(app.nodes("input").map((node) => node.value)).toEqual(["25", "0.1", ""]);
+    expect(app.nodes("input")[0]).toMatchObject({ inputType: "number", min: 1 });
+    await app.send("change", "s", "3.5");
+    await app.send("change", "r", "4");
+    await app.send("change", "n", "9");
+    // Cleared or half-typed: the browser reports no number, so the app keeps its value.
+    await app.send("change", "n", "");
+    expect(app.texts()[0]).toBe("7;4;10;");
+  });
+});
+
+it("tells the app when a Popover opens or closes, only if it asked", async () => {
+  await withApp(`return Column([
+            Text(this.log),
+            Popover("Lọc", [Text("x")], id = "p", onOpenChange = { open -> this.log = this.log + (if (open) "mở;" else "đóng;") }),
+            Popover("Tĩnh", [Text("y")])
+        ])`, async (app) => {
+    expect(app.nodes("popover").map((node) => node.notify)).toEqual([true, undefined]);
+    await app.send("change", "p", "1");
+    await app.send("change", "p", "0");
+    expect(app.texts()[0]).toBe("mở;đóng;");
+  });
+});
+
+it("runs ListItem.onClick in every list and leaves other rows to the list", async () => {
+  await withApp(`return Column([
+            Text(this.log),
+            Items([ListItem("A", onClick = { this.log = this.log + "a;" })]),
+            LazyList([ListItem("B", id = "b", onClick = { this.log = this.log + "b;" }), ListItem("C", id = "c")], id = "lazy", onSelect = { v -> this.log = this.log + "chọn " + v + ";" }),
+            VirtualList([ListItem("D", onClick = { this.log = this.log + "d;" })])
+        ])`, async (app) => {
+    const rows = [...app.nodes("list"), ...app.nodes("virtuallist")].flatMap((list) => list.items as Node[]);
+    expect(rows).toHaveLength(4);
+    expect(rows[2]!.clickId).toBeUndefined();
+    await app.send("click", String(rows[0]!.clickId));
+    await app.send("click", String(rows[1]!.clickId), "b");
+    await app.send("click", "lazy", "c");
+    await app.send("click", String(rows[3]!.clickId));
+    expect(app.texts()[0]).toBe("a;b;chọn c;d;");
+  });
+});
+
+it("reads and writes @json data, keeping a copy of text it cannot decode", async () => {
+  await withApp(`return Column([Text(this.log)])`, async (app) => {
+    expect(app.texts()[0]).toBe("7,0|A2,1|7:{hỏng|0:[{hỏng|0:");
+  }, `
+        OsData.writeJson("one.json", Item("A", 2))
+        OsData.writeJson("many.json", [Item("B", 1)])
+        OsData.writeText("bad.json", "{hỏng")
+        OsData.writeText("badlist.json", "[{hỏng")
+        OsData.writeText("empty.json", "")
+        val none = Item("", 7)
+        val one = OsData.readJson<Item>("one.json", none)
+        this.log = OsData.readJson<Item>("missing.json", none).count + "," + OsData.readJsonList<Item>("missing.json").size() + "|" +
+            one.name + one.count + "," + OsData.readJsonList<Item>("many.json")[0].count + "|" +
+            OsData.readJson<Item>("bad.json", none).count + ":" + OsData.readText("bad.json.unreadable") + "|" +
+            OsData.readJsonList<Item>("badlist.json").size() + ":" + OsData.readText("badlist.json.unreadable") + "|" +
+            OsData.readJsonList<Item>("empty.json").size() + ":" + (if (OsData.exists("empty.json.unreadable")) "có" else "")`);
 });

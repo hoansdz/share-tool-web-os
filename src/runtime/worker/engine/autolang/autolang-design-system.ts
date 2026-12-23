@@ -747,14 +747,14 @@ fun Rating(
     value: Double,
     max: Int = 5,
     readOnly: Bool = false,
-    onChange: (String) -> Void = __os_noop_str,
+    onChange: (Double) -> Void = __os_noop_num,
     modifier: String = "",
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
     if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
         __os_event_handled = 1
-        onChange(OsUi.value())
+        onChange(OsUi.value().toDouble())
         OsUi.__setSkipAlloc(1)
     }
     val roFlag = if (readOnly) 1 else 0
@@ -1047,10 +1047,23 @@ fun Snackbar(
     return __ui_snackbar(wid, openFlag, message, actionLabel, __toneStr(tone), modifier)
 }
 
-fun Popover(triggerLabel: String, children: String[], open: Bool = false, modifier: String = "", id: String = ""): Widget {
+fun Popover(
+    triggerLabel: String,
+    children: String[],
+    open: Bool = false,
+    onOpenChange: ((Bool) -> Void)? = null,
+    modifier: String = "",
+    id: String = ""
+): Widget {
     val wid = __os_next_id(id)
+    if (onOpenChange != null && __os_dispatch_active == 1 && OsUi.changed(wid)) {
+        __os_event_handled = 1
+        onOpenChange(OsUi.value() == "1")
+        OsUi.__setSkipAlloc(1)
+    }
     val openFlag = if (open) 1 else 0
-    return __ui_popover(wid, triggerLabel, children, openFlag, modifier)
+    val notifyFlag = if (onOpenChange != null) 1 else 0
+    return __ui_popover(wid, triggerLabel, children, openFlag, notifyFlag, modifier)
 }
 
 fun BottomSheet(

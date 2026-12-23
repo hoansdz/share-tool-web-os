@@ -31,3 +31,5 @@ Host API có trường scheduler tùy chọn để quản lý lịch và lấy k
 - `runtime-mode.ts`: định nghĩa `RuntimeMode` (`production` | `preview` | `test` | `mock`), `PreviewBackendConfig` và `RuntimeStateSnapshot` (phiên bản `1`).
 - `messages.ts`: bổ sung `windowId` tùy chọn trên `ui.render`/`ui.patch`/`window.meta`, lệnh `window.action` cho các thao tác cửa sổ (`create`, `show`, `hide`, `close`, `focus`, `minimize`, `maximize`, `restore`, `setTitle`, `setSize`, `setAlwaysOnTop`), `keyboard.shortcuts` để đồng bộ danh sách phím tắt của ứng dụng lên shell, và `state.snapshot`/`state.snapshot.result` cho cơ chế khôi phục trạng thái Preview.
 - `ui.ts`: `ToolEvent` bổ sung `windowId?` để định tuyến sự kiện chính xác theo từng cửa sổ.
+
+`ui.ts`: dòng của `list`/`virtuallist` nhận `clickId` (callback riêng của `ListItem`), `popover` nhận `notify` (gửi `change` khi mở hoặc đóng).

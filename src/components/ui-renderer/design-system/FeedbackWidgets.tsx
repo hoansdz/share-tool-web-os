@@ -94,9 +94,11 @@ export const SnackbarNodeView = memo(function SnackbarNodeView({
 
 export const PopoverNodeView = memo(function PopoverNodeView({
   node,
+  instanceId,
   renderChild,
 }: {
   node: Extract<UINode, { type: "popover" }>;
+  instanceId: string;
   renderChild: RenderChildFn;
 }) {
   const [open, setOpen] = useState(Boolean(node.open));
@@ -105,7 +107,11 @@ export const PopoverNodeView = memo(function PopoverNodeView({
     setDeclaredOpen(node.open);
     setOpen(Boolean(node.open));
   }
-  const rootRef = useDismiss<HTMLDivElement>(open, () => setOpen(false));
+  const changeOpen = (next: boolean) => {
+    setOpen(next);
+    if (node.notify) dispatchToolEvent(instanceId, "change", node.id, next ? "1" : "0");
+  };
+  const rootRef = useDismiss<HTMLDivElement>(open, () => changeOpen(false));
   return (
     <div
       ref={rootRef}
@@ -115,7 +121,7 @@ export const PopoverNodeView = memo(function PopoverNodeView({
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => changeOpen(!open)}
         className="os-button os-button-outline os-button-sm"
       >
         {node.triggerLabel}

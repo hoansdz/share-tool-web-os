@@ -10,58 +10,23 @@ val NOTIFICATIONS_FILE = "notifications.json"
 val SETTINGS_FILE = "settings.json"
 val MAX_LOCAL_HISTORY = 2000
 
-fun backupUnreadable(fileName: String, raw: String): Void {
-    try {
-        OsData.writeText(fileName + ".unreadable", raw)
-    } catch (backupErr) {
-        Os.log("Không thể sao lưu " + fileName)
-    }
-}
-
 fun loadMonitors(): Array<MonitorConfig> {
-    if (!OsData.exists(MONITORS_FILE)) {
-        return []
+    val items = OsData.readJsonList<MonitorConfig>(MONITORS_FILE)
+    for (m in items) {
+        val rawSync = m.syncStatus
+        if (rawSync == null || rawSync == "") {
+            m.syncStatus = if (m.lastStatus == "PENDING_DELETE") "PENDING_DELETE" else "SYNCED"
+        }
     }
-    var raw: String = ""
-    try {
-        raw = OsData.readText(MONITORS_FILE)
-        if (raw == "") {
-            return []
-        }
-        val decoded = Json.decodeArrayFromString<MonitorConfig>(raw)
-        for (m in decoded) {
-            val rawSync = m.syncStatus
-            if (rawSync == null || rawSync == "") {
-                m.syncStatus = if (m.lastStatus == "PENDING_DELETE") "PENDING_DELETE" else "SYNCED"
-            }
-        }
-        return decoded
-    } catch (e) {
-        if (raw != "") {
-            backupUnreadable(MONITORS_FILE, raw)
-        }
-        return []
-    }
+    return items
 }
 
 fun saveMonitors(items: Array<MonitorConfig>): Void {
-    val payload: String = Json.encodeToString(items)
-    OsData.writeText(MONITORS_FILE, payload)
+    OsData.writeJson(MONITORS_FILE, items)
 }
 
 fun loadHistory(): Array<CheckResult> {
-    if (!OsData.exists(HISTORY_FILE)) {
-        return []
-    }
-    try {
-        val raw = OsData.readText(HISTORY_FILE)
-        if (raw == "") {
-            return []
-        }
-        return Json.decodeArrayFromString<CheckResult>(raw)
-    } catch (e) {
-        return []
-    }
+    return OsData.readJsonList<CheckResult>(HISTORY_FILE)
 }
 
 fun saveHistory(items: Array<CheckResult>): Void {
@@ -76,51 +41,19 @@ fun saveHistory(items: Array<CheckResult>): Void {
         }
         toSave = trimmed
     }
-    val payload: String = Json.encodeToString(toSave)
-    OsData.writeText(HISTORY_FILE, payload)
+    OsData.writeJson(HISTORY_FILE, toSave)
 }
 
 fun loadIncidents(): Array<IncidentRecord> {
-    if (!OsData.exists(INCIDENTS_FILE)) {
-        return []
-    }
-    var raw: String = ""
-    try {
-        raw = OsData.readText(INCIDENTS_FILE)
-        if (raw == "") {
-            return []
-        }
-        return Json.decodeArrayFromString<IncidentRecord>(raw)
-    } catch (e) {
-        if (raw != "") {
-            backupUnreadable(INCIDENTS_FILE, raw)
-        }
-        return []
-    }
+    return OsData.readJsonList<IncidentRecord>(INCIDENTS_FILE)
 }
 
 fun saveIncidents(items: Array<IncidentRecord>): Void {
-    val payload: String = Json.encodeToString(items)
-    OsData.writeText(INCIDENTS_FILE, payload)
+    OsData.writeJson(INCIDENTS_FILE, items)
 }
 
 fun loadNotifications(): Array<NotificationRecord> {
-    if (!OsData.exists(NOTIFICATIONS_FILE)) {
-        return []
-    }
-    var raw: String = ""
-    try {
-        raw = OsData.readText(NOTIFICATIONS_FILE)
-        if (raw == "") {
-            return []
-        }
-        return Json.decodeArrayFromString<NotificationRecord>(raw)
-    } catch (e) {
-        if (raw != "") {
-            backupUnreadable(NOTIFICATIONS_FILE, raw)
-        }
-        return []
-    }
+    return OsData.readJsonList<NotificationRecord>(NOTIFICATIONS_FILE)
 }
 
 fun saveNotifications(items: Array<NotificationRecord>): Void {
@@ -135,38 +68,25 @@ fun saveNotifications(items: Array<NotificationRecord>): Void {
         }
         toSave = trimmed
     }
-    val payload: String = Json.encodeToString(toSave)
-    OsData.writeText(NOTIFICATIONS_FILE, payload)
+    OsData.writeJson(NOTIFICATIONS_FILE, toSave)
 }
 
 fun loadSettings(): UptimeSettings {
-    if (!OsData.exists(SETTINGS_FILE)) {
-        return defaultUptimeSettings()
-    }
-    try {
-        val raw = OsData.readText(SETTINGS_FILE)
-        if (raw == "") {
-            return defaultUptimeSettings()
-        }
-        val r = Json.decodeFromString<UptimeSettings>(raw)
-        return UptimeSettings(
-            r.notifyOnDegraded,
-            if (r.cooldownMinutes > 0) r.cooldownMinutes else 5,
-            if (r.rawRetentionDays > 0) r.rawRetentionDays else 7,
-            if (r.hourlyRetentionDays > 0) r.hourlyRetentionDays else 30,
-            if (r.dailyRetentionDays > 0) r.dailyRetentionDays else 365,
-            if (r.incidentRetentionDays > 0) r.incidentRetentionDays else 90,
-            if (r.healthEndpointUrl != "") r.healthEndpointUrl else "https://share-tool-web-os.onrender.com/health",
-            r.lastCleanupAt
-        )
-    } catch (e) {
-        return defaultUptimeSettings()
-    }
+    val r = OsData.readJson<UptimeSettings>(SETTINGS_FILE, defaultUptimeSettings())
+    return UptimeSettings(
+        r.notifyOnDegraded,
+        if (r.cooldownMinutes > 0) r.cooldownMinutes else 5,
+        if (r.rawRetentionDays > 0) r.rawRetentionDays else 7,
+        if (r.hourlyRetentionDays > 0) r.hourlyRetentionDays else 30,
+        if (r.dailyRetentionDays > 0) r.dailyRetentionDays else 365,
+        if (r.incidentRetentionDays > 0) r.incidentRetentionDays else 90,
+        if (r.healthEndpointUrl != "") r.healthEndpointUrl else "https://share-tool-web-os.onrender.com/health",
+        r.lastCleanupAt
+    )
 }
 
 fun saveSettings(s: UptimeSettings): Void {
-    val json: Json = s
-    OsData.writeText(SETTINGS_FILE, json.toString())
+    OsData.writeJson(SETTINGS_FILE, s)
 }
 
 fun checkSchedulerConnection(): String {

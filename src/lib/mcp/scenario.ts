@@ -34,7 +34,7 @@ const EDITABLE = new Set([
   "filepicker","filedropzone","searchbar","autocomplete","combobox","multiselect","taginput","colorpicker",
   "daterangepicker","rating","segmentedcontrol","pagination","datagrid","calendarmonth",
 ]);
-const BOOLEAN_CONTROLS = new Set(["checkbox","switch","togglebutton"]);
+const BOOLEAN_CONTROLS = new Set(["checkbox","switch","togglebutton","popover"]);
 
 function asNodes(value: unknown): Node[] {
   return Array.isArray(value) ? value.filter((item): item is Node => !!item && typeof item === "object") : [];
@@ -48,6 +48,9 @@ function builtInControls(node: Node): Node[] {
   };
   if (OVERLAYS.has(String(node.type))) button(node.closeId, "Đóng");
   switch (node.type) {
+    case "list": case "virtuallist":
+      for (const row of asNodes(node.items)) button(row.clickId, row.title, String(row.id ?? ""));
+      break;
     case "appbar": button(node.backId, "Quay lại"); button(node.menuId, "Menu"); break;
     case "confirmdialog":
       button(node.cancelId, node.cancelLabel ?? "Hủy", "cancel");
@@ -102,7 +105,7 @@ function supports(node: Node, action: string): boolean {
   if (typeof node.id !== "string") return false;
   const type = String(node.type);
   if (action === "click") return CLICKABLE.has(type) || type === "tabclose" || Boolean(node.clickable);
-  if (action === "change") return EDITABLE.has(type);
+  if (action === "change") return EDITABLE.has(type) || (type === "popover" && Boolean(node.notify));
   return true;
 }
 

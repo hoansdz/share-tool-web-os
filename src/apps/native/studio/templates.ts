@@ -1782,6 +1782,12 @@ fun formatMinutesLabel(minutes: Int): String {
     return minutes.toString() + " phút"
 }
 
+fun clampInt(value: Int, minVal: Int, maxVal: Int): Int {
+    if (value < minVal) { return minVal }
+    if (value > maxVal) { return maxVal }
+    return value
+}
+
 fun parsePositiveInt(raw: String, fallback: Int, minVal: Int, maxVal: Int): Int {
     val t = raw.trim()
     if (t == "") { return fallback }
@@ -1887,8 +1893,7 @@ fun saveLegacyMirror(items: Array<FocusSession>) {
         legacy.add(LegacyFocusSession(it.task, it.mode, it.at))
         i = i + 1
     }
-    val payload: String = Json.encodeToString(legacy)
-    OsData.writeText(LOG_FILE, payload)
+    OsData.writeJson(LOG_FILE, legacy)
 }
 
 fun loadFromDb(): Array<FocusSession> {
@@ -2460,62 +2465,62 @@ class FocusClockApp extends Application {
                 Grid(2, [
                     NumberInput(
                         label = "Tập trung",
-                        value = this.focusMinutes.toString(),
+                        value = this.focusMinutes.toDouble(),
                         min = 1.0,
                         max = 180.0,
                         step = 1.0,
                         id = "cfg.focus",
                         onChange = { v ->
-                            this.focusMinutes = parsePositiveInt(v, this.focusMinutes, 1, 180)
+                            this.focusMinutes = clampInt(v.toInt(), 1, 180)
                             this.savePreferences()
                         }
                     ),
                     NumberInput(
                         label = "Tập trung sâu",
-                        value = this.deepMinutes.toString(),
+                        value = this.deepMinutes.toDouble(),
                         min = 1.0,
                         max = 180.0,
                         step = 1.0,
                         id = "cfg.deep",
                         onChange = { v ->
-                            this.deepMinutes = parsePositiveInt(v, this.deepMinutes, 1, 180)
+                            this.deepMinutes = clampInt(v.toInt(), 1, 180)
                             this.savePreferences()
                         }
                     ),
                     NumberInput(
                         label = "Nghỉ ngắn",
-                        value = this.shortBreakMinutes.toString(),
+                        value = this.shortBreakMinutes.toDouble(),
                         min = 1.0,
                         max = 60.0,
                         step = 1.0,
                         id = "cfg.short",
                         onChange = { v ->
-                            this.shortBreakMinutes = parsePositiveInt(v, this.shortBreakMinutes, 1, 60)
+                            this.shortBreakMinutes = clampInt(v.toInt(), 1, 60)
                             this.savePreferences()
                         }
                     ),
                     NumberInput(
                         label = "Nghỉ dài",
-                        value = this.longBreakMinutes.toString(),
+                        value = this.longBreakMinutes.toDouble(),
                         min = 1.0,
                         max = 90.0,
                         step = 1.0,
                         id = "cfg.long",
                         onChange = { v ->
-                            this.longBreakMinutes = parsePositiveInt(v, this.longBreakMinutes, 1, 90)
+                            this.longBreakMinutes = clampInt(v.toInt(), 1, 90)
                             this.savePreferences()
                         }
                     )
                 ], gap = 8),
                 NumberInput(
                     label = "Mục tiêu phiên mỗi ngày",
-                    value = this.dailyTarget.toString(),
+                    value = this.dailyTarget.toDouble(),
                     min = 1.0,
                     max = 24.0,
                     step = 1.0,
                     id = "cfg.target",
                     onChange = { v ->
-                            this.dailyTarget = parsePositiveInt(v, this.dailyTarget, 1, 24)
+                            this.dailyTarget = clampInt(v.toInt(), 1, 24)
                             this.savePreferences()
                         }
                 ),
@@ -2938,6 +2943,7 @@ export const SDK_SNIPPETS: ReadonlyArray<{ group: string; items: ReadonlyArray<{
       { name: "Button(label, onClick, ButtonTone.PRIMARY) / Button(label, tone = ButtonTone.GHOST, onClick = ...)", desc: "Nút bấm gắn trực tiếp callback và enum ButtonTone (PRIMARY, GHOST)" },
       { name: "Badge / Stat / Alert / ListItem(..., Tone.INFO | WARN | ERROR)", desc: "Các widget trạng thái dùng enum Tone chuẩn hóa" },
       { name: "TreeNode(..., TreeNodeKind.DIR | FILE, expanded) / Image(..., ImageFit.COVER) / FilePicker(..., FilePickerMode.DIR)", desc: "Dùng enum TreeNodeKind (FILE, DIR), ImageFit (CONTAIN, COVER, FILL, NONE, SCALE_DOWN), FilePickerMode (FILE, DIR)" },
+      { name: "NumberInput / Slider / Rating(..., value: Double, onChange)", desc: "Nhập số; onChange nhận Double nên không cần tự đổi chuỗi" },
       { name: "Input / TextArea / Select / Checkbox(..., checked: Bool, onChange)", desc: "Ô nhập liệu, lựa chọn và hộp kiểm Bool gắn trực tiếp onChange" },
       { name: "Collapsible(title, children, defaultOpen: Bool)", desc: "Khối thu gọn/mở rộng theo Bool" },
       { name: "CodeEditor({ value, language, onChange }) / Tree({ nodes, onSelect, onRightClick })", desc: "Trình soạn thảo mã nguồn và cây thư mục gắn trực tiếp callback" },
@@ -2953,7 +2959,7 @@ export const SDK_SNIPPETS: ReadonlyArray<{ group: string; items: ReadonlyArray<{
       { name: "OsFs.walk(dir) / list(dir) / stat(path) / readText(path) / writeText(path, data)", desc: "Duyệt đệ quy, liệt kê và đọc/ghi trong thư mục cá nhân ~/" },
       { name: "OsPath.join / dirname / basename / ext / normalize", desc: "Xử lý đường dẫn chuẩn trong cây thư mục" },
       { name: "OsText.stats(text) / findCount(text, q) / replaceAll / lines", desc: "Thống kê dòng/từ/ký tự và tìm kiếm thay thế văn bản" },
-      { name: "OsData.readText / writeText / list / stat / remove (JS: os.data.*)", desc: "Thư mục AppData riêng tư và cô lập cho từng ứng dụng (không chung với ~/)" },
+      { name: "OsData.readJson / readJsonList / writeJson / readText / writeText / list / stat / remove (JS: os.data.*)", desc: "Thư mục AppData riêng tư và cô lập cho từng ứng dụng (không chung với ~/)" },
       { name: "Os.notify(message, Tone.INFO | WARN | ERROR, durationMs = 0) / Os.log(line)", desc: "Thông báo theo enum Tone (cần quyền notifications; durationMs kẹp 1–20 giây) và ghi nhật ký" },
       { name: "OsDb.put(collection, id, json) / get / list / remove / count / clear", desc: "Bộ sưu tập JSON riêng tư trong AppData (tối đa 32 KB/bản ghi)" },
       { name: "OsAuth.userId() / OsAuth.can(key)", desc: "Người dùng hiện tại và quyền chi tiết do shell cấp" },
@@ -3153,10 +3159,10 @@ const DEFAULT_SEEDED_APPS = [
  * identify an untouched copy. Add the old hash when a starter app changes.
  */
 export const RELEASED_STARTER_HASHES: Record<string, readonly string[]> = {
-  note: ["1e17e17ccc531e00", "20a939e538441081", "4c176af18c35dd5d", "824d21d9f1b58445"],
+  note: ["1e17e17ccc531e00", "20a939e538441081", "4c176af18c35dd5d", "824d21d9f1b58445", "b63ba9e5733ba0f1"],
   calculator: ["ae24e744f53a3f08", "1493a20e4b9d722a", "b5b11a17d44bdb9b", "181106c18db44b35"],
-  "focus-clock": ["6e6e758323906c5f", "149ce8e1ff51f1d5", "56c8e0faad82ca8e", "add373e39cce03b7"],
-  "notepad-pro": ["95129e8446359100", "3ef5f25920e41b35"],
+  "focus-clock": ["6e6e758323906c5f", "149ce8e1ff51f1d5", "56c8e0faad82ca8e", "add373e39cce03b7", "76cdd349030aa2ad"],
+  "notepad-pro": ["95129e8446359100", "3ef5f25920e41b35", "5c557e904ef3adbc"],
 };
 
 export function markStarterAppRemoved(appId: string, removed: boolean): void {

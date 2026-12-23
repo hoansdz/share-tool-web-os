@@ -76,6 +76,6 @@ Tác vụ `schedule/cleanupHistory.atl` hỗ trợ dọn dẹp dữ liệu đị
 
 - **Scheduler chưa kết nối**: kiểm tra cấu hình URL/token của Scheduler Server và nhấn **Đồng bộ lịch**.
 - **Yêu cầu bị từ chối (`RESTRICTED_DESTINATION`)**: URL đích là địa chỉ nội bộ, localhost hoặc metadata endpoint nên bị chặn bởi `OsHttp`.
-- **Tệp dữ liệu không đọc được**: nội dung gốc của `monitors`, `incidents` và `notifications` được chép sang `<tên tệp>.unreadable` trong OsData trước khi app bắt đầu lại từ danh sách trống.
+- **Tệp dữ liệu không đọc được**: nội dung gốc được `OsData.readJson`/`readJsonList` chép sang `<tên tệp>.unreadable` trong OsData trước khi app bắt đầu lại từ danh sách trống.
 - **Thiếu quyền `network`**: đảm bảo `schedule/checkMonitor.manifest.json` có khai báo `"permissions": ["network", ...]`.
 - **Không lưu được lên `OsCloud`**: kiểm tra biến môi trường `SUPABASE_URL` và `SUPABASE_SERVICE_ROLE_KEY` trên Scheduler Server; ứng dụng vẫn lưu cục bộ qua `OsData`.

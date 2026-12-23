@@ -13,7 +13,8 @@ Bộ kết xuất mở rộng được tách mô-đun dưới `src/components/ui
 - `ActionWidgets.tsx`: `buttongroup`, `dropdownbutton`, `splitbutton`, `fab`, `togglebutton`, `link`, `chip`, `actionmenu`, `tooltip`, cộng `iconbutton` và `button` mở rộng (`disabled`, `loading`, `icon`, `size`).
 - `FormWidgets.tsx`: `form`, `formfield`, `searchbar` (hỗ trợ `shortcut` + nhấn `${id}:shortcut`), `autocomplete`, `combobox`, `multiselect`, `taginput`, `colorpicker`, `daterangepicker`, `rating`, `filedropzone`, `richtexteditor` (hỗ trợ `extraActions` chèn tại vị trí con trỏ và `trailingActions`), cùng `input` mở rộng.
 - `DataDisplayWidgets.tsx`: `datagrid`, `calendar` (đồng bộ `month` từ bên ngoài và hỗ trợ `showNavigation`), `weekcalendar`, `agenda`, `timeline`, `kanban`, `avatar`, `tag`, `keyvalue`, `descriptionlist`, `accordion`, `emptystate`, `skeleton`, `virtuallist`.
-- `FeedbackWidgets.tsx`: `spinner`, `loadingoverlay`, `snackbar`, `popover`, `bottomsheet`, `sidesheet`, `banner`, `confirmdialog`, `progressring`.
+- `FeedbackWidgets.tsx`: `spinner`, `loadingoverlay`, `snackbar`, `popover`, `bottomsheet`, `sidesheet`, `banner`, `confirmdialog`, `progressring`. `popover` có `notify` gửi `change` với `"1"`/`"0"` khi người dùng mở hoặc đóng.
+- Dòng của `list` và `virtuallist` có `clickId` thì gửi `click` tới id đó, nếu không thì gửi tới id của danh sách.
 - `ChartWidgets.tsx`: `chart` (`line`, `bar`, `pie`, `donut`, `area`, `sparkline`, `gauge`) và `canvas` (lệnh vẽ vector SVG an toàn).
 - `chart-geometry.ts`: hàm thuần tính khoảng giá trị và vị trí nhãn. Trục luôn chứa số 0 và mọi giá trị; `max` chỉ nâng trần nên dữ liệu không vẽ ra ngoài khung.
 - `overlay.tsx`: `useDismiss` đóng menu/popover khi bấm ra ngoài hoặc nhấn Escape. `ModalLayer` là lớp nền chung của `modal`, `drawer`, `bottomsheet`, `sidesheet`, `confirmdialog`: nhận tiêu điểm khi mở, trả lại khi đóng, Escape gửi sự kiện đóng. Lớp này không lấy tiêu điểm khỏi cửa sổ khác.

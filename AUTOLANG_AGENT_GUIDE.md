@@ -103,7 +103,7 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 | `OsWindow` | `setTitle(title, windowId = "")`, `setDirty(dirty: Bool)`, `create(windowId, title = "", kind = "secondary", width = 520, height = 420, alwaysOnTop = false): Bool`, `show(windowId)`, `hide(windowId)`, `close(windowId)`, `focus(windowId)`, `render(windowId, schemaJson)`, `getCurrent(): String`, `getAll(): String[]`, `setSize(windowId, width, height)`, `minimize(windowId)`, `maximize(windowId)`, `restore(windowId)`, `setAlwaysOnTop(windowId, alwaysOnTop: Bool)` | Quản lý cửa sổ chính/phụ trong cùng phiên chạy (giới hạn an toàn theo `instanceId`) và chỉ báo chưa lưu |
 | `OsDialog` | `openFile(requestId = "dialog.open", startDir = "", title = "")`, `saveFile(requestId = "dialog.save", initialPath = "", startDir = "", title = "")`, `selectFolder(requestId = "dialog.folder", startDir = "", title = "")`, `confirm(requestId, title, message, confirmLabel = "Xác nhận", cancelLabel = "Hủy", danger = false)`, `responded(requestId): Bool`, `result(requestId): String`, `confirmed(requestId): Bool` | Hộp thoại hệ thống dùng chung (kiểm tra quyền `fs` / `ui`) |
 | `OsState` | `get(key: String, fallback: String = ""): String`, `getOrNull(key: String): String?`, `has(key: String): Bool`, `keys(): String[]`, `set(key: String, value: String)`, `remove(key: String)`, `clear()` | Lưu trạng thái giao diện, còn nguyên khi mở lại app (`state.json`, tách khỏi `OsData`); phân biệt khóa không tồn tại với chuỗi rỗng |
-| `OsData` | `exists(path: String): Bool`, `readText(path: String): String`, `writeText(path: String, data: String)`, `remove(path: String): Bool`, `mkdir(path: String): Bool`, `list(dir: String = ""): Array<FsEntry>`, `stat(path: String): FsEntry?`, `usage(): Int`, `clear(): Void` | Kho riêng của ứng dụng, không cần quyền `fs` |
+| `OsData` | `exists(path: String): Bool`, `readText(path: String): String`, `writeText(path: String, data: String)`, `readJson<T>(path: String, fallback: T): T`, `readJsonList<T>(path: String): Array<T>`, `writeJson(path: String, value: Json)`, `writeJson<T>(path: String, items: Array<T>)`, `remove(path: String): Bool`, `mkdir(path: String): Bool`, `list(dir: String = ""): Array<FsEntry>`, `stat(path: String): FsEntry?`, `usage(): Int`, `clear(): Void` | Kho riêng của ứng dụng, không cần quyền `fs` |
 | `OsFs` | `exists(path): Bool`, `isFile(path): Bool`, `isDir(path): Bool`, `readText(path): String`, `writeText(path, data)`, `writeAtomic(path, data)`, `remove(path): Bool`, `mkdir(path): Bool`, `list(dir = ""): Array<FsEntry>`, `treeNodes(dir = ""): String[]`, `stat(path): FsEntry?`, `copy(src, dest)`, `move(src, dest)`, `walk(dir = "", maxDepth = 4): Array<FsEntry>`, `open(path, mode): Int`, `read(fd): String`, `write(fd, data)`, `flush(fd)`, `close(fd)` | Cây `~/`, kiểm tra theo `permissions.fs.paths`; tìm kiếm dùng `OsSearch` |
 | `OsSearch` | `findInFiles(query: String, dir: String = "", caseSensitive: Bool = false): Array<GrepHit>`, `findFiles(query: String, dir: String = ""): Array<FsEntry>`, `findPaged(query, dir = "", offset = 0, limit = 50)` | Tìm kiếm tệp và nội dung trong `~/` theo quyền `fs.read` |
 | `OsEditor` | `format(text: String, language: String = "auto"): String`, `highlight(text: String, language: String = "auto"): String`, `detect(pathOrLang: String): String` | Định dạng mã nguồn và tô sáng cú pháp (JSON `{ language, lines }`) |
@@ -155,11 +155,13 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
   - `Switch(label, checked: Bool, onChange: (Bool) -> Void = ..., modifier = "", id = "")`
   - `DatePicker(label, value, onChange: (String) -> Void = ..., modifier = "", id = "")`
   - `TimePicker(label, value, onChange: (String) -> Void = ..., modifier = "", id = "")`
-  - `NumberInput(label, value, onChange: (String) -> Void = ..., min = 0.0, max = 0.0, step = 1.0, placeholder = "", modifier = "", id = "")`
-  - `OsState.get(key, fallback)` chỉ dùng `fallback` khi chưa có khóa; chuỗi rỗng đã lưu được trả nguyên. `AppBar(onBack/onMenu)` và `Banner(onDismiss/onAction)` tự hiện nút khi có callback, không cần id. `Items` nhận chuỗi hoặc `ListItem(...)` (hiện thành "tiêu đề — phụ đề"). `NumberInput(min, max)`: để cả hai bằng 0 là không giới hạn; có thể chỉ đặt `min` khác 0 hoặc chỉ đặt `max` dương.
+  - `NumberInput(label, value: Double?, onChange: (Double) -> Void = ..., min = 0.0, max = 0.0, step = 1.0, placeholder = "", modifier = "", id = "")`
+  - `OsState.get(key, fallback)` chỉ dùng `fallback` khi chưa có khóa; chuỗi rỗng đã lưu được trả nguyên. `AppBar(onBack/onMenu)` và `Banner(onDismiss/onAction)` tự hiện nút khi có callback, không cần id. `Items` nhận chuỗi hoặc `ListItem(...)`. `NumberInput` với `value = null` là ô trống, và không gọi `onChange` khi người dùng xóa hết số. `NumberInput(min, max)`: để cả hai bằng 0 là không giới hạn; có thể chỉ đặt `min` khác 0 hoặc chỉ đặt `max` dương.
   - `PasswordInput(label, value, onChange: (String) -> Void = ..., placeholder = "", modifier = "", id = "")`
   - `RadioGroup(label, value, options: String[], onChange: (String) -> Void = ..., modifier = "", id = "")`
-  - `Slider(label, value: Double, min = 0.0, max = 100.0, step = 1.0, onChange: (String) -> Void = ..., modifier = "", id = "")`
+  - `Slider(label, value: Double, min = 0.0, max = 100.0, step = 1.0, onChange: (Double) -> Void = ..., modifier = "", id = "")`
+  - `Rating(label, value: Double, max = 5, onChange: (Double) -> Void = ..., ...)`
+  - `Popover(triggerLabel, children, open: Bool = false, onOpenChange: (Bool) -> Void = ..., modifier = "", id = "")`: báo khi người dùng mở hoặc đóng
   - `Collapsible(title, children, defaultOpen: Bool = true, subtitle = "", modifier = "")`
   - `CodeEditor(value, language = "txt", onChange = ..., height = 380, wrap: Bool = false, fontSize = 12, readOnly: Bool = false, label = "", modifier = "", id = "")`
   - `Tabs(tabs, active, content, closable: Bool = false, modifier = "", onSelect = ..., onClose = ..., id = "")`
@@ -172,7 +174,7 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
   - `Badge(label, tone: Tone = Tone.INFO, modifier = "")`
   - `Stat(label, value, hint = "", tone: Tone = Tone.INFO, modifier = "")`
   - `Alert(tone: Tone, title, message, modifier = "")`
-  - `ListItem(title, subtitle = "", meta = "", badge = "", tone: Tone = Tone.INFO, id = "")`
+  - `ListItem(title, subtitle = "", meta = "", badge = "", tone: Tone = Tone.INFO, id = "", onClick: () -> Void = ...)`: `onClick` chạy khi bấm đúng dòng đó
   - `Split(first, second, ratio = 28, direction: SplitDirection = SplitDirection.HORIZONTAL, height = 460, gap = 8, modifier = "")`
   - `Image(src, alt = "", fit: ImageFit = ImageFit.CONTAIN, modifier = "")`
   - `FilePicker(id, label, value, mode: FilePickerMode = FilePickerMode.FILE, startDir = "", placeholder = "", height = 320, emptyText = "", modifier = "")`
@@ -209,6 +211,7 @@ Các quy tắc dưới đây đã kiểm chứng trên `autolang-compiler` 0.0.3
 1. **Dữ liệu JSON luôn đi qua lớp `@json`**, không tự ghép chuỗi JSON và không tự viết hàm escape:
    - Đọc: `Json.decodeFromString<T>(raw)`, `Json.decodeArrayFromString<T>(raw)`, hoặc gán `val item: T = json` khi đã có `Json`.
    - Ghi một đối tượng: `val json: Json = item`, rồi `json.toString()`. `Json.encodeToString(item)` báo `Ambiguous Call` với lớp `@json`.
+   - Đọc và ghi tệp JSON trong AppData: `OsData.readJson<T>(path, fallback)` cho một đối tượng, `OsData.readJsonList<T>(path)` cho danh sách, `OsData.writeJson(path, value)` cho cả hai. Thiếu tệp hoặc tệp rỗng trả về fallback/danh sách rỗng. Tệp hỏng được chép sang `<path>.unreadable` rồi mới trả về fallback. Lỗi đọc tệp vẫn được ném ra để app không ghi đè dữ liệu còn tốt.
    - Ghi một mảng: `val payload: String = Json.encodeToString(items)`, gán vào biến trước khi truyền cho hàm có overload như `OsData.writeText`.
    - Truyền thẳng đối tượng `@json` vào tham số kiểu `Json` được.
    - Mọi trường phải là `Int`, `Float`, `Bool`, `String`, `Json`, lớp `@json` khác, hoặc dạng nullable, `Array`, `Map<String, T>`, `Set` của các kiểu đó. Lớp generic không dùng được `@json`.
@@ -368,26 +371,12 @@ class DemoGuiApp extends Application {
 @json
 class TodoItem(var id: String, var title: String, var done: Bool)
 
-// null = có tệp nhưng không đọc được: báo người dùng và đừng gọi saveTodos, kẻo ghi đè dữ liệu cũ.
-fun loadTodos(): Array<TodoItem>? {
-    if (!OsData.exists("todos.json")) { return [] }
-    try {
-        return Json.decodeArrayFromString<TodoItem>(OsData.readText("todos.json"))
-    } catch (e) {
-        Os.log("Không đọc được todos.json: " + e.message)
-        return null
-    }
+fun loadTodos(): Array<TodoItem> {
+    return OsData.readJsonList<TodoItem>("todos.json")
 }
 
-fun saveTodos(items: Array<TodoItem>): Bool {
-    try {
-        val payload: String = Json.encodeToString(items)
-        OsData.writeText("todos.json", payload)
-        return true
-    } catch (e) {
-        Os.notify("Chưa lưu được: " + e.message)
-        return false
-    }
+fun saveTodos(items: Array<TodoItem>) {
+    OsData.writeJson("todos.json", items)
 }
 ```
 

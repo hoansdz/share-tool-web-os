@@ -467,11 +467,11 @@ if (OsUi.clicked("save")) {
           "Modal(title, open: Bool, children, modifier = \"\", onClose = ..., closeId = \"\", footer = [], maxWidth = 0, maxHeight = \"\", scrollable: Bool = true)",
           "MenuItem(label, danger: Bool = false, onSelect = ..., id = \"\")",
           "onSelect của MenuItem chạy trong mọi menu: chuột phải, ActionMenu, DropdownButton, SplitButton và MenuBar.",
-          "OsState.get(key, fallback) chỉ dùng fallback khi chưa có khóa; chuỗi rỗng đã lưu được trả nguyên. AppBar(onBack/onMenu) và Banner(onDismiss/onAction) tự hiện nút khi có callback, không cần id. Items nhận chuỗi hoặc ListItem(...) (hiện thành \"tiêu đề — phụ đề\"). NumberInput(min, max): để cả hai bằng 0 là không giới hạn; có thể chỉ đặt min khác 0 hoặc chỉ đặt max dương.",
+          "OsState.get(key, fallback) chỉ dùng fallback khi chưa có khóa; chuỗi rỗng đã lưu được trả nguyên. AppBar(onBack/onMenu) và Banner(onDismiss/onAction) tự hiện nút khi có callback, không cần id. Items nhận chuỗi hoặc ListItem(...). NumberInput, Slider và Rating nhận value: Double và gọi onChange với Double; NumberInput(value = null) là ô trống. Popover(onOpenChange) nhận Bool khi mở hoặc đóng. NumberInput(min, max): để cả hai bằng 0 là không giới hạn; có thể chỉ đặt min khác 0 hoặc chỉ đặt max dương.",
           "Badge(label, tone: Tone = Tone.INFO, modifier = \"\")",
           "Stat(label, value, hint = \"\", tone: Tone = Tone.INFO, modifier = \"\")",
           "Alert(tone: Tone, title, message, modifier = \"\")",
-          "ListItem(title, subtitle = \"\", meta = \"\", badge = \"\", tone: Tone = Tone.INFO, id = \"\")",
+          "ListItem(title, subtitle = \"\", meta = \"\", badge = \"\", tone: Tone = Tone.INFO, id = \"\", onClick = ...)",
           "Split(first, second, ratio = 28, direction: SplitDirection = SplitDirection.HORIZONTAL, height = 460, gap = 8, modifier = \"\")",
           "Image(src, alt = \"\", fit: ImageFit = ImageFit.CONTAIN, modifier = \"\")",
           "FilePicker(id, label, value, mode: FilePickerMode = FilePickerMode.FILE, startDir = \"\", placeholder = \"\", height = 320, emptyText = \"\", modifier = \"\")",
@@ -519,7 +519,7 @@ Items(hits)`,
         columns: ["Kho", "API chính (Autolang Os*)", "Phạm vi", "Khi nào dùng"],
         rows: [
           ["State instance", "OsState.get/set/remove/clear", "Theo cửa sổ/instance", "Trạng thái UI, bộ đếm, lựa chọn tab, form đang nhập."],
-          ["AppData", "OsData.readText/writeText/exists/list/stat/remove", "Theo user + app, riêng tư", "Cấu hình, nhật ký, dữ liệu bền vững không cần cây ~/."],
+          ["AppData", "OsData.readJson/readJsonList/writeJson/readText/writeText/exists/list/stat/remove", "Theo user + app, riêng tư", "Cấu hình, nhật ký, dữ liệu bền vững không cần cây ~/."],
           ["Hệ thống tệp ~/", "OsFs.readText/writeText/open/read/write/flush/exists/list/stat/walk/remove/mkdir; tìm kiếm bằng OsSearch", "Cây ~/ dùng chung, cần quyền fs", "Tệp người dùng thực sự trong Documents/… hoặc file cần mở bằng app khác."],
           ["App DB", "OsDb.put/get/remove/list/count/clear (JS: os.db.*)", "Bộ sưu tập JSON riêng trong AppData", "Bản ghi có id, lọc theo dot-path; tối đa 32 KB/bản ghi, 2000 bản ghi/bộ sưu tập."],
         ],
@@ -579,7 +579,7 @@ OsFs.writeText("Documents/note.txt", content + "\\nDòng mới")`,
           ["OsWindow","OsWindow.setTitle(title: String, windowId: String = \"\"): Void\nOsWindow.setDirty(dirty: Bool): Void\nOsWindow.create(windowId: String, title: String = \"\", kind: String = \"secondary\", width: Int = 520, height: Int = 420, alwaysOnTop: Bool = false): Bool\nOsWindow.show(windowId: String): Void\nOsWindow.hide(windowId: String): Void\nOsWindow.close(windowId: String): Void\nOsWindow.focus(windowId: String): Void\nOsWindow.render(windowId: String, schemaJson: String): Void\nOsWindow.getCurrent(): String\nOsWindow.getAll(): String[]\nOsWindow.setSize(windowId: String, width: Int, height: Int): Void\nOsWindow.minimize(windowId: String): Void\nOsWindow.maximize(windowId: String): Void\nOsWindow.restore(windowId: String): Void\nOsWindow.setAlwaysOnTop(windowId: String, alwaysOnTop: Bool): Void","Quản lý cửa sổ chính/phụ trong cùng phiên chạy và chỉ báo chưa lưu"],
           ["OsDialog","OsDialog.openFile(requestId: String = \"dialog.open\", startDir: String = \"\", title: String = \"\"): Void\nOsDialog.saveFile(requestId: String = \"dialog.save\", initialPath: String = \"\", startDir: String = \"\", title: String = \"\"): Void\nOsDialog.selectFolder(requestId: String = \"dialog.folder\", startDir: String = \"\", title: String = \"\"): Void\nOsDialog.confirm(requestId: String = \"dialog.confirm\", title: String = \"Xác nhận\", message: String = \"\", confirmLabel: String = \"Xác nhận\", cancelLabel: String = \"Hủy\", danger: Bool = false): Void\nOsDialog.responded(requestId: String): Bool\nOsDialog.result(requestId: String): String\nOsDialog.confirmed(requestId: String): Bool","Hộp thoại hệ thống dùng chung (kiểm tra quyền fs / ui)"],
           ["OsState","OsState.get(key: String, fallback: String = \"\"): String\nOsState.getOrNull(key: String): String?\nOsState.has(key: String): Bool\nOsState.keys(): String[]\nOsState.set(key: String, value: String): Void\nOsState.remove(key: String): Void\nOsState.clear(): Void","Lưu trạng thái giao diện, còn nguyên khi mở lại app (state.json, tách khỏi OsData)"],
-          ["OsData","OsData.exists(path: String): Bool\nOsData.readText(path: String): String\nOsData.writeText(path: String, data: String): Void\nOsData.remove(path: String): Bool\nOsData.mkdir(path: String): Bool\nOsData.list(dir: String = \"\"): Array<FsEntry>\nOsData.stat(path: String): FsEntry?\nOsData.clear(): Void\nOsData.usage(): Int","Kho riêng của ứng dụng, không cần quyền fs"],
+          ["OsData","OsData.exists(path: String): Bool\nOsData.readText(path: String): String\nOsData.writeText(path: String, data: String): Void\nOsData.readJson<T>(path: String, fallback: T): T\nOsData.readJsonList<T>(path: String): Array<T>\nOsData.writeJson(path: String, value: Json): Void\nOsData.writeJson<T>(path: String, items: Array<T>): Void\nOsData.remove(path: String): Bool\nOsData.mkdir(path: String): Bool\nOsData.list(dir: String = \"\"): Array<FsEntry>\nOsData.stat(path: String): FsEntry?\nOsData.clear(): Void\nOsData.usage(): Int","Kho riêng của ứng dụng, không cần quyền fs"],
           ["OsFs","OsFs.exists(path: String): Bool\nOsFs.isFile(path: String): Bool\nOsFs.isDir(path: String): Bool\nOsFs.readText(path: String): String\nOsFs.writeText(path: String, data: String): Void\nOsFs.remove(path: String): Bool\nOsFs.mkdir(path: String): Bool\nOsFs.treeNodes(dir: String = \"\"): String[]\nOsFs.list(dir: String = \"\"): Array<FsEntry>\nOsFs.stat(path: String): FsEntry?\nOsFs.copy(src: String, dest: String): Void\nOsFs.move(src: String, dest: String): Void\nOsFs.appendText(path: String, data: String): Void\nOsFs.writeAtomic(path: String, data: String): FileWriteResult\nOsFs.walk(dir: String = \"\", maxDepth: Int = 4): Array<FsEntry>\nOsFs.open(path: String, mode: String): Int\nOsFs.read(fd: Int): String\nOsFs.write(fd: Int, data: String): Void\nOsFs.flush(fd: Int): Void\nOsFs.close(fd: Int): Void","Cây ~/, kiểm tra theo permissions.fs.paths"],
           ["OsSearch","OsSearch.findInFiles(query: String, dir: String = \"\", caseSensitive: Bool = false): Array<GrepHit>\nOsSearch.findFiles(query: String, dir: String = \"\"): Array<FsEntry>\nOsSearch.findPaged(query: String, dir: String = \"\", offset: Int = 0, limit: Int = 50): SearchPage\nOsSearch.grepPaged(query: String, dir: String = \"\", caseSensitive: Bool = false, offset: Int = 0, limit: Int = 50): SearchPage","Tìm kiếm tệp và nội dung trong ~/ theo quyền fs.read"],
           ["OsEditor","OsEditor.format(text: String, language: String = \"auto\"): String\nOsEditor.highlight(text: String, language: String = \"auto\"): String\nOsEditor.highlightRange(text: String, language: String = \"auto\", startLine: Int = 1, maxLines: Int = 500): String\nOsEditor.detect(pathOrLang: String): String","Định dạng mã nguồn và tô sáng cú pháp (JSON { language, lines })"],
@@ -730,7 +730,7 @@ https://<host>/?shared=calculator`,
       },
       {
         kind: "paragraph",
-        text: "Ví dụ đọc và ghi danh sách công việc. Hàm đọc trả về mảng rỗng khi thiếu tệp hoặc dữ liệu không hợp lệ.",
+        text: "Ví dụ đọc và ghi danh sách công việc. readJsonList trả về mảng rỗng khi thiếu tệp; tệp hỏng được chép sang todos.json.unreadable trước. Với một đối tượng, dùng OsData.readJson<T>(path, fallback).",
       },
       {
         kind: "code",
@@ -741,17 +741,11 @@ https://<host>/?shared=calculator`,
 class TodoItem(var id: String, var title: String, var done: Bool)
 
 fun loadTodos(): Array<TodoItem> {
-    if (!OsData.exists("todos.json")) { return [] }
-    try {
-        return Json.decodeArrayFromString<TodoItem>(OsData.readText("todos.json"))
-    } catch (e) {
-        return []
-    }
+    return OsData.readJsonList<TodoItem>("todos.json")
 }
 
 fun saveTodos(items: Array<TodoItem>) {
-    val payload: String = Json.encodeToString(items)
-    OsData.writeText("todos.json", payload)
+    OsData.writeJson("todos.json", items)
 }`,
       },
     ],
@@ -843,18 +837,11 @@ class ChecklistApp extends Application {
 
     constructor() {
         super()
-        if (OsData.exists("items.json")) {
-            try {
-                this.items = Json.decodeArrayFromString<String>(OsData.readText("items.json"))
-            } catch (e) {
-                this.items = []
-            }
-        }
+        this.items = OsData.readJsonList<String>("items.json")
     }
 
     fun save() {
-        val payload: String = Json.encodeToString(this.items)
-        OsData.writeText("items.json", payload)
+        OsData.writeJson("items.json", this.items)
     }
 
     @override

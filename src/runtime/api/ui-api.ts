@@ -177,9 +177,10 @@ export const uiApi = {
     return `{"type":"list","id":${uiApi.quote(id)},"items":${uiApi.strings(items)}${modifierField(modifier)}}`;
   },
 
-  listItem(title: string, subtitle = "", meta = "", badge = "", tone = "info", id = ""): string {
+  listItem(title: string, subtitle = "", meta = "", badge = "", tone = "info", id = "", clickId = ""): string {
     const out: Record<string, string> = { title };
     if (id) out.id = id;
+    if (clickId) out.clickId = clickId;
     if (subtitle) out.subtitle = subtitle;
     if (meta) out.meta = meta;
     if (badge) {
@@ -717,8 +718,9 @@ export const UI_SPECS_BASE: readonly NativeSpec[] = [
       stringParam("badge", ""),
       stringParam("tone", "info"),
       stringParam("id", ""),
+      stringParam("clickId", ""),
     ],
-    (a) => uiApi.listItem(str(a, 0), str(a, 1), str(a, 2), str(a, 3), str(a, 4), str(a, 5)),
+    (a) => uiApi.listItem(str(a, 0), str(a, 1), str(a, 2), str(a, 3), str(a, 4), str(a, 5), str(a, 6)),
   ),
   builder(
     "ui_lazy_list",

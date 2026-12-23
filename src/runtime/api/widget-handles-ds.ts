@@ -1029,13 +1029,14 @@ export function createDesignSystemUiMethods(
         },
         asString(modifier),
       ),
-    ui_popover: (id, triggerLabel, children, open = 0, modifier = "") =>
+    ui_popover: (id, triggerLabel, children, open = 0, notify = 0, modifier = "") =>
       alloc(
         {
           type: "popover",
           id: asString(id),
           triggerLabel: asString(triggerLabel),
           open: asNumber(open) === 1,
+          ...(asNumber(notify) === 1 ? { notify: true } : {}),
           children: pool.resolveChildren(asStringList(children)),
         },
         asString(modifier),

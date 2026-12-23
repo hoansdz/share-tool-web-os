@@ -3,6 +3,7 @@ import { dsFun, uiNative } from "./ui-slice";
 
 export const UI_FORMS_SOURCE = joinParts(
   uiNative("__ui_input_typed"),
+  uiNative("__ui_number_input"),
   uiNative("__ui_slider"),
   uiNative("__ui_radio_group"),
   uiNative("__ui_form"),
@@ -66,8 +67,8 @@ export const UI_FORMS_SOURCE = joinParts(
 }`,
   `fun NumberInput(
     label: String,
-    value: String,
-    onChange: (String) -> Void = __os_noop_str,
+    value: Double?,
+    onChange: (Double) -> Void = __os_noop_num,
     min: Double = 0.0,
     max: Double = 0.0,
     step: Double = 1.0,
@@ -78,10 +79,15 @@ export const UI_FORMS_SOURCE = joinParts(
     val wid = __os_next_id(id)
     if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
         __os_event_handled = 1
-        onChange(OsUi.value())
+        // The browser sends "" while the text is not a number yet.
+        val raw = OsUi.value()
+        if (raw != "") { onChange(raw.toDouble()) }
         OsUi.__setSkipAlloc(1)
     }
-    return __ui_input_typed(wid, label, value, "number", placeholder, min, max, step, modifier)
+    if (value == null) {
+        return __ui_input_typed(wid, label, "", "number", placeholder, min, max, step, modifier)
+    }
+    return __ui_number_input(wid, label, value, placeholder, min, max, step, modifier)
 }`,
   `fun RadioGroup(
     label: String,
@@ -105,14 +111,14 @@ export const UI_FORMS_SOURCE = joinParts(
     min: Double = 0.0,
     max: Double = 100.0,
     step: Double = 1.0,
-    onChange: (String) -> Void = __os_noop_str,
+    onChange: (Double) -> Void = __os_noop_num,
     modifier: String = "",
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
     if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
         __os_event_handled = 1
-        onChange(OsUi.value())
+        onChange(OsUi.value().toDouble())
         OsUi.__setSkipAlloc(1)
     }
     return __ui_slider(wid, label, value, min, max, step, modifier)

@@ -11,7 +11,7 @@ describe("Autolang docs in App Studio", () => {
     const reference = new Map(rows.map(([name, value]) => [name, value]));
     for (const [, name, body] of AUTOLANG_OS_API_SOURCE.matchAll(/^class (Os\w*) \{([^]*?)^\}/gm)) {
       const signatures = Array.from(
-        body.matchAll(/static fun ((?!__)\w+\([^)]*\): [\w<>?\[\]]+)/g),
+        body.matchAll(/static fun ((?!__)\w+(?:<\w+>)?\([^)]*\): [\w<>?\[\]]+)/g),
         ([, signature]) => name + "." + signature.replace(/\s+/g, " ").replace("( ", "(").replace(" )", ")"),
       );
       expect(reference.get(name)?.split("\n"), name).toEqual(signatures);

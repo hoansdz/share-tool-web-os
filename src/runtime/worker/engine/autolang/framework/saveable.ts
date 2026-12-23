@@ -18,6 +18,8 @@ var __os_event_handled: Int = 0`,
 }`,
   `fun __os_noop_str(v: String) {
 }`,
+  `fun __os_noop_num(v: Double) {
+}`,
   `fun __os_noop_bool(v: Bool) {
 }`,
   sliceNative("Render"),

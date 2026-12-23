@@ -86,8 +86,25 @@ export const UI_BASIC_SOURCE = joinParts(
   `fun Alert(tone: Tone, title: String, message: String, modifier: String = ""): Widget {
     return __ui_alert(__toneStr(tone), title, message, modifier)
 }`,
-  `fun ListItem(title: String, subtitle: String = "", meta: String = "", badge: String = "", tone: Tone = Tone.INFO, id: String = ""): Widget {
-    return __ui_list_item(title, subtitle, meta, badge, __toneStr(tone), id)
+  `fun ListItem(
+    title: String,
+    subtitle: String = "",
+    meta: String = "",
+    badge: String = "",
+    tone: Tone = Tone.INFO,
+    id: String = "",
+    onClick: (() -> Void)? = null
+): Widget {
+    if (onClick == null) {
+        return __ui_list_item(title, subtitle, meta, badge, __toneStr(tone), id, "")
+    }
+    val wid = __os_next_id(id)
+    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
+        __os_event_handled = 1
+        onClick()
+        OsUi.__setSkipAlloc(1)
+    }
+    return __ui_list_item(title, subtitle, meta, badge, __toneStr(tone), id, wid)
 }`,
   dsFun("Icon"),
   dsFun("IconButton"),

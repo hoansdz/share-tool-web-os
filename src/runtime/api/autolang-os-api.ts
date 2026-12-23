@@ -254,6 +254,49 @@ class OsData {
     @native("__os_oop_data_write_text")
     static fun writeText(path: String, data: String): Void
 
+    // A missing or empty file gives the fallback. Text that no longer decodes is
+    // copied to "<path>.unreadable" first, because the next save replaces the file.
+    static fun readJson<T>(path: String, fallback: T): T {
+        if (!OsData.exists(path)) { return fallback }
+        val raw = OsData.readText(path)
+        if (raw == "") { return fallback }
+        try {
+            return Json.decodeFromString<T>(raw)
+        } catch (e) {
+            OsData.__keepUnreadable(path, raw)
+            return fallback
+        }
+    }
+
+    static fun readJsonList<T>(path: String): Array<T> {
+        if (!OsData.exists(path)) { return [] }
+        val raw = OsData.readText(path)
+        if (raw == "") { return [] }
+        try {
+            return Json.decodeArrayFromString<T>(raw)
+        } catch (e) {
+            OsData.__keepUnreadable(path, raw)
+            return []
+        }
+    }
+
+    static fun writeJson(path: String, value: Json): Void {
+        OsData.writeText(path, value.toString())
+    }
+
+    static fun writeJson<T>(path: String, items: Array<T>): Void {
+        val payload: String = Json.encodeToString(items)
+        OsData.writeText(path, payload)
+    }
+
+    static fun __keepUnreadable(path: String, raw: String): Void {
+        try {
+            OsData.writeText(path + ".unreadable", raw)
+        } catch (e) {
+            println("Không sao lưu được " + path)
+        }
+    }
+
     @native("__os_oop_data_remove")
     static fun remove(path: String): Bool
 
@@ -890,6 +933,9 @@ fun __ui_input_typed(id: String, label: String, value: String, inputType: String
 @native("__ui_switch")
 fun __ui_switch(id: String, label: String, checked: Int, modifier: String): String
 
+@native("__ui_number_input")
+fun __ui_number_input(id: String, label: String, value: Double, placeholder: String, min: Double, max: Double, step: Double, modifier: String): String
+
 @native("__ui_slider")
 fun __ui_slider(id: String, label: String, value: Double, min: Double, max: Double, step: Double, modifier: String): String
 
@@ -1137,7 +1183,7 @@ fun __ui_loading_overlay(open: Int, label: String, child: String, modifier: Stri
 fun __ui_snackbar(id: String, open: Int, message: String, actionLabel: String, tone: String, modifier: String): String
 
 @native("__ui_popover")
-fun __ui_popover(id: String, triggerLabel: String, children: String[], open: Int, modifier: String): String
+fun __ui_popover(id: String, triggerLabel: String, children: String[], open: Int, notify: Int, modifier: String): String
 
 @native("__ui_bottom_sheet")
 fun __ui_bottom_sheet(title: String, closeId: String, open: Int, children: String[], modifier: String): String

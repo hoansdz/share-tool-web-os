@@ -455,43 +455,21 @@ fun dropOldDbCopies() {
     }
 }
 
-// Giữ lại tệp không đọc được, vì lần lưu kế tiếp sẽ ghi đè lên nó.
-fun keepUnreadableFile(path: String) {
-    try {
-        OsData.writeText(path + ".bak", OsData.readText(path))
-    } catch (e) {
-        println("Không sao lưu được " + path)
-    }
-}
-
 fun loadStoredNotes(): Array<NoteItem> {
     dropOldDbCopies()
-    if (!OsData.exists(NOTES_FILE)) { return [] }
-    try {
-        return Json.decodeArrayFromString<NoteItem>(OsData.readText(NOTES_FILE))
-    } catch (e) {
-        keepUnreadableFile(NOTES_FILE)
-        return []
-    }
+    return OsData.readJsonList<NoteItem>(NOTES_FILE)
 }
 
 fun saveStoredNotes(notes: Array<NoteItem>) {
-    val payload: String = Json.encodeToString(notes)
-    OsData.writeText(NOTES_FILE, payload)
+    OsData.writeJson(NOTES_FILE, notes)
 }
 
 fun saveTrashedNotesList(items: Array<TrashedNoteItem>) {
-    val payload: String = Json.encodeToString(items)
-    OsData.writeText(TRASH_FILE, payload)
+    OsData.writeJson(TRASH_FILE, items)
 }
 
 fun loadTrashedNotes(): Array<TrashedNoteItem> {
-    if (!OsData.exists(TRASH_FILE)) { return [] }
-    try {
-        return Json.decodeArrayFromString<TrashedNoteItem>(OsData.readText(TRASH_FILE))
-    } catch (e) {
-        return []
-    }
+    return OsData.readJsonList<TrashedNoteItem>(TRASH_FILE)
 }
 
 fun saveTrashedNote(item: TrashedNoteItem) {
@@ -502,8 +480,7 @@ fun saveTrashedNote(item: TrashedNoteItem) {
             next.add(r)
         }
     }
-    val listPayload: String = Json.encodeToString(next)
-    OsData.writeText(TRASH_FILE, listPayload)
+    OsData.writeJson(TRASH_FILE, next)
 }
 
 fun removeTrashedNote(id: String) {
@@ -514,8 +491,7 @@ fun removeTrashedNote(id: String) {
             kept.add(r)
         }
     }
-    val listPayload: String = Json.encodeToString(kept)
-    OsData.writeText(TRASH_FILE, listPayload)
+    OsData.writeJson(TRASH_FILE, kept)
 }
 
 fun clearTrashedNotes() {
@@ -523,31 +499,25 @@ fun clearTrashedNotes() {
 }
 
 fun saveExecLogsList(items: Array<ExecLogItem>) {
-    val payload: String = Json.encodeToString(items)
-    OsData.writeText(LOGS_FILE, payload)
+    OsData.writeJson(LOGS_FILE, items)
 }
 
 fun loadExecLogs(): Array<ExecLogItem> {
-    if (!OsData.exists(LOGS_FILE)) { return [] }
-    try {
-        var out = Json.decodeArrayFromString<ExecLogItem>(OsData.readText(LOGS_FILE))
-        var a: Int = 0
-        while (a < out.size()) {
-            var b: Int = a + 1
-            while (b < out.size()) {
-                if (out[b].timestampMs > out[a].timestampMs) {
-                    val tmp = out[a]
-                    out[a] = out[b]
-                    out[b] = tmp
-                }
-                b = b + 1
+    var out = OsData.readJsonList<ExecLogItem>(LOGS_FILE)
+    var a: Int = 0
+    while (a < out.size()) {
+        var b: Int = a + 1
+        while (b < out.size()) {
+            if (out[b].timestampMs > out[a].timestampMs) {
+                val tmp = out[a]
+                out[a] = out[b]
+                out[b] = tmp
             }
-            a = a + 1
+            b = b + 1
         }
-        return out
-    } catch (e) {
-        return []
+        a = a + 1
     }
+    return out
 }
 
 fun appendExecLog(item: ExecLogItem) {
@@ -566,12 +536,40 @@ fun clearExecLogs() {
 }
 
 fun loadLegacySchedules(): Array<ScheduleItem> {
-    if (!OsData.exists(LEGACY_SCHEDULES_FILE)) { return [] }
-    try {
-        val raw = Json.decodeArrayFromString<LegacyScheduleItem>(OsData.readText(LEGACY_SCHEDULES_FILE))
+    val raw = OsData.readJsonList<LegacyScheduleItem>(LEGACY_SCHEDULES_FILE)
+    var out: Array<ScheduleItem> = []
+    for (r in raw) {
+        val qStatus = if (r.done) "cancelled" else "queued"
+        out.add(
+            ScheduleItem(
+                r.id,
+                r.title,
+                r.dueAt,
+                r.repeatMinutes,
+                r.priority,
+                r.noteId,
+                r.done,
+                r.detail,
+                "notify",
+                "",
+                "{}",
+                qStatus,
+                "",
+                ""
+            )
+        )
+    }
+    return out
+}
+
+fun loadStoredSchedules(): Array<ScheduleItem> {
+    if (OsData.exists(SCHEDULES_FILE)) {
+        val raw = OsData.readJsonList<ScheduleItem>(SCHEDULES_FILE)
         var out: Array<ScheduleItem> = []
         for (r in raw) {
-            val qStatus = if (r.done) "cancelled" else "queued"
+            val actType = if (r.actionType == "") "notify" else r.actionType
+            val pJson = if (r.payloadJson == "") "{}" else r.payloadJson
+            val qStat = if (r.queueStatus == "") (if (r.done) "cancelled" else "queued") else r.queueStatus
             out.add(
                 ScheduleItem(
                     r.id,
@@ -582,54 +580,16 @@ fun loadLegacySchedules(): Array<ScheduleItem> {
                     r.noteId,
                     r.done,
                     r.detail,
-                    "notify",
-                    "",
-                    "{}",
-                    qStatus,
-                    "",
-                    ""
+                    actType,
+                    r.targetUrl,
+                    pJson,
+                    qStat,
+                    r.lastRunAt,
+                    r.lastRunResult
                 )
             )
         }
         return out
-    } catch (e) {
-        return []
-    }
-}
-
-fun loadStoredSchedules(): Array<ScheduleItem> {
-    if (OsData.exists(SCHEDULES_FILE)) {
-        try {
-            val raw = Json.decodeArrayFromString<ScheduleItem>(OsData.readText(SCHEDULES_FILE))
-            var out: Array<ScheduleItem> = []
-            for (r in raw) {
-                val actType = if (r.actionType == "") "notify" else r.actionType
-                val pJson = if (r.payloadJson == "") "{}" else r.payloadJson
-                val qStat = if (r.queueStatus == "") (if (r.done) "cancelled" else "queued") else r.queueStatus
-                out.add(
-                    ScheduleItem(
-                        r.id,
-                        r.title,
-                        r.dueAt,
-                        r.repeatMinutes,
-                        r.priority,
-                        r.noteId,
-                        r.done,
-                        r.detail,
-                        actType,
-                        r.targetUrl,
-                        pJson,
-                        qStat,
-                        r.lastRunAt,
-                        r.lastRunResult
-                    )
-                )
-            }
-            return out
-        } catch (e) {
-            keepUnreadableFile(SCHEDULES_FILE)
-            return []
-        }
     }
     val migrated = loadLegacySchedules()
     if (migrated.size() > 0) {
@@ -639,8 +599,7 @@ fun loadStoredSchedules(): Array<ScheduleItem> {
 }
 
 fun saveStoredSchedules(items: Array<ScheduleItem>) {
-    val payload: String = Json.encodeToString(items)
-    OsData.writeText(SCHEDULES_FILE, payload)
+    OsData.writeJson(SCHEDULES_FILE, items)
 }
 
 fun enqueueScheduleItem(item: ScheduleItem) {

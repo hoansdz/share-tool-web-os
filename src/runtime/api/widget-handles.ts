@@ -184,14 +184,13 @@ function withModifier(node: Record<string, unknown>, pool: WidgetHandlePool, mod
   return node;
 }
 
-/** `Items` rows are plain text, so a `ListItem(...)` handle becomes "title — subtitle". */
-function listTexts(pool: WidgetHandlePool, items: string[]): string[] {
+/** `Items` rows are strings or `ListItem(...)` handles. */
+function listRows(pool: WidgetHandlePool, items: string[]): unknown[] {
   if (pool.isSkipAlloc()) return [];
   return items.map((raw) => {
     if (!isWidgetHandle(raw)) return raw;
-    const item = pool.resolveNode(raw) as { title?: unknown; subtitle?: unknown } | null;
-    if (typeof item?.title !== "string") return raw;
-    return typeof item.subtitle === "string" && item.subtitle ? `${item.title} — ${item.subtitle}` : item.title;
+    const item = pool.resolveNode(raw) as { title?: unknown } | null;
+    return typeof item?.title === "string" ? item : raw;
   });
 }
 
@@ -206,6 +205,35 @@ export function createHandleUiMethods(
 ): Record<string, AutolangNativeFunc> {
   const alloc = (node: Record<string, unknown>, modifierRaw = "") =>
     pool.isSkipAlloc() ? NOOP_WIDGET_HANDLE : pool.alloc(modifierRaw ? withModifier(node, pool, modifierRaw) : node);
+
+  const typedInput: AutolangNativeFunc = (id, label, value, inputType = "text", placeholder = "", min = 0, max = 0, step = 1, modifier = "") => {
+      const kind = asString(inputType);
+      const safeType =
+        kind === "password" || kind === "number" || kind === "date" || kind === "time"
+          ? kind
+          : "text";
+      const node: Record<string, unknown> = {
+        type: "input",
+        id: asString(id),
+        label: asString(label),
+        value: asString(value),
+        inputType: safeType,
+        placeholder: asString(placeholder),
+      };
+      if (safeType === "number") {
+        const minNum = Number(min);
+        const maxNum = Number(max);
+        const stepNum = Number(step);
+        // 0/0 means "no limits"; a max at or below min is ignored.
+        const hasMax = Number.isFinite(maxNum) && maxNum > (Number.isFinite(minNum) ? minNum : 0);
+        if (Number.isFinite(minNum) && (minNum !== 0 || hasMax)) node.min = minNum;
+        if (hasMax) node.max = maxNum;
+        if (Number.isFinite(stepNum) && stepNum > 0) {
+          node.step = stepNum;
+        }
+      }
+      return alloc(node, asString(modifier));
+    };
 
   const base: Record<string, AutolangNativeFunc> = {
     ui_skip_alloc: (enabled) => {
@@ -297,34 +325,7 @@ export function createHandleUiMethods(
       alloc({ type: "button", id: asString(id), label: asString(label), tone: asString(tone) }, asString(modifier)),
     ui_input: (id, label, value, placeholder = "", modifier = "") =>
       alloc({ type: "input", id: asString(id), label: asString(label), value: asString(value), placeholder: asString(placeholder) }, asString(modifier)),
-    ui_input_typed: (id, label, value, inputType = "text", placeholder = "", min = 0, max = 0, step = 1, modifier = "") => {
-      const kind = asString(inputType);
-      const safeType =
-        kind === "password" || kind === "number" || kind === "date" || kind === "time"
-          ? kind
-          : "text";
-      const node: Record<string, unknown> = {
-        type: "input",
-        id: asString(id),
-        label: asString(label),
-        value: asString(value),
-        inputType: safeType,
-        placeholder: asString(placeholder),
-      };
-      if (safeType === "number") {
-        const minNum = Number(min);
-        const maxNum = Number(max);
-        const stepNum = Number(step);
-        // 0/0 means "no limits"; a max at or below min is ignored.
-        const hasMax = Number.isFinite(maxNum) && maxNum > (Number.isFinite(minNum) ? minNum : 0);
-        if (Number.isFinite(minNum) && (minNum !== 0 || hasMax)) node.min = minNum;
-        if (hasMax) node.max = maxNum;
-        if (Number.isFinite(stepNum) && stepNum > 0) {
-          node.step = stepNum;
-        }
-      }
-      return alloc(node, asString(modifier));
-    },
+    ui_input_typed: typedInput,
     ui_textarea: (id, label, value, rows = 8, placeholder = "", modifier = "") =>
       alloc({ type: "textarea", id: asString(id), label: asString(label), value: asString(value), rows: toInt(rows as number), placeholder: asString(placeholder) }, asString(modifier)),
     ui_select: (id, label, value, options, modifier = "") =>
@@ -333,6 +334,8 @@ export function createHandleUiMethods(
       alloc({ type: "checkbox", id: asString(id), label: asString(label), checked: asNumber(checked) === 1 }, asString(modifier)),
     ui_switch: (id, label, checked, modifier = "") =>
       alloc({ type: "switch", id: asString(id), label: asString(label), checked: asNumber(checked) === 1 }, asString(modifier)),
+    ui_number_input: (id, label, value, placeholder = "", min = 0, max = 0, step = 1, modifier = "") =>
+      typedInput(id, label, String(asNumber(value)), "number", placeholder, min, max, step, modifier),
     ui_slider: (id, label, value, min = 0, max = 100, step = 1, modifier = "") => {
       const safeMin = Number.isFinite(Number(min)) ? Number(min) : 0;
       const rawMax = Number.isFinite(Number(max)) ? Number(max) : 100;
@@ -373,16 +376,17 @@ export function createHandleUiMethods(
     ui_code: (value, modifier = "") =>
       alloc({ type: "code", value: asString(value) }, asString(modifier)),
     ui_list: (items, modifier = "") =>
-      alloc({ type: "list", items: listTexts(pool, asStringList(items)) }, asString(modifier)),
+      alloc({ type: "list", items: listRows(pool, asStringList(items)) }, asString(modifier)),
     ui_list_id: (id, items, modifier = "") =>
-      alloc({ type: "list", id: asString(id), items: listTexts(pool, asStringList(items)) }, asString(modifier)),
-    ui_list_item: (title, subtitle = "", meta = "", badge = "", tone = "info", id = "") => {
+      alloc({ type: "list", id: asString(id), items: listRows(pool, asStringList(items)) }, asString(modifier)),
+    ui_list_item: (title, subtitle = "", meta = "", badge = "", tone = "info", id = "", clickId = "") => {
       const out: Record<string, string> = { title: asString(title) };
       const cleanId = asString(id);
       const cleanSub = asString(subtitle);
       const cleanMeta = asString(meta);
       const cleanBadge = asString(badge);
       if (cleanId) out.id = cleanId;
+      if (asString(clickId)) out.clickId = asString(clickId);
       if (cleanSub) out.subtitle = cleanSub;
       if (cleanMeta) out.meta = cleanMeta;
       if (cleanBadge) {

@@ -67,6 +67,8 @@ export type UIListItem =
   | string
   | {
       id?: string;
+      /** Set when the row has its own click handler; its clicks go here, not to the list. */
+      clickId?: string;
       title: string;
       subtitle?: string;
       meta?: string;
@@ -427,7 +429,7 @@ export type UINode =
   | { type: "spinner"; id?: string; size?: "sm" | "md" | "lg"; label?: string; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "loadingoverlay"; id?: string; open: boolean; label?: string; child?: UINode; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "snackbar"; id: string; open: boolean; message: string; actionLabel?: string; tone?: UITone; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
-  | { type: "popover"; id: string; triggerLabel: string; open?: boolean; children: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
+  | { type: "popover"; id: string; triggerLabel: string; open?: boolean; notify?: boolean; children: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "bottomsheet"; id?: string; title?: string; open: boolean; closeId: string; children: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "sidesheet"; id?: string; title?: string; open: boolean; closeId: string; side?: "left" | "right"; width?: number; children: UINode[]; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
   | { type: "banner"; id?: string; tone: UITone; title?: string; message: string; dismissId?: string; actionLabel?: string; actionId?: string; contextMenu?: UIContextMenuItem[]; rightClick?: boolean; modifier?: UIModifier }
@@ -763,6 +765,7 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
             z.string().max(500),
             z.object({
               id: OPTIONAL_ID,
+              clickId: OPTIONAL_ID,
               title: z.string().max(200),
               subtitle: z.string().max(400).optional(),
               meta: z.string().max(80).optional(),
@@ -1573,6 +1576,7 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
             z.string().max(500),
             z.object({
               id: OPTIONAL_ID,
+              clickId: OPTIONAL_ID,
               title: z.string().max(200),
               subtitle: z.string().max(400).optional(),
               meta: z.string().max(80).optional(),
@@ -1625,6 +1629,8 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
       id: REQUIRED_ID,
       triggerLabel: z.string().min(1).max(120),
       open: z.boolean().optional(),
+      /** The app has an open/close callback, so changes are sent to it. */
+      notify: z.boolean().optional(),
       children: z.array(uiNodeSchema).max(32),
       contextMenu: CONTEXT_MENU,
       rightClick: z.boolean().optional(),

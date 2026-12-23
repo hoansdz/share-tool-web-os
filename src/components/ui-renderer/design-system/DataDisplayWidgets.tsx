@@ -834,13 +834,13 @@ export const VirtualListNodeView = memo(function VirtualListNodeView({
       <div style={{ height: totalHeight, position: "relative" }}>
         {node.items.slice(start, end).map((raw, relIdx) => {
           const idx = start + relIdx;
-          const item = typeof raw === "string" ? { title: raw, id: undefined, subtitle: undefined, meta: undefined } : raw;
+          const item = typeof raw === "string" ? { title: raw, id: undefined, clickId: undefined, subtitle: undefined, meta: undefined } : raw;
           const target = item.id ?? String(idx);
           return (
             <button
               key={target}
               type="button"
-              onClick={() => dispatchToolEvent(instanceId, "click", node.id, target)}
+              onClick={() => dispatchToolEvent(instanceId, "click", item.clickId ?? node.id, target)}
               style={{
                 position: "absolute",
                 top: idx * itemHeight,

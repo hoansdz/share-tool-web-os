@@ -246,7 +246,7 @@ describe("note template saving", () => {
       host.data.writeText("notes.json", "[{hỏng");
       host.state.set("seeded", "1");
     });
-    expect(app.host.data.readText("notes.json.bak")).toBe("[{hỏng");
+    expect(app.host.data.readText("notes.json.unreadable")).toBe("[{hỏng");
   }, 60_000);
 
   it("removes the old OsDb copies", async () => {

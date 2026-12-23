@@ -66,21 +66,11 @@ class SavedGrepHit(
 )
 
 fun loadStoredTabs(): Array<TabItem> {
-    if (!OsData.exists(TABS_FILE)) { return [] }
-    try {
-        return Json.decodeArrayFromString<TabItem>(OsData.readText(TABS_FILE))
-    } catch (e) {
-        return []
-    }
+    return OsData.readJsonList<TabItem>(TABS_FILE)
 }
 
 fun loadStoredHits(): Array<SavedGrepHit> {
-    if (!OsData.exists(GREP_FILE)) { return [] }
-    try {
-        return Json.decodeArrayFromString<SavedGrepHit>(OsData.readText(GREP_FILE))
-    } catch (e) {
-        return []
-    }
+    return OsData.readJsonList<SavedGrepHit>(GREP_FILE)
 }
 
 class NotepadWorkspace {
@@ -172,10 +162,8 @@ class NotepadWorkspace {
     }
 
     fun persist() {
-        val tabsJson: String = Json.encodeToString(this.tabs)
-        val hitsJson: String = Json.encodeToString(this.grepHits)
-        OsData.writeText(TABS_FILE, tabsJson)
-        OsData.writeText(GREP_FILE, hitsJson)
+        OsData.writeJson(TABS_FILE, this.tabs)
+        OsData.writeJson(GREP_FILE, this.grepHits)
         OsState.set("npp.activeTabId", this.activeTabId)
         OsState.set("npp.seq", this.seq.toString())
         OsState.set("npp.showTree", if (this.showTree) "1" else "0")

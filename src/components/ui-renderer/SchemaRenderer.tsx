@@ -1022,7 +1022,7 @@ const ListNodeView = memo(function ListNodeView({
     () =>
       node.items.map((raw, originalIndex) => {
         if (typeof raw === "string") {
-          return { originalIndex, id: undefined, title: raw, subtitle: undefined, meta: undefined, badge: undefined, tone: undefined };
+          return { originalIndex, id: undefined, clickId: undefined, title: raw, subtitle: undefined, meta: undefined, badge: undefined, tone: undefined };
         }
         return { originalIndex, ...raw };
       }),
@@ -1082,11 +1082,11 @@ const ListNodeView = memo(function ListNodeView({
                   key={`${node.id ?? "list"}-${item.originalIndex}`}
                   className={cn(
                     "break-words",
-                    node.id && "cursor-pointer hover:bg-[var(--os-line-soft)]",
+                    (item.clickId || node.id) && "cursor-pointer hover:bg-[var(--os-line-soft)]",
                   )}
                   onClick={
-                    node.id
-                      ? () => dispatchToolEvent(instanceId, "click", node.id!, targetVal)
+                    item.clickId || node.id
+                      ? () => dispatchToolEvent(instanceId, "click", (item.clickId ?? node.id)!, targetVal)
                       : undefined
                   }
                   onContextMenu={
@@ -1962,6 +1962,7 @@ function renderNode(
       return (
         <PopoverNodeView
           node={node}
+          instanceId={instanceId}
           renderChild={(child, key) => (
             <NodeView key={key} node={child} instanceId={instanceId} allowedOrigins={allowedOrigins} />
           )}

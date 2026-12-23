@@ -221,7 +221,7 @@ class WidgetsApp extends Application {
     var volume: Double = 40.0
     var date: String = "2026-12-19"
     var time: String = "10:30"
-    var qty: String = "2"
+    var qty: Double = 2.0
     var secret: String = ""
     var choice: String = "A"
 
@@ -238,8 +238,8 @@ class WidgetsApp extends Application {
             PasswordInput(label = "Mật khẩu", value = this.secret, id = "f.pass", onChange = { v -> this.secret = v }),
             Switch(label = "Bật thông báo", checked = this.enabled, id = "f.sw", onChange = { v -> this.enabled = v }),
             RadioGroup(label = "Chế độ", value = this.choice, options = ["A", "B", "C"], id = "f.radio", onChange = { v -> this.choice = v }),
-            Slider(label = "Âm lượng", value = this.volume, min = 0.0, max = 100.0, step = 5.0, id = "f.slider", onChange = { v -> this.volume = v.toDouble() }),
-            Text(this.enabled.toString() + "|" + this.choice + "|" + this.date + "|" + this.time + "|" + this.qty)
+            Slider(label = "Âm lượng", value = this.volume, min = 0.0, max = 100.0, step = 5.0, id = "f.slider", onChange = { v -> this.volume = v }),
+            Text(this.enabled.toString() + "|" + this.choice + "|" + this.date + "|" + this.time + "|" + this.qty.toInt().toString())
         ])
     }
 }
