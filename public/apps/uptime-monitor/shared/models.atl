@@ -1,5 +1,7 @@
 // Shared pure data models for Uptime Monitor (no Os* or UI dependencies)
+@import("std/json")
 
+@json
 class MonitorConfig(
     var id: String,
     var name: String,
@@ -23,9 +25,10 @@ class MonitorConfig(
     var consecutiveFailures: Int,
     var createdAt: Int,
     var updatedAt: Int,
-    var syncStatus: String = "SYNCED"
+    var syncStatus: String? = "SYNCED"
 )
 
+@json
 class CheckResult(
     var monitorId: String,
     var runId: String,
@@ -38,6 +41,7 @@ class CheckResult(
     var errorMessage: String
 )
 
+@json
 class IncidentRecord(
     var id: String,
     var monitorId: String,
@@ -49,6 +53,7 @@ class IncidentRecord(
     var status: String
 )
 
+@json
 class NotificationRecord(
     var id: String,
     var monitorId: String,
@@ -59,6 +64,7 @@ class NotificationRecord(
     var read: Bool
 )
 
+@json
 class UptimeSettings(
     var notifyOnDegraded: Bool,
     var cooldownMinutes: Int,
@@ -70,6 +76,7 @@ class UptimeSettings(
     var lastCleanupAt: Int
 )
 
+@json
 class HttpCheckPayload(
     var ok: Bool,
     var statusCode: Int,
@@ -81,6 +88,7 @@ class HttpCheckPayload(
     var error: String
 )
 
+@json
 class ScheduleCheckOutput(
     var monitorId: String,
     var status: String,
@@ -90,8 +98,8 @@ class ScheduleCheckOutput(
     var attempts: Int,
     var errorType: String,
     var error: String,
-    var runId: String = "",
-    var checkedAtMs: Int = 0
+    var runId: String,
+    var checkedAtMs: Int
 )
 
 class MonitorStatsSnapshot(

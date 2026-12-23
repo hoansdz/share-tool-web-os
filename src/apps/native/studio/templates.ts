@@ -892,6 +892,7 @@ fun bitwiseOp(a: Int, b: Int, op: String): Int {
     return res
 }
 
+@json
 class CalcHistoryItem(
     var id: String,
     var expr: String,
@@ -902,7 +903,9 @@ class CalcHistoryItem(
 )
 
 // OsDb trả về bản ghi { id, value, createdAt, updatedAt }; dữ liệu của app nằm trong value.
+@json
 class CalcHistoryRecord(var id: String, var value: CalcHistoryItem)
+@json
 class CalcHistoryPage(var items: Array<CalcHistoryRecord>)
 
 fun loadCalcHistory(): Array<CalcHistoryItem> {
@@ -911,31 +914,19 @@ fun loadCalcHistory(): Array<CalcHistoryItem> {
         val page = Json.decodeFromString<CalcHistoryPage>(rawJson)
         val raw = page.items
         var out: Array<CalcHistoryItem> = []
-        var i: Int = 0
-        while (i < raw.size()) {
-            val rec = raw[i]
+        for (rec in raw) {
             val r = rec.value
-            val rid = r.id + ""
-            val rexpr = r.expr + ""
-            val rres = r.result + ""
             // Bản cũ dựng lại 6 dòng "mig-" mỗi lần mở: bỏ dòng đã có bản ghi gốc.
             var duplicate: Bool = false
-            if (rid.startsWith("mig-")) {
-                var k: Int = 0
-                while (k < raw.size() && !duplicate) {
-                    val otherRec = raw[k]
+            if (r.id.startsWith("mig-")) {
+                for (otherRec in raw) {
                     val o = otherRec.value
-                    val oid = o.id + ""
-                    val oexpr = o.expr + ""
-                    val ores = o.result + ""
-                    if (!oid.startsWith("mig-") && oexpr == rexpr && ores == rres) { duplicate = true }
-                    k = k + 1
+                    if (!o.id.startsWith("mig-") && o.expr == r.expr && o.result == r.result) { duplicate = true }
                 }
             }
             if (!duplicate) {
-                out.add(CalcHistoryItem(rid, rexpr, rres, r.mode + "", r.at + "", r.timestampMs))
+                out.add(r)
             }
-            i = i + 1
         }
         // Dữ liệu gần như đã đúng thứ tự, nên sắp xếp chèn chỉ tốn một lượt.
         var a: Int = 1
@@ -1032,8 +1023,8 @@ class CalculatorApp extends Application {
                         val rPart = line.substring(eqIdx + 3, line.length())
                         val hid = "mig-" + idx.toString()
                         val item = CalcHistoryItem(hid, ePart, rPart, "Cơ bản", OsTime.local(), baseMs - idx * 1000)
-                        val payload: String = Json.encodeToString(item)
-                        OsDb.put(DB_HISTORY, hid, payload)
+                        val itemJson: Json = item
+                        OsDb.put(DB_HISTORY, hid, itemJson.toString())
                         this.history.add(item)
                         idx = idx + 1
                     }
@@ -1083,7 +1074,7 @@ class CalculatorApp extends Application {
         var i: Int = 0
         while (i < list.size() && i < 6) {
             val h = list[i]
-            val line = (h.expr + "") + " = " + (h.result + "")
+            val line = h.expr + " = " + h.result
             if (i > 0) { out = out + "\\n" }
             out = out + line
             i = i + 1
@@ -1095,20 +1086,18 @@ class CalculatorApp extends Application {
         val nowMs = OsTime.now()
         val hid = "c-" + nowMs.toString() + "-" + this.history.size().toString()
         val entry = CalcHistoryItem(hid, expression, result, modeLabel, OsTime.local(), nowMs)
-        val payload: String = Json.encodeToString(entry)
+        val entryJson: Json = entry
         if (OsDb.count(DB_HISTORY) >= HISTORY_LIMIT && this.history.size() > 0) {
             val oldest = this.history[this.history.size() - 1]
-            val oldestId = oldest.id + ""
-            OsDb.remove(DB_HISTORY, oldestId)
+            OsDb.remove(DB_HISTORY, oldest.id)
         }
-        OsDb.put(DB_HISTORY, hid, payload)
+        OsDb.put(DB_HISTORY, hid, entryJson.toString())
 
         var next: Array<CalcHistoryItem> = [entry]
         val prev = this.history
         var i: Int = 0
         while (i < prev.size() && i < 199) {
-            val p = prev[i]
-            next.add(CalcHistoryItem(p.id + "", p.expr + "", p.result + "", p.mode + "", p.at + "", p.timestampMs))
+            next.add(prev[i])
             i = i + 1
         }
         this.history = next
@@ -1204,7 +1193,7 @@ class CalculatorApp extends Application {
         var i: Int = 0
         while (i < histList.size() && i < 5) {
             val h = histList[i]
-            recentLines.add((h.expr + "") + " = " + (h.result + ""))
+            recentLines.add(h.expr + " = " + h.result)
             i = i + 1
         }
         val recentWidget: Widget = if (recentLines.size() > 0) {
@@ -1302,10 +1291,8 @@ class CalculatorApp extends Application {
         ]
 
         var keypadChildren: Widget[] = []
-        var sIdx: Int = 0
-        while (sIdx < sciRows.size()) {
-            keypadChildren.add(sciRows[sIdx])
-            sIdx = sIdx + 1
+        for (row in sciRows) {
+            keypadChildren.add(row)
         }
         keypadChildren.add(Row([this.keyBtn("7", "7"), this.keyBtn("8", "8"), this.keyBtn("9", "9"), this.keyBtn("÷", "/")], gap = 6))
         keypadChildren.add(Row([this.keyBtn("4", "4"), this.keyBtn("5", "5"), this.keyBtn("6", "6"), this.keyBtn("×", "*")], gap = 6))
@@ -1460,21 +1447,13 @@ class CalculatorApp extends Application {
 
     fun buildHistoryView(): Widget {
         val q = this.historySearch.trim().toLowerCase()
-        val list = this.history
         var rows: String[] = []
         var latestRes: String = ""
-        var i: Int = 0
-        while (i < list.size()) {
-            val h = list[i]
-            val hexpr = h.expr + ""
-            val hres = h.result + ""
-            val hmode = h.mode + ""
-            val hat = h.at + ""
-            if (q == "" || hexpr.toLowerCase().contains(q) || hres.toLowerCase().contains(q) || hmode.toLowerCase().contains(q)) {
-                rows.add(Cells([hexpr, hres, hmode, hat]))
-                if (latestRes == "") { latestRes = hres }
+        for (h in this.history) {
+            if (q == "" || h.expr.toLowerCase().contains(q) || h.result.toLowerCase().contains(q) || h.mode.toLowerCase().contains(q)) {
+                rows.add(Cells([h.expr, h.result, h.mode, h.at]))
+                if (latestRes == "") { latestRes = h.result }
             }
-            i = i + 1
         }
         val tableWidget: Widget = if (rows.size() > 0) {
             DataGrid(
@@ -1855,12 +1834,14 @@ fun isWithinWeek(stamp: String): Bool {
     return diff <= 0 && diff >= -6
 }
 
+@json
 class LegacyFocusSession(
     var task: String,
     var mode: String,
     var at: String
 )
 
+@json
 class FocusSession(
     var id: String,
     var task: String,
@@ -1873,6 +1854,7 @@ class FocusSession(
 )
 
 // OsDb trả về bản ghi { id, value, createdAt, updatedAt }; dữ liệu của app nằm trong value.
+@json
 class FocusSessionRecord(var id: String, var value: FocusSession)
 
 fun guessDurationMinutes(modeLabel: String): Int {
@@ -1882,40 +1864,19 @@ fun guessDurationMinutes(modeLabel: String): Int {
     return 25
 }
 
-fun cloneSessions(raw: Array<FocusSession>): Array<FocusSession> {
-    var out: Array<FocusSession> = []
-    var i: Int = 0
-    while (i < raw.size()) {
-        val r = raw[i]
-        out.add(FocusSession(
-            r.id + "",
-            r.task + "",
-            r.mode + "",
-            r.modeKey + "",
-            r.durationMinutes,
-            r.at + "",
-            r.timestampMs,
-            r.completedAuto
-        ))
-        i = i + 1
-    }
-    return out
-}
-
 fun sortSessionsDesc(list: Array<FocusSession>): Array<FocusSession> {
-    var out = cloneSessions(list)
     var a: Int = 1
-    while (a < out.size()) {
+    while (a < list.size()) {
         var b: Int = a
-        while (b > 0 && out[b].timestampMs > out[b - 1].timestampMs) {
-            val tmp = out[b]
-            out[b] = out[b - 1]
-            out[b - 1] = tmp
+        while (b > 0 && list[b].timestampMs > list[b - 1].timestampMs) {
+            val tmp = list[b]
+            list[b] = list[b - 1]
+            list[b - 1] = tmp
             b = b - 1
         }
         a = a + 1
     }
-    return out
+    return list
 }
 
 fun saveLegacyMirror(items: Array<FocusSession>) {
@@ -1923,7 +1884,7 @@ fun saveLegacyMirror(items: Array<FocusSession>) {
     var i: Int = 0
     while (i < items.size() && i < 100) {
         val it = items[i]
-        legacy.add(LegacyFocusSession(it.task + "", it.mode + "", it.at + ""))
+        legacy.add(LegacyFocusSession(it.task, it.mode, it.at))
         i = i + 1
     }
     val payload: String = Json.encodeToString(legacy)
@@ -1939,21 +1900,15 @@ fun loadFromDb(): Array<FocusSession> {
         // OsDb.list xếp cũ trước mới sau; đọc ngược để gần đúng thứ tự cần hiện.
         var i: Int = raw.size() - 1
         while (i >= 0) {
-            val rec = raw[i]
-            val r = rec.value
-            val sid = r.id + ""
-            val stask = r.task + ""
-            val smode = r.mode + ""
-            val smkey = r.modeKey + ""
-            val sat = r.at + ""
-            if (sid != "") {
+            val r = raw[i].value
+            if (r.id != "") {
                 out.add(FocusSession(
-                    sid,
-                    if (stask != "") stask else "Phiên tập trung",
-                    smode,
-                    if (smkey != "") smkey else focusModeKey(parseFocusModeKey(smode)),
-                    if (r.durationMinutes > 0) r.durationMinutes else guessDurationMinutes(smode),
-                    sat,
+                    r.id,
+                    if (r.task != "") r.task else "Phiên tập trung",
+                    r.mode,
+                    if (r.modeKey != "") r.modeKey else focusModeKey(parseFocusModeKey(r.mode)),
+                    if (r.durationMinutes > 0) r.durationMinutes else guessDurationMinutes(r.mode),
+                    r.at,
                     r.timestampMs,
                     r.completedAuto
                 ))
@@ -1983,15 +1938,12 @@ fun migrateLegacyJsonIfNeeded(): Array<FocusSession> {
         var i: Int = 0
         while (i < raw.size()) {
             val r = raw[i]
-            val stask = r.task + ""
-            val smode = r.mode + ""
-            val sat = r.at + ""
             val sid = "legacy-" + i.toString() + "-" + (baseMs - i).toString()
-            val mKey = focusModeKey(parseFocusModeKey(smode))
-            val dur = guessDurationMinutes(smode)
-            val entry = FocusSession(sid, stask, smode, mKey, dur, sat, baseMs - i * 1000, false)
-            val entryJson: String = Json.encodeToString(entry)
-            OsDb.put(DB_COLLECTION, sid, entryJson)
+            val mKey = focusModeKey(parseFocusModeKey(r.mode))
+            val dur = guessDurationMinutes(r.mode)
+            val entry = FocusSession(sid, r.task, r.mode, mKey, dur, r.at, baseMs - i * 1000, false)
+            val entryJson: Json = entry
+            OsDb.put(DB_COLLECTION, sid, entryJson.toString())
             out.add(entry)
             i = i + 1
         }
@@ -2166,30 +2118,16 @@ class FocusClockApp extends Application {
         val durMins = this.durationForMode(this.mode)
         val sid = "fs-" + nowMs.toString() + "-" + this.sessions.size().toString()
         val entry = FocusSession(sid, title, mLabel, mKey, durMins, OsTime.local(), nowMs, autoCompleted)
-        val entryJson: String = Json.encodeToString(entry)
+        val entryJson: Json = entry
         if (OsDb.count(DB_COLLECTION) >= SESSION_LIMIT && this.sessions.size() > 0) {
             val oldest = this.sessions[this.sessions.size() - 1]
-            val oldestId = oldest.id + ""
-            OsDb.remove(DB_COLLECTION, oldestId)
+            OsDb.remove(DB_COLLECTION, oldest.id)
         }
-        OsDb.put(DB_COLLECTION, sid, entryJson)
+        OsDb.put(DB_COLLECTION, sid, entryJson.toString())
 
         var nextList: Array<FocusSession> = [entry]
-        val prev = this.sessions
-        var i: Int = 0
-        while (i < prev.size()) {
-            val p = prev[i]
-            nextList.add(FocusSession(
-                p.id + "",
-                p.task + "",
-                p.mode + "",
-                p.modeKey + "",
-                p.durationMinutes,
-                p.at + "",
-                p.timestampMs,
-                p.completedAuto
-            ))
-            i = i + 1
+        for (p in this.sessions) {
+            nextList.add(p)
         }
         this.sessions = nextList
         saveLegacyMirror(nextList)
@@ -2258,24 +2196,10 @@ class FocusClockApp extends Application {
     fun deleteSessionById(targetId: String) {
         OsDb.remove(DB_COLLECTION, targetId)
         var nextList: Array<FocusSession> = []
-        val prev = this.sessions
-        var i: Int = 0
-        while (i < prev.size()) {
-            val p = prev[i]
-            val pid = p.id + ""
-            if (pid != targetId) {
-                nextList.add(FocusSession(
-                    pid,
-                    p.task + "",
-                    p.mode + "",
-                    p.modeKey + "",
-                    p.durationMinutes,
-                    p.at + "",
-                    p.timestampMs,
-                    p.completedAuto
-                ))
+        for (p in this.sessions) {
+            if (p.id != targetId) {
+                nextList.add(p)
             }
-            i = i + 1
         }
         this.sessions = nextList
         saveLegacyMirror(nextList)
@@ -2431,11 +2355,7 @@ class FocusClockApp extends Application {
         var i: Int = 0
         while (i < list.size() && i < 10) {
             val s = list[i]
-            val stask = s.task + ""
-            val smode = s.mode + ""
-            val sdur = s.durationMinutes.toString() + " phút"
-            val sat = s.at + ""
-            rows.add(Cells([stask, smode, sdur, sat]))
+            rows.add(Cells([s.task, s.mode, s.durationMinutes.toString() + " phút", s.at]))
             i = i + 1
         }
         val recentContent: Widget = if (rows.size() > 0) {
@@ -2461,25 +2381,17 @@ class FocusClockApp extends Application {
     fun buildHistoryView(): Widget {
         val q = this.historyFilter.trim().toLowerCase()
         val mFilter = this.historyModeFilter
-        val list = this.sessions
         var rows: String[] = []
         var filteredIds: String[] = []
-        var i: Int = 0
-        while (i < list.size()) {
-            val s = list[i]
-            val sid = s.id + ""
-            val stask = s.task + ""
-            val smode = s.mode + ""
-            val sat = s.at + ""
+        for (s in this.sessions) {
             val sdur = s.durationMinutes.toString() + " phút"
             val src = if (s.completedAuto) "Tự động" else "Thủ công"
-            val matchText = q == "" || stask.toLowerCase().contains(q) || smode.toLowerCase().contains(q) || sat.contains(q)
-            val matchMode = mFilter == "Tất cả" || smode == mFilter
+            val matchText = q == "" || s.task.toLowerCase().contains(q) || s.mode.toLowerCase().contains(q) || s.at.contains(q)
+            val matchMode = mFilter == "Tất cả" || s.mode == mFilter
             if (matchText && matchMode) {
-                rows.add(Cells([stask, smode, sdur, src, sat]))
-                filteredIds.add(sid)
+                rows.add(Cells([s.task, s.mode, sdur, src, s.at]))
+                filteredIds.add(s.id)
             }
-            i = i + 1
         }
 
         val tableWidget: Widget = if (rows.size() > 0) {
@@ -2652,7 +2564,6 @@ class FocusClockApp extends Application {
     fun onBuild(): Widget {
         val today = datePrefix(OsTime.local())
         val thisMonth = monthPrefix(OsTime.local())
-        val list = this.sessions
         var todayCount: Int = 0
         var todayMins: Int = 0
         var weekCount: Int = 0
@@ -2662,31 +2573,25 @@ class FocusClockApp extends Application {
         var totalFocusCount: Int = 0
         var totalBreakCount: Int = 0
 
-        var i: Int = 0
-        while (i < list.size()) {
-            val s = list[i]
-            val sat = s.at + ""
-            val smkey = s.modeKey + ""
-            val dur = s.durationMinutes
-            val isBreak = smkey == "short" || smkey == "long"
+        for (s in this.sessions) {
+            val isBreak = s.modeKey == "short" || s.modeKey == "long"
             if (isBreak) {
                 totalBreakCount = totalBreakCount + 1
             } else {
                 totalFocusCount = totalFocusCount + 1
-                if (isSameDay(sat, today)) {
+                if (isSameDay(s.at, today)) {
                     todayCount = todayCount + 1
-                    todayMins = todayMins + dur
+                    todayMins = todayMins + s.durationMinutes
                 }
-                if (isWithinWeek(sat)) {
+                if (isWithinWeek(s.at)) {
                     weekCount = weekCount + 1
-                    weekMins = weekMins + dur
+                    weekMins = weekMins + s.durationMinutes
                 }
-                if (isSameMonth(sat, thisMonth)) {
+                if (isSameMonth(s.at, thisMonth)) {
                     monthCount = monthCount + 1
-                    monthMins = monthMins + dur
+                    monthMins = monthMins + s.durationMinutes
                 }
             }
-            i = i + 1
         }
 
         val content: Widget = when (this.activeTab) {
@@ -3248,10 +3153,10 @@ const DEFAULT_SEEDED_APPS = [
  * identify an untouched copy. Add the old hash when a starter app changes.
  */
 export const RELEASED_STARTER_HASHES: Record<string, readonly string[]> = {
-  note: ["1e17e17ccc531e00", "20a939e538441081", "4c176af18c35dd5d"],
-  calculator: ["ae24e744f53a3f08", "1493a20e4b9d722a", "b5b11a17d44bdb9b"],
-  "focus-clock": ["6e6e758323906c5f", "149ce8e1ff51f1d5", "56c8e0faad82ca8e"],
-  "notepad-pro": ["95129e8446359100"],
+  note: ["1e17e17ccc531e00", "20a939e538441081", "4c176af18c35dd5d", "824d21d9f1b58445"],
+  calculator: ["ae24e744f53a3f08", "1493a20e4b9d722a", "b5b11a17d44bdb9b", "181106c18db44b35"],
+  "focus-clock": ["6e6e758323906c5f", "149ce8e1ff51f1d5", "56c8e0faad82ca8e", "add373e39cce03b7"],
+  "notepad-pro": ["95129e8446359100", "3ef5f25920e41b35"],
 };
 
 export function markStarterAppRemoved(appId: string, removed: boolean): void {

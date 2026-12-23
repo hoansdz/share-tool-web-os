@@ -52,8 +52,8 @@ fun performHttpCheckWithRetry(
             val parsed = Json.decodeFromString<HttpCheckPayload>(raw)
             lastCode = parsed.statusCode
             lastDuration = parsed.durationMs
-            lastErrType = parsed.errorType + ""
-            lastErr = parsed.error + ""
+            lastErrType = parsed.errorType
+            lastErr = parsed.error
         } catch (e) {
             lastCode = 0
             lastDuration = 0

@@ -48,6 +48,7 @@ fun parsePositiveInt(raw: String, fallback: Int): Int {
     return acc
 }
 
+@json
 class TabItem(
     var id: String,
     var path: String,
@@ -57,6 +58,7 @@ class TabItem(
     var lang: String
 )
 
+@json
 class SavedGrepHit(
     var path: String,
     var line: Int,
@@ -66,15 +68,7 @@ class SavedGrepHit(
 fun loadStoredTabs(): Array<TabItem> {
     if (!OsData.exists(TABS_FILE)) { return [] }
     try {
-        val raw = Json.decodeArrayFromString<TabItem>(OsData.readText(TABS_FILE))
-        var out: Array<TabItem> = []
-        var i: Int = 0
-        while (i < raw.size()) {
-            val r = raw[i]
-            out.add(TabItem(r.id + "", r.path + "", r.title + "", r.text + "", r.saved + "", r.lang + ""))
-            i = i + 1
-        }
-        return out
+        return Json.decodeArrayFromString<TabItem>(OsData.readText(TABS_FILE))
     } catch (e) {
         return []
     }
@@ -83,15 +77,7 @@ fun loadStoredTabs(): Array<TabItem> {
 fun loadStoredHits(): Array<SavedGrepHit> {
     if (!OsData.exists(GREP_FILE)) { return [] }
     try {
-        val raw = Json.decodeArrayFromString<SavedGrepHit>(OsData.readText(GREP_FILE))
-        var out: Array<SavedGrepHit> = []
-        var i: Int = 0
-        while (i < raw.size()) {
-            val r = raw[i]
-            out.add(SavedGrepHit(r.path + "", r.line, r.text + ""))
-            i = i + 1
-        }
-        return out
+        return Json.decodeArrayFromString<SavedGrepHit>(OsData.readText(GREP_FILE))
     } catch (e) {
         return []
     }
@@ -115,17 +101,11 @@ class NotepadWorkspace {
     var lastWindowTitle: String = ""
 
     fun syncWindow() {
-        val list = this.tabs
         var anyDirty: Bool = false
-        var i: Int = 0
-        while (i < list.size()) {
-            val t = list[i]
-            val tText = t.text
-            val tSaved = t.saved
-            if (tText != tSaved) {
+        for (t in this.tabs) {
+            if (t.text != t.saved) {
                 anyDirty = true
             }
-            i = i + 1
         }
         if (anyDirty != this.lastWindowDirty) {
             this.lastWindowDirty = anyDirty
@@ -134,12 +114,9 @@ class NotepadWorkspace {
         val idx = this.activeTabIndex()
         var nextTitle = "Notepad++"
         if (idx >= 0) {
-            val active = list[idx]
-            val activeTitle = active.title
-            val activeText = active.text
-            val activeSaved = active.saved
-            val prefix = if (activeText != activeSaved) "* " else ""
-            nextTitle = prefix + activeTitle + " — Notepad++"
+            val active = this.tabs[idx]
+            val prefix = if (active.text != active.saved) "* " else ""
+            nextTitle = prefix + active.title + " — Notepad++"
         }
         if (nextTitle != this.lastWindowTitle) {
             this.lastWindowTitle = nextTitle
@@ -174,10 +151,7 @@ class NotepadWorkspace {
     // Tệp có thể đã đổi ở app khác. Tab chưa sửa gì thì lấy bản mới nhất,
     // nếu không lần lưu sau sẽ ghi đè bản mới bằng nội dung cũ.
     fun refreshCleanTabs() {
-        val list = this.tabs
-        var i: Int = 0
-        while (i < list.size()) {
-            val tab = list[i]
+        for (tab in this.tabs) {
             if (tab.text == tab.saved && OsFs.isFile(tab.path)) {
                 try {
                     val disk = OsFs.readText(tab.path)
@@ -187,17 +161,12 @@ class NotepadWorkspace {
                     println("Không đọc lại được " + tab.path)
                 }
             }
-            i = i + 1
         }
     }
 
     fun isPathTaken(path: String, exceptId: String): Bool {
-        val list = this.tabs
-        var i: Int = 0
-        while (i < list.size()) {
-            val t = list[i]
+        for (t in this.tabs) {
             if (t.path == path && t.id != exceptId) { return true }
-            i = i + 1
         }
         return false
     }
@@ -235,12 +204,10 @@ class NotepadWorkspace {
     }
 
     fun resolvedLang(tab: TabItem): String {
-        val langVal = tab.lang
-        val pathVal = tab.path
-        if (langVal == "auto" || langVal == "") {
-            return OsFormat.detect(pathVal)
+        if (tab.lang == "auto" || tab.lang == "") {
+            return OsFormat.detect(tab.path)
         }
-        return langVal
+        return tab.lang
     }
 
     fun addUntitled() {
@@ -260,16 +227,12 @@ class NotepadWorkspace {
 
     fun openFile(relPath: String) {
         val clean = OsPath.normalize(relPath)
-        val list = this.tabs
-        var i: Int = 0
-        while (i < list.size()) {
-            val existing = list[i]
+        for (existing in this.tabs) {
             if (existing.path == clean) {
                 this.activeTabId = existing.id
                 this.persist()
                 return
             }
-            i = i + 1
         }
         try {
             val text = OsFs.readText(clean)
@@ -321,15 +284,13 @@ class NotepadWorkspace {
     }
 
     fun saveTabItem(tab: TabItem): Bool {
-        val tabPath = tab.path
-        val tabText = tab.text
         try {
-            OsFs.writeText(tabPath, tabText)
-            tab.saved = tabText
-            Os.notify("Đã lưu " + tabPath)
+            OsFs.writeText(tab.path, tab.text)
+            tab.saved = tab.text
+            Os.notify("Đã lưu " + tab.path)
             return true
         } catch (e) {
-            Os.notify("Không thể lưu " + tabPath, Tone.ERROR)
+            Os.notify("Không thể lưu " + tab.path, Tone.ERROR)
             return false
         }
     }
@@ -337,22 +298,17 @@ class NotepadWorkspace {
     fun saveActiveTab() {
         val idx = this.activeTabIndex()
         if (idx < 0) { return }
-        val list = this.tabs
-        this.saveTabItem(list[idx])
+        this.saveTabItem(this.tabs[idx])
         this.persist()
     }
 
     fun saveAllTabs() {
-        val list = this.tabs
         var savedCount: Int = 0
-        var i: Int = 0
-        while (i < list.size()) {
-            val tab = list[i]
+        for (tab in this.tabs) {
             if (tab.text != tab.saved) {
                 this.saveTabItem(tab)
                 savedCount = savedCount + 1
             }
-            i = i + 1
         }
         if (savedCount == 0) {
             Os.notify("Tất cả tệp đều đã lưu")
@@ -380,11 +336,9 @@ class NotepadWorkspace {
     fun formatActiveTab() {
         val idx = this.activeTabIndex()
         if (idx < 0) { return }
-        val list = this.tabs
-        val tab = list[idx]
+        val tab = this.tabs[idx]
         val lang = this.resolvedLang(tab)
-        val curText = tab.text
-        tab.text = OsFormat.code(curText, lang)
+        tab.text = OsFormat.code(tab.text, lang)
         this.persist()
         Os.notify("Đã định dạng theo chuẩn " + lang.toUpperCase())
     }
@@ -392,11 +346,9 @@ class NotepadWorkspace {
     fun minifyActiveJson() {
         val idx = this.activeTabIndex()
         if (idx < 0) { return }
-        val list = this.tabs
-        val tab = list[idx]
-        val curText = tab.text
+        val tab = this.tabs[idx]
         try {
-            tab.text = OsFormat.minifyJson(curText)
+            tab.text = OsFormat.minifyJson(tab.text)
             this.persist()
             Os.notify("Đã thu gọn JSON")
         } catch (e) {
@@ -407,10 +359,8 @@ class NotepadWorkspace {
     fun replaceAllInActive() {
         val idx = this.activeTabIndex()
         if (idx < 0 || this.findQuery == "") { return }
-        val list = this.tabs
-        val tab = list[idx]
-        val curText = tab.text
-        val res = OsText.replaceAll(curText, this.findQuery, this.replaceQuery, false)
+        val tab = this.tabs[idx]
+        val res = OsText.replaceAll(tab.text, this.findQuery, this.replaceQuery, false)
         tab.text = res.text
         this.persist()
         Os.notify("Đã thay " + res.count.toString() + " vị trí")
@@ -424,14 +374,8 @@ class NotepadWorkspace {
         }
         val hits = OsSearch.findInFiles(dir = "", query = this.grepQuery, caseSensitive = false)
         var parsed: Array<SavedGrepHit> = []
-        var i: Int = 0
-        while (i < hits.size()) {
-            val h = hits[i]
-            val hp = h.path
-            val hl = h.line
-            val ht = h.text
-            parsed.add(SavedGrepHit(hp, hl, ht))
-            i = i + 1
+        for (h in hits) {
+            parsed.add(SavedGrepHit(h.path, h.line, h.text))
         }
         this.grepHits = parsed
         this.persist()
@@ -635,16 +579,9 @@ class NotepadApp extends Application {
             }
 
             var tabItems: String[] = []
-            var i: Int = 0
-            while (i < tabList.size()) {
-                val t = tabList[i]
-                val tid = t.id
-                val ttitle = t.title
-                val ttext = t.text
-                val tsaved = t.saved
-                val prefix = if (ttext != tsaved) "* " else ""
-                tabItems.add(Tab(tid, prefix + ttitle))
-                i = i + 1
+            for (t in tabList) {
+                val prefix = if (t.text != t.saved) "* " else ""
+                tabItems.add(Tab(t.id, prefix + t.title))
             }
 
             mainArea = Tabs(
@@ -689,17 +626,10 @@ class NotepadApp extends Application {
             0
         }
 
-        val hitList = this.ws.grepHits
         var grepItems: String[] = []
-        var g: Int = 0
-        while (g < hitList.size()) {
-            val h = hitList[g]
-            val hp = h.path
-            val hl = h.line
-            val ht = h.text
-            val lineStr = hl.toString()
-            grepItems.add(ListItem(hp + ":" + lineStr, ht, "Dòng " + lineStr, "Mở", Tone.INFO, hp))
-            g = g + 1
+        for (h in this.ws.grepHits) {
+            val lineStr = h.line.toString()
+            grepItems.add(ListItem(h.path + ":" + lineStr, h.text, "Dòng " + lineStr, "Mở", Tone.INFO, h.path))
         }
 
         return Column([

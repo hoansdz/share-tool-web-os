@@ -1,7 +1,9 @@
 import type { ProjectTemplate } from "./templates";
 
-const MODELS_ATL = `@import("os/editor")
+const MODELS_ATL = `@import("std/json")
+@import("os/editor")
 
+@json
 class NoteItem(
     var id: String,
     var title: String,
@@ -11,6 +13,7 @@ class NoteItem(
     var updatedAt: String
 )
 
+@json
 class LegacyScheduleItem(
     var id: String,
     var title: String,
@@ -22,6 +25,7 @@ class LegacyScheduleItem(
     var detail: String
 )
 
+@json
 class ScheduleItem(
     var id: String,
     var title: String,
@@ -39,6 +43,7 @@ class ScheduleItem(
     var lastRunResult: String
 )
 
+@json
 class QueueSnapshotItem(
     var id: String,
     var status: String,
@@ -47,6 +52,7 @@ class QueueSnapshotItem(
     var lastError: String
 )
 
+@json
 class TrashedNoteItem(
     var id: String,
     var title: String,
@@ -57,6 +63,7 @@ class TrashedNoteItem(
     var deletedAt: String
 )
 
+@json
 class ExecLogItem(
     var id: String,
     var scheduleId: String,
@@ -67,6 +74,28 @@ class ExecLogItem(
     var at: String,
     var timestampMs: Int
 )
+
+@json
+class LogResponseBody(
+    val status: String,
+    val httpCode: Int,
+    val message: String,
+    val timestamp: String
+)
+
+@json
+class DescriptionEntry(
+    val label: String,
+    val value: String
+)
+
+@json
+class NoteRefPayload(val noteId: String)
+
+fun buildNoteRefJson(noteId: String): String {
+    val json: Json = NoteRefPayload(noteId)
+    return json.toString()
+}
 
 enum NoteTab {
     NOTES,
@@ -362,21 +391,15 @@ fun safeShortId(raw: String, maxLen: Int): String {
     return raw.substring(0, maxLen)
 }
 
-fun jsonEscapeInline(raw: String): String {
-    return raw.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"").replace("\\n", "\\\\n")
-}
-
 fun buildLogResponseJson(status: String, detail: String, at: String): String {
     val code = when (status) {
-        "succeeded" -> "200"
-        "failed" -> "500"
-        "running" -> "202"
-        else -> "102"
+        "succeeded" -> 200
+        "failed" -> 500
+        "running" -> 202
+        else -> 102
     }
-    val safeDetail = jsonEscapeInline(detail)
-    val safeAt = jsonEscapeInline(at)
-    val raw = "{\\"status\\":\\"" + status + "\\",\\"httpCode\\":" + code + ",\\"message\\":\\"" + safeDetail + "\\",\\"timestamp\\":\\"" + safeAt + "\\"}"
-    return prettyJsonText(raw)
+    val json: Json = LogResponseBody(status, code, detail, at)
+    return prettyJsonText(json.toString())
 }
 
 fun noteTemplateTitle(templateKey: String): String {
@@ -400,10 +423,6 @@ fun noteTemplateContent(templateKey: String): String {
         "webhook" -> "## Thông tin kết nối\\n- Đích gọi: https://hooks.example.com/edge\\n- Phương thức: POST\\n\\n## Payload mẫu\\n\`\`\`json\\n{\\n  \\"event\\": \\"task_due\\",\\n  \\"source\\": \\"workspace\\"\\n}\\n\`\`\`"
         else -> "## Thành phần & Thời gian\\n- Thời gian: " + OsTime.local() + "\\n- Chủ đề: \\n\\n## Nội dung trao đổi\\n- \\n\\n## Việc cần làm\\n- [ ] Giao đầu việc tiếp theo\\n"
     }
-}
-
-fun buildDescriptionEntryJson(label: String, value: String): String {
-    return "{\\"label\\":\\"" + jsonEscapeInline(label) + "\\",\\"value\\":\\"" + jsonEscapeInline(value) + "\\"}"
 }
 `;
 
@@ -449,15 +468,7 @@ fun loadStoredNotes(): Array<NoteItem> {
     dropOldDbCopies()
     if (!OsData.exists(NOTES_FILE)) { return [] }
     try {
-        val raw = Json.decodeArrayFromString<NoteItem>(OsData.readText(NOTES_FILE))
-        var out: Array<NoteItem> = []
-        var i: Int = 0
-        while (i < raw.size()) {
-            val r = raw[i]
-            out.add(NoteItem(r.id + "", r.title + "", r.category + "", r.pinned, r.content + "", r.updatedAt + ""))
-            i = i + 1
-        }
-        return out
+        return Json.decodeArrayFromString<NoteItem>(OsData.readText(NOTES_FILE))
     } catch (e) {
         keepUnreadableFile(NOTES_FILE)
         return []
@@ -477,31 +488,19 @@ fun saveTrashedNotesList(items: Array<TrashedNoteItem>) {
 fun loadTrashedNotes(): Array<TrashedNoteItem> {
     if (!OsData.exists(TRASH_FILE)) { return [] }
     try {
-        val raw = Json.decodeArrayFromString<TrashedNoteItem>(OsData.readText(TRASH_FILE))
-        var out: Array<TrashedNoteItem> = []
-        var i: Int = 0
-        while (i < raw.size()) {
-            val r = raw[i]
-            out.add(TrashedNoteItem(r.id + "", r.title + "", r.category + "", r.pinned, r.content + "", r.updatedAt + "", r.deletedAt + ""))
-            i = i + 1
-        }
-        return out
+        return Json.decodeArrayFromString<TrashedNoteItem>(OsData.readText(TRASH_FILE))
     } catch (e) {
         return []
     }
 }
 
 fun saveTrashedNote(item: TrashedNoteItem) {
-    val tid = item.id + ""
     var next: Array<TrashedNoteItem> = [item]
     val existing = loadTrashedNotes()
-    var i: Int = 0
-    while (i < existing.size()) {
-        val r = existing[i]
-        if ((r.id + "") != tid) {
-            next.add(TrashedNoteItem(r.id + "", r.title + "", r.category + "", r.pinned, r.content + "", r.updatedAt + "", r.deletedAt + ""))
+    for (r in existing) {
+        if (r.id != item.id) {
+            next.add(r)
         }
-        i = i + 1
     }
     val listPayload: String = Json.encodeToString(next)
     OsData.writeText(TRASH_FILE, listPayload)
@@ -510,13 +509,10 @@ fun saveTrashedNote(item: TrashedNoteItem) {
 fun removeTrashedNote(id: String) {
     val existing = loadTrashedNotes()
     var kept: Array<TrashedNoteItem> = []
-    var i: Int = 0
-    while (i < existing.size()) {
-        val r = existing[i]
-        if ((r.id + "") != id) {
-            kept.add(TrashedNoteItem(r.id + "", r.title + "", r.category + "", r.pinned, r.content + "", r.updatedAt + "", r.deletedAt + ""))
+    for (r in existing) {
+        if (r.id != id) {
+            kept.add(r)
         }
-        i = i + 1
     }
     val listPayload: String = Json.encodeToString(kept)
     OsData.writeText(TRASH_FILE, listPayload)
@@ -534,14 +530,7 @@ fun saveExecLogsList(items: Array<ExecLogItem>) {
 fun loadExecLogs(): Array<ExecLogItem> {
     if (!OsData.exists(LOGS_FILE)) { return [] }
     try {
-        val raw = Json.decodeArrayFromString<ExecLogItem>(OsData.readText(LOGS_FILE))
-        var out: Array<ExecLogItem> = []
-        var i: Int = 0
-        while (i < raw.size()) {
-            val r = raw[i]
-            out.add(ExecLogItem(r.id + "", r.scheduleId + "", r.scheduleTitle + "", r.actionType + "", r.status + "", r.detail + "", r.at + "", r.timestampMs))
-            i = i + 1
-        }
+        var out = Json.decodeArrayFromString<ExecLogItem>(OsData.readText(LOGS_FILE))
         var a: Int = 0
         while (a < out.size()) {
             var b: Int = a + 1
@@ -566,8 +555,7 @@ fun appendExecLog(item: ExecLogItem) {
     val existing = loadExecLogs()
     var i: Int = 0
     while (i < existing.size() && i < 199) {
-        val prev = existing[i]
-        next.add(ExecLogItem(prev.id + "", prev.scheduleId + "", prev.scheduleTitle + "", prev.actionType + "", prev.status + "", prev.detail + "", prev.at + "", prev.timestampMs))
+        next.add(existing[i])
         i = i + 1
     }
     saveExecLogsList(next)
@@ -582,20 +570,18 @@ fun loadLegacySchedules(): Array<ScheduleItem> {
     try {
         val raw = Json.decodeArrayFromString<LegacyScheduleItem>(OsData.readText(LEGACY_SCHEDULES_FILE))
         var out: Array<ScheduleItem> = []
-        var i: Int = 0
-        while (i < raw.size()) {
-            val r = raw[i]
+        for (r in raw) {
             val qStatus = if (r.done) "cancelled" else "queued"
             out.add(
                 ScheduleItem(
-                    r.id + "",
-                    r.title + "",
-                    r.dueAt + "",
+                    r.id,
+                    r.title,
+                    r.dueAt,
                     r.repeatMinutes,
-                    r.priority + "",
-                    r.noteId + "",
+                    r.priority,
+                    r.noteId,
                     r.done,
-                    r.detail + "",
+                    r.detail,
                     "notify",
                     "",
                     "{}",
@@ -604,7 +590,6 @@ fun loadLegacySchedules(): Array<ScheduleItem> {
                     ""
                 )
             )
-            i = i + 1
         }
         return out
     } catch (e) {
@@ -617,31 +602,28 @@ fun loadStoredSchedules(): Array<ScheduleItem> {
         try {
             val raw = Json.decodeArrayFromString<ScheduleItem>(OsData.readText(SCHEDULES_FILE))
             var out: Array<ScheduleItem> = []
-            var i: Int = 0
-            while (i < raw.size()) {
-                val r = raw[i]
-                val actType = if ((r.actionType + "") == "") "notify" else (r.actionType + "")
-                val pJson = if ((r.payloadJson + "") == "") "{}" else (r.payloadJson + "")
-                val qStat = if ((r.queueStatus + "") == "") (if (r.done) "cancelled" else "queued") else (r.queueStatus + "")
+            for (r in raw) {
+                val actType = if (r.actionType == "") "notify" else r.actionType
+                val pJson = if (r.payloadJson == "") "{}" else r.payloadJson
+                val qStat = if (r.queueStatus == "") (if (r.done) "cancelled" else "queued") else r.queueStatus
                 out.add(
                     ScheduleItem(
-                        r.id + "",
-                        r.title + "",
-                        r.dueAt + "",
+                        r.id,
+                        r.title,
+                        r.dueAt,
                         r.repeatMinutes,
-                        r.priority + "",
-                        r.noteId + "",
+                        r.priority,
+                        r.noteId,
                         r.done,
-                        r.detail + "",
+                        r.detail,
                         actType,
-                        r.targetUrl + "",
+                        r.targetUrl,
                         pJson,
                         qStat,
-                        r.lastRunAt + "",
-                        r.lastRunResult + ""
+                        r.lastRunAt,
+                        r.lastRunResult
                     )
                 )
-                i = i + 1
             }
             return out
         } catch (e) {
@@ -662,29 +644,17 @@ fun saveStoredSchedules(items: Array<ScheduleItem>) {
 }
 
 fun enqueueScheduleItem(item: ScheduleItem) {
-    val sid = item.id + ""
-    val sTitle = item.title + ""
-    val sDue = item.dueAt + ""
-    val sRep = item.repeatMinutes
-    val sDet = item.detail + ""
-    val sAct = item.actionType + ""
-    val sUrl = item.targetUrl + ""
-    val sPayload = if ((item.payloadJson + "") == "") "{}" else (item.payloadJson + "")
-    val actEnum = actionTypeToEnum(sAct)
-    OsSchedule.enqueue(sid, sTitle, sDue, sRep, sDet, actEnum, sUrl, sPayload)
+    val sPayload = if (item.payloadJson == "") "{}" else item.payloadJson
+    OsSchedule.enqueue(item.id, item.title, item.dueAt, item.repeatMinutes, item.detail, actionTypeToEnum(item.actionType), item.targetUrl, sPayload)
 }
 
 fun syncScheduleAlarms(items: Array<ScheduleItem>) {
-    var i: Int = 0
-    while (i < items.size()) {
-        val s = items[i]
-        val sid = s.id
+    for (s in items) {
         if (s.done) {
-            OsSchedule.cancel(sid)
+            OsSchedule.cancel(s.id)
         } else {
             enqueueScheduleItem(s)
         }
-        i = i + 1
     }
 }
 
@@ -692,52 +662,25 @@ fun applyQueueSnapshot(items: Array<ScheduleItem>): Int {
     val rawJson = OsSchedule.listJson()
     if (rawJson == "" || rawJson == "[]") { return 0 }
     try {
-        val rawSnaps = Json.decodeArrayFromString<QueueSnapshotItem>(rawJson)
-        var snaps: Array<QueueSnapshotItem> = []
-        var k: Int = 0
-        while (k < rawSnaps.size()) {
-            val q = rawSnaps[k]
-            snaps.add(
-                QueueSnapshotItem(
-                    q.id + "",
-                    q.status + "",
-                    q.lastRunAt + "",
-                    q.lastResult + "",
-                    q.lastError + ""
-                )
-            )
-            k = k + 1
-        }
+        val snaps = Json.decodeArrayFromString<QueueSnapshotItem>(rawJson)
         var updatedCount: Int = 0
-        var i: Int = 0
-        while (i < items.size()) {
-            val sched = items[i]
-            val sid = sched.id
-            var j: Int = 0
-            while (j < snaps.size()) {
-                val snap = snaps[j]
-                val snapId = snap.id
-                if (snapId == sid) {
-                    val qStat = snap.status
-                    val qRunAt = snap.lastRunAt
-                    val qRes = snap.lastResult
-                    val qErr = snap.lastError
-                    if (qStat != "") {
-                        sched.queueStatus = qStat
+        for (sched in items) {
+            for (snap in snaps) {
+                if (snap.id == sched.id) {
+                    if (snap.status != "") {
+                        sched.queueStatus = snap.status
                     }
-                    if (qRunAt != "") {
-                        sched.lastRunAt = qRunAt
+                    if (snap.lastRunAt != "") {
+                        sched.lastRunAt = snap.lastRunAt
                     }
-                    if (qErr != "") {
-                        sched.lastRunResult = qErr
-                    } else if (qRes != "") {
-                        sched.lastRunResult = qRes
+                    if (snap.lastError != "") {
+                        sched.lastRunResult = snap.lastError
+                    } else if (snap.lastResult != "") {
+                        sched.lastRunResult = snap.lastResult
                     }
                     updatedCount = updatedCount + 1
                 }
-                j = j + 1
             }
-            i = i + 1
         }
         return updatedCount
     } catch (e) {
@@ -750,36 +693,19 @@ fun exportWorkspaceMarkdown(notes: Array<NoteItem>, schedules: Array<ScheduleIte
     val nowStr = OsTime.local()
     var md: String = "# Lịch & Tự động hóa WebOS\\n\\n"
     md = md + "Cập nhật: " + nowStr + "\\n\\n## Danh sách ghi chú (" + notes.size().toString() + ")\\n\\n"
-    var i: Int = 0
-    while (i < notes.size()) {
-        val n = notes[i]
-        val nTitle = n.title
-        val nCat = n.category
-        val nUpd = n.updatedAt
-        val nCont = n.content
+    for (n in notes) {
         val pinTag = if (n.pinned) " [Ghim]" else ""
-        md = md + "### " + nTitle + pinTag + "\\n"
-        md = md + "- Phân loại: " + nCat + " | Cập nhật: " + nUpd + "\\n\\n"
-        md = md + nCont + "\\n\\n---\\n\\n"
-        i = i + 1
+        md = md + "### " + n.title + pinTag + "\\n"
+        md = md + "- Phân loại: " + n.category + " | Cập nhật: " + n.updatedAt + "\\n\\n"
+        md = md + n.content + "\\n\\n---\\n\\n"
     }
     md = md + "## Lịch hẹn & Tác vụ tự động (" + schedules.size().toString() + ")\\n\\n"
-    var j: Int = 0
-    while (j < schedules.size()) {
-        val s = schedules[j]
-        val sTitle = s.title
-        val sDue = s.dueAt
-        val sRep = minutesToRepeatOption(s.repeatMinutes)
-        val sPri = s.priority
-        val sDet = s.detail
-        val sActBadge = actionTypeBadge(s.actionType)
-        val sQueue = queueStatusLabel(s.queueStatus)
+    for (s in schedules) {
         val mark = if (s.done) "[x]" else "[ ]"
-        md = md + "- " + mark + " **" + sTitle + "** — " + sDue + " (" + sRep + ", " + sActBadge + ", " + sQueue + ", Ưu tiên: " + sPri + ")\\n"
-        if (sDet != "") {
-            md = md + "  - " + sDet + "\\n"
+        md = md + "- " + mark + " **" + s.title + "** — " + s.dueAt + " (" + minutesToRepeatOption(s.repeatMinutes) + ", " + actionTypeBadge(s.actionType) + ", " + queueStatusLabel(s.queueStatus) + ", Ưu tiên: " + s.priority + ")\\n"
+        if (s.detail != "") {
+            md = md + "  - " + s.detail + "\\n"
         }
-        j = j + 1
     }
     val outPath = "Documents/ghi-chu-va-lich.md"
     OsFs.writeText(outPath, md)
@@ -1025,11 +951,11 @@ class NoteWorkspace {
         }
 
         if (this.schedules.size() > 0) {
-            this.selectScheduleForInspector(this.schedules[0].id + "")
+            this.selectScheduleForInspector(this.schedules[0].id)
         }
 
         if (this.execLogs.size() > 0) {
-            this.selectedLogId = this.execLogs[0].id + ""
+            this.selectedLogId = this.execLogs[0].id
         }
 
         if (this.draftDueAt == "") {
@@ -1142,8 +1068,7 @@ class NoteWorkspace {
         var next: Array<ExecLogItem> = [entry]
         var i: Int = 0
         while (i < this.execLogs.size() && i < 199) {
-            val prev = this.execLogs[i]
-            next.add(ExecLogItem(prev.id + "", prev.scheduleId + "", prev.scheduleTitle + "", prev.actionType + "", prev.status + "", prev.detail + "", prev.at + "", prev.timestampMs))
+            next.add(this.execLogs[i])
             i = i + 1
         }
         this.execLogs = next
@@ -1153,7 +1078,7 @@ class NoteWorkspace {
     fun findScheduleById(id: String): Int {
         var i: Int = 0
         while (i < this.schedules.size()) {
-            if ((this.schedules[i].id + "") == id) { return i }
+            if (this.schedules[i].id == id) { return i }
             i = i + 1
         }
         return -1
@@ -1167,25 +1092,16 @@ class NoteWorkspace {
             return
         }
         val s = this.schedules[idx]
-        val sid = s.id + ""
-        val sTitle = s.title + ""
-        val sDue = s.dueAt + ""
-        val sRep = s.repeatMinutes
-        val sPri = s.priority + ""
-        val sNote = s.noteId + ""
-        val sDet = s.detail + ""
-        val sAct = s.actionType + ""
-        val sUrl = s.targetUrl + ""
-        val sPayload = if ((s.payloadJson + "") == "") "{}" else (s.payloadJson + "")
-        this.selectedScheduleId = sid
-        this.inspTitle = sTitle
-        this.inspDueAt = sDue
-        this.inspRepeat = minutesToRepeatOption(sRep)
-        this.inspPriority = sPri
-        this.inspNoteId = sNote
-        this.inspDetail = sDet
-        this.inspAction = actionTypeToOption(sAct)
-        this.inspTargetUrl = sUrl
+        val sPayload = if (s.payloadJson == "") "{}" else s.payloadJson
+        this.selectedScheduleId = s.id
+        this.inspTitle = s.title
+        this.inspDueAt = s.dueAt
+        this.inspRepeat = minutesToRepeatOption(s.repeatMinutes)
+        this.inspPriority = s.priority
+        this.inspNoteId = s.noteId
+        this.inspDetail = s.detail
+        this.inspAction = actionTypeToOption(s.actionType)
+        this.inspTargetUrl = s.targetUrl
         this.inspPayloadJson = prettyJsonText(sPayload)
         this.inspPayloadError = validateJsonText(this.inspPayloadJson)
         this.inspJsonRev = this.inspJsonRev + 1
@@ -1247,7 +1163,7 @@ class NoteWorkspace {
         }
         var cleanPayload = this.inspPayloadJson.trim()
         if (cleanPayload == "") {
-            cleanPayload = if (this.inspNoteId != "") "{\\"noteId\\":\\"" + this.inspNoteId + "\\"}" else "{}"
+            cleanPayload = if (this.inspNoteId != "") buildNoteRefJson(this.inspNoteId) else "{}"
         }
         val repMins = repeatOptionToMinutes(this.inspRepeat)
         val idx = this.findScheduleById(this.selectedScheduleId)
@@ -1416,7 +1332,7 @@ class NoteWorkspace {
             else -> "\\n- Mục mới"
         }
         val target = this.notes[idx]
-        target.content = (target.content + "") + snippet
+        target.content = target.content + snippet
         target.updatedAt = OsTime.local()
         this.noteEditorRev = this.noteEditorRev + 1
         saveStoredNotes(this.notes)
@@ -1425,14 +1341,9 @@ class NoteWorkspace {
     fun duplicateSelectedNote() {
         val idx = this.selectedNoteIndex()
         if (idx < 0) { return }
-        val list = this.notes
-        val src = list[idx]
-        val srcTitle = src.title
-        val srcCat = src.category
-        val srcCont = src.content
+        val src = this.notes[idx]
         val copyId = this.nextId("n")
-        val nowLocal = OsTime.local()
-        val copyItem = NoteItem(copyId, srcTitle + " (bản sao)", srcCat, false, srcCont, nowLocal)
+        val copyItem = NoteItem(copyId, src.title + " (bản sao)", src.category, false, src.content, OsTime.local())
         this.notes.add(copyItem)
         this.selectedNoteId = copyId
         this.noteEditorRev = this.noteEditorRev + 1
@@ -1497,38 +1408,31 @@ class NoteWorkspace {
     fun deleteSelectedNote() {
         val idx = this.selectedNoteIndex()
         if (idx < 0) { return }
-        val list = this.notes
-        val victim = list[idx]
-        val targetId = victim.id + ""
+        val victim = this.notes[idx]
+        val targetId = victim.id
         val trashed = TrashedNoteItem(
             targetId,
-            victim.title + "",
-            victim.category + "",
+            victim.title,
+            victim.category,
             victim.pinned,
-            victim.content + "",
-            victim.updatedAt + "",
+            victim.content,
+            victim.updatedAt,
             OsTime.local()
         )
         saveTrashedNote(trashed)
         var nextTrash: Array<TrashedNoteItem> = [trashed]
-        var t: Int = 0
-        while (t < this.trash.size()) {
-            val oldT = this.trash[t]
-            if ((oldT.id + "") != targetId) {
-                nextTrash.add(TrashedNoteItem(oldT.id + "", oldT.title + "", oldT.category + "", oldT.pinned, oldT.content + "", oldT.updatedAt + "", oldT.deletedAt + ""))
+        for (oldT in this.trash) {
+            if (oldT.id != targetId) {
+                nextTrash.add(oldT)
             }
-            t = t + 1
         }
         this.trash = nextTrash
 
         var kept: Array<NoteItem> = []
-        var i: Int = 0
-        while (i < list.size()) {
-            val candidate = list[i]
+        for (candidate in this.notes) {
             if (candidate.id != targetId) {
                 kept.add(candidate)
             }
-            i = i + 1
         }
         this.notes = kept
         this.selectedNoteId = if (kept.size() > 0) kept[0].id else ""
@@ -1540,23 +1444,19 @@ class NoteWorkspace {
 
     fun restoreTrashedNote(id: String) {
         var remaining: Array<TrashedNoteItem> = []
-        var i: Int = 0
-        while (i < this.trash.size()) {
-            val t = this.trash[i]
-            val tid = t.id + ""
-            if (tid == id) {
-                val restored = NoteItem(tid, t.title + "", t.category + "", t.pinned, t.content + "", OsTime.local())
+        for (t in this.trash) {
+            if (t.id == id) {
+                val restored = NoteItem(t.id, t.title, t.category, t.pinned, t.content, OsTime.local())
                 this.notes.add(restored)
-                this.selectedNoteId = tid
+                this.selectedNoteId = t.id
                 this.noteEditorRev = this.noteEditorRev + 1
-                OsState.set("note.selected", tid)
-                removeTrashedNote(tid)
+                OsState.set("note.selected", t.id)
+                removeTrashedNote(t.id)
                 saveStoredNotes(this.notes)
-                this.showToast("Đã khôi phục ghi chú: " + (t.title + ""), Tone.INFO)
+                this.showToast("Đã khôi phục ghi chú: " + t.title, Tone.INFO)
             } else {
-                remaining.add(TrashedNoteItem(tid, t.title + "", t.category + "", t.pinned, t.content + "", t.updatedAt + "", t.deletedAt + ""))
+                remaining.add(t)
             }
-            i = i + 1
         }
         this.trash = remaining
     }
@@ -1564,14 +1464,10 @@ class NoteWorkspace {
     fun purgeTrashedNote(id: String) {
         removeTrashedNote(id)
         var remaining: Array<TrashedNoteItem> = []
-        var i: Int = 0
-        while (i < this.trash.size()) {
-            val t = this.trash[i]
-            val tid = t.id + ""
-            if (tid != id) {
-                remaining.add(TrashedNoteItem(tid, t.title + "", t.category + "", t.pinned, t.content + "", t.updatedAt + "", t.deletedAt + ""))
+        for (t in this.trash) {
+            if (t.id != id) {
+                remaining.add(t)
             }
-            i = i + 1
         }
         this.trash = remaining
         this.confirmPurgeId = ""
@@ -1637,21 +1533,17 @@ class NoteWorkspace {
     fun scheduleFromSelectedNote() {
         val idx = this.selectedNoteIndex()
         if (idx < 0) { return }
-        val list = this.notes
-        val note = list[idx]
-        val nTitle = note.title + ""
-        val nId = note.id + ""
-        val nCont = note.content + ""
-        val prefillDetail = if (nCont.trim() == "") ("Nhắc từ ghi chú: " + nTitle) else OsText.truncate(nCont.trim(), 500, "...")
+        val note = this.notes[idx]
+        val prefillDetail = if (note.content.trim() == "") ("Nhắc từ ghi chú: " + note.title) else OsText.truncate(note.content.trim(), 500, "...")
         this.editingScheduleId = ""
-        this.draftTitle = nTitle
-        this.draftNoteId = nId
+        this.draftTitle = note.title
+        this.draftNoteId = note.id
         this.draftDueAt = OsTime.addMinutes("", 15)
         this.draftPriority = "Cao"
         this.draftDetail = prefillDetail
         this.draftAction = "Thông báo hệ thống"
         this.draftTargetUrl = ""
-        this.draftPayloadJson = "{\\"noteId\\":\\"" + nId + "\\"}"
+        this.draftPayloadJson = buildNoteRefJson(note.id)
         this.draftPayloadError = ""
         this.saveDraftState()
         this.activeTab = NoteTab.SCHEDULE
@@ -1683,29 +1575,20 @@ class NoteWorkspace {
         val idx = this.findScheduleById(id)
         if (idx < 0) { return }
         val s = this.schedules[idx]
-        val sid = s.id + ""
-        val sTitle = s.title + ""
-        val sDue = s.dueAt + ""
-        val sRep = s.repeatMinutes
-        val sPri = s.priority + ""
-        val sNote = s.noteId + ""
-        val sDet = s.detail + ""
-        val sAct = s.actionType + ""
-        val sUrl = s.targetUrl + ""
-        val sPayload = if ((s.payloadJson + "") == "") "{}" else (s.payloadJson + "")
-        this.editingScheduleId = sid
-        this.draftTitle = sTitle
-        this.draftDueAt = sDue
-        this.draftRepeat = minutesToRepeatOption(sRep)
-        this.draftPriority = sPri
-        this.draftNoteId = sNote
-        this.draftDetail = sDet
-        this.draftAction = actionTypeToOption(sAct)
-        this.draftTargetUrl = sUrl
+        val sPayload = if (s.payloadJson == "") "{}" else s.payloadJson
+        this.editingScheduleId = s.id
+        this.draftTitle = s.title
+        this.draftDueAt = s.dueAt
+        this.draftRepeat = minutesToRepeatOption(s.repeatMinutes)
+        this.draftPriority = s.priority
+        this.draftNoteId = s.noteId
+        this.draftDetail = s.detail
+        this.draftAction = actionTypeToOption(s.actionType)
+        this.draftTargetUrl = s.targetUrl
         this.draftPayloadJson = sPayload
         this.draftPayloadError = validateJsonText(sPayload)
         this.saveDraftState()
-        this.selectScheduleForInspector(sid)
+        this.selectScheduleForInspector(s.id)
         this.taskModalOpen = true
     }
 
@@ -1738,16 +1621,13 @@ class NoteWorkspace {
         }
         var cleanPayload = this.draftPayloadJson.trim()
         if (cleanPayload == "") {
-            cleanPayload = if (this.draftNoteId != "") "{\\"noteId\\":\\"" + this.draftNoteId + "\\"}" else "{}"
+            cleanPayload = if (this.draftNoteId != "") buildNoteRefJson(this.draftNoteId) else "{}"
         }
         val repMins = repeatOptionToMinutes(this.draftRepeat)
         var savedId = this.editingScheduleId
 
         if (this.editingScheduleId != "") {
-            val list = this.schedules
-            var i: Int = 0
-            while (i < list.size()) {
-                val s = list[i]
+            for (s in this.schedules) {
                 if (s.id == this.editingScheduleId) {
                     s.title = cleanTitle
                     s.dueAt = cleanDue
@@ -1762,7 +1642,6 @@ class NoteWorkspace {
                     s.queueStatus = "queued"
                     enqueueScheduleItem(s)
                 }
-                i = i + 1
             }
             this.showToast("Đã cập nhật tác vụ hẹn giờ: " + cleanTitle)
         } else {
@@ -1800,12 +1679,8 @@ class NoteWorkspace {
     }
 
     fun toggleScheduleDone(id: String) {
-        val list = this.schedules
-        var i: Int = 0
-        while (i < list.size()) {
-            val s = list[i]
-            val sid = s.id
-            if (sid == id) {
+        for (s in this.schedules) {
+            if (s.id == id) {
                 s.done = !s.done
                 if (s.done) {
                     s.queueStatus = "cancelled"
@@ -1817,17 +1692,12 @@ class NoteWorkspace {
                 saveStoredSchedules(this.schedules)
                 return
             }
-            i = i + 1
         }
     }
 
     fun setScheduleActive(id: String, active: Bool) {
-        val list = this.schedules
-        var i: Int = 0
-        while (i < list.size()) {
-            val s = list[i]
-            val sid = s.id
-            if (sid == id) {
+        for (s in this.schedules) {
+            if (s.id == id) {
                 s.done = !active
                 if (active) {
                     s.queueStatus = "queued"
@@ -1839,17 +1709,12 @@ class NoteWorkspace {
                 saveStoredSchedules(this.schedules)
                 return
             }
-            i = i + 1
         }
     }
 
     fun snoozeSchedule(id: String, mins: Int) {
-        val list = this.schedules
-        var i: Int = 0
-        while (i < list.size()) {
-            val s = list[i]
-            val sid = s.id
-            if (sid == id) {
+        for (s in this.schedules) {
+            if (s.id == id) {
                 val nextDue = OsTime.addMinutes("", mins)
                 s.dueAt = nextDue
                 s.done = false
@@ -1862,7 +1727,6 @@ class NoteWorkspace {
                 this.showToast("Đã hoãn lịch tới " + nextDue)
                 return
             }
-            i = i + 1
         }
     }
 
@@ -1897,16 +1761,12 @@ class NoteWorkspace {
 
     fun runScheduleNow(id: String) {
         val ok = OsSchedule.runNow(id)
-        val list = this.schedules
         var targetTitle: String = id
         var targetAction: String = "notify"
-        var i: Int = 0
-        while (i < list.size()) {
-            val s = list[i]
-            val sid = s.id
-            if (sid == id) {
-                targetTitle = s.title + ""
-                targetAction = s.actionType + ""
+        for (s in this.schedules) {
+            if (s.id == id) {
+                targetTitle = s.title
+                targetAction = s.actionType
                 if (ok) {
                     s.queueStatus = "running"
                 } else {
@@ -1914,7 +1774,6 @@ class NoteWorkspace {
                     s.lastRunResult = "Không thể kích hoạt tác vụ"
                 }
             }
-            i = i + 1
         }
         if (!ok) {
             this.recordLog(id, targetTitle, targetAction, "failed", "Không kích hoạt được tác vụ ngay lúc này")
@@ -1931,14 +1790,10 @@ class NoteWorkspace {
 
     fun syncQueueStatuses() {
         val updated = applyQueueSnapshot(this.schedules)
-        var i: Int = 0
-        while (i < this.schedules.size()) {
-            val s = this.schedules[i]
-            val qs = s.queueStatus + ""
-            if (qs == "failed" || qs == "succeeded") {
-                this.recordLog(s.id + "", s.title + "", s.actionType + "", qs, s.lastRunResult + "")
+        for (s in this.schedules) {
+            if (s.queueStatus == "failed" || s.queueStatus == "succeeded") {
+                this.recordLog(s.id, s.title, s.actionType, s.queueStatus, s.lastRunResult)
             }
-            i = i + 1
         }
         saveStoredSchedules(this.schedules)
         this.lastSyncAt = extractTimePart(OsTime.local())
@@ -1946,15 +1801,11 @@ class NoteWorkspace {
     }
 
     fun deleteSchedule(id: String) {
-        val list = this.schedules
         var kept: Array<ScheduleItem> = []
-        var i: Int = 0
-        while (i < list.size()) {
-            val s = list[i]
+        for (s in this.schedules) {
             if (s.id != id) {
                 kept.add(s)
             }
-            i = i + 1
         }
         this.schedules = kept
         OsSchedule.cancel(id)
@@ -1963,7 +1814,7 @@ class NoteWorkspace {
         }
         if (this.selectedScheduleId == id) {
             if (kept.size() > 0) {
-                this.selectScheduleForInspector(kept[0].id + "")
+                this.selectScheduleForInspector(kept[0].id)
             } else {
                 this.selectedScheduleId = ""
             }
@@ -1987,6 +1838,7 @@ class NoteWorkspace {
 `;
 
 const MAIN_ATL = `// Lịch & Tự động hóa — viết 100% bằng Autolang Design System kèm hàng đợi Edge Function
+@import("std/json")
 @import("lib/models")
 @import("lib/storage")
 @import("lib/state")
@@ -2056,17 +1908,11 @@ class NoteScheduleApp extends Application {
 
     fun filteredNotes(): Array<NoteItem> {
         val needle = this.ws.noteSearch.trim().toLowerCase()
-        val notesArr = this.ws.notes
         var pinnedList: Array<NoteItem> = []
         var normalList: Array<NoteItem> = []
-        var i: Int = 0
-        while (i < notesArr.size()) {
-            val n = notesArr[i]
-            val nCat = n.category
-            val nTitle = n.title
-            val nCont = n.content
-            val catOk = this.ws.noteCategory == "Tất cả" || nCat == this.ws.noteCategory
-            val textOk = needle == "" || nTitle.toLowerCase().contains(needle) || nCont.toLowerCase().contains(needle)
+        for (n in this.ws.notes) {
+            val catOk = this.ws.noteCategory == "Tất cả" || n.category == this.ws.noteCategory
+            val textOk = needle == "" || n.title.toLowerCase().contains(needle) || n.content.toLowerCase().contains(needle)
             if (catOk && textOk) {
                 if (n.pinned) {
                     pinnedList.add(n)
@@ -2074,44 +1920,32 @@ class NoteScheduleApp extends Application {
                     normalList.add(n)
                 }
             }
-            i = i + 1
         }
         var out: Array<NoteItem> = []
-        var p: Int = 0
-        while (p < pinnedList.size()) {
-            out.add(pinnedList[p])
-            p = p + 1
+        for (p in pinnedList) {
+            out.add(p)
         }
-        var k: Int = 0
-        while (k < normalList.size()) {
-            out.add(normalList[k])
-            k = k + 1
+        for (k in normalList) {
+            out.add(k)
         }
         return out
     }
 
     fun buildNoteCard(item: NoteItem): Widget {
-        val nId = item.id + ""
-        val nTitle = item.title + ""
-        val nCat = item.category + ""
-        val nUpd = item.updatedAt + ""
-        val nCont = item.content + ""
-        val nPin = item.pinned
-        val isSel = nId == this.ws.selectedNoteId
+        val isSel = item.id == this.ws.selectedNoteId
         val borderCol = if (isSel) Theme.ACCENT else Theme.BORDER
-        val bgCol = Theme.SURFACE
-        val titlePrefix = if (nPin) "Ghim · " else ""
-        val excerpt = previewText(nCont, 110)
+        val titlePrefix = if (item.pinned) "Ghim · " else ""
+        val excerpt = previewText(item.content, 110)
 
         return Column([
-            Text(titlePrefix + nTitle, Modifier(fontWeight = "600", fontSize = 13, color = Theme.TEXT)),
+            Text(titlePrefix + item.title, Modifier(fontWeight = "600", fontSize = 13, color = Theme.TEXT)),
             Row([
-                Tag(label = nCat, tone = if (nCat == "Ý tưởng") Tone.WARN else Tone.INFO),
+                Tag(label = item.category, tone = if (item.category == "Ý tưởng") Tone.WARN else Tone.INFO),
                 Spacer(Modifier(fill = 1)),
-                Muted(formatDisplayDateTime(nUpd))
+                Muted(formatDisplayDateTime(item.updatedAt))
             ], gap = 6),
             Muted(excerpt)
-        ], gap = 6, modifier = Modifier(background = bgCol, border = 1, borderColor = borderCol, rounded = 12, padding = 12), onClick = { this.ws.selectNote(nId) }, id = "note.card." + nId)
+        ], gap = 6, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = borderCol, rounded = 12, padding = 12), onClick = { this.ws.selectNote(item.id) }, id = "note.card." + item.id)
     }
 
     fun renderNoteCategoryChip(label: String): Widget {
@@ -2206,15 +2040,9 @@ class NoteScheduleApp extends Application {
         ], gap = 12, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 12, padding = 20))
 
         if (idx >= 0) {
-            val notesArr = this.ws.notes
-            val active = notesArr[idx]
-            val actId = safeShortId(active.id + "", 16)
-            val actTitle = active.title + ""
-            val actCat = active.category + ""
-            val actCont = active.content + ""
-            val actUpd = active.updatedAt + ""
-            val actPin = active.pinned
-            val stats = OsText.stats(actCont)
+            val active = this.ws.notes[idx]
+            val actId = safeShortId(active.id, 16)
+            val stats = OsText.stats(active.content)
 
             val contentWidget: Widget = if (this.ws.notePreviewMode) {
                 Column([
@@ -2229,13 +2057,13 @@ class NoteScheduleApp extends Application {
                         )
                     ], gap = 6, noWrap = true),
                     Scroll(height = 330, children = [
-                        if (actCont.trim() == "") Muted("Chưa có nội dung để xem trước.") else Markdown(actCont)
+                        if (active.content.trim() == "") Muted("Chưa có nội dung để xem trước.") else Markdown(active.content)
                     ])
                 ], gap = 8)
             } else {
                 RichTextEditor(
                     label = "",
-                    value = actCont,
+                    value = active.content,
                     placeholder = "Viết nội dung ghi chú tại đây (hỗ trợ Markdown)...",
                     height = 340,
                     id = "note.rt." + actId + "." + this.ws.noteEditorRev.toString(),
@@ -2263,7 +2091,7 @@ class NoteScheduleApp extends Application {
                 Row([
                     Input(
                         label = "",
-                        value = actTitle,
+                        value = active.title,
                         placeholder = "Nhập tiêu đề ghi chú...",
                         modifier = Modifier(fill = 1, fontSize = 18, fontWeight = "600"),
                         id = "note.title." + actId,
@@ -2277,9 +2105,9 @@ class NoteScheduleApp extends Application {
                         onClick = { this.ws.scheduleFromSelectedNote() }
                     ),
                     IconButton(
-                        icon = if (actPin) "pin-off" else "pin",
-                        label = if (actPin) "Bỏ ghim" else "Ghim",
-                        tone = if (actPin) ButtonTone.PRIMARY else ButtonTone.GHOST,
+                        icon = if (active.pinned) "pin-off" else "pin",
+                        label = if (active.pinned) "Bỏ ghim" else "Ghim",
+                        tone = if (active.pinned) ButtonTone.PRIMARY else ButtonTone.GHOST,
                         size = ButtonSize.SM,
                         onClick = { this.ws.togglePinSelected() }
                     ),
@@ -2300,8 +2128,8 @@ class NoteScheduleApp extends Application {
                     )
                 ], gap = 6),
                 Row([
-                    Muted("Cập nhật lúc: " + formatDisplayDateTime(actUpd)),
-                    Tag(label = actCat, tone = if (actCat == "Ý tưởng") Tone.WARN else Tone.INFO)
+                    Muted("Cập nhật lúc: " + formatDisplayDateTime(active.updatedAt)),
+                    Tag(label = active.category, tone = if (active.category == "Ý tưởng") Tone.WARN else Tone.INFO)
                 ], gap = 8),
                 contentWidget,
                 Row([
@@ -2317,32 +2145,24 @@ class NoteScheduleApp extends Application {
 
     fun countSchedulesUpcoming(): Int {
         var total: Int = 0
-        var i: Int = 0
-        while (i < this.ws.schedules.size()) {
-            val s = this.ws.schedules[i]
+        for (s in this.ws.schedules) {
             if (!s.done && !isScheduleOverdue(s)) { total = total + 1 }
-            i = i + 1
         }
         return total
     }
 
     fun countSchedulesOverdue(): Int {
         var total: Int = 0
-        var i: Int = 0
-        while (i < this.ws.schedules.size()) {
-            val s = this.ws.schedules[i]
+        for (s in this.ws.schedules) {
             if (!s.done && isScheduleOverdue(s)) { total = total + 1 }
-            i = i + 1
         }
         return total
     }
 
     fun countSchedulesDone(): Int {
         var total: Int = 0
-        var i: Int = 0
-        while (i < this.ws.schedules.size()) {
-            if (this.ws.schedules[i].done) { total = total + 1 }
-            i = i + 1
+        for (s in this.ws.schedules) {
+            if (s.done) { total = total + 1 }
         }
         return total
     }
@@ -2350,15 +2170,8 @@ class NoteScheduleApp extends Application {
     fun filteredSchedules(): Array<ScheduleItem> {
         val needle = this.ws.scheduleSearch.trim().toLowerCase()
         val chFilter = this.ws.scheduleChannelFilter
-        val schedArr = this.ws.schedules
         var out: Array<ScheduleItem> = []
-        var i: Int = 0
-        while (i < schedArr.size()) {
-            val s = schedArr[i]
-            val sTitle = s.title + ""
-            val sDet = s.detail + ""
-            val sTarget = s.targetUrl + ""
-            val sAct = s.actionType + ""
+        for (s in this.ws.schedules) {
             val overdue = isScheduleOverdue(s)
             val filterOk = when (this.ws.scheduleFilter) {
                 "Sắp tới" -> (!s.done && !overdue)
@@ -2367,29 +2180,25 @@ class NoteScheduleApp extends Application {
                 else -> true
             }
             val channelOk = when (chFilter) {
-                "Thông báo" -> sAct == "notify"
-                "Webhook" -> sAct == "webhook"
-                "Telegram" -> sAct == "telegram"
+                "Thông báo" -> s.actionType == "notify"
+                "Webhook" -> s.actionType == "webhook"
+                "Telegram" -> s.actionType == "telegram"
                 else -> true
             }
-            val searchOk = needle == "" || sTitle.toLowerCase().contains(needle) || sDet.toLowerCase().contains(needle) || sTarget.toLowerCase().contains(needle)
+            val searchOk = needle == "" || s.title.toLowerCase().contains(needle) || s.detail.toLowerCase().contains(needle) || s.targetUrl.toLowerCase().contains(needle)
             if (filterOk && channelOk && searchOk) {
                 out.add(s)
             }
-            i = i + 1
         }
         return out
     }
 
     fun tasksForDate(dateKey: String): Array<ScheduleItem> {
         var out: Array<ScheduleItem> = []
-        var i: Int = 0
-        while (i < this.ws.schedules.size()) {
-            val s = this.ws.schedules[i]
-            if (extractDatePart(s.dueAt + "") == dateKey) {
+        for (s in this.ws.schedules) {
+            if (extractDatePart(s.dueAt) == dateKey) {
                 out.add(s)
             }
-            i = i + 1
         }
         return out
     }
@@ -2410,66 +2219,54 @@ class NoteScheduleApp extends Application {
     }
 
     fun renderScheduleRow(item: ScheduleItem): Widget {
-        val sid = item.id + ""
-        val sTitle = item.title + ""
-        val sDue = item.dueAt + ""
-        val sRep = item.repeatMinutes
-        val sPri = item.priority + ""
-        val sNoteId = item.noteId + ""
-        val sDone = item.done
-        val sDet = item.detail + ""
-        val sAct = item.actionType + ""
-        val sTarget = item.targetUrl + ""
-        val sQStat = item.queueStatus + ""
-        val sLastRes = item.lastRunResult + ""
-        val isSel = sid == this.ws.selectedScheduleId
+        val isSel = item.id == this.ws.selectedScheduleId
 
         val statusText = scheduleStatusLabel(item)
-        val repText = minutesToRepeatOption(sRep)
-        val actBadge = actionTypeBadge(sAct)
-        val qLabel = queueStatusLabel(sQStat)
-        val qTone = queueStatusTone(sQStat)
+        val repText = minutesToRepeatOption(item.repeatMinutes)
+        val actBadge = actionTypeBadge(item.actionType)
+        val qLabel = queueStatusLabel(item.queueStatus)
+        val qTone = queueStatusTone(item.queueStatus)
 
         var actionButtons: Widget[] = [
-            Button(label = "Chạy thử ngay", tone = ButtonTone.PRIMARY, size = ButtonSize.SM, icon = "play", onClick = { this.ws.runScheduleNow(sid) }),
+            Button(label = "Chạy thử ngay", tone = ButtonTone.PRIMARY, size = ButtonSize.SM, icon = "play", onClick = { this.ws.runScheduleNow(item.id) }),
             Button(
                 label = "Cài đặt",
                 tone = if (isSel) ButtonTone.SECONDARY else ButtonTone.OUTLINE,
                 size = ButtonSize.SM,
-                onClick = { this.ws.selectScheduleForInspector(sid) }
+                onClick = { this.ws.selectScheduleForInspector(item.id) }
             ),
             Button(
-                label = if (sDone) "Mở lại" else "Hoàn thành",
+                label = if (item.done) "Mở lại" else "Hoàn thành",
                 tone = ButtonTone.GHOST,
                 size = ButtonSize.SM,
-                onClick = { this.ws.toggleScheduleDone(sid) }
+                onClick = { this.ws.toggleScheduleDone(item.id) }
             ),
-            Button(label = "Hoãn +15p", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.snoozeSchedule(sid, 15) })
+            Button(label = "Hoãn +15p", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.snoozeSchedule(item.id, 15) })
         ]
-        if (sNoteId != "") {
-            actionButtons.add(Button(label = "Ghi chú", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.openLinkedNote(sNoteId) }))
+        if (item.noteId != "") {
+            actionButtons.add(Button(label = "Ghi chú", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.openLinkedNote(item.noteId) }))
         }
-        actionButtons.add(Button(label = "Xóa", tone = ButtonTone.GHOST, size = ButtonSize.SM, modifier = Modifier(color = Theme.DANGER), onClick = { this.ws.deleteSchedule(sid) }))
+        actionButtons.add(Button(label = "Xóa", tone = ButtonTone.GHOST, size = ButtonSize.SM, modifier = Modifier(color = Theme.DANGER), onClick = { this.ws.deleteSchedule(item.id) }))
 
         var cardChildren: Widget[] = [
             Wrap([
-                Badge(label = actBadge, tone = if (sAct == "notify") Tone.INFO else Tone.WARN),
+                Badge(label = actBadge, tone = if (item.actionType == "notify") Tone.INFO else Tone.WARN),
                 Badge(label = qLabel, tone = qTone),
-                Badge(label = sPri, tone = priorityTone(sPri))
+                Badge(label = item.priority, tone = priorityTone(item.priority))
             ], gap = 6),
-            Text(formatDisplayDateTime(sDue) + "  ·  " + statusText + "  ·  " + repText),
-            if (sDet != "") Muted(OsText.truncate(sDet, 140, "...")) else Muted("Tự động chạy qua hàng đợi Edge Function khi đến giờ hẹn")
+            Text(formatDisplayDateTime(item.dueAt) + "  ·  " + statusText + "  ·  " + repText),
+            if (item.detail != "") Muted(OsText.truncate(item.detail, 140, "...")) else Muted("Tự động chạy qua hàng đợi Edge Function khi đến giờ hẹn")
         ]
-        if (sTarget != "") {
-            cardChildren.add(Muted("Đích: " + sTarget))
+        if (item.targetUrl != "") {
+            cardChildren.add(Muted("Đích: " + item.targetUrl))
         }
-        if (sLastRes != "") {
-            cardChildren.add(Muted("Kết quả gần nhất: " + sLastRes))
+        if (item.lastRunResult != "") {
+            cardChildren.add(Muted("Kết quả gần nhất: " + item.lastRunResult))
         }
         cardChildren.add(Wrap(actionButtons, gap = 6))
 
         return Card(
-            title = sTitle,
+            title = item.title,
             children = cardChildren,
             modifier = Modifier(
                 background = Theme.SURFACE,
@@ -2674,28 +2471,21 @@ class NoteScheduleApp extends Application {
     }
 
     fun renderDayDetailCard(item: ScheduleItem): Widget {
-        val sid = item.id + ""
-        val sTitle = item.title + ""
-        val sDue = item.dueAt + ""
-        val sRep = item.repeatMinutes
-        val sPri = item.priority + ""
-        val sDone = item.done
-        val sAct = item.actionType + ""
-        val repText = minutesToRepeatOption(sRep)
-        val statusText = if (sDone) "Hoàn thành" else scheduleStatusLabel(item)
+        val repText = minutesToRepeatOption(item.repeatMinutes)
+        val statusText = if (item.done) "Hoàn thành" else scheduleStatusLabel(item)
 
         return Column([
             Row([
-                Text(sTitle, Modifier(fontWeight = "600", fill = 1)),
-                Badge(label = actionTypeBadge(sAct), tone = Tone.INFO)
+                Text(item.title, Modifier(fontWeight = "600", fill = 1)),
+                Badge(label = actionTypeBadge(item.actionType), tone = Tone.INFO)
             ], gap = 6),
-            Muted(repText + ", " + extractTimePart(sDue)),
+            Muted(repText + ", " + extractTimePart(item.dueAt)),
             Row([
-                Badge(label = statusText, tone = if (sDone) Tone.INFO else scheduleTone(item)),
-                Badge(label = sPri, tone = priorityTone(sPri)),
+                Badge(label = statusText, tone = if (item.done) Tone.INFO else scheduleTone(item)),
+                Badge(label = item.priority, tone = priorityTone(item.priority)),
                 Spacer(Modifier(fill = 1)),
-                Button(label = "Chạy", tone = ButtonTone.OUTLINE, size = ButtonSize.SM, onClick = { this.ws.runScheduleNow(sid) }),
-                Button(label = "Sửa", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.editSchedule(sid) })
+                Button(label = "Chạy", tone = ButtonTone.OUTLINE, size = ButtonSize.SM, onClick = { this.ws.runScheduleNow(item.id) }),
+                Button(label = "Sửa", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.editSchedule(item.id) })
             ], gap = 4)
         ], gap = 6, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 10, padding = 10))
     }
@@ -2832,22 +2622,15 @@ class NoteScheduleApp extends Application {
         val anchor = this.ws.calendarAnchorDate
         val calMonth = if (this.ws.calendarMonth != "") this.ws.calendarMonth else extractMonthKey(anchor)
         var calEvents: String[] = []
-        var eIdx: Int = 0
-        while (eIdx < this.ws.schedules.size()) {
-            val s = this.ws.schedules[eIdx]
-            val sid = s.id + ""
-            val sTitle = s.title + ""
-            val sDue = s.dueAt + ""
-            val sDet = s.detail + ""
+        for (s in this.ws.schedules) {
             calEvents.add(CalendarEvent(
-                id = sid,
-                title = sTitle,
-                date = extractDatePart(sDue),
-                time = extractTimePart(sDue),
+                id = s.id,
+                title = s.title,
+                date = extractDatePart(s.dueAt),
+                time = extractTimePart(s.dueAt),
                 tone = scheduleTone(s),
-                description = sDet
+                description = s.detail
             ))
-            eIdx = eIdx + 1
         }
 
         val calendarPane = Column([
@@ -2865,10 +2648,8 @@ class NoteScheduleApp extends Application {
 
         val selectedTasks = this.tasksForDate(anchor)
         var detailCards: Widget[] = []
-        var dIdx: Int = 0
-        while (dIdx < selectedTasks.size()) {
-            detailCards.add(this.renderDayDetailCard(selectedTasks[dIdx]))
-            dIdx = dIdx + 1
+        for (task in selectedTasks) {
+            detailCards.add(this.renderDayDetailCard(task))
         }
         if (detailCards.size() == 0) {
             detailCards.add(EmptyState(
@@ -2929,44 +2710,35 @@ class NoteScheduleApp extends Application {
     fun buildAutomationPane(): Widget {
         val needle = this.ws.automationSearch.trim().toLowerCase()
         var activeCards: Widget[] = []
-        var i: Int = 0
-        while (i < this.ws.schedules.size()) {
-            val s = this.ws.schedules[i]
-            val sid = s.id + ""
-            val sTitle = s.title + ""
-            val sAct = s.actionType + ""
-            val sRep = s.repeatMinutes
-            val sDue = s.dueAt + ""
+        for (s in this.ws.schedules) {
             val sActive = !s.done
-            val sLastRun = s.lastRunAt + ""
-            val matchText = needle == "" || sTitle.toLowerCase().contains(needle) || actionChannelTag(sAct).toLowerCase().contains(needle)
+            val matchText = needle == "" || s.title.toLowerCase().contains(needle) || actionChannelTag(s.actionType).toLowerCase().contains(needle)
             if (matchText) {
-                val freqBadge = minutesToRepeatOption(sRep) + " · " + extractTimePart(sDue)
-                val statusLine = if (sActive) ("Hoạt động" + (if (sLastRun != "") " · Đã chạy " + sLastRun else " · Chờ kích hoạt")) else "Tạm dừng"
+                val freqBadge = minutesToRepeatOption(s.repeatMinutes) + " · " + extractTimePart(s.dueAt)
+                val statusLine = if (sActive) ("Hoạt động" + (if (s.lastRunAt != "") " · Đã chạy " + s.lastRunAt else " · Chờ kích hoạt")) else "Tạm dừng"
                 activeCards.add(Column([
                     Row([
-                        Text(sTitle, Modifier(fontWeight = "600", fontSize = 14, fill = 1)),
+                        Text(s.title, Modifier(fontWeight = "600", fontSize = 14, fill = 1)),
                         Switch(
                             label = "",
                             checked = sActive,
-                            id = "auto.toggle." + sid,
-                            onChange = { checked -> this.ws.setScheduleActive(sid, checked) }
+                            id = "auto.toggle." + s.id,
+                            onChange = { checked -> this.ws.setScheduleActive(s.id, checked) }
                         )
                     ], gap = 8),
                     Row([
-                        Badge(label = freqBadge, tone = if (sAct == "notify") Tone.INFO else Tone.WARN)
+                        Badge(label = freqBadge, tone = if (s.actionType == "notify") Tone.INFO else Tone.WARN)
                     ], gap = 4),
                     Muted(statusLine),
                     Divider(),
                     Row([
-                        Tag(label = actionChannelTag(sAct), tone = Tone.INFO),
+                        Tag(label = actionChannelTag(s.actionType), tone = Tone.INFO),
                         Spacer(Modifier(fill = 1)),
-                        Button(label = "Sửa", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.editSchedule(sid) }),
-                        Button(label = "Chạy thử", tone = ButtonTone.OUTLINE, size = ButtonSize.SM, icon = "play", onClick = { this.ws.runScheduleNow(sid) })
+                        Button(label = "Sửa", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.editSchedule(s.id) }),
+                        Button(label = "Chạy thử", tone = ButtonTone.OUTLINE, size = ButtonSize.SM, icon = "play", onClick = { this.ws.runScheduleNow(s.id) })
                     ], gap = 6)
                 ], gap = 8, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 12, padding = 14)))
             }
-            i = i + 1
         }
         val activeSectionContent: Widget = if (activeCards.size() == 0) {
             EmptyState(
@@ -3076,10 +2848,8 @@ class NoteScheduleApp extends Application {
 
     fun countLogsByStatus(targetStatus: String): Int {
         var total: Int = 0
-        var i: Int = 0
-        while (i < this.ws.execLogs.size()) {
-            if ((this.ws.execLogs[i].status + "") == targetStatus) { total = total + 1 }
-            i = i + 1
+        for (lg in this.ws.execLogs) {
+            if (lg.status == targetStatus) { total = total + 1 }
         }
         return total
     }
@@ -3088,7 +2858,7 @@ class NoteScheduleApp extends Application {
         var foundIdx: Int = -1
         var i: Int = 0
         while (i < logList.size()) {
-            if ((logList[i].id + "") == this.ws.selectedLogId) {
+            if (logList[i].id == this.ws.selectedLogId) {
                 foundIdx = i
             }
             i = i + 1
@@ -3106,38 +2876,31 @@ class NoteScheduleApp extends Application {
         }
 
         val lg = logList[foundIdx]
-        val lId = safeShortId(lg.id + "", 16)
-        val lSchedId = lg.scheduleId + ""
-        val lTitle = lg.scheduleTitle + ""
-        val lAct = lg.actionType + ""
-        val lStat = lg.status + ""
-        val lDet = lg.detail + ""
-        val lAt = lg.at + ""
+        val lId = safeShortId(lg.id, 16)
 
         var reqUrl = "Nội bộ hệ thống"
         var reqPayload = "{}"
-        val sIdx = this.ws.findScheduleById(lSchedId)
+        val sIdx = this.ws.findScheduleById(lg.scheduleId)
         if (sIdx >= 0) {
             val s = this.ws.schedules[sIdx]
-            val sUrl = s.targetUrl + ""
-            if (sUrl != "") { reqUrl = sUrl }
-            val sP = s.payloadJson + ""
-            if (sP != "") { reqPayload = prettyJsonText(sP) }
+            if (s.targetUrl != "") { reqUrl = s.targetUrl }
+            if (s.payloadJson != "") { reqPayload = prettyJsonText(s.payloadJson) }
         }
-        val respBody = buildLogResponseJson(lStat, lDet, lAt)
-        val descJson = "[" +
-            buildDescriptionEntryJson("Phương thức", logMethodLabel(lAct)) + "," +
-            buildDescriptionEntryJson("Mã trạng thái", logHttpBadge(lStat)) + "," +
-            buildDescriptionEntryJson("Loại tác vụ", actionTypeBadge(lAct)) + "," +
-            buildDescriptionEntryJson("Thời điểm", lAt) +
-        "]"
+        val respBody = buildLogResponseJson(lg.status, lg.detail, lg.at)
+        val descEntries: Array<DescriptionEntry> = [
+            DescriptionEntry("Phương thức", logMethodLabel(lg.actionType)),
+            DescriptionEntry("Mã trạng thái", logHttpBadge(lg.status)),
+            DescriptionEntry("Loại tác vụ", actionTypeBadge(lg.actionType)),
+            DescriptionEntry("Thời điểm", lg.at)
+        ]
+        val descJson: String = Json.encodeToString(descEntries)
 
         return Column([
             Row([
-                Text(lTitle, Modifier(fontWeight = "600", fontSize = 15, fill = 1)),
-                Badge(label = logHttpBadge(lStat), tone = queueStatusTone(lStat))
+                Text(lg.scheduleTitle, Modifier(fontWeight = "600", fontSize = 15, fill = 1)),
+                Badge(label = logHttpBadge(lg.status), tone = queueStatusTone(lg.status))
             ], gap = 8),
-            Muted("Thực thi lúc: " + lAt),
+            Muted("Thực thi lúc: " + lg.at),
             KeyValue(label = "Đích gọi URL", value = reqUrl, mono = true, copyable = true),
             DescriptionList(itemsJson = descJson, columns = 2),
             Row([
@@ -3191,8 +2954,8 @@ class NoteScheduleApp extends Application {
                     tone = ButtonTone.PRIMARY,
                     size = ButtonSize.SM,
                     icon = "play",
-                    disabled = lSchedId == "",
-                    onClick = { this.ws.runScheduleNow(lSchedId) }
+                    disabled = lg.scheduleId == "",
+                    onClick = { this.ws.runScheduleNow(lg.scheduleId) }
                 )
             ], gap = 8)
         ], gap = 8, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 12, padding = 14))
@@ -3202,18 +2965,12 @@ class NoteScheduleApp extends Application {
         val q = this.ws.logSearch.trim().toLowerCase()
         val sFilter = this.ws.logStatusFilter
         var filtered: Array<ExecLogItem> = []
-        var i: Int = 0
-        while (i < this.ws.execLogs.size()) {
-            val lg = this.ws.execLogs[i]
-            val lTitle = lg.scheduleTitle + ""
-            val lStat = lg.status + ""
-            val lDet = lg.detail + ""
-            val matchText = q == "" || lTitle.toLowerCase().contains(q) || lDet.toLowerCase().contains(q) || logHttpBadge(lStat).toLowerCase().contains(q)
-            val matchStat = sFilter == "Tất cả" || lStat == sFilter
+        for (lg in this.ws.execLogs) {
+            val matchText = q == "" || lg.scheduleTitle.toLowerCase().contains(q) || lg.detail.toLowerCase().contains(q) || logHttpBadge(lg.status).toLowerCase().contains(q)
+            val matchStat = sFilter == "Tất cả" || lg.status == sFilter
             if (matchText && matchStat) {
                 filtered.add(lg)
             }
-            i = i + 1
         }
 
         val totalAll = this.ws.execLogs.size()
@@ -3242,25 +2999,20 @@ class NoteScheduleApp extends Application {
         var j: Int = startIdx
         while (j < endIdx) {
             val lg = filtered[j]
-            val lid = lg.id + ""
-            val lTitle = lg.scheduleTitle + ""
-            val lAct = lg.actionType + ""
-            val lStat = lg.status + ""
-            val lAt = lg.at + ""
-            val isSel = lid == this.ws.selectedLogId || (this.ws.selectedLogId == "" && j == 0)
+            val isSel = lg.id == this.ws.selectedLogId || (this.ws.selectedLogId == "" && j == 0)
             logCards.add(Column([
                 Row([
-                    Badge(label = logHttpBadge(lStat), tone = queueStatusTone(lStat)),
-                    Text(lTitle, Modifier(fontWeight = "600", fill = 1)),
+                    Badge(label = logHttpBadge(lg.status), tone = queueStatusTone(lg.status)),
+                    Text(lg.scheduleTitle, Modifier(fontWeight = "600", fill = 1)),
                     Button(
                         label = "Chi tiết",
                         tone = if (isSel) ButtonTone.PRIMARY else ButtonTone.GHOST,
                         size = ButtonSize.SM,
-                        onClick = { this.ws.selectedLogId = lid }
+                        onClick = { this.ws.selectedLogId = lg.id }
                     )
                 ], gap = 8),
-                Muted(logMethodLabel(lAct) + " · " + extractTimePart(lAt) + " · " + actionTypeBadge(lAct) + " · " + queueStatusLabel(lStat))
-            ], gap = 4, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = if (isSel) Theme.ACCENT else Theme.BORDER, rounded = 10, padding = 10), onClick = { this.ws.selectedLogId = lid }, id = "log.card." + lid))
+                Muted(logMethodLabel(lg.actionType) + " · " + extractTimePart(lg.at) + " · " + actionTypeBadge(lg.actionType) + " · " + queueStatusLabel(lg.status))
+            ], gap = 4, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = if (isSel) Theme.ACCENT else Theme.BORDER, rounded = 10, padding = 10), onClick = { this.ws.selectedLogId = lg.id }, id = "log.card." + lg.id))
             j = j + 1
         }
         if (logCards.size() == 0) {
@@ -3316,34 +3068,27 @@ class NoteScheduleApp extends Application {
 
     fun buildTrashPane(): Widget {
         var cards: Widget[] = []
-        var i: Int = 0
-        while (i < this.ws.trash.size()) {
-            val t = this.ws.trash[i]
-            val tid = t.id + ""
-            val tTitle = t.title + ""
-            val tCat = t.category + ""
-            val tDel = t.deletedAt + ""
-            cards.add(Card(tTitle, [
+        for (t in this.ws.trash) {
+            cards.add(Card(t.title, [
                 Row([
-                    Tag(tCat, Tone.INFO),
-                    Muted("Xóa lúc: " + tDel),
+                    Tag(t.category, Tone.INFO),
+                    Muted("Xóa lúc: " + t.deletedAt),
                     Spacer(Modifier(fill = 1)),
                     Button(
                         label = "Khôi phục",
                         tone = ButtonTone.PRIMARY,
                         size = ButtonSize.SM,
-                        onClick = { this.ws.restoreTrashedNote(tid) }
+                        onClick = { this.ws.restoreTrashedNote(t.id) }
                     ),
                     Button(
                         label = "Xóa vĩnh viễn",
                         tone = ButtonTone.GHOST,
                         size = ButtonSize.SM,
                         modifier = Modifier(color = Theme.DANGER),
-                        onClick = { this.ws.confirmPurgeId = tid }
+                        onClick = { this.ws.confirmPurgeId = t.id }
                     )
                 ], gap = 6)
             ]))
-            i = i + 1
         }
         if (cards.size() == 0) {
             return EmptyState(
@@ -3566,16 +3311,14 @@ class NoteScheduleApp extends Application {
         var nIdx: Int = 0
         while (nIdx < this.ws.notes.size() && results.size() < 5) {
             val n = this.ws.notes[nIdx]
-            val nId = n.id + ""
-            val nTitle = n.title + ""
-            if (q == "" || nTitle.toLowerCase().contains(q)) {
+            if (q == "" || n.title.toLowerCase().contains(q)) {
                 results.add(Button(
-                    label = "Ghi chú: " + nTitle,
+                    label = "Ghi chú: " + n.title,
                     tone = ButtonTone.GHOST,
                     size = ButtonSize.SM,
                     modifier = Modifier(fillMaxWidth = true),
                     onClick = {
-                        this.ws.selectNote(nId)
+                        this.ws.selectNote(n.id)
                         this.ws.setTab("tab.notes")
                         this.ws.quickSearchOpen = false
                     }
@@ -3586,16 +3329,14 @@ class NoteScheduleApp extends Application {
         var sIdx: Int = 0
         while (sIdx < this.ws.schedules.size() && results.size() < 10) {
             val s = this.ws.schedules[sIdx]
-            val sId = s.id + ""
-            val sTitle = s.title + ""
-            if (q == "" || sTitle.toLowerCase().contains(q)) {
+            if (q == "" || s.title.toLowerCase().contains(q)) {
                 results.add(Button(
-                    label = "Tác vụ: " + sTitle,
+                    label = "Tác vụ: " + s.title,
                     tone = ButtonTone.GHOST,
                     size = ButtonSize.SM,
                     modifier = Modifier(fillMaxWidth = true),
                     onClick = {
-                        this.ws.selectScheduleForInspector(sId)
+                        this.ws.selectScheduleForInspector(s.id)
                         this.ws.setScheduleViewMode("Danh sách")
                         this.ws.setTab("tab.schedule")
                         this.ws.quickSearchOpen = false

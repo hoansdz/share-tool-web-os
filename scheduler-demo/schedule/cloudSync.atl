@@ -1,24 +1,23 @@
 @import("schedule/libs/DataProcessor")
 
 val input = getInput()
-val batchName: String = input.batchName
-val cacheKey: String = "sync:" + batchName
+val cacheKey: String = "sync:" + input.batchName
 
-OsTask.log("Bắt đầu xử lý batch: " + batchName)
+OsTask.log("Bắt đầu xử lý batch: " + input.batchName)
 OsTask.setProgress(20)
 
 val wasCached: Bool = OsCache.has(cacheKey)
 if (!wasCached) {
-    OsCache.set(cacheKey, batchName, 300)
+    OsCache.set(cacheKey, input.batchName, 300)
 }
 
-val summary: String = formatSummary(batchName, 1)
+val summary: String = formatSummary(input.batchName, 1)
 OsTemp.writeText("work/summary.txt", summary)
 OsTask.setProgress(60)
 
-val cloudPath: String = "reports/" + batchName + ".txt"
+val cloudPath: String = "reports/" + input.batchName + ".txt"
 OsCloud.writeText(cloudPath, summary)
-OsCloud.set("lastBatch", batchName)
+OsCloud.set("lastBatch", input.batchName)
 OsTask.setProgress(100)
 
-setOutput(summary, wasCached, cloudPath)
+setOutput(summary = summary, cached = wasCached, cloudPath = cloudPath)

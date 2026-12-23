@@ -37,20 +37,15 @@ fun computeUptimePercentForWindow(
 ): Double {
     var accessibleCount: Int = 0
     var knownCount: Int = 0
-    var i: Int = 0
-    while (i < checks.size()) {
-        val c = checks[i]
-        val cid = c.monitorId
-        val cStatus = c.status
-        if (cid == monitorId && c.timestamp >= windowStartMs && c.timestamp <= windowEndMs) {
-            if (isMonitoredKnownStatus(cStatus)) {
+    for (c in checks) {
+        if (c.monitorId == monitorId && c.timestamp >= windowStartMs && c.timestamp <= windowEndMs) {
+            if (isMonitoredKnownStatus(c.status)) {
                 knownCount = knownCount + 1
-                if (isAccessibleStatus(cStatus)) {
+                if (isAccessibleStatus(c.status)) {
                     accessibleCount = accessibleCount + 1
                 }
             }
         }
-        i = i + 1
     }
     if (knownCount == 0) {
         return 0.0
@@ -74,15 +69,10 @@ fun computeCoveragePercent(
     }
     val startMs = nowMs - windowMs
     var knownCount: Int = 0
-    var i: Int = 0
-    while (i < checks.size()) {
-        val c = checks[i]
-        val cid = c.monitorId
-        val cStatus = c.status
-        if (cid == monitorId && c.timestamp >= startMs && isMonitoredKnownStatus(cStatus)) {
+    for (c in checks) {
+        if (c.monitorId == monitorId && c.timestamp >= startMs && isMonitoredKnownStatus(c.status)) {
             knownCount = knownCount + 1
         }
-        i = i + 1
     }
     val pct = (knownCount.toDouble() / expectedChecks.toDouble()) * 100.0
     if (pct > 100.0) {
@@ -93,10 +83,8 @@ fun computeCoveragePercent(
 
 fun sortIntsAscending(values: Array<Int>): Array<Int> {
     var arr: Array<Int> = []
-    var i: Int = 0
-    while (i < values.size()) {
-        arr.add(values[i])
-        i = i + 1
+    for (v in values) {
+        arr.add(v)
     }
     var n: Int = arr.size()
     var a: Int = 0
@@ -151,14 +139,10 @@ fun computeMonitorStats(
     var totalChecks: Int = 0
     var failCount: Int = 0
 
-    var i: Int = 0
-    while (i < checks.size()) {
-        val c = checks[i]
-        val cid = c.monitorId
-        val cStatus = c.status
-        if (cid == mid) {
+    for (c in checks) {
+        if (c.monitorId == mid) {
             totalChecks = totalChecks + 1
-            if (cStatus == "DOWN") {
+            if (c.status == "DOWN") {
                 failCount = failCount + 1
             }
             if (c.durationMs > 0) {
@@ -172,7 +156,6 @@ fun computeMonitorStats(
                 }
             }
         }
-        i = i + 1
     }
 
     var avgLatency: Int = 0
@@ -201,13 +184,9 @@ fun computeMonitorStats(
 
 fun buildUptimeSparkValues(checks: Array<CheckResult>, monitorId: String, maxPoints: Int): Array<Double> {
     var matching: Array<Double> = []
-    var i: Int = 0
-    while (i < checks.size()) {
-        val c = checks[i]
-        val cid = c.monitorId
-        val cStatus = c.status
-        if (cid == monitorId) {
-            val score = when (cStatus) {
+    for (c in checks) {
+        if (c.monitorId == monitorId) {
+            val score = when (c.status) {
                 "UP" -> 100.0
                 "DEGRADED" -> 60.0
                 "DOWN" -> 5.0
@@ -215,7 +194,6 @@ fun buildUptimeSparkValues(checks: Array<CheckResult>, monitorId: String, maxPoi
             }
             matching.add(score)
         }
-        i = i + 1
     }
     if (matching.size() <= maxPoints) {
         return matching
@@ -232,14 +210,10 @@ fun buildUptimeSparkValues(checks: Array<CheckResult>, monitorId: String, maxPoi
 
 fun buildLatencySeriesValues(checks: Array<CheckResult>, monitorId: String, maxPoints: Int): Array<Double> {
     var matching: Array<Double> = []
-    var i: Int = 0
-    while (i < checks.size()) {
-        val c = checks[i]
-        val cid = c.monitorId
-        if (cid == monitorId && c.durationMs > 0) {
+    for (c in checks) {
+        if (c.monitorId == monitorId && c.durationMs > 0) {
             matching.add(c.durationMs.toDouble())
         }
-        i = i + 1
     }
     if (matching.size() <= maxPoints) {
         return matching

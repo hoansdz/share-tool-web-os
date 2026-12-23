@@ -175,18 +175,14 @@ class UptimeMonitorApp extends Application {
                 i = i + 1
                 continue
             }
-            val tName = m.taskName
             try {
-                val rawOut = OsScheduler.getOutput("checkMonitor", tName)
+                val rawOut = OsScheduler.getOutput("checkMonitor", m.taskName)
                 if (rawOut != "") {
                     val out = Json.decodeFromString<ScheduleCheckOutput>(rawOut)
                     val outRunId = if (out.runId != "") out.runId else out.checkedAt
                     val outCheckedAtMs = if (out.checkedAtMs > 0) out.checkedAtMs else nowMs
-                    val outStatus = out.status
-                    val outErr = out.errorType
-                    val outErrMsg = out.error
                     if (outRunId != "" && !this.hasHistoryRun(m.id, outRunId)) {
-                        this.applyCheckResult(i, outRunId, outStatus, out.statusCode, out.durationMs, out.attempts, outErr, outErrMsg, outCheckedAtMs)
+                        this.applyCheckResult(i, outRunId, out.status, out.statusCode, out.durationMs, out.attempts, out.errorType, out.error, outCheckedAtMs)
                         changed = true
                     }
                 }
@@ -412,12 +408,10 @@ class UptimeMonitorApp extends Application {
                 monitorName = testName,
                 testOnly = true
             ).start { res ->
-                val resStatus = res.status + ""
-                val resErr = res.error + ""
-                if (resStatus == "UP" || resStatus == "DEGRADED") {
+                if (res.status == "UP" || res.status == "DEGRADED") {
                     self.testResultText = "Kết nối thành công từ Scheduler Server · HTTP " + res.statusCode.toString() + " · " + formatDurationMs(res.durationMs)
                 } else {
-                    self.testResultText = "Kết nối thất bại (" + resStatus + "): " + resErr
+                    self.testResultText = "Kết nối thất bại (" + res.status + "): " + res.error
                 }
             }
             if (this.testResultText == "") {
@@ -638,14 +632,10 @@ class UptimeMonitorApp extends Application {
         }
 
         var nextMonitors: Array<MonitorConfig> = []
-        var i: Int = 0
-        while (i < this.monitors.size()) {
-            val m = this.monitors[i]
-            val cid = m.id
-            if (cid != monitorId) {
+        for (m in this.monitors) {
+            if (m.id != monitorId) {
                 nextMonitors.add(m)
             }
-            i = i + 1
         }
         this.monitors = nextMonitors
         saveMonitors(this.monitors)
@@ -662,9 +652,7 @@ class UptimeMonitorApp extends Application {
         var synced: Int = 0
         var deletedPending: Int = 0
         var remaining: Array<MonitorConfig> = []
-        var i: Int = 0
-        while (i < this.monitors.size()) {
-            val m = this.monitors[i]
+        for (m in this.monitors) {
             if (m.syncStatus == "PENDING_DELETE" || m.lastStatus == "PENDING_DELETE") {
                 if (removeMonitorTask(m.taskName)) {
                     deletedPending = deletedPending + 1
@@ -680,7 +668,6 @@ class UptimeMonitorApp extends Application {
                 }
                 remaining.add(m)
             }
-            i = i + 1
         }
         this.monitors = remaining
         saveMonitors(this.monitors)
@@ -769,14 +756,10 @@ class UptimeMonitorApp extends Application {
         val modalTitle = if (this.editingId == "") "Thêm Monitor" else "Chỉnh sửa Monitor"
 
         var openIncidentCount: Int = 0
-        var i: Int = 0
-        while (i < this.incidents.size()) {
-            val inc = this.incidents[i]
-            val st = inc.status
-            if (st == "OPEN") {
+        for (inc in this.incidents) {
+            if (inc.status == "OPEN") {
                 openIncidentCount = openIncidentCount + 1
             }
-            i = i + 1
         }
         val incBadge = if (openIncidentCount > 0) openIncidentCount.toString() else ""
 

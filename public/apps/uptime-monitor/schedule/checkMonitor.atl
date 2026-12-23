@@ -3,29 +3,20 @@
 @import("schedule/libs/HttpChecker")
 @import("schedule/libs/IncidentManager")
 
-val inp = getInput()
-val monitorId: String = inp.monitorId
-val targetUrl: String = inp.url
-val method: String = inp.method
-val timeoutSec: Int = inp.timeoutSeconds
-val retryCount: Int = inp.retryCount
-val expectedMin: Int = inp.expectedStatusMin
-val expectedMax: Int = inp.expectedStatusMax
-val slowThreshold: Int = inp.slowThresholdMs
-val monitorName: String = if (inp.monitorName != "") inp.monitorName else monitorId
-val testOnly: Bool = inp.testOnly
+val input = getInput()
+val monitorName: String = if (input.monitorName != "") input.monitorName else input.monitorId
 
 OsTask.setProgress(15)
 OsTask.setMessage("Đang kiểm tra kết nối máy chủ đích")
 
 val check = performHttpCheckWithRetry(
-    targetUrl,
-    method,
-    timeoutSec,
-    retryCount,
-    expectedMin,
-    expectedMax,
-    slowThreshold
+    input.url,
+    input.method,
+    input.timeoutSeconds,
+    input.retryCount,
+    input.expectedStatusMin,
+    input.expectedStatusMax,
+    input.slowThresholdMs
 )
 
 OsTask.setProgress(75)
@@ -34,10 +25,10 @@ val runId: String = OsTask.getRunId()
 val checkedAtMs: Int = OsTask.now()
 val checkedAtStr: String = OsTask.iso()
 
-if (!testOnly) {
-    val statusPath = "uptime/status/" + monitorId + ".json"
+if (!input.testOnly) {
+    val statusPath = "uptime/status/" + input.monitorId + ".json"
     val statusRecord = CheckResult(
-        monitorId,
+        input.monitorId,
         runId,
         checkedAtMs,
         check.status,
@@ -47,18 +38,19 @@ if (!testOnly) {
         check.errorType,
         check.error
     )
-    val statusJson: String = Json.encodeToString(statusRecord)
+    val statusJsonObj: Json = statusRecord
+    val statusJson: String = statusJsonObj.toString()
 
     try {
-        OsCache.set("uptime:status:" + monitorId, statusJson, 3600)
+        OsCache.set("uptime:status:" + input.monitorId, statusJson, 3600)
     } catch (e) {
         OsTask.log("Không thể cập nhật OsCache")
     }
 
     try {
         OsCloud.writeText(statusPath, statusJson)
-        updateIncidentForCheck(monitorId, monitorName, check.status, check.errorType, checkedAtMs, runId)
-        val checksPath = "uptime/checks/" + monitorId + ".json"
+        updateIncidentForCheck(input.monitorId, monitorName, check.status, check.errorType, checkedAtMs, runId)
+        val checksPath = "uptime/checks/" + input.monitorId + ".json"
         var canWriteChecks: Bool = true
         var existingChecks: Array<CheckResult> = []
         try {
@@ -104,14 +96,14 @@ OsTask.setProgress(100)
 OsTask.setMessage("Hoàn tất kiểm tra: " + check.status)
 
 setOutput(
-    monitorId,
-    check.status,
-    check.statusCode,
-    check.durationMs,
-    checkedAtStr,
-    check.attempts,
-    check.errorType,
-    check.error,
-    runId,
-    checkedAtMs
+    monitorId = input.monitorId,
+    status = check.status,
+    statusCode = check.statusCode,
+    durationMs = check.durationMs,
+    checkedAt = checkedAtStr,
+    attempts = check.attempts,
+    errorType = check.errorType,
+    error = check.error,
+    runId = runId,
+    checkedAtMs = checkedAtMs
 )

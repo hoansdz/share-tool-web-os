@@ -1,15 +1,9 @@
 @import("std/json")
 @import("shared/models")
 
-class CleanupOutput(
-    var deletedChecks: Int,
-    var deletedIncidents: Int,
-    var cleanedAt: String
-)
-
-val inp = getInput()
-val checkRetentionDays: Int = if (inp.retentionDays > 0) inp.retentionDays else 7
-val incidentRetentionDays: Int = if (inp.incidentRetentionDays > 0) inp.incidentRetentionDays else 90
+val input = getInput()
+val checkRetentionDays: Int = if (input.retentionDays > 0) input.retentionDays else 7
+val incidentRetentionDays: Int = if (input.incidentRetentionDays > 0) input.incidentRetentionDays else 90
 val nowMs: Int = OsTask.now()
 val cleanedAtIso: String = OsTask.iso()
 val checkCutoffMs: Int = nowMs - (checkRetentionDays * 86400000)
@@ -95,4 +89,4 @@ try {
 OsTask.setProgress(100)
 OsTask.setMessage("Hoàn tất dọn dẹp dữ liệu")
 
-setOutput(deletedChecks, deletedIncidents, cleanedAtIso)
+setOutput(deletedChecks = deletedChecks, deletedIncidents = deletedIncidents, cleanedAt = cleanedAtIso)

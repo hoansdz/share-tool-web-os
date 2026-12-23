@@ -4,6 +4,7 @@
 @import("ui/navigation")
 @import("ui/data")
 
+@json
 class MockRequest(val method: String, val url: String, val cache: String)
 
 class MockApiTesterApp extends Application {
@@ -70,8 +71,8 @@ class MockApiTesterApp extends Application {
                 ]),
                 Row([
                     Button(label = "Gửi request", modifier = Modifier(fill = 1), onClick = {
-                        val cacheStr = if (this.skipCache) "1" else "0"
-                        val request: String = Json.encodeToString(MockRequest(this.method, this.url, cacheStr))
+                        val reqJson: Json = MockRequest(this.method, this.url, if (this.skipCache) "1" else "0")
+                        val request: String = reqJson.toString()
                         try {
                             this.response = OsNet.fetch(request)
                             this.meta = "Đã trả lời bởi fixture"

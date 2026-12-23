@@ -66,7 +66,7 @@ export async function deployProjectSchedules(options: {
 
   const payload = {
     projectId: options.projectId,
-    compilerVersion: options.compilerVersion ?? "0.0.34",
+    compilerVersion: options.compilerVersion ?? "0.0.37",
     sdkVersion: options.sdkVersion ?? "1",
     schedules: discovery.schedules.map((s) => ({
       name: s.name,

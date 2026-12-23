@@ -405,6 +405,48 @@ describe("Autolang apps end-to-end suite", () => {
     30_000,
   );
 
+  it.each([0, 1, 2])("restores exactly the trashed note whose button was clicked (row %i)", async (row) => {
+    const tpl = PROJECT_TEMPLATES.find((t) => t.id === "note")!;
+    const manifest = buildProjectManifest({
+      id: tpl.id, name: tpl.name, authorName: tpl.author, engine: tpl.engine, entry: tpl.entry, mode: tpl.mode,
+      fsPaths: tpl.fsPaths, ui: tpl.ui,
+    });
+    const modules = Object.fromEntries(Object.entries(tpl.files).filter(([k]) => k !== manifest.entry));
+    const trashed = ["a", "b", "c"].map((id) => ({
+      id, title: `Bài "${id}"`, category: "Công việc", pinned: false, content: `Dòng 1\n${id}`,
+      updatedAt: "2026-01-01 08:00", deletedAt: "2026-01-02 08:00",
+    }));
+    const harness = createTestHarness();
+    const trashFile = /val TRASH_FILE[^=]*= "([^"]+)"/.exec(Object.values(tpl.files).join("\n"))![1];
+    const notesFile = /val NOTES_FILE[^=]*= "([^"]+)"/.exec(Object.values(tpl.files).join("\n"))![1];
+    harness.dataFiles.set(trashFile, JSON.stringify(trashed));
+    const engine = new AutolangEngineAdapter({
+      instanceId: `trash-${row}`, manifest, source: tpl.files[manifest.entry], modules,
+      host: harness.host, setEvent: (evt) => harness.setEvent(evt),
+    });
+    const root = () => JSON.parse(harness.schema()).root as unknown;
+    try {
+      expect((await engine.init()).error).toBeUndefined();
+      expect((await engine.run()).error).toBeUndefined();
+      const nav = findNode(root(), (n) => n.type === "adaptivescaffold" || n.type === "sidebar")!;
+      await engine.dispatchEvent({ type: "click", nodeId: nav.id as string, value: "tab.trash", seq: 1 });
+      const buttons: string[] = [];
+      findNode(root(), (n) => {
+        if (n.type === "button" && n.label === "Khôi phục") buttons.push(n.id as string);
+        return false;
+      });
+      expect(new Set(buttons).size).toBe(3);
+      const res = await engine.dispatchEvent({ type: "click", nodeId: buttons[row], value: "", seq: 2 });
+      expect(res.error).toBeUndefined();
+      const left = JSON.parse(harness.dataFiles.get(trashFile)!) as typeof trashed;
+      expect(left).toEqual(trashed.filter((_, i) => i !== row));
+      const notes = JSON.parse(harness.dataFiles.get(notesFile)!) as typeof trashed;
+      expect(notes.at(-1)).toMatchObject({ id: trashed[row].id, title: trashed[row].title, content: trashed[row].content });
+    } finally {
+      engine.destroy();
+    }
+  }, 30_000);
+
   it("enqueues webhook tasks, runs them immediately via Edge Function queue, and migrates legacy schedules.json", async () => {
     const tpl = PROJECT_TEMPLATES.find((t) => t.id === "note");
     if (!tpl) throw new Error("missing note template");

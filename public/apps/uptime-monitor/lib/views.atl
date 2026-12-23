@@ -1,4 +1,5 @@
 // UI views for Uptime Monitor (clean, high-density monitoring dashboard, no decorative icons/emojis)
+@import("std/json")
 @import("ui/navigation")
 @import("ui/forms")
 @import("ui/data")
@@ -17,17 +18,16 @@ fun statusTone(status: String): Tone {
     }
 }
 
+@json
+class ChartSeriesItem(
+    var name: String,
+    var color: String,
+    var data: Array<Double>
+)
+
 fun buildChartSeriesJson(name: String, values: Array<Double>, color: String): String {
-    var nums: String = ""
-    var i: Int = 0
-    while (i < values.size()) {
-        if (i > 0) {
-            nums = nums + ","
-        }
-        nums = nums + values[i].toString()
-        i = i + 1
-    }
-    return "[{\"name\":\"" + name + "\",\"color\":\"" + color + "\",\"data\":[" + nums + "]}]"
+    val series: Array<ChartSeriesItem> = [ChartSeriesItem(name, color, values)]
+    return Json.encodeToString(series)
 }
 
 fun statusDisplayLabel(status: String): String {
@@ -55,9 +55,7 @@ fun buildSummaryGrid(
     var latencySum: Int = 0
     var latencyCount: Int = 0
 
-    var i: Int = 0
-    while (i < monitors.size()) {
-        val m = monitors[i]
+    for (m in monitors) {
         val st = if (!m.enabled) "PAUSED" else m.lastStatus
         if (st == "UP") {
             upCount = upCount + 1
@@ -72,34 +70,25 @@ fun buildSummaryGrid(
             latencySum = latencySum + m.lastDurationMs
             latencyCount = latencyCount + 1
         }
-        i = i + 1
     }
 
     var openIncidents: Int = 0
-    var j: Int = 0
-    while (j < incidents.size()) {
-        val inc = incidents[j]
-        val incSt = inc.status
-        if (incSt == "OPEN") {
+    for (inc in incidents) {
+        if (inc.status == "OPEN") {
             openIncidents = openIncidents + 1
         }
-        j = j + 1
     }
 
     var knownChecks: Int = 0
     var upChecks: Int = 0
     val dayStart = nowMs - 86400000
-    var k: Int = 0
-    while (k < history.size()) {
-        val h = history[k]
-        val hStatus = h.status
-        if (h.timestamp >= dayStart && isMonitoredKnownStatus(hStatus)) {
+    for (h in history) {
+        if (h.timestamp >= dayStart && isMonitoredKnownStatus(h.status)) {
             knownChecks = knownChecks + 1
-            if (isAccessibleStatus(hStatus)) {
+            if (isAccessibleStatus(h.status)) {
                 upChecks = upChecks + 1
             }
         }
-        k = k + 1
     }
 
     val uptimeStr = if (knownChecks > 0) {
@@ -146,14 +135,11 @@ fun buildOverviewContent(
 ): Widget {
     var activeCount: Int = 0
     var coverageSum: Double = 0.0
-    var i: Int = 0
-    while (i < monitors.size()) {
-        val m = monitors[i]
+    for (m in monitors) {
         if (m.enabled) {
             activeCount = activeCount + 1
             coverageSum = coverageSum + computeCoveragePercent(history, m.id, m.intervalSeconds, 86400000, nowMs)
         }
-        i = i + 1
     }
     val avgCoverage = if (activeCount > 0) coverageSum / activeCount.toDouble() else 0.0
 
@@ -171,17 +157,10 @@ fun buildOverviewContent(
             ])
         )
     } else {
-        var j: Int = 0
-        while (j < monitors.size()) {
-            val m = monitors[j]
+        for (m in monitors) {
             val mId = m.id
-            val mName = m.name
-            val mHost = extractHostname(m.url)
             val mStatus = if (!m.enabled) "PAUSED" else m.lastStatus
-            val mLatency = formatDurationMs(m.lastDurationMs)
             val mHttp = if (m.lastHttpStatus > 0) m.lastHttpStatus.toString() else "-"
-            val mChecked = formatRelativeMs(nowMs, m.lastCheckedAt)
-            val mInterval = formatIntervalLabel(m.intervalSeconds)
             val sparkVals = buildUptimeSparkValues(history, mId, 24)
             val uptime24 = computeUptimePercentForWindow(history, mId, nowMs - 86400000, nowMs)
             val uptimeText = if (sparkVals.size() > 0) formatPercentValue(uptime24) else "-"
@@ -195,12 +174,12 @@ fun buildOverviewContent(
 
             listNodes.add(
                 Card(
-                    title = mName,
-                    subtitle = mHost + " · Chu kỳ " + mInterval + " · HTTP " + mHttp + " · " + mChecked,
+                    title = m.name,
+                    subtitle = extractHostname(m.url) + " · Chu kỳ " + formatIntervalLabel(m.intervalSeconds) + " · HTTP " + mHttp + " · " + formatRelativeMs(nowMs, m.lastCheckedAt),
                     children = [
                         Row([
                             Badge(label = statusDisplayLabel(mStatus), tone = statusTone(mStatus)),
-                            Text("Phản hồi: " + mLatency),
+                            Text("Phản hồi: " + formatDurationMs(m.lastDurationMs)),
                             Text("Uptime 24 giờ: " + uptimeText),
                             Spacer(modifier = Modifier(fill = 1)),
                             Button(label = "Kiểm tra ngay", size = ButtonSize.SM, tone = ButtonTone.SECONDARY, onClick = {
@@ -227,7 +206,6 @@ fun buildOverviewContent(
                     ]
                 )
             )
-            j = j + 1
         }
     }
 
@@ -415,14 +393,10 @@ fun buildHistoryContent(history: Array<CheckResult>, monitors: Array<MonitorConf
         val h = history[i]
         val mid = h.monitorId
         var mName = mid
-        var j: Int = 0
-        while (j < monitors.size()) {
-            val m = monitors[j]
-            val candidateId = m.id
-            if (candidateId == mid) {
+        for (m in monitors) {
+            if (m.id == mid) {
                 mName = m.name
             }
-            j = j + 1
         }
         val hStatus = h.status
         val hCode = if (h.httpStatus > 0) h.httpStatus.toString() else "-"

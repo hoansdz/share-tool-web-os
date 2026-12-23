@@ -248,4 +248,57 @@ describe("Uptime Monitor Autolang App", () => {
       adapter.destroy();
     }
   }, 30000);
+
+  it("reads stored data from older versions and keeps a copy of a file it cannot read", async () => {
+    const files = loadUptimeMonitorFiles();
+    const manifest = parseManifest(JSON.parse(files["manifest.json"]), "uptime-monitor");
+    const monitor = {
+      id: "m1", name: "API cũ", url: "https://example.com", method: "GET", intervalSeconds: 60, timeoutSeconds: 10,
+      retryCount: 1, expectedStatusMin: 200, expectedStatusMax: 299, slowThresholdMs: 1000, enabled: true,
+      notifyDown: true, notifyRecovery: true, taskName: "t1", lastStatus: "UP", lastHttpStatus: 200, lastDurationMs: 5,
+      lastCheckedAt: 1, lastError: "", consecutiveFailures: 0, createdAt: 1, updatedAt: 1,
+    };
+    const store = files["lib/store.atl"];
+    const fileOf = (name: string) => new RegExp(`val ${name}[^=]*= "([^"]+)"`).exec(store)![1];
+    const monitorsFile = fileOf("MONITORS_FILE");
+    const incidentsFile = fileOf("INCIDENTS_FILE");
+    const probe = `@import("lib/store")
+fun main() {
+    val items = loadMonitors()
+    for (m in items) { OsData.writeText("out." + m.id, m.name + "|" + (m.syncStatus ?? "null")) }
+    saveMonitors(items)
+    OsData.writeText("incidents", loadIncidents().size().toString())
+}
+main()
+`;
+    const data = new Map<string, string>([
+      [monitorsFile, JSON.stringify([monitor, { ...monitor, id: "m2", lastStatus: "PENDING_DELETE" }, { ...monitor, id: "m3", syncStatus: "SYNC_FAILED" }])],
+      [incidentsFile, "[{hỏng"],
+    ]);
+    const host = {
+      notify: () => undefined, log: () => undefined,
+      data: {
+        exists: (p: string) => (data.has(p) ? 1 : 0), readText: (p: string) => data.get(p) ?? "",
+        writeText: (p: string, d: string) => void data.set(p, d), remove: (p: string) => (data.delete(p) ? 1 : 0),
+        mkdir: () => 1, list: () => "[]", stat: () => "", usage: () => 0, clear: () => data.clear(),
+      },
+      json: { escape: (s: string) => JSON.stringify(s).slice(1, -1) },
+    } as unknown as HostAPI;
+    const modules = Object.fromEntries(Object.entries(files).filter(([k]) => k !== "manifest.json" && k !== manifest.entry));
+    const adapter = new AutolangEngineAdapter({
+      instanceId: "uptime-store", manifest, source: probe, modules, host, setEvent: () => undefined,
+    });
+    try {
+      expect((await adapter.init()).error).toBeUndefined();
+      expect((await adapter.run()).error).toBeUndefined();
+      expect(data.get("out.m1")).toBe("API cũ|SYNCED");
+      expect(data.get("out.m2")).toBe("API cũ|PENDING_DELETE");
+      expect(data.get("out.m3")).toBe("API cũ|SYNC_FAILED");
+      expect(JSON.parse(data.get(monitorsFile)!)[0]).toEqual({ ...monitor, syncStatus: "SYNCED" });
+      expect(data.get("incidents")).toBe("0");
+      expect(data.get(`${incidentsFile}.unreadable`)).toBe("[{hỏng");
+    } finally {
+      adapter.destroy();
+    }
+  }, 30000);
 });

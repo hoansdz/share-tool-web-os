@@ -10,55 +10,36 @@ val NOTIFICATIONS_FILE = "notifications.json"
 val SETTINGS_FILE = "settings.json"
 val MAX_LOCAL_HISTORY = 2000
 
-fun cloneMonitor(r: MonitorConfig): MonitorConfig {
-    val rawStatus = r.lastStatus + ""
-    val rawSync = r.syncStatus + ""
-    val resolvedSync = if (rawSync != "") rawSync else if (rawStatus == "PENDING_DELETE") "PENDING_DELETE" else "SYNCED"
-    return MonitorConfig(
-        r.id + "",
-        r.name + "",
-        r.url + "",
-        r.method + "",
-        r.intervalSeconds,
-        r.timeoutSeconds,
-        r.retryCount,
-        r.expectedStatusMin,
-        r.expectedStatusMax,
-        r.slowThresholdMs,
-        r.enabled,
-        r.notifyDown,
-        r.notifyRecovery,
-        r.taskName + "",
-        rawStatus,
-        r.lastHttpStatus,
-        r.lastDurationMs,
-        r.lastCheckedAt,
-        r.lastError + "",
-        r.consecutiveFailures,
-        r.createdAt,
-        r.updatedAt,
-        resolvedSync
-    )
+fun backupUnreadable(fileName: String, raw: String): Void {
+    try {
+        OsData.writeText(fileName + ".unreadable", raw)
+    } catch (backupErr) {
+        Os.log("Không thể sao lưu " + fileName)
+    }
 }
 
 fun loadMonitors(): Array<MonitorConfig> {
     if (!OsData.exists(MONITORS_FILE)) {
         return []
     }
+    var raw: String = ""
     try {
-        val raw = OsData.readText(MONITORS_FILE)
+        raw = OsData.readText(MONITORS_FILE)
         if (raw == "") {
             return []
         }
         val decoded = Json.decodeArrayFromString<MonitorConfig>(raw)
-        var out: Array<MonitorConfig> = []
-        var i: Int = 0
-        while (i < decoded.size()) {
-            out.add(cloneMonitor(decoded[i]))
-            i = i + 1
+        for (m in decoded) {
+            val rawSync = m.syncStatus
+            if (rawSync == null || rawSync == "") {
+                m.syncStatus = if (m.lastStatus == "PENDING_DELETE") "PENDING_DELETE" else "SYNCED"
+            }
         }
-        return out
+        return decoded
     } catch (e) {
+        if (raw != "") {
+            backupUnreadable(MONITORS_FILE, raw)
+        }
         return []
     }
 }
@@ -77,25 +58,7 @@ fun loadHistory(): Array<CheckResult> {
         if (raw == "") {
             return []
         }
-        val decoded = Json.decodeArrayFromString<CheckResult>(raw)
-        var out: Array<CheckResult> = []
-        var i: Int = 0
-        while (i < decoded.size()) {
-            val r = decoded[i]
-            out.add(CheckResult(
-                r.monitorId + "",
-                r.runId + "",
-                r.timestamp,
-                r.status + "",
-                r.httpStatus,
-                r.durationMs,
-                r.attempts,
-                r.errorType + "",
-                r.errorMessage + ""
-            ))
-            i = i + 1
-        }
-        return out
+        return Json.decodeArrayFromString<CheckResult>(raw)
     } catch (e) {
         return []
     }
@@ -121,30 +84,17 @@ fun loadIncidents(): Array<IncidentRecord> {
     if (!OsData.exists(INCIDENTS_FILE)) {
         return []
     }
+    var raw: String = ""
     try {
-        val raw = OsData.readText(INCIDENTS_FILE)
+        raw = OsData.readText(INCIDENTS_FILE)
         if (raw == "") {
             return []
         }
-        val decoded = Json.decodeArrayFromString<IncidentRecord>(raw)
-        var out: Array<IncidentRecord> = []
-        var i: Int = 0
-        while (i < decoded.size()) {
-            val r = decoded[i]
-            out.add(IncidentRecord(
-                r.id + "",
-                r.monitorId + "",
-                r.monitorName + "",
-                r.startedAt,
-                r.resolvedAt,
-                r.failureCount,
-                r.reason + "",
-                r.status + ""
-            ))
-            i = i + 1
-        }
-        return out
+        return Json.decodeArrayFromString<IncidentRecord>(raw)
     } catch (e) {
+        if (raw != "") {
+            backupUnreadable(INCIDENTS_FILE, raw)
+        }
         return []
     }
 }
@@ -158,29 +108,17 @@ fun loadNotifications(): Array<NotificationRecord> {
     if (!OsData.exists(NOTIFICATIONS_FILE)) {
         return []
     }
+    var raw: String = ""
     try {
-        val raw = OsData.readText(NOTIFICATIONS_FILE)
+        raw = OsData.readText(NOTIFICATIONS_FILE)
         if (raw == "") {
             return []
         }
-        val decoded = Json.decodeArrayFromString<NotificationRecord>(raw)
-        var out: Array<NotificationRecord> = []
-        var i: Int = 0
-        while (i < decoded.size()) {
-            val r = decoded[i]
-            out.add(NotificationRecord(
-                r.id + "",
-                r.monitorId + "",
-                r.title + "",
-                r.message + "",
-                r.level + "",
-                r.createdAt,
-                r.read
-            ))
-            i = i + 1
-        }
-        return out
+        return Json.decodeArrayFromString<NotificationRecord>(raw)
     } catch (e) {
+        if (raw != "") {
+            backupUnreadable(NOTIFICATIONS_FILE, raw)
+        }
         return []
     }
 }
@@ -218,7 +156,7 @@ fun loadSettings(): UptimeSettings {
             if (r.hourlyRetentionDays > 0) r.hourlyRetentionDays else 30,
             if (r.dailyRetentionDays > 0) r.dailyRetentionDays else 365,
             if (r.incidentRetentionDays > 0) r.incidentRetentionDays else 90,
-            if (r.healthEndpointUrl != "") r.healthEndpointUrl + "" else "https://share-tool-web-os.onrender.com/health",
+            if (r.healthEndpointUrl != "") r.healthEndpointUrl else "https://share-tool-web-os.onrender.com/health",
             r.lastCleanupAt
         )
     } catch (e) {
@@ -227,8 +165,8 @@ fun loadSettings(): UptimeSettings {
 }
 
 fun saveSettings(s: UptimeSettings): Void {
-    val payload: String = Json.encodeToString(s)
-    OsData.writeText(SETTINGS_FILE, payload)
+    val json: Json = s
+    OsData.writeText(SETTINGS_FILE, json.toString())
 }
 
 fun checkSchedulerConnection(): String {
@@ -245,30 +183,24 @@ fun checkSchedulerConnection(): String {
 
 fun scheduleMonitorTask(m: MonitorConfig): Bool {
     try {
-        val tName = m.taskName
-        val mId = m.id
-        val mUrl = m.url
-        val mMethod = m.method
-        val mName = m.name
-        val intervalSec = m.intervalSeconds
         Scheduler.checkMonitor(
-            monitorId = mId,
-            url = mUrl,
-            method = mMethod,
+            monitorId = m.id,
+            url = m.url,
+            method = m.method,
             timeoutSeconds = m.timeoutSeconds,
             retryCount = m.retryCount,
             expectedStatusMin = m.expectedStatusMin,
             expectedStatusMax = m.expectedStatusMax,
             slowThresholdMs = m.slowThresholdMs,
-            monitorName = mName,
+            monitorName = m.name,
             testOnly = false,
-            taskName = tName
+            taskName = m.taskName
         )
-            .every(intervalSec)
+            .every(m.intervalSeconds)
             .autoDelete(false)
             .start(null)
         if (!m.enabled) {
-            OsScheduler.disable("checkMonitor", tName)
+            OsScheduler.disable("checkMonitor", m.taskName)
         }
         return true
     } catch (e) {

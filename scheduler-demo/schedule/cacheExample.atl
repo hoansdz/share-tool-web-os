@@ -1,10 +1,7 @@
 val input = getInput()
-val key: String = input.key
-val value: String = input.value
-val ttlSeconds: Int = input.ttlSeconds
 
-OsCache.set(key, value, ttlSeconds)
-val readBack: String = OsCache.get(key, "")
-val remaining: Int = OsCache.ttl(key)
+OsCache.set(input.key, input.value, input.ttlSeconds)
+val readBack: String = OsCache.get(input.key, "")
+val remaining: Int = OsCache.ttl(input.key)
 
-setOutput(key, readBack, remaining)
+setOutput(key = input.key, value = readBack, ttl = remaining)
