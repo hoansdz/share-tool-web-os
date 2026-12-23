@@ -38,6 +38,7 @@ import { ToolButton, Toolbar } from "./ui";
 
 import {
   activeAfterClose,
+  closeAction,
   displayCode,
   editorView,
   findTextMatches,
@@ -182,6 +183,8 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const [openDialog, setOpenDialog] = useState(false);
   const [saveAsDialog, setSaveAsDialog] = useState(false);
+  /** Path of the tab whose closing waits for an answer about its unsaved text. */
+  const [closing, setClosing] = useState<string | null>(null);
   const [explorer, setExplorer] = useState(false);
   const [cursor, setCursor] = useState({ line: 1, col: 1, lineCount: 1 });
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -406,23 +409,38 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
     requestAnimationFrame(() => textareaRef.current?.focus());
   }, [commitTabs]);
 
+  const removeTab = useCallback(
+    (path: string) => {
+      const index = tabsRef.current.findIndex((item) => item.path === path);
+      if (index < 0) return;
+      commitTabs((latest) => latest.filter((_, i) => i !== index), activeAfterClose(activeRef.current, index));
+      setClosing(null);
+      setError(null);
+    },
+    [commitTabs],
+  );
+
   const closeTab = useCallback(
-    (index: number) => {
+    (index: number, overwrite = false) => {
       const tab = tabsRef.current[index];
       if (!tab) return;
-      const remove = () => {
-        const currentList = tabsRef.current;
-        const targetIndex =
-          currentList.indexOf(tab) >= 0
-            ? currentList.indexOf(tab)
-            : currentList.findIndex((item) => item.path === tab.path);
-        if (targetIndex < 0) return;
-        commitTabs((latest) => latest.filter((_, i) => i !== targetIndex), activeAfterClose(activeRef.current, targetIndex));
+      const ask = () => {
+        const at = tabsRef.current.findIndex((item) => item.path === tab.path);
+        if (at < 0) return;
+        commitTabs((latest) => latest, at);
+        setClosing(tab.path);
       };
-      if (tab.text !== tab.saved && !canWrite) { setError("Không có quyền lưu bản nháp."); return; }
-      if (tab.text !== tab.saved) {
-        void save(index).then((ok) => {
-          if (!ok) return;
+      const action = overwrite ? "save" : closeAction(tab, canWrite);
+      if (action === "ask") {
+        ask();
+        return;
+      }
+      if (action === "save") {
+        void save(index, undefined, overwrite).then((ok) => {
+          if (!ok) {
+            ask();
+            return;
+          }
           const currentList = tabsRef.current;
           const stillOpen = currentList.some((item) => item === tab || item.path === tab.path);
           if (!stillOpen) return;
@@ -431,14 +449,19 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
             setError("Tệp đã thay đổi trong lúc lưu — chưa đóng tab.");
             return;
           }
-          remove();
+          removeTab(tab.path);
         });
         return;
       }
-      remove();
+      removeTab(tab.path);
     },
-    [commitTabs, save, canWrite],
+    [commitTabs, removeTab, save, canWrite],
   );
+
+  const closingTab = closing === null ? undefined : tabs.find((tab) => tab.path === closing);
+  const askClose = Boolean(closingTab && closingTab.text !== closingTab.saved);
+  // Saved, reloaded, moved or closed in the meantime: nothing left to ask.
+  if (closing !== null && !askClose) setClosing(null);
 
   const findMatches = useMemo(() => {
     if (!findOpen || !current) return [];
@@ -598,7 +621,7 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
         </ToolButton>
       </Toolbar>
 
-      <EditorTabsBar tabs={tabSummaries} active={active} onSelect={selectTab} onClose={closeTab} onNew={newTab} />
+      <EditorTabsBar tabs={tabSummaries} active={active} onSelect={selectTab} onClose={(index) => closeTab(index)} onNew={newTab} />
 
       {findOpen && view !== "formatted" ? (
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--os-line-soft)] bg-[var(--os-card-bg)] px-2.5 py-1.5 text-[11px]">
@@ -644,7 +667,40 @@ export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
         </div>
       ) : null}
 
-      {current?.disk ? (
+      {askClose && closingTab ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900" role="alert">
+          <span className="min-w-0 flex-1 basis-48">
+            <b>{basename(closingTab.path)}</b> còn thay đổi chưa lưu
+            {closingTab.disk === "changed"
+              ? ", và tệp đã bị thay đổi ở nơi khác."
+              : closingTab.disk === "removed"
+                ? ", và tệp đã bị xoá hoặc đổi tên."
+                : "."}
+          </span>
+          {closingTab.disk ? (
+            <ToolButton
+              tone="primary"
+              disabled={!canWrite}
+              onClick={() => closeTab(tabsRef.current.findIndex((tab) => tab.path === closingTab.path), true)}
+            >
+              {closingTab.disk === "changed" ? "Ghi đè và đóng" : "Tạo lại và đóng"}
+            </ToolButton>
+          ) : null}
+          <ToolButton
+            disabled={!canWrite}
+            onClick={() => {
+              selectTab(tabsRef.current.findIndex((tab) => tab.path === closingTab.path));
+              setSaveAsDialog(true);
+            }}
+          >
+            Lưu thành
+          </ToolButton>
+          <ToolButton tone="danger" onClick={() => removeTab(closingTab.path)}>Đóng, bỏ thay đổi</ToolButton>
+          <ToolButton onClick={() => { setClosing(null); setError(null); }}>Huỷ</ToolButton>
+        </div>
+      ) : null}
+
+      {current?.disk && !(askClose && closingTab === current) ? (
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900" role="status">
           <span className="min-w-0 flex-1">
             {current.disk === "removed"

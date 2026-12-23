@@ -31,6 +31,7 @@ Studio đọc lại file đang mở khi cửa sổ lấy lại tiêu điểm ho�
 - Bộ lọc tệp áp dụng trước giới hạn 500 tệp. `truncated` chỉ bật khi thật sự còn kết quả hoặc tệp chưa xét; `skippedLargeFiles` đếm tệp bị bỏ qua vì quá lớn, và bảng Tìm nêu cả hai.
 - "Thay tất cả" tiếp tục khi một tệp không đọc hoặc ghi được, rồi nêu tên tệp lỗi.
 - Explorer đọc lại thư mục mỗi khi mở ra. Cây dùng được bằng bàn phím: Lên/Xuống để di chuyển, Phải/Trái để mở/thu gọn, Enter hoặc Space để mở.
+- Bảng Tìm chỉ tìm lại khi điều kiện tìm đổi, tệp trên đĩa đổi, hoặc một tệp bắt đầu hay hết có phần chưa lưu (`draftKey`). Các hàm truyền vào bảng phải giữ nguyên tham chiếu giữa các lần render.
 - Mở nhanh và bảng lệnh tìm không phân biệt dấu (`foldSearchText`), danh sách cuộn theo mục đang chọn.
 
 ### Hộp thoại tạo và sửa tệp

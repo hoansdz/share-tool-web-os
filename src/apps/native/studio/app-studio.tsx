@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CUSTOM_APPS_DIR, readProjectFiles, readProjectFilesWithDrafts, removeCustomApp, saveCustomApp } from "@/apps/custom-apps";
 import { isBuiltInDefaultApp } from "@/apps/registry";
 import { notifySystem } from "@/components/notifications/notify";
@@ -372,6 +372,11 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     },
     [activeAppContext, runDiagnostics, userId],
   );
+
+  // Stable, or the search panel would search the whole project again on every Studio render.
+  const getDraftText = useCallback((path: string): string | undefined => draftFilesRef.current[path], []);
+  const isFileOpen = useCallback((path: string) => draftFilesRef.current[path] !== undefined, []);
+  const dirtyKey = useMemo(() => [...dirtyFiles].sort().join("\n"), [dirtyFiles]);
 
   const openFileAt = useCallback(
     async (filePath: string, line?: number, column?: number, length?: number) => {
@@ -1424,10 +1429,11 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
                 workspaceRoot={workspaceRoot}
                 canWrite={canWrite}
                 focusSeq={searchFocusSeq}
-                getDraftText={(path) => draftFilesRef.current[path]}
-                isFileOpen={(path) => draftFilesRef.current[path] !== undefined}
+                draftKey={dirtyKey}
+                getDraftText={getDraftText}
+                isFileOpen={isFileOpen}
                 onReplaceOpenFileText={replaceFileText}
-                onOpenMatch={(path, line, column, length) => void openFileAt(path, line, column, length)}
+                onOpenMatch={openFileAt}
               />
             ) : (
               <StudioGitPanel

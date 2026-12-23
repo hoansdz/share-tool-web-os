@@ -8,7 +8,7 @@ Thanh tài khoản hiển thị tên của phiên Supabase hoặc “Thiết b�
 | `BootScreen.tsx` | Màn hình khởi động nền sáng với logo W, thanh tiến trình trong lúc `bootstrapShell()` chạy |
 | `MenuBar.tsx` | Tài khoản, thông báo, toàn màn hình và tìm kiếm trong thanh tác vụ desktop |
 | `DesktopIcons.tsx` | Biểu tượng mọi app built-in ở bên trái desktop: click chọn, double-click/Enter mở, có chấm app đang chạy và menu riêng |
-| `DesktopWindows.tsx` | Vùng hiển thị các cửa sổ trên desktop |
+| `DesktopWindows.tsx` | Vùng hiển thị các cửa sổ trên desktop. Vùng này là một lớp riêng (`z-[2]`), nên `z` của cửa sổ chỉ xếp thứ tự giữa các cửa sổ: cửa sổ "luôn ở trên" không che thanh tác vụ, trình khởi chạy hay hộp thoại hệ thống (`z-[9800]`) |
 | `DesktopWidgets.tsx` | Widget bên phải: lời chào + đồng hồ, thống kê bộ nhớ OS, lối tắt Chẩn đoán. Menu chuột phải có lệnh đồng bộ, luôn báo kết quả hoặc lỗi |
 | `ContextMenu.tsx` | Menu chuột phải dùng chung: portal vào `body`, clamp trong viewport, điều khiển bằng `↑`/`↓`/`Home`/`End`/`Enter`/`Esc`, đóng khi click ngoài |
 | `WindowFrame.tsx` | `react-rnd`: kéo, resize, min/max; lưu rect vào store khi thả tay. App được giữ nguyên khi thu nhỏ (chỉ ẩn bằng CSS) và khi phóng to (cùng một phần tử `Rnd`), nên không mất trạng thái trong bộ nhớ. Cửa sổ mở ở trạng thái ẩn chỉ render khi hiện lần đầu. Khi cửa sổ được chọn lại từ thanh tác vụ hoặc bàn phím, tiêu điểm trở về ô dùng gần nhất trong app; nếu chưa có ô nào thì về khung cửa sổ, để chữ không gõ vào cửa sổ phía sau |

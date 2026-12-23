@@ -464,7 +464,7 @@ if (OsUi.clicked("save")) {
           "TreeNode(id, label, children, kind: TreeNodeKind = TreeNodeKind.FILE, expanded: Bool = true, badge = \"\")",
           "LazyList(items, pageSize = 40, height = 340, searchable: Bool = true, modifier = \"\", onSelect = ..., onRightClick = ..., id = \"\")",
           "LazyTable(caption, columns, rows, pageSize = 40, height = 340, searchable: Bool = true, modifier = \"\", onSelect = ..., onRightClick = ..., id = \"\")",
-          "Modal(title, open: Bool, children, modifier = \"\", onClose = ..., closeId = \"\")",
+          "Modal(title, open: Bool, children, modifier = \"\", onClose = ..., closeId = \"\", footer = [], maxWidth = 0, maxHeight = \"\", scrollable: Bool = true)",
           "MenuItem(label, danger: Bool = false, onSelect = ..., id = \"\")",
           "Badge(label, tone: Tone = Tone.INFO, modifier = \"\")",
           "Stat(label, value, hint = \"\", tone: Tone = Tone.INFO, modifier = \"\")",

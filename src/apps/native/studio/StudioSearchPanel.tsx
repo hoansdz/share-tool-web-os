@@ -19,6 +19,8 @@ interface StudioSearchPanelProps {
   workspaceRoot: string;
   canWrite: boolean;
   focusSeq: number;
+  /** Changes when a file gains or loses unsaved text, so results follow the drafts. */
+  draftKey: string;
   getDraftText(path: string): string | undefined;
   isFileOpen(path: string): boolean;
   onReplaceOpenFileText(path: string, nextText: string): void;
@@ -66,6 +68,7 @@ export const StudioSearchPanel = memo(function StudioSearchPanel({
   workspaceRoot,
   canWrite,
   focusSeq,
+  draftKey,
   getDraftText,
   isFileOpen,
   onReplaceOpenFileText,
@@ -139,7 +142,7 @@ export const StudioSearchPanel = memo(function StudioSearchPanel({
       void runSearch();
     }, 160);
     return () => clearTimeout(timer);
-  }, [runSearch, refreshTick]);
+  }, [runSearch, refreshTick, draftKey]);
 
   useEffect(() => {
     if (!query) return;

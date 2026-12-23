@@ -54,7 +54,7 @@ export function SystemDialogHost() {
       else dispatchToolEvent(active.instanceId, "change", active.requestId, val);
     };
     return (
-      <div className="fixed inset-0 z-50">
+      <div className="fixed inset-0 z-[9800]">
         <Dialog title={active.title || `${active.appName} — Xác nhận`} onClose={() => closeConfirm(false)}>
           <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-[var(--os-fg)]">
             {active.message || "Bạn có chắc chắn muốn thực hiện thao tác này?"}
@@ -79,7 +79,7 @@ export function SystemDialogHost() {
   };
 
   return (
-    <div className="fixed inset-0 z-50">
+    <div className="fixed inset-0 z-[9800]">
       <SystemFilePicker
         saving={active.mode === "saveFile"}
         folder={active.mode === "selectFolder"}
