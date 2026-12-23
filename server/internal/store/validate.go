@@ -24,6 +24,9 @@ func ValidateSchemaPayload(schema map[string]any, payload map[string]any, label 
 				continue
 			}
 			val, exists := payload[field]
+			if exists && val == nil && isNullableProperty(props, field) {
+				continue
+			}
 			if !exists || val == nil {
 				// Allow fields with a declared default
 				if props != nil {
@@ -58,6 +61,63 @@ func ValidateSchemaPayload(schema map[string]any, payload map[string]any, label 
 		}
 	}
 	return nil
+}
+
+func isNullableProperty(props map[string]any, field string) bool {
+	propDef, _ := props[field].(map[string]any)
+	types, _ := propDef["type"].([]any)
+	for _, item := range types {
+		if s, ok := item.(string); ok && s == "null" {
+			return true
+		}
+	}
+	return false
+}
+
+// ApplySchemaDefaults returns a copy of payload in which every missing property that
+// declares a default carries it, including properties of nested objects and array items.
+// The typed Server SDK cannot decode JSON that lacks a non-nullable field.
+func ApplySchemaDefaults(schema map[string]any, payload map[string]any) map[string]any {
+	out := make(map[string]any, len(payload))
+	for k, v := range payload {
+		out[k] = v
+	}
+	props, _ := schema["properties"].(map[string]any)
+	for field, propAny := range props {
+		propDef, ok := propAny.(map[string]any)
+		if !ok {
+			continue
+		}
+		val, exists := out[field]
+		if !exists || (val == nil && !isNullableProperty(props, field)) {
+			def, hasDefault := propDef["default"]
+			if !hasDefault {
+				continue
+			}
+			val = def
+		}
+		out[field] = applyDefaultsToValue(propDef, val)
+	}
+	return out
+}
+
+func applyDefaultsToValue(schema map[string]any, val any) any {
+	switch v := val.(type) {
+	case map[string]any:
+		return ApplySchemaDefaults(schema, v)
+	case []any:
+		items, ok := schema["items"].(map[string]any)
+		if !ok {
+			return v
+		}
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = applyDefaultsToValue(items, item)
+		}
+		return out
+	default:
+		return val
+	}
 }
 
 func extractSchemaType(t any) string {

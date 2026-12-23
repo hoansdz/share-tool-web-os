@@ -17,10 +17,8 @@ const VALID_IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * (`{ "url": { "type": "String" }, "limit": { "type": "Int", "default": 100 } }`).
  */
 export function isStandardJsonSchema(obj: Record<string, unknown>): boolean {
-  return (
-    obj.type === "object" &&
-    ("properties" in obj || "required" in obj || "additionalProperties" in obj)
-  );
+  // In shorthand a parameter called "type" is an object, never the string "object".
+  return obj.type === "object";
 }
 
 function mapTypeName(
@@ -71,6 +69,21 @@ function mapTypeName(
     default:
       return null;
   }
+}
+
+/** Expand a type name such as `Int[][]` into a full schema, or null when any level is unknown. */
+function schemaFromTypeName(rawType: string): JsonSchemaObject | null {
+  const mapped = mapTypeName(rawType);
+  if (!mapped) return null;
+  const schema: JsonSchemaObject = {
+    type: mapped.nullable ? [mapped.jsonType, "null"] : mapped.jsonType,
+  };
+  if (mapped.jsonType === "array") {
+    const items = mapped.arrayItemType ? schemaFromTypeName(mapped.arrayItemType) : null;
+    if (!items) return null;
+    schema.items = items;
+  }
+  return schema;
 }
 
 function normalizeShorthandField(
@@ -147,9 +160,9 @@ function normalizeShorthandField(
       );
       if (normItem) schema.items = normItem.schema;
     } else if (mapped.arrayItemType) {
-      const inner = mapTypeName(mapped.arrayItemType);
-      if (inner) {
-        schema.items = { type: inner.nullable ? [inner.jsonType, "null"] : inner.jsonType };
+      const items = schemaFromTypeName(mapped.arrayItemType);
+      if (items) {
+        schema.items = items;
       } else {
         diagnostics.push({
           code: "SCH007",

@@ -3,6 +3,7 @@ import type {
   ScheduleEntry,
   ScheduleProjectDiscovery,
 } from "../contracts/types";
+import { AUTOLANG_RESERVED_WORDS } from "../schema/parser";
 import { parseScheduleManifest } from "./parser";
 
 const VALID_SCHEDULE_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -21,20 +22,7 @@ const RESERVED_SCHEDULE_NAMES = new Set([
   "delete",
   "getLogs",
   "getHistory",
-  "constructor",
-  "class",
-  "fun",
-  "val",
-  "var",
-  "if",
-  "else",
-  "when",
-  "while",
-  "for",
-  "return",
-  "null",
-  "true",
-  "false",
+  ...AUTOLANG_RESERVED_WORDS,
 ]);
 
 function normalizePath(path: string): string {

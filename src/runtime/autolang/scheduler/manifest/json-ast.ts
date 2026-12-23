@@ -174,15 +174,11 @@ export function parseJsonAst(source: string): JsonAstParseResult {
             break;
           case "u": {
             const hex = source.slice(pos, pos + 4);
-            if (hex.length < 4) {
+            if (!/^[0-9a-fA-F]{4}$/.test(hex)) {
               errors.push({ message: "Invalid unicode escape sequence.", span: makeSpan(mark()) });
               return null;
             }
             const code = Number.parseInt(hex, 16);
-            if (Number.isNaN(code)) {
-              errors.push({ message: "Invalid unicode escape sequence.", span: makeSpan(mark()) });
-              return null;
-            }
             for (let i = 0; i < 4; i += 1) advance();
             out += String.fromCharCode(code);
             break;

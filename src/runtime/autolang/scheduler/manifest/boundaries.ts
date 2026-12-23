@@ -87,7 +87,8 @@ function computeLineCol(source: string, offset: number): { line: number; column:
  * character offsets and line numbers so line/column diagnostics stay accurate.
  */
 function stripCommentsAndStringsPreservingOffsets(source: string): string {
-  const chars = Array.from(source);
+  // UTF-16 units, not code points: offsets must match `source` even after an emoji.
+  const chars = source.split("");
   const len = chars.length;
   let i = 0;
   while (i < len) {
@@ -185,14 +186,14 @@ export function extractImportsWithPositions(source: string): ParsedImport[] {
       }
       continue;
     }
-    if (ch === '"') {
+    if (ch === '"' || ch === "'") {
       i += 1;
       while (i < len) {
         if (source[i] === "\\" && i + 1 < len) {
           i += 2;
           continue;
         }
-        if (source[i] === '"') {
+        if (source[i] === ch) {
           i += 1;
           break;
         }

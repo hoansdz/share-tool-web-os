@@ -127,9 +127,15 @@ function validateFields(
     const fieldPath = basePath ? `${basePath}.${field.name}` : field.name;
     const isPresent = Object.prototype.hasOwnProperty.call(input, field.name) && input[field.name] !== undefined;
 
+    // The generated SDK writes `null` for an optional field that was left out.
+    const isOmittedOptional =
+      isPresent && input[field.name] === null && !field.required && !field.nullable && !field.hasDefault;
+    if (isOmittedOptional) continue;
+
     if (!isPresent) {
       if (field.hasDefault) {
-        out[field.name] = structuredClone(field.defaultValue);
+        // The default itself was checked with the schema; this fills in nested defaults.
+        out[field.name] = validateValue(structuredClone(field.defaultValue), field.type, field.nullable, fieldPath, []);
       } else if (field.required) {
         issues.push({ path: fieldPath, message: `Thiếu thuộc tính bắt buộc "${field.name}".` });
       }

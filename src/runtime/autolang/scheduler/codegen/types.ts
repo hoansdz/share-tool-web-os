@@ -78,16 +78,37 @@ export function formatAutolangType(type: SchemaTypeKind, nullable: boolean): str
   return nullable ? `${base}?` : base;
 }
 
+/**
+ * Render a string as an Autolang literal. Autolang only knows the escapes
+ * `\n \t \r \0 \" \\` and interpolates `$name` / `${expr}`, so a `$` that would start
+ * an interpolation ends its literal and the pieces are concatenated.
+ */
+export function renderStringLiteral(value: string): string {
+  const escapes: Record<string, string> = {
+    "\\": "\\\\",
+    '"': '\\"',
+    "\n": "\\n",
+    "\t": "\\t",
+    "\r": "\\r",
+    "\0": "\\0",
+  };
+  const pieces = value
+    .split(/(?<=\$)(?=[\p{L}_{])/u)
+    .map((piece) => `"${piece.replace(/[\\"\n\t\r\0]/g, (ch) => escapes[ch])}"`);
+  return pieces.length === 1 ? pieces[0] : `(${pieces.join(" + ")})`;
+}
+
 export function formatDefaultLiteral(value: unknown, type: SchemaTypeKind, nullable: boolean): string {
   if (value === null) return "null";
   switch (type.kind) {
     case "string":
-      return JSON.stringify(String(value));
+      return renderStringLiteral(String(value));
     case "integer":
       return String(Math.trunc(Number(value)));
     case "number": {
       const n = Number(value);
-      return Number.isInteger(n) ? `${n}.0` : String(n);
+      const text = String(n);
+      return /[.e]/.test(text) ? text.replace("e+", "e") : `${text}.0`;
     }
     case "boolean":
       return value ? "true" : "false";
@@ -98,11 +119,11 @@ export function formatDefaultLiteral(value: unknown, type: SchemaTypeKind, nulla
       }
       return "[]";
     case "object":
-      if (nullable) return "null";
       if (value && typeof value === "object" && !Array.isArray(value)) {
         const rec = value as Record<string, unknown>;
-        const args = type.fields.map((f) => {
-          if (f.name in rec) {
+        // Positional arguments must follow the generated constructor's order.
+        const args = orderFieldsRequiredFirst(type.fields).map((f) => {
+          if (Object.prototype.hasOwnProperty.call(rec, f.name)) {
             return formatDefaultLiteral(rec[f.name], f.type, f.nullable);
           }
           return defaultFallbackForField(f);
@@ -117,7 +138,7 @@ export function defaultFallbackForField(field: SchemaFieldDef): string {
   if (field.hasDefault) {
     return formatDefaultLiteral(field.defaultValue, field.type, field.nullable);
   }
-  if (field.nullable) return "null";
+  if (field.nullable || !field.required) return "null";
   switch (field.type.kind) {
     case "string":
       return '""';
@@ -169,7 +190,7 @@ export function emitSchemaClasses(model: ParsedSchemaModel): string[] {
 
 export function modelNeedsStdJson(model: ParsedSchemaModel): boolean {
   const hasComplex = (fields: SchemaFieldDef[]): boolean =>
-    fields.some((f) => f.type.kind === "object" || f.type.kind === "array");
+    fields.some((f) => f.type.kind === "object" || f.type.kind === "array" || f.type.kind === "number");
   return hasComplex(model.root) || model.nestedClasses.some((c) => hasComplex(c.fields));
 }
 
@@ -184,9 +205,9 @@ export function renderJsonFieldExpr(
       case "string":
         return `(if (${expr} == null) "null" else ${quoteFn}(${expr} + ""))`;
       case "integer":
-      case "number":
       case "boolean":
         return `(if (${expr} == null) "null" else (${expr}).toString())`;
+      case "number": // Double.toString() keeps only six decimals
       case "array":
       case "object":
         return `(if (${expr} == null) "null" else Json.encodeToString(${expr}))`;
@@ -196,9 +217,9 @@ export function renderJsonFieldExpr(
     case "string":
       return `${quoteFn}(${expr} + "")`;
     case "integer":
-    case "number":
     case "boolean":
       return `(${expr}).toString()`;
+    case "number":
     case "array":
     case "object":
       return `Json.encodeToString(${expr})`;

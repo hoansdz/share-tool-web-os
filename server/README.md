@@ -79,6 +79,7 @@ go build -o bin/scheduler-server ./cmd/server
 - `internal/executor/rpc.go` và `internal/executor/sdk_sources.go`: Giao thức RPC JSONL hai chiều qua stdin/stdout giữa `ProcessExecutor` và tiến trình `autolang-executor` cho `OsCache`, `OsTemp`, `OsCloud`, `OsHttp`, kiểm tra quyền (`cache`, `temp`, `cloud.read`, `cloud.write`, `network`) và cách ly `(ownerId, projectId)` ngay tại tiến trình cha.
 - `internal/httpguard`: HTTP client bảo vệ SSRF cho `OsHttp` (chỉ `GET`/`HEAD`, chỉ `http`/`https`, kiểm tra IP sau phân giải DNS, chặn loopback/private/link-local/metadata, tắt redirect mặc định, giới hạn timeout và dung lượng phản hồi, phân loại lỗi `TIMEOUT`/`DNS_ERROR`/`TLS_ERROR`/`CONNECTION_ERROR`/`RESTRICTED_DESTINATION`).
 - `internal/serverapp/run.go`: Khởi tạo `cache.MemoryCache` dùng chung giữa worker và API `/v1/cache`, cấu hình `tempfs`, dọn thư mục tạm tồn đọng khi khởi động và định kỳ.
+- `manifest.serverSdk` trong `POST /v1/deployments` chứa mã `getInput()`/`setOutput()` do App Studio sinh. Sau khi nâng cấp máy chủ, triển khai lại các lịch có khai báo `input` hoặc `output`.
 - Kiểm thử tích hợp mới: `internal/api/deployment_validation_test.go` và `internal/executor/services_integration_test.go`.
 
 ## Sửa lỗi đã thực hiện

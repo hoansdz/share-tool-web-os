@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "input": {
+    "type": "object",
+    "properties": {
+      "id": { "type": "string" },
+      "limit": { "type": "integer", "default": 40 },
+      "note": { "type": "string" },
+      "opts": {
+        "type": "object",
+        "properties": { "retries": { "type": "integer", "default": 2 } },
+        "default": {}
+      }
+    },
+    "required": ["id"]
+  },
+  "output": {
+    "type": "object",
+    "properties": {
+      "id": { "type": "string" },
+      "total": { "type": "integer" },
+      "label": { "type": "string" }
+    },
+    "required": ["id", "total", "label"]
+  }
+}

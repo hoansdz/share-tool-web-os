@@ -211,14 +211,15 @@ func extractImports(source string) []parsedImport {
 			}
 			continue
 		}
-		if source[i] == '"' {
+		if source[i] == '"' || source[i] == '\'' {
+			quote := source[i]
 			i++
 			for i < n {
 				if source[i] == '\\' && i+1 < n {
 					i += 2
 					continue
 				}
-				if source[i] == '"' {
+				if source[i] == quote {
 					i++
 					break
 				}

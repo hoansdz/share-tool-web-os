@@ -81,6 +81,8 @@ export async function executeScheduleLocally(
   const timeoutMs = Math.max(100, (entry.manifest?.execution.timeoutSeconds ?? 30) * 1000);
   const serverSdk = generateServerSdkForSchedule(entry);
 
+  const effectiveTimeoutMs = Math.min(timeoutMs, 30_000);
+
   let compiler: ACompiler | null = null;
   let timedOut = false;
 
@@ -100,7 +102,7 @@ export async function executeScheduleLocally(
         http: { enabled: false },
       },
     });
-    compiler.setExecutionTimeoutMs(Math.min(timeoutMs, 30_000));
+    compiler.setExecutionTimeoutMs(effectiveTimeoutMs);
 
     const compileErrors: string[] = [];
     compiler.setOnError((err: string) => compileErrors.push(err));
@@ -200,7 +202,12 @@ export async function executeScheduleLocally(
       };
     }
 
-    if (timedOut) {
+    // `run()` blocks this thread, so the timer above cannot fire during it: the
+    // compiler's own deadline is what stops a script that never returns.
+    const hitDeadline = /^Execution timed out/i.test(compiler.getException()?.message ?? "");
+    if (timedOut || hitDeadline) {
+      const errMsg = `Timeout sau ${effectiveTimeoutMs / 1000}s`;
+      pushLog("error", errMsg);
       return {
         taskId,
         runId,
@@ -209,7 +216,7 @@ export async function executeScheduleLocally(
         status: "TIMEOUT",
         progress,
         message: "Vượt quá thời gian thực thi cho phép",
-        error: `Timeout sau ${entry.manifest?.execution.timeoutSeconds ?? 30}s`,
+        error: errMsg,
         checkpoint,
         logs,
         durationMs: Math.round((performance.now() - started) * 100) / 100,

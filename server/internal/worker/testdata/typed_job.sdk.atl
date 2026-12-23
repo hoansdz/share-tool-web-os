@@ -1,0 +1,34 @@
+@import("std/json")
+
+// Generated Server SDK for schedule/job.atl
+
+class __Scheduler_job_Input_Opts(
+    val retries: Int = 2
+)
+
+class __Scheduler_job_Input(
+    val id: String,
+    val limit: Int = 40,
+    val note: String? = null,
+    val opts: __Scheduler_job_Input_Opts = __Scheduler_job_Input_Opts(2)
+)
+
+fun getInput(): __Scheduler_job_Input {
+    val __raw = __task_get_input_json()
+    return Json.decodeFromString<__Scheduler_job_Input>(__raw)
+}
+
+class __Scheduler_job_Output(
+    val id: String,
+    val total: Int,
+    val label: String
+)
+
+fun setOutput(
+    id: String,
+    total: Int,
+    label: String
+): Void {
+    val __payload = "{" + "\"id\":" + __task_json_quote(id + "") + "," + "\"total\":" + (total).toString() + "," + "\"label\":" + __task_json_quote(label + "") + "}"
+    __task_set_output_json(__payload)
+}

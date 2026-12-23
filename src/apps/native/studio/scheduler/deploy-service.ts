@@ -1,3 +1,4 @@
+import { generateServerSdkForSchedule } from "@/runtime/autolang/scheduler/codegen/server";
 import { discoverScheduleProject } from "@/runtime/autolang/scheduler/manifest/discovery";
 import { validateScheduleBoundaries } from "@/runtime/autolang/scheduler/manifest/boundaries";
 import { SchedulerHttpTransport } from "@/runtime/autolang/scheduler/transport/http-transport";
@@ -70,7 +71,8 @@ export async function deployProjectSchedules(options: {
     schedules: discovery.schedules.map((s) => ({
       name: s.name,
       source: s.source,
-      manifest: s.manifest,
+      // Without its generated SDK the server only offers an untyped `getInput(): String`.
+      manifest: s.manifest && { ...s.manifest, serverSdk: generateServerSdkForSchedule(s).source },
     })),
     sharedModules: discovery.sharedModules,
     serverModules: discovery.serverModules,

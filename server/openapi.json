@@ -1057,6 +1057,10 @@
           "permissions": {
             "type": "array",
             "items": { "type": "string" }
+          },
+          "serverSdk": {
+            "type": "string",
+            "description": "Mã getInput()/setOutput() có kiểu do App Studio sinh từ input/output. Bỏ trống thì script nhận và trả chuỗi JSON."
           }
         }
       },

@@ -121,7 +121,16 @@ func (w *Worker) executeJob(parentCtx context.Context, job *store.ClaimedJob) {
 		"workerId": w.ID,
 	})
 
-	inputBytes, _ := json.Marshal(job.Run.InputSnapshot)
+	input := job.Run.InputSnapshot
+	serverSDK := ""
+	if job.Script.Manifest != nil {
+		input = store.ApplySchemaDefaults(job.Script.Manifest.Input, input)
+		serverSDK = job.Script.Manifest.ServerSDK
+	}
+	if input == nil {
+		input = map[string]any{}
+	}
+	inputBytes, _ := json.Marshal(input)
 	timeoutSec := 300
 	if job.Script.Manifest != nil && job.Script.Manifest.Execution != nil && job.Script.Manifest.Execution.TimeoutSeconds > 0 {
 		timeoutSec = job.Script.Manifest.Execution.TimeoutSeconds
@@ -144,6 +153,7 @@ func (w *Worker) executeJob(parentCtx context.Context, job *store.ClaimedJob) {
 		Source:         job.Script.Source,
 		SharedModules:  job.Script.SharedModules,
 		ServerModules:  job.Script.ServerModules,
+		ServerSDK:      serverSDK,
 		Permissions:    permissions,
 		TaskName:       job.Task.TaskName,
 		InputJSON:      string(inputBytes),

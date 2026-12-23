@@ -26,9 +26,11 @@ export interface DeployProjectPayload {
   schedules: Array<{
     name: string;
     source: string;
+    /** Schedule manifest plus `serverSdk`, the generated `getInput()` / `setOutput()` source. */
     manifest?: unknown;
   }>;
   sharedModules: Record<string, string>;
+  serverModules?: Record<string, string>;
 }
 
 export interface CreateTaskPayload {
@@ -92,7 +94,8 @@ export class SchedulerHttpTransport {
   constructor(config: SchedulerHttpTransportConfig) {
     this.baseUrl = config.baseUrl.replace(/\/+$/, "");
     this.accessToken = config.accessToken;
-    this.fetchImpl = config.fetchImpl ?? fetch;
+    // Browsers reject `fetch` called as a method of another object ("Illegal invocation").
+    this.fetchImpl = config.fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -109,7 +112,13 @@ export class SchedulerHttpTransport {
       headers,
     });
     const text = await res.text();
-    const data = text ? JSON.parse(text) : null;
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      // Proxies and hosts answer outages with an HTML page.
+      if (res.ok) throw new Error(`Máy chủ Scheduler trả về dữ liệu không hợp lệ (HTTP ${res.status}).`);
+    }
     if (!res.ok) {
       const msg = (data && typeof data.error === "string" && data.error) || `HTTP ${res.status}`;
       throw new Error(msg);

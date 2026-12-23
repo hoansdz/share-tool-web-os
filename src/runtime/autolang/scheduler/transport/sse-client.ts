@@ -45,19 +45,31 @@ export function subscribeSchedulerEvents(options: SubscribeSchedulerEventsOption
 
   const handleEvent = (evType: SchedulerStreamEvent["type"]) => (ev: MessageEvent<string>) => {
     if (disposed) return;
+    let parsed: SchedulerStreamEvent;
     try {
-      const parsed = JSON.parse(ev.data) as SchedulerStreamEvent;
-      options.onEvent({ ...parsed, type: evType });
+      parsed = JSON.parse(ev.data) as SchedulerStreamEvent;
     } catch {
-      /* ignore malformed frame */
+      return; // malformed frame, or a connection error, which carries no data
     }
+    options.onEvent({ ...parsed, type: evType });
   };
 
   if (typeof EventSource !== "undefined") {
     try {
       source = new EventSource(`${baseUrl}/v1/events`);
-      source.onopen = () => stopPolling();
-      source.onerror = () => startPolling();
+      let dropped = false;
+      source.onopen = () => {
+        stopPolling();
+        // Events sent while the stream was down are not replayed.
+        if (dropped && !disposed) void options.onPollFallback?.();
+        dropped = false;
+      };
+      source.onerror = (ev) => {
+        // An "error" event sent by the server lands here too; the stream is still up.
+        if (typeof (ev as MessageEvent).data === "string") return;
+        dropped = true;
+        startPolling();
+      };
       for (const t of ["task", "run", "log", "progress", "output", "error"] as const) {
         source.addEventListener(t, handleEvent(t) as EventListener);
       }

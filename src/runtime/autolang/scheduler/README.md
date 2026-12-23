@@ -56,3 +56,13 @@ Module cung cấp nền tảng biên dịch, sinh mã tự động và thực th
 - `sdk/shared/os-cloud.ts`: Dịch vụ tĩnh `OsCloud` (Supabase Storage và PostgreSQL KV).
 
 Chạy `npm test -- uptime-monitor.test.ts` để kiểm tra hộp thoại Thêm Monitor vẫn mở và giữ tên sau ký tự đầu tiên, khi nhập tiếp và khi bật hoặc tắt giám sát.
+
+## Quy tắc kiểu và giá trị mặc định
+
+- Tên trường và tên tệp lịch không được trùng từ khóa hoặc kiểu có sẵn của Autolang (`in`, `import`, `Int`, `String`, ...). Vi phạm báo `SCH003`.
+- Trường không bắt buộc và không có `default` nhận `null` khi bị bỏ trống. Gửi `null` cho trường này cũng được xem là bỏ trống.
+- `default` của object được kiểm tra từng trường, kể cả trường thiếu, trường không khai báo và kiểu lồng nhau.
+- `{ "type": "object" }` là JSON Schema không có tham số. Cú pháp rút gọn hỗ trợ mảng nhiều chiều như `Int[][]`.
+- Lượt chạy cục bộ quá thời gian có trạng thái `TIMEOUT`.
+
+`robustness.test.ts` chạy mã sinh ra trên trình biên dịch thật. Test này cũng so SDK với `server/internal/worker/testdata/typed_job.sdk.atl` mà test Go sử dụng. Khi đổi phần sinh mã, cập nhật tệp đó.

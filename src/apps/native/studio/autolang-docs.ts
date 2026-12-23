@@ -760,6 +760,7 @@ fun saveTodos(items: Array<TodoItem>) {
         kind: "bullets",
         items: [
           "GET /api/autolang/compile-all kiểm tra toàn bộ mẫu. Thêm ?app=notepad-pro để kiểm tra một app theo id. HTTP 404 báo không tìm thấy app.",
+          "Trong schedule/<ten>.manifest.json, tên trường không được trùng từ khóa hoặc kiểu có sẵn như in, import, Int, String. Trường không bắt buộc và không có default nhận null khi bị bỏ trống.",
           "Các tác vụ nền trong schedule/ có thể dùng OsHttp (get, head, request) khi khai báo quyền network trong manifest để gửi yêu cầu HTTP/HTTPS có bảo vệ SSRF phía Scheduler Server.",
           "POST /api/autolang/compile-all nhận JSON như bên dưới, tối đa 40 tệp và tổng 512 KB.",
           "HTTP 200 khi errorCount và warningCount đều bằng 0. Với HTTP 422, xem results[].diagnostics để tìm tệp, dòng, cột và thông báo. HTTP 400 báo yêu cầu sai định dạng hoặc vượt giới hạn.",

@@ -65,6 +65,18 @@ const SUPPORTED_KEYWORDS = new Set([
 
 const VALID_IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/**
+ * Words that match the identifier pattern but cannot name a parameter or function in
+ * Autolang: keywords, literals, and the type names generated code refers to.
+ */
+export const AUTOLANG_RESERVED_WORDS: ReadonlySet<string> = new Set([
+  "and", "as", "break", "catch", "class", "const", "constructor", "continue", "else", "enum",
+  "extends", "finally", "for", "fun", "if", "import", "in", "is", "native", "not", "operator",
+  "or", "override", "private", "protected", "public", "return", "static", "throw", "try", "val",
+  "var", "when", "while", "null", "true", "false",
+  "Array", "Bool", "Double", "Int", "Json", "String", "Void",
+]);
+
 export function sanitizeClassSegment(name: string): string {
   const cleaned = name.replace(/[^A-Za-z0-9_]/g, "_");
   if (!cleaned) return "Field";
@@ -181,6 +193,26 @@ function validateDefaultAgainstType(
     case "object":
       if (typeof value !== "object" || Array.isArray(value)) {
         errors.push({ code: "SCH002", path, message: "Giá trị mặc định phải là đối tượng (object)." });
+        return;
+      }
+      for (const field of type.fields) {
+        const fieldPath = `${path}.${field.name}`;
+        if (!Object.prototype.hasOwnProperty.call(value, field.name)) {
+          if (field.required && !field.hasDefault) {
+            errors.push({ code: "SCH002", path: fieldPath, message: `Giá trị mặc định thiếu thuộc tính bắt buộc "${field.name}".` });
+          }
+          continue;
+        }
+        const fieldValue = (value as Record<string, unknown>)[field.name];
+        if (fieldValue === null && !field.required && !field.hasDefault) continue;
+        validateDefaultAgainstType(fieldValue, field.type, field.nullable, fieldPath, errors);
+      }
+      if (!type.additionalProperties) {
+        for (const key of Object.keys(value)) {
+          if (!type.fields.some((field) => field.name === key)) {
+            errors.push({ code: "SCH002", path: `${path}.${key}`, message: `Giá trị mặc định có thuộc tính không được khai báo: "${key}".` });
+          }
+        }
       }
       break;
   }
@@ -318,6 +350,15 @@ function parseNode(
       });
       continue;
     }
+    if (AUTOLANG_RESERVED_WORDS.has(propName)) {
+      errors.push({
+        code: "SCH003",
+        path: `${path}.${propName}`,
+        field: propName,
+        message: `Tên thuộc tính "${propName}" trùng với từ khóa hoặc kiểu dữ liệu của Autolang.`,
+      });
+      continue;
+    }
     const childPrefix = `${classPrefix}_${sanitizeClassSegment(propName)}`;
     const parsedField = parseNode(propSchema, `${path}.${propName}`, childPrefix, nestedClasses, errors);
     if (!parsedField) continue;
@@ -340,14 +381,17 @@ function parseNode(
   }
 
   const additionalProperties = obj.additionalProperties === undefined ? true : Boolean(obj.additionalProperties);
-  nestedClasses.push({ className: classPrefix, fields });
+  // `tags[]` and `tagsItem` (or `a.b` and `a_B`) would otherwise share one class name.
+  let className = classPrefix;
+  while (nestedClasses.some((c) => c.className === className)) className += "_";
+  nestedClasses.push({ className, fields });
 
   return {
     nullable: norm.nullable,
     description,
     type: {
       kind: "object",
-      className: classPrefix,
+      className,
       fields,
       additionalProperties,
     },
