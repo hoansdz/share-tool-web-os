@@ -28,8 +28,11 @@ import {
 import { buildAnalysisShadow, matchingClose } from "./autolang-analysis-shadow";
 import { locateUnclosedBrackets } from "./autolang-brackets";
 import { maskAutolangSource } from "./autolang-source-mask";
+import { findUndeclaredAssignments } from "./autolang-undeclared";
 import { autolangRangeToUtf16Range, utf16OffsetToAutolangPosition } from "./source-range";
 import type { ProjectDiagnostic } from "./templates";
+
+const SDK_SOURCES = ALL_AUTOLANG_MODULES.map((module) => module.source);
 
 const DIAG_LOC_RE = /^([^\n:]+?):(\d+)(?::(\d+))?:\s*([\s\S]+)$/;
 
@@ -1085,7 +1088,10 @@ async function executeCheck(
             parseAutolangCompilerMessage(item.text, entryFile, files, item.severity, idx),
           );
 
-    const diagnostics = locateUnclosedBrackets([...extraDiagnostics, ...compilerDiagnostics], files);
+    const diagnostics = [
+      ...locateUnclosedBrackets([...extraDiagnostics, ...compilerDiagnostics], files),
+      ...findUndeclaredAssignments(files, SDK_SOURCES),
+    ];
 
     return {
       diagnostics,

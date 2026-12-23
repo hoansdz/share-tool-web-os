@@ -100,6 +100,7 @@ Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studi
   - Giới hạn của `autolang-compiler@0.0.38`: `getDefinitionAtPosition` hiện trả về `null` cho truy cập thành viên trên đối tượng của lớp nhập từ tệp khác; Studio giữ nguyên `null` để fallback văn bản xử lý. Tên lớp và enum duy nhất trong dự án được Studio tự tìm nơi khai báo.
 - Thư viện SDK được nạp với `checkOnly: true`, nên việc kiểm mã không cần hàm native giả.
 - `autolang-brackets.ts` báo ngoặc chưa đóng ngay tại dấu mở, mã lỗi `UNCLOSED_BRACKET`. Compiler báo thiếu `}` ở dòng 1 hoặc cuối tệp, và báo thiếu `)` ở các dấu `}` phía sau.
+- `autolang-undeclared.ts` cảnh báo `UNDECLARED_ASSIGNMENT` khi mã gán cho một tên chưa khai báo, kèm tên gần giống nếu có. Compiler lặng lẽ tạo biến mới trong trường hợp này, nên `cuont = 2` biên dịch được mà `count` không đổi. Bộ quét bỏ qua lớp có lớp cha không tìm thấy và dự án có tệp chưa đóng ngoặc.
 - Khi kiểm mã app và lịch, `autoCloseBracketsOnEof` được tắt. Compiler mặc định bật tùy chọn này để tự đóng khối còn mở ở cuối tệp; tệp bị cắt cụt khi đó biên dịch được nhưng app mở lên trống.
 - `checkAutolangPartial()` kiểm mã đang viết dở bằng `checkPartialScript`: chỉ báo lỗi chắc chắn sai và trả về các khối còn mở. Không dùng cho tệp trong `schedule/`.
 - `autolang-check.worker.ts` và `autolang-check-client.ts` chuyển toàn bộ các truy vấn ngữ nghĩa sang Web Worker.

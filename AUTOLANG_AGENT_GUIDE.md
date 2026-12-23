@@ -231,6 +231,7 @@ Các quy tắc dưới đây đã kiểm chứng trên `autolang-compiler` 0.0.3
 8. **Khuyến nghị dùng `OsFs.treeNodes("")` cho cây thư mục**:
    - Lỗi hỏng chuỗi con khi kết hợp DTO đệ quy và `String[]` trên `0.0.32` đã được khắc phục ở `0.0.34` (`node scripts/check-autolang-native-strings.mjs`).
    - Tuy vậy, để dựng cây thư mục cho `Tree`, nên ưu tiên `OsFs.treeNodes("")` vì SDK dựng sẵn node giới hạn an toàn bằng Widget Handle, giảm cấp phát trong WASM.
+9. **Khai báo biến bằng `var` hoặc `val`**: gán cho một tên chưa khai báo sẽ tạo biến mới, nên gõ sai tên vẫn biên dịch được. Bước kiểm mã cảnh báo `UNDECLARED_ASSIGNMENT` tại đó; sửa lại tên, hoặc viết `var ten = ...` nếu muốn có biến mới.
 
 ---
 
