@@ -2103,7 +2103,7 @@ class NoteScheduleApp extends Application {
         val titlePrefix = if (nPin) "Ghim · " else ""
         val excerpt = previewText(nCont, 110)
 
-        return ColumnEx([
+        return Column([
             Text(titlePrefix + nTitle, Modifier(fontWeight = "600", fontSize = 13, color = Theme.TEXT)),
             Row([
                 Tag(label = nCat, tone = if (nCat == "Ý tưởng") Tone.WARN else Tone.INFO),
@@ -2111,15 +2111,15 @@ class NoteScheduleApp extends Application {
                 Muted(formatDisplayDateTime(nUpd))
             ], gap = 6),
             Muted(excerpt)
-        ], gap = 6, modifier = ModifierEx(background = bgCol, border = 1, borderColor = borderCol, radius = 12, padding = 12), clickable = true, onClick = { this.ws.selectNote(nId) }, id = "note.card." + nId)
+        ], gap = 6, modifier = Modifier(background = bgCol, border = 1, borderColor = borderCol, rounded = 12, padding = 12), onClick = { this.ws.selectNote(nId) }, id = "note.card." + nId)
     }
 
     fun renderNoteCategoryChip(label: String): Widget {
         val isAct = this.ws.noteCategory == label
-        return FilterChip(
+        return Chip(
             label = label,
             selected = isAct,
-            onToggle = { this.ws.setNoteCategory(label) }
+            onClick = { this.ws.setNoteCategory(label) }
         )
     }
 
@@ -2188,7 +2188,7 @@ class NoteScheduleApp extends Application {
                 id = "note.list.pager",
                 onChange = { next -> this.ws.notePage = parseSmallInt(next, 1) }
             )
-        ], gap = 10, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 12))
+        ], gap = 10, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 12, padding = 12))
 
         val idx = this.ws.selectedNoteIndex()
         var editorCol: Widget = Column([
@@ -2203,7 +2203,7 @@ class NoteScheduleApp extends Application {
                 Button(label = "Checklist", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { this.ws.createNoteFromTemplate("checklist") }),
                 Button(label = "Cấu hình Webhook", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { this.ws.createNoteFromTemplate("webhook") })
             ], gap = 8)
-        ], gap = 12, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 20))
+        ], gap = 12, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 12, padding = 20))
 
         if (idx >= 0) {
             val notesArr = this.ws.notes
@@ -2218,7 +2218,7 @@ class NoteScheduleApp extends Application {
 
             val contentWidget: Widget = if (this.ws.notePreviewMode) {
                 Column([
-                    RowEx([
+                    Row([
                         Muted("Chế độ xem trước Markdown"),
                         Spacer(Modifier(fill = 1)),
                         Button(
@@ -2309,10 +2309,10 @@ class NoteScheduleApp extends Application {
                     Spacer(Modifier(fill = 1)),
                     Muted("Tự động lưu")
                 ], gap = 8)
-            ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 16))
+            ], gap = 8, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 12, padding = 16))
         }
 
-        return ResizableSplit(first = listCol, second = editorCol, ratio = 32, direction = SplitDirection.HORIZONTAL, height = 540, gap = 12, minFirstWidth = 280, maxFirstWidth = 340)
+        return Split(first = listCol, second = editorCol, ratio = 32, direction = SplitDirection.HORIZONTAL, height = 540, gap = 12, minFirstWidth = 280, maxFirstWidth = 340)
     }
 
     fun countSchedulesUpcoming(): Int {
@@ -2406,7 +2406,7 @@ class NoteScheduleApp extends Application {
                 modifier = Modifier(fillMaxWidth = true),
                 onClick = { this.ws.setScheduleFilter(filterKey) }
             )
-        ], gap = 6, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = borderCol, radius = 12, padding = 10))
+        ], gap = 6, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = borderCol, rounded = 12, padding = 10))
     }
 
     fun renderScheduleRow(item: ScheduleItem): Widget {
@@ -2471,11 +2471,11 @@ class NoteScheduleApp extends Application {
         return Card(
             title = sTitle,
             children = cardChildren,
-            modifier = ModifierEx(
+            modifier = Modifier(
                 background = Theme.SURFACE,
                 border = 1,
                 borderColor = if (isSel) Theme.ACCENT else Theme.BORDER,
-                radius = 12
+                rounded = 12
             )
         )
     }
@@ -2489,7 +2489,7 @@ class NoteScheduleApp extends Application {
                     actionLabel = "+ Tạo tác vụ mới",
                     onAction = { this.ws.openNewTaskModal("") }
                 )
-            ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 16))
+            ], gap = 8, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 12, padding = 16))
         }
 
         val selId = safeShortId(this.ws.selectedScheduleId, 16)
@@ -2670,7 +2670,7 @@ class NoteScheduleApp extends Application {
                     onClick = { this.ws.saveInspectorChanges() }
                 )
             ], gap = 6)
-        ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 14))
+        ], gap = 8, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 12, padding = 14))
     }
 
     fun renderDayDetailCard(item: ScheduleItem): Widget {
@@ -2697,7 +2697,7 @@ class NoteScheduleApp extends Application {
                 Button(label = "Chạy", tone = ButtonTone.OUTLINE, size = ButtonSize.SM, onClick = { this.ws.runScheduleNow(sid) }),
                 Button(label = "Sửa", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.editSchedule(sid) })
             ], gap = 4)
-        ], gap = 6, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 10, padding = 10))
+        ], gap = 6, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 10, padding = 10))
     }
 
     fun buildScheduleTopBar(): Widget {
@@ -2773,10 +2773,10 @@ class NoteScheduleApp extends Application {
 
             val leftList = Column([
                 Wrap([
-                    FilterChip(label = "Tất cả (" + totalAll.toString() + ")", selected = this.ws.scheduleFilter == "Tất cả", onToggle = { this.ws.setScheduleFilter("Tất cả") }),
-                    FilterChip(label = "Sắp tới (" + totalUpcoming.toString() + ")", selected = this.ws.scheduleFilter == "Sắp tới", onToggle = { this.ws.setScheduleFilter("Sắp tới") }),
-                    FilterChip(label = "Quá hạn (" + totalOverdue.toString() + ")", selected = this.ws.scheduleFilter == "Quá hạn", onToggle = { this.ws.setScheduleFilter("Quá hạn") }),
-                    FilterChip(label = "Đã xong (" + totalDone.toString() + ")", selected = this.ws.scheduleFilter == "Đã xong", onToggle = { this.ws.setScheduleFilter("Đã xong") })
+                    Chip(label = "Tất cả (" + totalAll.toString() + ")", selected = this.ws.scheduleFilter == "Tất cả", onClick = { this.ws.setScheduleFilter("Tất cả") }),
+                    Chip(label = "Sắp tới (" + totalUpcoming.toString() + ")", selected = this.ws.scheduleFilter == "Sắp tới", onClick = { this.ws.setScheduleFilter("Sắp tới") }),
+                    Chip(label = "Quá hạn (" + totalOverdue.toString() + ")", selected = this.ws.scheduleFilter == "Quá hạn", onClick = { this.ws.setScheduleFilter("Quá hạn") }),
+                    Chip(label = "Đã xong (" + totalDone.toString() + ")", selected = this.ws.scheduleFilter == "Đã xong", onClick = { this.ws.setScheduleFilter("Đã xong") })
                 ], gap = 6),
                 Row([
                     SearchBar(
@@ -2811,7 +2811,7 @@ class NoteScheduleApp extends Application {
                 )
             ], gap = 8)
 
-            val splitPanel = ResizableSplit(
+            val splitPanel = Split(
                 first = leftList,
                 second = this.buildScheduleInspector(),
                 ratio = 55,
@@ -2899,9 +2899,9 @@ class NoteScheduleApp extends Application {
                 modifier = Modifier(fillMaxWidth = true),
                 onClick = { this.ws.syncQueueStatuses() }
             )
-        ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 14))
+        ], gap = 8, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 12, padding = 14))
 
-        return ResizableSplit(first = calendarPane, second = rightDetail, ratio = 68, direction = SplitDirection.HORIZONTAL, height = 460, gap = 12, minFirstWidth = 360, maxFirstWidth = 820)
+        return Split(first = calendarPane, second = rightDetail, ratio = 68, direction = SplitDirection.HORIZONTAL, height = 460, gap = 12, minFirstWidth = 360, maxFirstWidth = 820)
     }
 
     fun buildAutomationTopBar(): Widget {
@@ -2964,7 +2964,7 @@ class NoteScheduleApp extends Application {
                         Button(label = "Sửa", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { this.ws.editSchedule(sid) }),
                         Button(label = "Chạy thử", tone = ButtonTone.OUTLINE, size = ButtonSize.SM, icon = "play", onClick = { this.ws.runScheduleNow(sid) })
                     ], gap = 6)
-                ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 14)))
+                ], gap = 8, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 12, padding = 14)))
             }
             i = i + 1
         }
@@ -2983,7 +2983,7 @@ class NoteScheduleApp extends Application {
             Column([
                 Center([
                     Icon(name = "send", size = 18, color = "#0284C7")
-                ], modifier = ModifierEx(background = "#E0F2FE", radius = 10, width = 36, height = 36)),
+                ], modifier = Modifier(background = "#E0F2FE", rounded = 10, width = 36, height = 36)),
                 Text("Gửi tin Telegram khi đến hạn", Modifier(fontWeight = "600", fontSize = 14)),
                 Muted("Thông báo tự động qua nhóm Telegram khi tác vụ đến hạn xử lý"),
                 Spacer(Modifier(fill = 1)),
@@ -2994,11 +2994,11 @@ class NoteScheduleApp extends Application {
                     modifier = Modifier(fillMaxWidth = true),
                     onClick = { this.ws.applyAutomationTemplate("telegram_due") }
                 )
-            ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 14)),
+            ], gap = 8, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 12, padding = 14)),
             Column([
                 Center([
                     Icon(name = "workflow", size = 18, color = "#4F46E5")
-                ], modifier = ModifierEx(background = "#EEF2FF", radius = 10, width = 36, height = 36)),
+                ], modifier = Modifier(background = "#EEF2FF", rounded = 10, width = 36, height = 36)),
                 Text("Gọi Webhook kèm Payload JSON", Modifier(fontWeight = "600", fontSize = 14)),
                 Muted("Gửi nội dung JSON đến địa chỉ Webhook tùy chỉnh khi sự kiện kích hoạt"),
                 Spacer(Modifier(fill = 1)),
@@ -3009,11 +3009,11 @@ class NoteScheduleApp extends Application {
                     modifier = Modifier(fillMaxWidth = true),
                     onClick = { this.ws.applyAutomationTemplate("webhook_json") }
                 )
-            ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 14)),
+            ], gap = 8, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 12, padding = 14)),
             Column([
                 Center([
                     Icon(name = "download", size = 18, color = "#059669")
-                ], modifier = ModifierEx(background = "#ECFDF5", radius = 10, width = 36, height = 36)),
+                ], modifier = Modifier(background = "#ECFDF5", rounded = 10, width = 36, height = 36)),
                 Text("Xuất ghi chú ra ~/Documents", Modifier(fontWeight = "600", fontSize = 14)),
                 Muted("Tự động sao lưu và xuất toàn bộ ghi chú cùng lịch hẹn ra thư mục cá nhân"),
                 Spacer(Modifier(fill = 1)),
@@ -3024,7 +3024,7 @@ class NoteScheduleApp extends Application {
                     modifier = Modifier(fillMaxWidth = true),
                     onClick = { this.ws.applyAutomationTemplate("export_docs") }
                 )
-            ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 14))
+            ], gap = 8, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 12, padding = 14))
         ], gap = 12)
 
         return Scroll(height = 550, children = [
@@ -3102,7 +3102,7 @@ class NoteScheduleApp extends Application {
                     title = "Chưa chọn lượt thực thi",
                     description = "Chọn một dòng nhật ký bên trái để xem chi tiết yêu cầu và phản hồi."
                 )
-            ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 16))
+            ], gap = 8, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 12, padding = 16))
         }
 
         val lg = logList[foundIdx]
@@ -3195,7 +3195,7 @@ class NoteScheduleApp extends Application {
                     onClick = { this.ws.runScheduleNow(lSchedId) }
                 )
             ], gap = 8)
-        ], gap = 8, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, radius = 12, padding = 14))
+        ], gap = 8, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = Theme.BORDER, rounded = 12, padding = 14))
     }
 
     fun buildLogsPane(): Widget {
@@ -3222,10 +3222,10 @@ class NoteScheduleApp extends Application {
         val totalRun = this.countLogsByStatus("running")
 
         val filterBar = Wrap([
-            FilterChip(label = "Tất cả (" + totalAll.toString() + ")", selected = sFilter == "Tất cả", onToggle = { this.ws.logStatusFilter = "Tất cả"; this.ws.logPage = 1 }),
-            FilterChip(label = "Thành công (" + totalOk.toString() + ")", selected = sFilter == "succeeded", onToggle = { this.ws.logStatusFilter = "succeeded"; this.ws.logPage = 1 }),
-            FilterChip(label = "Thất bại (" + totalErr.toString() + ")", selected = sFilter == "failed", onToggle = { this.ws.logStatusFilter = "failed"; this.ws.logPage = 1 }),
-            FilterChip(label = "Đang chạy (" + totalRun.toString() + ")", selected = sFilter == "running", onToggle = { this.ws.logStatusFilter = "running"; this.ws.logPage = 1 })
+            Chip(label = "Tất cả (" + totalAll.toString() + ")", selected = sFilter == "Tất cả", onClick = { this.ws.logStatusFilter = "Tất cả"; this.ws.logPage = 1 }),
+            Chip(label = "Thành công (" + totalOk.toString() + ")", selected = sFilter == "succeeded", onClick = { this.ws.logStatusFilter = "succeeded"; this.ws.logPage = 1 }),
+            Chip(label = "Thất bại (" + totalErr.toString() + ")", selected = sFilter == "failed", onClick = { this.ws.logStatusFilter = "failed"; this.ws.logPage = 1 }),
+            Chip(label = "Đang chạy (" + totalRun.toString() + ")", selected = sFilter == "running", onClick = { this.ws.logStatusFilter = "running"; this.ws.logPage = 1 })
         ], gap = 6)
 
         val pSize = if (this.ws.pageSize < 4) 10 else this.ws.pageSize
@@ -3248,7 +3248,7 @@ class NoteScheduleApp extends Application {
             val lStat = lg.status + ""
             val lAt = lg.at + ""
             val isSel = lid == this.ws.selectedLogId || (this.ws.selectedLogId == "" && j == 0)
-            logCards.add(ColumnEx([
+            logCards.add(Column([
                 Row([
                     Badge(label = logHttpBadge(lStat), tone = queueStatusTone(lStat)),
                     Text(lTitle, Modifier(fontWeight = "600", fill = 1)),
@@ -3260,7 +3260,7 @@ class NoteScheduleApp extends Application {
                     )
                 ], gap = 8),
                 Muted(logMethodLabel(lAct) + " · " + extractTimePart(lAt) + " · " + actionTypeBadge(lAct) + " · " + queueStatusLabel(lStat))
-            ], gap = 4, modifier = ModifierEx(background = Theme.SURFACE, border = 1, borderColor = if (isSel) Theme.ACCENT else Theme.BORDER, radius = 10, padding = 10), clickable = true, onClick = { this.ws.selectedLogId = lid }, id = "log.card." + lid))
+            ], gap = 4, modifier = Modifier(background = Theme.SURFACE, border = 1, borderColor = if (isSel) Theme.ACCENT else Theme.BORDER, rounded = 10, padding = 10), onClick = { this.ws.selectedLogId = lid }, id = "log.card." + lid))
             j = j + 1
         }
         if (logCards.size() == 0) {
@@ -3282,7 +3282,7 @@ class NoteScheduleApp extends Application {
             )
         ], gap = 8)
 
-        return ResizableSplit(
+        return Split(
             first = leftCol,
             second = this.buildLogInspector(filtered),
             ratio = 55,
@@ -3731,7 +3731,7 @@ class NoteScheduleApp extends Application {
         ], gap = 10)
 
         val syncClock = if (this.ws.lastSyncAt != "") this.ws.lastSyncAt else extractTimePart(OsTime.local())
-        val bottomBar = StatusBarEx(
+        val bottomBar = StatusBar(
             items = ["Edge Function sẵn sàng"],
             right = [
                 this.ws.notes.size().toString() + " ghi chú  ·  " + this.ws.schedules.size().toString() + " tác vụ",

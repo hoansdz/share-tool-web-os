@@ -154,18 +154,19 @@ class DesignSystemDemo extends Application {
                 dark = true,
                 helperText = "Định dạng JSON"
             ),
-            StatusBarEx(items = ["Sẵn sàng"], right = ["2 mục"], dotColor = "#10B981"),
-            ColumnEx([Text("Thẻ chọn được")], modifier = ModifierEx(fontSize = 13, fontWeight = "600", fontFamily = "mono", noWrap = true), clickable = true, id = "demo.card"),
+            StatusBar(items = ["Sẵn sàng"], right = ["2 mục"], dotColor = "#10B981"),
+            Column([Text("Thẻ chọn được")], modifier = Modifier(fontSize = 13, fontWeight = "600", fontFamily = "mono", noWrap = true), id = "demo.card", onClick = {}),
             Kanban(
                 columnsJson = "[{\\"id\\":\\"todo\\",\\"title\\":\\"Cần làm\\",\\"cards\\":[{\\"id\\":\\"c1\\",\\"title\\":\\"Thiết kế UI\\"}]}]"
             ),
             DataGrid(
-                columnsJson = "[{\\"key\\":\\"name\\",\\"label\\":\\"Tên\\",\\"sortable\\":true}]",
+                columns = [GridColumn("Tên", key = "name"), "Loại"],
                 rows = [Cells(["WebOS"])],
                 caption = "Danh mục",
                 editable = true
             ),
-            BarChart(
+            Chart(
+                chartType = ChartType.BAR,
                 seriesJson = "[{\\"name\\":\\"Tác vụ\\",\\"data\\":[3,5,2,8]}]",
                 labels = ["T2", "T3", "T4", "T5"],
                 title = "Thống kê tuần"
@@ -176,7 +177,7 @@ class DesignSystemDemo extends Application {
             Banner(tone = Tone.WARN, title = "Lưu ý", message = "Dữ liệu đang đồng bộ"),
             EmptyState(title = "Trống", description = "Chưa có mục nào"),
             Skeleton(variant = "text", lines = 2),
-            Box([Text("Khung giao diện")], modifier = ModifierEx(background = Theme.SURFACE, color = Theme.TEXT, paddingHorizontal = 12, paddingVertical = 8, radius = 10, border = 1, borderColor = Theme.BORDER))
+            Box([Text("Khung giao diện")], modifier = Modifier(background = Theme.SURFACE, color = Theme.TEXT, paddingHorizontal = 12, paddingVertical = 8, rounded = 10, border = 1, borderColor = Theme.BORDER))
         ], gap = 10)
 
         return AdaptiveScaffold(

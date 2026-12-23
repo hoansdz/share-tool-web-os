@@ -1117,7 +1117,7 @@ class CalculatorApp extends Application {
 
     fun copyResult(value: String) {
         OsClipboard.set(value)
-        OsUi.toast("Đã sao chép kết quả: " + value, Tone.INFO)
+        Os.notify("Đã sao chép kết quả: " + value, Tone.INFO)
     }
 
     fun press(key: String) {
@@ -1153,7 +1153,7 @@ class CalculatorApp extends Application {
         if (op == "MC") {
             this.memory = 0.0
             OsPreferences.setString("memory", "0")
-            OsUi.toast("Đã xóa bộ nhớ", Tone.INFO)
+            Os.notify("Đã xóa bộ nhớ", Tone.INFO)
             return
         }
         if (op == "MR") {
@@ -1176,7 +1176,7 @@ class CalculatorApp extends Application {
         }
         val saved = formatNumber(this.memory)
         OsPreferences.setString("memory", saved)
-        OsUi.toast("Bộ nhớ: " + saved, Tone.INFO)
+        Os.notify("Bộ nhớ: " + saved, Tone.INFO)
     }
 
     fun keyBtn(label: String, symbol: String): Widget {
@@ -1477,13 +1477,13 @@ class CalculatorApp extends Application {
             i = i + 1
         }
         val tableWidget: Widget = if (rows.size() > 0) {
-            LazyTable(
+            DataGrid(
                 caption = "Tìm thấy " + rows.size().toString() + " phép tính",
                 columns = ["Biểu thức", "Kết quả", "Chế độ", "Thời điểm"],
                 rows = rows,
                 pageSize = 20,
                 height = 320,
-                searchable = false,
+                filterable = false,
                 id = "calc.hist.table"
             )
         } else {
@@ -1518,7 +1518,7 @@ class CalculatorApp extends Application {
                             OsDb.clear(DB_HISTORY)
                             this.history = []
                             OsState.set("history", "")
-                            OsUi.toast("Đã xóa toàn bộ lịch sử phép tính", Tone.INFO)
+                            Os.notify("Đã xóa toàn bộ lịch sử phép tính", Tone.INFO)
                         }
                     )
                 ], gap = 8)
@@ -1622,7 +1622,7 @@ class MarkdownPreviewApp extends Application {
         if (!listContains(options, "README.md")) {
             options.add("README.md")
         }
-        val docs = OsFs.listEntries("Documents")
+        val docs = OsFs.list("Documents")
         var i: Int = 0
         while (i < docs.size()) {
             val entry = docs[i]
@@ -2214,7 +2214,7 @@ class FocusClockApp extends Application {
                 "Đã hoàn thành phiên " + focusModeLabel(finishedMode) + " (" + this.durationForMode(finishedMode).toString() + " phút)."
             }
             Os.notify(msg, Tone.INFO)
-            OsUi.toast(msg, Tone.INFO)
+            Os.notify(msg, Tone.INFO)
         }
 
         if (this.autoSwitchMode) {
@@ -2373,7 +2373,7 @@ class FocusClockApp extends Application {
                 ),
                 Panel([
                     Column([
-                        Heading(formatClock(this.remainingSeconds)),
+                        Title(formatClock(this.remainingSeconds), level = 2),
                         Muted("Thời lượng: " + this.durationForMode(this.mode).toString() + " phút · Đã trôi qua " + timerPct.toString() + "%"),
                         ProgressPercent(timerPct)
                     ], gap = 6)
@@ -2483,13 +2483,13 @@ class FocusClockApp extends Application {
         }
 
         val tableWidget: Widget = if (rows.size() > 0) {
-            LazyTable(
+            DataGrid(
                 caption = "Tổng cộng " + rows.size().toString() + " phiên",
                 columns = ["Công việc", "Chế độ", "Thời lượng", "Ghi nhận", "Thời điểm"],
                 rows = rows,
                 pageSize = 15,
                 height = 300,
-                searchable = false,
+                filterable = false,
                 id = "focus.history.table"
             )
         } else {
@@ -2640,7 +2640,7 @@ class FocusClockApp extends Application {
                             this.autoSwitchMode = true
                             this.notifyOnComplete = true
                             this.savePreferences()
-                            OsUi.toast("Đã khôi phục cấu hình mặc định", Tone.INFO)
+                            Os.notify("Đã khôi phục cấu hình mặc định", Tone.INFO)
                         }
                     )
                 ], gap = 8)
@@ -3027,7 +3027,7 @@ export const SDK_SNIPPETS: ReadonlyArray<{ group: string; items: ReadonlyArray<{
     items: [
       { name: "Scaffold(body, topBar, bottomBar)", desc: "Khung bố cục chuẩn gồm thanh công cụ, thân chính và thanh trạng thái trả về một Widget" },
       { name: "Render(widget)", desc: "Dựng toàn bộ trang giao diện từ một Widget (Column, Scaffold, Page, Split, ...)" },
-      { name: 'Title("..."), Heading("..."), Text("..."), Muted("...")', desc: "Các khối văn bản hiển thị" },
+      { name: 'Title("...", level = 2), Text("..."), Muted("...")', desc: "Các khối văn bản hiển thị" },
       { name: 'Row([...], gap, modifier), Column([...]), Card("Tiêu đề", [...])', desc: "Bố cục hàng, cột, thẻ" },
       { name: "Split(first, second, ratio, SplitDirection.HORIZONTAL, height)", desc: "Chia khung 2 vùng ngang/dọc (HORIZONTAL, VERTICAL) cho bố cục IDE, trình duyệt tệp" },
       { name: "Button(label, onClick, ButtonTone.PRIMARY) / Button(label, tone = ButtonTone.GHOST, onClick = ...)", desc: "Nút bấm gắn trực tiếp callback và enum ButtonTone (PRIMARY, GHOST)" },
@@ -3038,18 +3038,18 @@ export const SDK_SNIPPETS: ReadonlyArray<{ group: string; items: ReadonlyArray<{
       { name: "CodeEditor({ value, language, onChange }) / Tree({ nodes, onSelect, onRightClick })", desc: "Trình soạn thảo mã nguồn và cây thư mục gắn trực tiếp callback" },
       { name: "Tabs({ tabs, active, content, closable, onSelect, onClose })", desc: "Quản lý tab kèm sự kiện chọn và đóng tab trực tiếp" },
       { name: "Modal({ title, open, children, onClose })", desc: "Hộp thoại nổi gắn trực tiếp onClose" },
-      { name: "LazyList({ items, onSelect, onRightClick }) / LazyTable(...) / MenuItem({ label, onSelect })", desc: "Danh sách, bảng tải từng phần và menu chuột phải gắn sự kiện trực tiếp" },
+      { name: "LazyList({ items, onSelect, onRightClick }) / DataGrid(...) / MenuItem({ label, onSelect })", desc: "Danh sách, bảng có tìm kiếm/phân trang và menu chuột phải gắn sự kiện trực tiếp" },
     ],
   },
   {
     group: "Hệ thống, Định dạng & Dịch vụ tĩnh (Autolang Os* · JS os.*)",
     items: [
       { name: "OsFormat.code(text, lang) / json(text) / minifyJson(text) / detect(path)", desc: "Định dạng và nhận diện ngôn ngữ (js, atl, json, html, css, md, sql)" },
-      { name: "OsFs.walk(dir) / find(dir, q) / grep(dir, q) / listEntries(dir) / readText(path) / writeText(path, data)", desc: "Duyệt đệ quy, tìm tệp, tìm nội dung và đọc/ghi trong thư mục cá nhân ~/" },
+      { name: "OsFs.walk(dir) / list(dir) / stat(path) / readText(path) / writeText(path, data)", desc: "Duyệt đệ quy, liệt kê và đọc/ghi trong thư mục cá nhân ~/" },
       { name: "OsPath.join / dirname / basename / ext / normalize", desc: "Xử lý đường dẫn chuẩn trong cây thư mục" },
       { name: "OsText.stats(text) / findCount(text, q) / replaceAll / lines", desc: "Thống kê dòng/từ/ký tự và tìm kiếm thay thế văn bản" },
-      { name: "OsData.readText / writeText / list / listEntries / remove (JS: os.data.*)", desc: "Thư mục AppData riêng tư và cô lập cho từng ứng dụng (không chung với ~/)" },
-      { name: "Os.notify(msg, Tone.INFO | WARN | ERROR) / Os.log(line)", desc: "Thông báo hệ thống theo enum Tone và ghi nhật ký" },
+      { name: "OsData.readText / writeText / list / stat / remove (JS: os.data.*)", desc: "Thư mục AppData riêng tư và cô lập cho từng ứng dụng (không chung với ~/)" },
+      { name: "Os.notify(message, Tone.INFO | WARN | ERROR, durationMs = 0) / Os.log(line)", desc: "Thông báo theo enum Tone (cần quyền notifications; durationMs kẹp 1–20 giây) và ghi nhật ký" },
       { name: "OsDb.put(collection, id, json) / get / list / remove / count / clear", desc: "Bộ sưu tập JSON riêng tư trong AppData (tối đa 32 KB/bản ghi)" },
       { name: "OsAuth.userId() / OsAuth.can(key)", desc: "Người dùng hiện tại và quyền chi tiết do shell cấp" },
       { name: "OsApp.open(appId, filePath) / OsApp.openWith(filePath, appId) / OsApp.launchFile()", desc: "Mở ứng dụng khác, mở tệp bằng ứng dụng mặc định/chỉ định hoặc đọc tệp truyền qua Mở bằng..." },
@@ -3057,7 +3057,6 @@ export const SDK_SNIPPETS: ReadonlyArray<{ group: string; items: ReadonlyArray<{
       { name: "OsDialog.openFile / saveFile / selectFolder / confirm / responded / result / confirmed", desc: "Hộp thoại mở tệp, lưu tệp, chọn thư mục và xác nhận dùng chung của hệ thống" },
       { name: "OsSearch.findInFiles(query, dir, caseSensitive) / findFiles(query, dir)", desc: "Tìm kiếm nội dung và tệp tin trong thư mục cá nhân theo quyền fs.read" },
       { name: "OsEditor.format(text, lang) / highlight(text, lang) / detect(pathOrLang)", desc: "Định dạng, tô sáng cú pháp (JSON tokens) và nhận diện ngôn ngữ mã nguồn" },
-      { name: "OsUi.toast(message, Tone.INFO, durationMs)", desc: "Toast gắn nguồn ứng dụng; cần quyền notifications, thời lượng kẹp 1–20 giây" },
       { name: "OsClipboard.get() / set(text)", desc: "Bộ nhớ tạm sao chép/dán của ứng dụng" },
       { name: "OsState.get(key, fallback) / set(key, val) / remove(key) / clear()", desc: "Lưu bền vững trạng thái ứng dụng vào AppData/state.json" },
       { name: "OsTime.local() / addMinutes(str, mins) / diffMinutes(str) / isValid(str)", desc: "Đọc, cộng trừ, kiểm tra và so sánh mốc thời gian địa phương dạng YYYY-MM-DD HH:mm" },
@@ -3249,9 +3248,10 @@ const DEFAULT_SEEDED_APPS = [
  * identify an untouched copy. Add the old hash when a starter app changes.
  */
 export const RELEASED_STARTER_HASHES: Record<string, readonly string[]> = {
-  note: ["1e17e17ccc531e00", "20a939e538441081"],
-  calculator: ["ae24e744f53a3f08", "1493a20e4b9d722a"],
-  "focus-clock": ["6e6e758323906c5f", "149ce8e1ff51f1d5"],
+  note: ["1e17e17ccc531e00", "20a939e538441081", "4c176af18c35dd5d"],
+  calculator: ["ae24e744f53a3f08", "1493a20e4b9d722a", "b5b11a17d44bdb9b"],
+  "focus-clock": ["6e6e758323906c5f", "149ce8e1ff51f1d5", "56c8e0faad82ca8e"],
+  "notepad-pro": ["95129e8446359100"],
 };
 
 export function markStarterAppRemoved(appId: string, removed: boolean): void {

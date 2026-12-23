@@ -473,6 +473,12 @@
     min-width: 0 !important;
     max-width: none !important;
   }
+
+  /* Side-by-side panes stack on narrow windows, so there is nothing to drag. */
+  .os-rsplit-horizontal { flex-direction: column; }
+  .os-rsplit-horizontal > div { flex-basis: auto !important; }
+  .os-rsplit-horizontal > .os-resize-handle { display: none; }
+  .os-rsplit-horizontal > div:first-child .os-scroll-pane { max-height: 190px !important; }
 }
 
 /* Kanban board */

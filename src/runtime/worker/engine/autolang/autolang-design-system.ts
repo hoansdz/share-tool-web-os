@@ -89,32 +89,37 @@ class Theme {
     static val ACCENT: String = "theme:accent"
 }
 
-// Extended Modifier
-fun ModifierEx(
+// Style modifier shared by every widget
+fun Modifier(
+    padding: Int = -1,
+    fill: Int = -1,
+    width: Int = -1,
+    rounded: Int = -1,
+    align: String = "",
+    background: String = "",
+    color: String = "",
+    textAlign: String = "",
+    fontSize: Int = -1,
+    fontWeight: String = "",
+    height: Int = -1,
+    margin: Int = -1,
+    border: Int = -1,
+    borderColor: String = "",
+    shadow: Int = -1,
+    opacity: Double = -1.0,
+    fillMaxWidth: Bool = false,
+    fillMaxHeight: Bool = false,
+    aspectRatio: Double = -1.0,
     minWidth: Int = -1,
     maxWidth: Int = -1,
     minHeight: Int = -1,
     maxHeight: Int = -1,
     paddingHorizontal: Int = -1,
     paddingVertical: Int = -1,
-    radius: Int = -1,
     overflow: Overflow = Overflow.VISIBLE,
     cursor: Cursor = Cursor.DEFAULT,
     visible: Bool = true,
     disabled: Bool = false,
-    background: String = "",
-    color: String = "",
-    border: Int = -1,
-    borderColor: String = "",
-    padding: Int = -1,
-    fill: Int = -1,
-    fillMaxWidth: Bool = false,
-    fillMaxHeight: Bool = false,
-    height: Int = -1,
-    width: Int = -1,
-    fontSize: Int = 0,
-    fontWeight: String = "",
-    textAlign: String = "",
     fontFamily: String = "",
     noWrap: Bool = false
 ): String {
@@ -122,12 +127,11 @@ fun ModifierEx(
     val disFlag = if (disabled) 1 else 0
     val noWrapFlag = if (noWrap) 1 else 0
     return __ui_modifier_ext(
-        minWidth, maxWidth, minHeight, maxHeight,
-        paddingHorizontal, paddingVertical, radius,
-        __overflowStr(overflow), __cursorStr(cursor),
-        visFlag, disFlag, background, color, border, borderColor,
-        padding, fill, fillMaxWidth, fillMaxHeight, height, width,
-        fontSize, fontWeight, textAlign, fontFamily, noWrapFlag
+        padding, fill, width, rounded, align, background, color, textAlign,
+        fontSize, fontWeight, height, margin, border, borderColor, shadow, opacity,
+        fillMaxWidth, fillMaxHeight, aspectRatio,
+        minWidth, maxWidth, minHeight, maxHeight, paddingHorizontal, paddingVertical,
+        __overflowStr(overflow), __cursorStr(cursor), visFlag, disFlag, fontFamily, noWrapFlag
     )
 }
 
@@ -391,20 +395,6 @@ fun AdaptiveScaffold(
     return __ui_adaptive_scaffold(wid, title, subtitle, navigation, selected, body, topBar, bottomBar, actions, sidebarFooter, barFlag, modifier)
 }
 
-fun ResizableSplit(
-    first: Widget,
-    second: Widget,
-    ratio: Int = 30,
-    direction: SplitDirection = SplitDirection.HORIZONTAL,
-    height: Int = 460,
-    gap: Int = 8,
-    modifier: String = "",
-    minFirstWidth: Int = 0,
-    maxFirstWidth: Int = 0
-): Widget {
-    return __ui_resizable_split(first, second, ratio, __splitDirStr(direction), height, gap, minFirstWidth, maxFirstWidth, modifier)
-}
-
 fun Section(
     title: String,
     children: String[],
@@ -576,17 +566,6 @@ fun Chip(
     val selFlag = if (selected) 1 else 0
     val remFlag = if (removable) 1 else 0
     return __ui_chip(wid, label, selFlag, remFlag, __toneStr(tone), icon, modifier)
-}
-
-fun FilterChip(
-    label: String,
-    selected: Bool,
-    onToggle: () -> Void = __os_noop,
-    icon: String = "",
-    modifier: String = "",
-    id: String = ""
-): Widget {
-    return Chip(label = label, selected = selected, removable = false, tone = Tone.INFO, icon = icon, onClick = onToggle, modifier = modifier, id = id)
 }
 
 fun ActionMenu(
@@ -831,8 +810,14 @@ fun RichTextEditor(
 }
 
 // 5. Data Display widgets
+fun GridColumn(label: String, key: String = "", sortable: Bool = true, editable: Bool = true, width: Int = 0): String {
+    val sFlag = if (sortable) 1 else 0
+    val eFlag = if (editable) 1 else 0
+    return __ui_grid_column(label, key, sFlag, eFlag, width)
+}
+
 fun DataGrid(
-    columnsJson: String,
+    columns: String[],
     rows: String[],
     caption: String = "",
     sortable: Bool = true,
@@ -842,6 +827,7 @@ fun DataGrid(
     height: Int = 380,
     onRowClick: (String) -> Void = __os_noop_str,
     onCellEdit: (String) -> Void = __os_noop_str,
+    onRightClick: ((String) -> Void)? = null,
     modifier: String = "",
     id: String = ""
 ): Widget {
@@ -855,12 +841,17 @@ fun DataGrid(
             __os_event_handled = 1
             onCellEdit(OsUi.value())
             OsUi.__setSkipAlloc(1)
+        } else if (onRightClick != null && OsUi.rightClicked(wid)) {
+            __os_event_handled = 1
+            onRightClick(OsUi.value())
+            OsUi.__setSkipAlloc(1)
         }
     }
     val sFlag = if (sortable) 1 else 0
     val fFlag = if (filterable) 1 else 0
     val eFlag = if (editable) 1 else 0
-    return __ui_datagrid(wid, caption, columnsJson, rows, sFlag, fFlag, eFlag, pageSize, height, modifier)
+    val rFlag = if (onRightClick != null) 1 else 0
+    return __ui_datagrid(wid, caption, columns, rows, sFlag, fFlag, eFlag, pageSize, height, rFlag, modifier)
 }
 
 fun CalendarEvent(
@@ -1183,26 +1174,6 @@ fun Chart(
 ): Widget {
     val legFlag = if (showLegend) 1 else 0
     return __ui_chart(__chartTypeStr(chartType), title, seriesJson, labels, height, value, max, unit, legFlag, modifier)
-}
-
-fun LineChart(seriesJson: String, labels: String[] = [], title: String = "", height: Int = 200, modifier: String = ""): Widget {
-    return Chart(ChartType.LINE, seriesJson, labels, title, height, 0.0, 0.0, "", true, modifier)
-}
-
-fun BarChart(seriesJson: String, labels: String[] = [], title: String = "", height: Int = 200, modifier: String = ""): Widget {
-    return Chart(ChartType.BAR, seriesJson, labels, title, height, 0.0, 0.0, "", true, modifier)
-}
-
-fun PieChart(seriesJson: String, labels: String[] = [], title: String = "", height: Int = 200, modifier: String = ""): Widget {
-    return Chart(ChartType.PIE, seriesJson, labels, title, height, 0.0, 0.0, "", true, modifier)
-}
-
-fun DonutChart(seriesJson: String, labels: String[] = [], title: String = "", height: Int = 200, modifier: String = ""): Widget {
-    return Chart(ChartType.DONUT, seriesJson, labels, title, height, 0.0, 0.0, "", true, modifier)
-}
-
-fun AreaChart(seriesJson: String, labels: String[] = [], title: String = "", height: Int = 200, modifier: String = ""): Widget {
-    return Chart(ChartType.AREA, seriesJson, labels, title, height, 0.0, 0.0, "", true, modifier)
 }
 
 fun Sparkline(seriesJson: String, height: Int = 48, modifier: String = ""): Widget {

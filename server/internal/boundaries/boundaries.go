@@ -64,7 +64,6 @@ var (
 		{regexp.MustCompile(`\bOsDialog\s*\.`), "OsDialog"},
 		{regexp.MustCompile(`\bRender\s*\(`), "Render()"},
 		{regexp.MustCompile(`\bModifier\s*\(`), "Modifier()"},
-		{regexp.MustCompile(`\bModifierEx\s*\(`), "ModifierEx()"},
 	}
 	serverOnlyTokens = []struct {
 		re    *regexp.Regexp

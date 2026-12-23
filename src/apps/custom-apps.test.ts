@@ -625,7 +625,7 @@ describe("shipped Autolang / QuickJS apps and custom app storage", () => {
       for (const k of Object.keys(app.files)) host.fs.writeText(`Apps/${app.id}/${k}`, "test");
     }
     const modules = { ...tpl.files };
-    if (recursive) modules["lib/workspace.atl"] = recursiveWorkspace(modules["lib/workspace.atl"]);
+    if (recursive) modules["lib/workspace.atl"] = recursiveWorkspace(modules["lib/workspace.atl"]).replace("OsFs.listEntries(", "OsFs.list(");
     const probe = recursive ? vi.spyOn(uiApi, "treeNode") : null;
     const engine = new AutolangEngineAdapter({ manifest, instanceId: "desktop", host,
       source: tpl.files[tpl.entry], modules, setEvent: e => host.setEvent(e) });

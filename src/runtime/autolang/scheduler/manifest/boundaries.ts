@@ -53,7 +53,6 @@ const CLIENT_ONLY_TOKEN_SPECS: Array<{ re: RegExp; label: string }> = [
   { re: /\bOsDialog\s*\./g, label: "OsDialog" },
   { re: /\bRender\s*\(/g, label: "Render()" },
   { re: /\bModifier\s*\(/g, label: "Modifier()" },
-  { re: /\bModifierEx\s*\(/g, label: "ModifierEx()" },
 ];
 
 const SERVER_ONLY_TOKEN_SPECS: Array<{ re: RegExp; label: string }> = [

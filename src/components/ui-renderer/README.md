@@ -24,7 +24,7 @@ Bộ kết xuất mở rộng được tách mô-đun dưới `src/components/ui
 
 `text` (`h1|h2|body|muted`), `button` (`primary|secondary|ghost|outline|danger|success|link`, `sm|md|lg`, `disabled`, `loading`, `icon`), `input`, `textarea` (`error`, `helperText`, `disabled`, `readOnly`, `monospace`, `dark`), `select`, `checkbox`, `switch`, `slider`, `radiogroup`, `row` (`noWrap`, `clickable`), `column` (`clickable`), `card` (`default|accent`, `clickable`), `tabs`, `table`, `stat`, `badge` (`info|warn|error`), `alert`, `progress` (0..1), `divider`, `list`, `grid`, `scroll`, `collapsible`, `image`, `webview`, `codeeditor`, `split`, `tree`, `filepicker`, `markdown`, `toolbar` (`noWrap`), `statusbar` (`rightItems`, `dotColor`), `spacer`, `modal` (`maxWidth`, `maxHeight`, `scrollable`, `footer`), `code`.
 
-`modifier-style.ts` ánh xạ `Modifier` / `ModifierEx` (`minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `paddingHorizontal`, `paddingVertical`, `radius`, `overflow`, `cursor`, `visible`, `disabled`, `fontSize`, `fontWeight`, `textAlign`, `fontFamily`, `noWrap`, cùng các khóa gốc) và chuyển đổi màu ngữ nghĩa `theme:*` sang biến CSS tương ứng.
+`modifier-style.ts` ánh xạ `Modifier` (`minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `paddingHorizontal`, `paddingVertical`, `overflow`, `cursor`, `visible`, `disabled`, `fontSize`, `fontWeight`, `textAlign`, `fontFamily`, `noWrap`, cùng các khóa gốc) và chuyển đổi màu ngữ nghĩa `theme:*` sang biến CSS tương ứng.
 
 ## Hợp đồng tương tác
 
@@ -39,7 +39,8 @@ Bộ kết xuất mở rộng được tách mô-đun dưới `src/components/ui
 - Form control luôn có `<label>` (khi node có `label`) hoặc `aria-label`; id DOM sinh bằng `useId` nên nhiều cửa sổ không đụng nhau.
 - `table` dùng `<table>`/`<caption>`/`<th scope="col">`; `alert` dùng `role="alert"|"status"`; `badge` có `aria-live="polite"`; `code` có `translate="no"`.
 - Ô sửa của `datagrid` gắn `key` theo giá trị nên hiện đúng dữ liệu mới khi app đổi bảng.
-- `resizablesplit` dọc cần `height` xác định thì tỉ lệ kéo mới có tác dụng; mỗi ngăn tự cuộn.
+- `resizablesplit` dọc cần `height` xác định thì tỉ lệ kéo mới có tác dụng; mỗi ngăn tự cuộn. Bản ngang xếp dọc khi cửa sổ hẹp dưới 620px, và nhảy theo `ratio` mới khi app đổi giá trị này.
+- `datagrid` gửi `contextmenu` kèm chỉ số dòng gốc khi có `rightClick`, hoặc mở `contextMenu` của node.
 - Text dùng thẻ semantic `h1`/`h2`/`p`; card title là `h3`.
 - Không render HTML thô; mọi chuỗi là text node.
 

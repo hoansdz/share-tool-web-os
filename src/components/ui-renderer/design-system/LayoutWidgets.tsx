@@ -378,9 +378,14 @@ export const ResizableSplitNodeView = memo(function ResizableSplitNodeView({
   const vertical = node.direction === "vertical";
   const minRatio = node.minRatio ?? 15;
   const maxRatio = node.maxRatio ?? 85;
-  const [ratio, setRatio] = useState(() =>
-    Math.min(maxRatio, Math.max(minRatio, node.ratio ?? 30)),
-  );
+  const requested = Math.min(maxRatio, Math.max(minRatio, node.ratio ?? 30));
+  const [ratio, setRatio] = useState(requested);
+  // Follow the app when it asks for another ratio; otherwise keep what the user dragged.
+  const [lastRequested, setLastRequested] = useState(requested);
+  if (requested !== lastRequested) {
+    setLastRequested(requested);
+    setRatio(requested);
+  }
   const containerRef = useRef<HTMLDivElement | null>(null);
   const dragging = useRef(false);
 
@@ -420,7 +425,7 @@ export const ResizableSplitNodeView = memo(function ResizableSplitNodeView({
   return (
     <div
       ref={containerRef}
-      className={cn("flex min-w-0", vertical ? "flex-col" : "flex-row")}
+      className={cn("flex min-w-0", vertical ? "flex-col" : "os-rsplit-horizontal flex-row")}
       style={{
         gap: Math.max(0, (node.gap ?? 8) - 4),
         // A ratio only works against a definite height, so stacked panes need `height`.

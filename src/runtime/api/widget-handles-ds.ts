@@ -1,6 +1,7 @@
 import type { AutolangNativeFunc } from "autolang-compiler";
 import { asNumber, asString, asStringList } from "./native-spec";
-import { NOOP_WIDGET_HANDLE, type WidgetHandlePool } from "./widget-handles";
+import { buildCleanModifier } from "./ui-api";
+import { isWidgetHandle, NOOP_WIDGET_HANDLE, type WidgetHandlePool } from "./widget-handles";
 
 type AllocFn = (node: Record<string, unknown>, modifierRaw?: string) => string;
 
@@ -17,6 +18,19 @@ function resolveJsonArray(pool: WidgetHandlePool, rawItems: string[]): unknown[]
 /** Menu entries may be `MenuItem(...)` handles or plain strings; a string is both the label and the value sent to onSelect. */
 function resolveMenuItems(pool: WidgetHandlePool, rawItems: string[]): unknown[] {
   return resolveJsonArray(pool, rawItems).map((item) => (typeof item === "string" ? { id: item, label: item } : item));
+}
+
+/** Columns may be `GridColumn(...)` handles or plain labels. Keys must be unique, so a repeated label gets its position added. */
+function resolveGridColumns(pool: WidgetHandlePool, rawItems: string[]): unknown[] {
+  const seen = new Set<string>();
+  return rawItems.map((raw, index) => {
+    const col = isWidgetHandle(raw) ? (pool.resolveNode(raw) as Record<string, unknown> | null) : { key: raw, label: raw };
+    if (!col) return { key: `c${index}`, label: " " };
+    let key = (String(col.key ?? "") || `c${index}`).slice(0, 60);
+    if (seen.has(key)) key = `${key}-${index}`;
+    seen.add(key);
+    return { ...col, key, label: String(col.label ?? "") || " " };
+  });
 }
 
 function parseJsonOr<T>(raw: string, fallback: T): T {
@@ -90,76 +104,59 @@ export function createDesignSystemUiMethods(
       return alloc(node, asString(modifier));
     },
 
-    // Extended Modifier helper
+    // Modifier(...): the base keys in their original order, then the layout/interaction keys.
     ui_modifier_ext: (
-      minWidth = -1,
-      maxWidth = -1,
-      minHeight = -1,
-      maxHeight = -1,
-      paddingHorizontal = -1,
-      paddingVertical = -1,
-      radius = -1,
-      overflow = "",
-      cursor = "",
-      visible = 1,
-      disabled = 0,
-      background = "",
-      color = "",
-      border = -1,
-      borderColor = "",
-      padding = -1,
-      fill = -1,
-      fillMaxWidth = false,
-      fillMaxHeight = false,
-      height = -1,
-      width = -1,
-      fontSize = 0,
-      fontWeight = "",
-      textAlign = "",
-      fontFamily = "",
-      noWrap = 0,
+      padding = -1, fill = -1, width = -1, rounded = -1, align = "", background = "", color = "", textAlign = "",
+      fontSize = -1, fontWeight = "", height = -1, margin = -1, border = -1, borderColor = "", shadow = -1, opacity = -1,
+      fillMaxWidth = false, fillMaxHeight = false, aspectRatio = -1,
+      minWidth = -1, maxWidth = -1, minHeight = -1, maxHeight = -1, paddingHorizontal = -1, paddingVertical = -1,
+      overflow = "", cursor = "", visible = 1, disabled = 0, fontFamily = "", noWrap = 0,
     ) => {
-      const mod: Record<string, unknown> = {};
-      const putPos = (k: string, v: unknown, max: number) => {
-        const n = asNumber(v);
-        if (n >= 0) mod[k] = Math.min(max, Math.trunc(n));
+      if (pool.isSkipAlloc()) return "";
+      const bounded = (value: unknown, max: number, min = 0) => {
+        const n = Math.trunc(asNumber(value));
+        return asNumber(value) >= 0 ? Math.min(max, Math.max(min, n)) : undefined;
       };
-      putPos("minWidth", minWidth, 2000);
-      putPos("maxWidth", maxWidth, 2000);
-      putPos("minHeight", minHeight, 2000);
-      putPos("maxHeight", maxHeight, 2000);
-      putPos("paddingHorizontal", paddingHorizontal, 64);
-      putPos("paddingVertical", paddingVertical, 64);
-      putPos("radius", radius, 999);
-      putPos("border", border, 16);
-      putPos("padding", padding, 64);
-      putPos("fill", fill, 4);
-      putPos("height", height, 2000);
-      putPos("width", width, 2000);
-      const fs = Math.trunc(asNumber(fontSize));
-      if (fs >= 8 && fs <= 120) mod.fontSize = fs;
-      const fw = asString(fontWeight);
-      if (fw) mod.fontWeight = fw;
-      const ta = asString(textAlign);
-      if (ta) mod.textAlign = ta;
-      const ff = asString(fontFamily);
-      if (ff === "sans" || ff === "mono" || ff === "serif") mod.fontFamily = ff;
-      if (asNumber(noWrap) === 1) mod.noWrap = true;
+      const text = (value: unknown) => asString(value) || undefined;
+      const alpha = asNumber(opacity);
+      const aspect = asNumber(aspectRatio);
+      // "visible" and "default" are the CSS defaults; sending them would override a widget's own scrolling or pointer.
       const ov = asString(overflow);
-      if (ov) mod.overflow = ov;
       const cu = asString(cursor);
-      if (cu) mod.cursor = cu;
-      if (asNumber(visible) === 0) mod.visible = false;
-      if (asNumber(disabled) === 1) mod.disabled = true;
-      const bg = asString(background);
-      if (bg) mod.background = bg;
-      const fg = asString(color);
-      if (fg) mod.color = fg;
-      const bc = asString(borderColor);
-      if (bc) mod.borderColor = bc;
-      if (Boolean(fillMaxWidth)) mod.fillMaxWidth = true;
-      if (Boolean(fillMaxHeight)) mod.fillMaxHeight = true;
-      return Object.keys(mod).length === 0 ? "" : pool.alloc(mod);
+      const clean = buildCleanModifier({
+        padding: bounded(padding, 64),
+        fill: bounded(fill, 4),
+        width: bounded(width, 2000),
+        rounded: bounded(rounded, 999),
+        align: text(align),
+        background: text(background),
+        color: text(color),
+        textAlign: text(textAlign),
+        fontSize: bounded(fontSize, 120, 8),
+        fontWeight: text(fontWeight),
+        height: bounded(height, 2000),
+        margin: bounded(margin, 64),
+        border: bounded(border, 16),
+        borderColor: text(borderColor),
+        shadow: bounded(shadow, 64),
+        opacity: alpha >= 0 ? Math.min(1, alpha) : undefined,
+        fillMaxWidth: Boolean(fillMaxWidth) || undefined,
+        fillMaxHeight: Boolean(fillMaxHeight) || undefined,
+        aspectRatio: aspect > 0 ? Math.min(100, Math.max(0.01, aspect)) : undefined,
+        minWidth: bounded(minWidth, 2000),
+        maxWidth: bounded(maxWidth, 2000),
+        minHeight: bounded(minHeight, 2000),
+        maxHeight: bounded(maxHeight, 2000),
+        paddingHorizontal: bounded(paddingHorizontal, 64),
+        paddingVertical: bounded(paddingVertical, 64),
+        overflow: ov && ov !== "visible" ? ov : undefined,
+        cursor: cu && cu !== "default" ? cu : undefined,
+        visible: asNumber(visible) === 0 ? false : undefined,
+        disabled: asNumber(disabled) === 1 || undefined,
+        fontFamily: text(fontFamily),
+        noWrap: asNumber(noWrap) === 1 || undefined,
+      });
+      return Object.keys(clean).length === 0 ? "" : pool.alloc(clean);
     },
 
     // 1. Navigation helpers & nodes
@@ -816,19 +813,31 @@ export function createDesignSystemUiMethods(
     },
 
     // 5. Data Display
-    ui_datagrid: (id, caption, columnsJson, rows, sortable = 1, filterable = 1, editable = 0, pageSize = 25, height = 380, modifier = "") =>
+    ui_grid_column: (label, key = "", sortable = 1, editable = 1, width = 0) => {
+      if (pool.isSkipAlloc()) return NOOP_WIDGET_HANDLE;
+      const w = Math.trunc(asNumber(width));
+      return pool.alloc({
+        key: asString(key) || asString(label),
+        label: asString(label),
+        ...(asNumber(sortable) === 0 ? { sortable: false } : {}),
+        ...(asNumber(editable) === 0 ? { editable: false } : {}),
+        ...(w > 0 ? { width: Math.max(40, Math.min(800, w)) } : {}),
+      });
+    },
+    ui_datagrid: (id, caption, columns, rows, sortable = 1, filterable = 1, editable = 0, pageSize = 25, height = 380, rightClick = 0, modifier = "") =>
       alloc(
         {
           type: "datagrid",
           id: asString(id),
           ...(asString(caption) ? { caption: asString(caption) } : {}),
-          columns: parseJsonOr(asString(columnsJson), []),
+          columns: resolveGridColumns(pool, asStringList(columns)),
           rows: pool.resolveChildren(asStringList(rows)),
           sortable: asNumber(sortable) === 1,
           filterable: asNumber(filterable) === 1,
           editable: asNumber(editable) === 1,
           pageSize: Math.max(5, Math.min(200, Math.trunc(asNumber(pageSize)))),
           height: Math.max(120, Math.min(900, Math.trunc(asNumber(height)))),
+          ...(asNumber(rightClick) === 1 ? { rightClick: true } : {}),
         },
         asString(modifier),
       ),

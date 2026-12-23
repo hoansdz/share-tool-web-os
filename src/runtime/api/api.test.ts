@@ -23,15 +23,20 @@ describe("app API specs", () => {
     for (const name of [
       "Render",
       "Scaffold",
-      "Modifier",
-      "Row",
-      "Column",
       "Text",
     ]) {
       expect(OS_SDK_SOURCE).toContain(`fun ${name}(`);
     }
     const frameworkText = FRAMEWORK_MODULES.map((m) => m.source).join("\n");
     for (const name of [
+      "Modifier",
+      "Row",
+      "Column",
+      "Card",
+      "Toolbar",
+      "StatusBar",
+      "Title",
+      "DataGrid",
       "Button",
       "Input",
       "TextArea",
@@ -83,6 +88,20 @@ describe("app API specs", () => {
     }
   });
 
+  it("declares each merged widget once, without its former duplicates", () => {
+    const source = [OS_SDK_SOURCE, ...FRAMEWORK_MODULES.map((m) => m.source)].join("\n");
+    for (const name of [
+      "RowEx", "ColumnEx", "CardEx", "CardSub", "ToolbarEx", "StatusBarEx", "ModifierEx", "Heading",
+      "FilterChip", "LineChart", "BarChart", "PieChart", "DonutChart", "AreaChart", "ResizableSplit", "LazyTable",
+      "toast", "listEntries", "statEntry", "grep",
+    ]) {
+      expect(source).not.toMatch(new RegExp(`fun ${name}\\(`));
+    }
+    for (const name of ["Row", "Column", "Card", "Toolbar", "StatusBar", "Modifier", "Title", "Split", "DataGrid", "Chart"]) {
+      expect(source.match(new RegExp(`fun ${name}\\(`, "g")), name).toHaveLength(1);
+    }
+  });
+
   it("exposes the Compose-style surface", () => {
     const names = new Set(COMPOSE_UI_SPECS.map((spec) => spec.name));
     for (const name of [
@@ -96,10 +115,6 @@ describe("app API specs", () => {
     ]) {
       expect(names.has(name)).toBe(true);
     }
-    expect(OS_SDK_SOURCE).toContain('fun Row(children: String[], gap: Int = 8, modifier: String = ""): String');
-    expect(OS_SDK_SOURCE).toContain(
-      'fun Column(children: String[], gap: Int = 10, modifier: String = ""): String',
-    );
     expect(OS_SDK_SOURCE).toContain("fun __ui_textarea(");
     expect(OS_SDK_SOURCE).toContain("fun Render(widget: String): Void");
   });
@@ -367,7 +382,7 @@ describe("Modifier", () => {
     const names = new Set(COMPOSE_UI_SPECS.map((spec) => spec.name));
     expect(names.has("Modifier")).toBe(true);
     expect(names.has("Value")).toBe(true);
-    expect(OS_SDK_SOURCE).toContain("fun Modifier(padding: Int = -1, fill: Int = -1");
+    expect(FRAMEWORK_MODULES.map((m) => m.source).join("\n")).toContain("fun Modifier(");
     expect(OS_SDK_SOURCE).toContain("modifier: String = \"\"");
   });
 
@@ -395,7 +410,6 @@ describe("Modifier", () => {
     expect(names.has("ViewportWidth")).toBe(true);
     expect(names.has("ViewportHeight")).toBe(true);
     expect(OS_SDK_SOURCE).toContain("fun __ui_lazy_list(");
-    expect(OS_SDK_SOURCE).toContain("fun __ui_lazy_table(");
   });
 
   it("reads resize viewport dimensions cleanly in createOsApi", () => {

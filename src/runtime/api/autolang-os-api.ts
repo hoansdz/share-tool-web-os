@@ -183,27 +183,21 @@ class OsFs {
     @native("__os_oop_fs_mkdir")
     static fun mkdir(path: String): Bool
 
-    @native("__os_oop_fs_list")
-    static fun list(dir: String = ""): String
-
     @native("__os_oop_fs_tree_nodes")
     static fun treeNodes(dir: String = ""): String[]
 
-    @native("__os_oop_fs_list_entries")
-    static fun __listEntriesRaw(dir: String): Array<FsEntry>
+    @native("__os_oop_fs_list")
+    static fun __listRaw(dir: String): Array<FsEntry>
 
-    static fun listEntries(dir: String = ""): Array<FsEntry> {
-        return __cloneFsEntries(OsFs.__listEntriesRaw(dir))
+    static fun list(dir: String = ""): Array<FsEntry> {
+        return __cloneFsEntries(OsFs.__listRaw(dir))
     }
 
     @native("__os_oop_fs_stat")
-    static fun stat(path: String): String
+    static fun __statRaw(path: String): FsEntry?
 
-    @native("__os_oop_fs_stat_entry")
-    static fun __statEntryRaw(path: String): FsEntry?
-
-    static fun statEntry(path: String): FsEntry? {
-        val hit = OsFs.__statEntryRaw(path)
+    static fun stat(path: String): FsEntry? {
+        val hit = OsFs.__statRaw(path)
         if (hit == null) { return null }
         return FsEntry(hit.path + "", hit.kind + "", hit.size, hit.updatedAt)
     }
@@ -231,20 +225,6 @@ class OsFs {
 
     static fun walk(dir: String = "", maxDepth: Int = 4): Array<FsEntry> {
         return __cloneFsEntries(OsFs.__walkRaw(dir, maxDepth))
-    }
-
-    @native("__os_oop_fs_find")
-    static fun __findRaw(dir: String, query: String): Array<FsEntry>
-
-    static fun find(dir: String = "", query: String = ""): Array<FsEntry> {
-        return __cloneFsEntries(OsFs.__findRaw(dir, query))
-    }
-
-    @native("__os_oop_fs_grep")
-    static fun __grepRaw(dir: String, query: String, caseSensitive: Bool): Array<GrepHit>
-
-    static fun grep(dir: String = "", query: String = "", caseSensitive: Bool = false): Array<GrepHit> {
-        return __cloneGrepHits(OsFs.__grepRaw(dir, query, caseSensitive))
     }
 
     @native("__os_oop_fs_open")
@@ -281,23 +261,17 @@ class OsData {
     static fun mkdir(path: String): Bool
 
     @native("__os_oop_data_list")
-    static fun list(dir: String = ""): String
+    static fun __listRaw(dir: String): Array<FsEntry>
 
-    @native("__os_oop_data_list_entries")
-    static fun __listEntriesRaw(dir: String): Array<FsEntry>
-
-    static fun listEntries(dir: String = ""): Array<FsEntry> {
-        return __cloneFsEntries(OsData.__listEntriesRaw(dir))
+    static fun list(dir: String = ""): Array<FsEntry> {
+        return __cloneFsEntries(OsData.__listRaw(dir))
     }
 
     @native("__os_oop_data_stat")
-    static fun stat(path: String): String
+    static fun __statRaw(path: String): FsEntry?
 
-    @native("__os_oop_data_stat_entry")
-    static fun __statEntryRaw(path: String): FsEntry?
-
-    static fun statEntry(path: String): FsEntry? {
-        val hit = OsData.__statEntryRaw(path)
+    static fun stat(path: String): FsEntry? {
+        val hit = OsData.__statRaw(path)
         if (hit == null) { return null }
         return FsEntry(hit.path + "", hit.kind + "", hit.size, hit.updatedAt)
     }
@@ -840,13 +814,6 @@ class OsUi {
     @native("__ui_skip_alloc")
     static fun __setSkipAlloc(enabled: Int): Void
 
-    @native("__os_oop_ui_toast")
-    static fun __toastRaw(message: String, level: String, durationMs: Int): Void
-
-    static fun toast(message: String, level: Tone = Tone.INFO, durationMs: Int = 0): Void {
-        OsUi.__toastRaw(message, __toneStr(level), durationMs)
-    }
-
     @native("__os_oop_ui_event")
     static fun __eventRaw(): EventInfo
 
@@ -877,10 +844,10 @@ class OsUi {
 @no_constructor
 class Os {
     @native("__os_oop_notify")
-    static fun __notifyRaw(message: String, level: String): Void
+    static fun __notifyRaw(message: String, level: String, durationMs: Int): Void
 
-    static fun notify(message: String, level: Tone = Tone.INFO): Void {
-        Os.__notifyRaw(message, __toneStr(level))
+    static fun notify(message: String, level: Tone = Tone.INFO, durationMs: Int = 0): Void {
+        Os.__notifyRaw(message, __toneStr(level), durationMs)
     }
 
     @native("__os_oop_log")
@@ -936,7 +903,7 @@ fun __ui_button_ext(id: String, label: String, tone: String, disabled: Int, load
 fun __ui_input_ext(id: String, label: String, value: String, placeholder: String, required: Int, disabled: Int, error: String, helperText: String, maxLength: Int, prefixIcon: String, suffixIcon: String, modifier: String): String
 
 @native("__ui_modifier_ext")
-fun __ui_modifier_ext(minWidth: Int, maxWidth: Int, minHeight: Int, maxHeight: Int, paddingHorizontal: Int, paddingVertical: Int, radius: Int, overflow: String, cursor: String, visible: Int, disabled: Int, background: String, color: String, border: Int, borderColor: String, padding: Int, fill: Int, fillMaxWidth: Bool, fillMaxHeight: Bool, height: Int, width: Int, fontSize: Int, fontWeight: String, textAlign: String, fontFamily: String, noWrap: Int): String
+fun __ui_modifier_ext(padding: Int, fill: Int, width: Int, rounded: Int, align: String, background: String, color: String, textAlign: String, fontSize: Int, fontWeight: String, height: Int, margin: Int, border: Int, borderColor: String, shadow: Int, opacity: Double, fillMaxWidth: Bool, fillMaxHeight: Bool, aspectRatio: Double, minWidth: Int, maxWidth: Int, minHeight: Int, maxHeight: Int, paddingHorizontal: Int, paddingVertical: Int, overflow: String, cursor: String, visible: Int, disabled: Int, fontFamily: String, noWrap: Int): String
 
 @native("__ui_modal_ext")
 fun __ui_modal_ext(title: String, closeId: String, open: Int, children: String[], footer: String[], maxWidth: Int, maxHeight: String, scrollable: Int, modifier: String): String
@@ -1109,8 +1076,11 @@ fun __ui_file_dropzone(id: String, label: String, hint: String, accept: String, 
 @native("__ui_rich_text_editor")
 fun __ui_rich_text_editor(id: String, label: String, value: String, placeholder: String, height: Int, extraActions: String[], trailingActions: String[], modifier: String): String
 
+@native("__ui_grid_column")
+fun __ui_grid_column(label: String, key: String, sortable: Int, editable: Int, width: Int): String
+
 @native("__ui_datagrid")
-fun __ui_datagrid(id: String, caption: String, columnsJson: String, rows: String[], sortable: Int, filterable: Int, editable: Int, pageSize: Int, height: Int, modifier: String): String
+fun __ui_datagrid(id: String, caption: String, columns: String[], rows: String[], sortable: Int, filterable: Int, editable: Int, pageSize: Int, height: Int, rightClick: Int, modifier: String): String
 
 @native("__ui_calendar_event")
 fun __ui_calendar_event(id: String, title: String, date: String, time: String, endTime: String, tone: String, description: String): String
@@ -1233,7 +1203,11 @@ export function createAutolangOsMethods(
   }
 
   return {
-    __os_oop_notify: (message, level) => api.notify(asString(message), asString(level || "info")),
+    __os_oop_notify: (message, level, durationMs) => {
+      const tone = asString(level || "info");
+      if (asNumber(durationMs) > 0) api.ui.toast(asString(message), tone, asNumber(durationMs));
+      else api.notify(asString(message), tone);
+    },
     __os_oop_log: (line) => api.log(asString(line)),
 
     // OsFs
@@ -1246,11 +1220,9 @@ export function createAutolangOsMethods(
     },
     __os_oop_fs_remove: (path) => api.fs.remove(asString(path)) === 1,
     __os_oop_fs_mkdir: (path) => api.fs.mkdir(asString(path)) === 1,
-    __os_oop_fs_list: (dir) => api.fs.list(asString(dir)),
     __os_oop_fs_tree_nodes: dir => treeNodes(asString(dir)),
-    __os_oop_fs_list_entries: (dir) => api.fs.listEntries(asString(dir)).map(toFsEntryDto),
-    __os_oop_fs_stat: (path) => api.fs.stat(asString(path)),
-    __os_oop_fs_stat_entry: (path) => {
+    __os_oop_fs_list: (dir) => api.fs.listEntries(asString(dir)).map(toFsEntryDto),
+    __os_oop_fs_stat: (path) => {
       const clean = asString(path);
       const entry = api.fs.statEntry(clean);
       if (!entry) return null;
@@ -1283,13 +1255,6 @@ export function createAutolangOsMethods(
       };
     },
     __os_oop_fs_walk: (dir, maxDepth) => api.fs.walk(asString(dir), asNumber(maxDepth)).map(toFsEntryDto),
-    __os_oop_fs_find: (dir, query) => api.fs.find(asString(dir), asString(query)).map(toFsEntryDto),
-    __os_oop_fs_grep: (dir, query, caseSensitive) =>
-      api.fs.grep(asString(dir), asString(query), Boolean(caseSensitive)).map((hit) => ({
-        path: String(hit.path),
-        line: Math.trunc(hit.line),
-        text: String(hit.text),
-      })),
     __os_oop_fs_open: (path, mode) => api.fs.open(asString(path), asString(mode)),
     __os_oop_fs_read: (fd) => api.fs.read(asNumber(fd)),
     __os_oop_fs_write: (fd, data) => {
@@ -1310,10 +1275,8 @@ export function createAutolangOsMethods(
     },
     __os_oop_data_remove: (path) => api.data.remove(asString(path)) === 1,
     __os_oop_data_mkdir: (path) => api.data.mkdir(asString(path)) === 1,
-    __os_oop_data_list: (dir) => api.data.list(asString(dir)),
-    __os_oop_data_list_entries: (dir) => api.data.listEntries(asString(dir)).map(toFsEntryDto),
-    __os_oop_data_stat: (path) => api.data.stat(asString(path)),
-    __os_oop_data_stat_entry: (path) => {
+    __os_oop_data_list: (dir) => api.data.listEntries(asString(dir)).map(toFsEntryDto),
+    __os_oop_data_stat: (path) => {
       const clean = asString(path);
       const entry = api.data.statEntry(clean);
       if (!entry) return null;
@@ -1735,9 +1698,6 @@ export function createAutolangOsMethods(
         return;
       }
       api.ui.render(pool ? pool.resolveSchemaJson(raw) : raw);
-    },
-    __os_oop_ui_toast: (message, level, durationMs) => {
-      api.ui.toast(asString(message), asString(level || "info"), asNumber(durationMs));
     },
     __os_oop_ui_event: () => api.ui.event(),
     __os_oop_ui_clicked: (id) => api.ui.clicked(asString(id)),

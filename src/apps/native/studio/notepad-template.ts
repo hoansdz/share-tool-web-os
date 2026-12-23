@@ -422,7 +422,7 @@ class NotepadWorkspace {
             this.persist()
             return
         }
-        val hits = OsFs.grep("", this.grepQuery, false)
+        val hits = OsSearch.findInFiles(dir = "", query = this.grepQuery, caseSensitive = false)
         var parsed: Array<SavedGrepHit> = []
         var i: Int = 0
         while (i < hits.size()) {
@@ -592,7 +592,7 @@ class NotepadApp extends Application {
             Spacer()
         }
 
-        val toolbar = ToolbarEx([
+        val toolbar = Toolbar([
             Button(label = if (this.ws.showTree) "Ẩn cây" else "Thư mục", tone = ButtonTone.GHOST, onClick = { this.ws.toggleTree() }),
             Button(label = "Mới", tone = ButtonTone.GHOST, onClick = { this.ws.addUntitled() }),
             Button(label = "Lưu", tone = if (dirty) ButtonTone.PRIMARY else ButtonTone.GHOST, onClick = { this.ws.saveActiveTab() }),
@@ -607,7 +607,7 @@ class NotepadApp extends Application {
             Button(label = "A-", tone = ButtonTone.GHOST, onClick = { this.ws.changeFontSize(-1) }),
             Button(label = "A+", tone = ButtonTone.GHOST, onClick = { this.ws.changeFontSize(1) }),
             langSelect
-        ])
+        ], gap = 8)
 
         var mainArea: Widget = Card("Chưa có tệp nào mở", [
             Muted("Chọn tệp từ cây thư mục bên trái hoặc nhấn 'Mới' để bắt đầu soạn thảo.")
@@ -629,7 +629,7 @@ class NotepadApp extends Application {
                 Card("Xem trước mã nguồn", [Code(activeText)])
             }
             val contentArea: Widget = if (this.ws.showPreview) {
-                ResizableSplit(editorNode, previewNode, 55, SplitDirection.HORIZONTAL, 400, 8, "", 240, 680)
+                Split(editorNode, previewNode, 55, SplitDirection.HORIZONTAL, 400, 8, "", 240, 680)
             } else {
                 editorNode
             }
@@ -658,7 +658,7 @@ class NotepadApp extends Application {
         }
 
         val body: Widget = if (this.ws.showTree) {
-            ResizableSplit(
+            Split(
                 Tree(
                     nodes = this.ws.buildFolderTree("", 0),
                     selected = activePath,
@@ -705,7 +705,7 @@ class NotepadApp extends Application {
         return Column([
             toolbar,
             body,
-            StatusBarEx(
+            StatusBar(
                 items = [
                     if (hasActive) activePath else "Không có tệp",
                     "Ngôn ngữ: " + resolvedLang.toUpperCase(),

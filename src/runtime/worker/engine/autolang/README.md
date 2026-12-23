@@ -5,7 +5,7 @@
 | `AutolangEngineAdapter.ts` | `ACompiler.create()` → `validateModuleImports(...)` → `registerAutolangModules(...)` → `compile()`; `run()` gọi `compiler.run()` |
 | `framework/` | Registry, resolver (`@import` tự giải quyết phụ thuộc, mỗi module nạp đúng một lần, cấm `app/all`), `core.ts`, `lifecycle.ts`, `saveable.ts`, `terminal.ts` và các module giao diện `ui/basic`, `ui/layout`, `ui/input` (mặc định `autoImport: true`) cùng `ui/navigation`, `ui/forms`, `ui/data`, `ui/overlay`, `ui/editor`, `ui/calendar`, `ui/chart`, `ui/canvas`, `ui/media` (phải khai báo `@import`) |
 | `sdk/` | Registry và module dịch vụ hệ thống: `os/core`, `os/storage`, `os/time`, `os/theme` (mặc định `autoImport: true`) cùng `os/fs`, `os/db`, `os/net`, `os/schedule`, `os/dialog`, `os/editor`, `os/clipboard`, `os/keyboard`, `os/env` (phải khai báo `@import`) |
-| `autolang-design-system.ts` | Nguồn định nghĩa các enum (`ButtonSize`, `Overflow`, `Cursor`, `ChartType`), `Theme`, `ModifierEx` và widget Design System được tách vào từng module `framework/ui/*` |
+| `autolang-design-system.ts` | Nguồn định nghĩa các enum (`ButtonSize`, `Overflow`, `Cursor`, `ChartType`), `Theme`, `Modifier` và widget Design System được tách vào từng module `framework/ui/*` |
 | `os_sdk.auto.ts` | Adapter mỏng: re-export `OS_SDK_SOURCE` + `createOsSdkMethods(host)` từ `src/runtime/api` |
 | `os_sdk_ui.test.ts` | Compile các app mẫu thật bằng `registerAutolangModules`, validate schema + kiểm tra escape |
 | `sdk-behavior.test.ts` | Chạy app trên engine thật và gửi sự kiện: `MenuItem.onSelect`, nút của `AppBar`/`Banner`, `OsState.get`, `Items`, `try/catch` |

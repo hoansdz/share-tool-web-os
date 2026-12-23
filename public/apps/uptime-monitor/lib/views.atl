@@ -194,7 +194,7 @@ fun buildOverviewContent(
             }
 
             listNodes.add(
-                CardSub(
+                Card(
                     title = mName,
                     subtitle = mHost + " · Chu kỳ " + mInterval + " · HTTP " + mHttp + " · " + mChecked,
                     children = [
@@ -235,7 +235,7 @@ fun buildOverviewContent(
         buildSummaryGrid(monitors, incidents, history, nowMs),
         buildSchedulerStatusCard(schedulerState, activeCount, avgCoverage, lastSyncMs, nowMs),
         Row([
-            Heading("Danh sách monitor"),
+            Title("Danh sách monitor", level = 2),
             Spacer(modifier = Modifier(fill = 1)),
             Muted("24 giờ gần nhất")
         ]),
@@ -314,7 +314,7 @@ fun buildMonitorDetailContent(
     return Column([
         Row([
             Button(label = "Quay lại", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = onBack),
-            Heading(mName),
+            Title(mName, level = 2),
             Badge(label = statusDisplayLabel(mStatus), tone = statusTone(mStatus)),
             Spacer(modifier = Modifier(fill = 1)),
             Button(label = "Kiểm tra ngay", size = ButtonSize.SM, tone = ButtonTone.PRIMARY, onClick = {
@@ -336,7 +336,8 @@ fun buildMonitorDetailContent(
         ], gap = 10),
         Card("Biểu đồ thời gian phản hồi (ms)", [
             if (latencySeries.size() >= 2) {
-                AreaChart(
+                Chart(
+                    chartType = ChartType.AREA,
                     seriesJson = buildChartSeriesJson("Phản hồi (ms)", latencySeries, "#2563eb"),
                     labels = chartLabels,
                     height = 220
@@ -387,7 +388,7 @@ fun buildIncidentsContent(incidents: Array<IncidentRecord>, nowMs: Int): Widget 
 
     return Column([
         Row([
-            Heading("Quản lý sự cố"),
+            Title("Quản lý sự cố", level = 2),
             Spacer(modifier = Modifier(fill = 1)),
             Badge(label = openCount.toString() + " sự cố đang mở", tone = if (openCount > 0) Tone.ERROR else Tone.INFO)
         ]),
@@ -435,7 +436,7 @@ fun buildHistoryContent(history: Array<CheckResult>, monitors: Array<MonitorConf
 
     return Column([
         Row([
-            Heading("Lịch sử kiểm tra"),
+            Title("Lịch sử kiểm tra", level = 2),
             Spacer(modifier = Modifier(fill = 1)),
             Muted("Hiển thị tối đa 100 lượt gần nhất")
         ]),
@@ -478,7 +479,7 @@ fun buildSettingsContent(
     }
 
     return Column([
-        Heading("Cài đặt giám sát"),
+        Title("Cài đặt giám sát", level = 2),
         Card("Thông báo và ngưỡng cảnh báo", [
             Switch(
                 label = "Thông báo khi phản hồi chậm (DEGRADED)",

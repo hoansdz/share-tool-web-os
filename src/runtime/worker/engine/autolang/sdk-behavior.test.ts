@@ -26,6 +26,8 @@ async function withApp(build: string, use: (app: {
     instanceId: "sdk", manifest, modules: {}, host, setEvent: (event) => host.setEvent(event),
     source: `@import("ui/overlay")
 @import("ui/navigation")
+@import("ui/data")
+@import("ui/chart")
 @import("os/fs")
 class SdkApp extends Application {
     var log: String = rememberSaveable("log", "")
@@ -121,5 +123,66 @@ it("lets an app catch Os* errors and keep running", async () => {
         })])`, async (app) => {
     await app.send("click", "read");
     expect(app.texts()[0]).toMatch(/^lỗi: ./);
+  });
+});
+
+it("makes Row, Column and Card clickable only when they get an onClick", async () => {
+  await withApp(`return Column([
+            Text(this.log),
+            Row([Text("r")], id = "r", noWrap = true, onClick = { this.log = this.log + "row;" }),
+            Column([Text("c")], id = "c", onClick = { this.log = this.log + "col;" }),
+            Card("T", [Text("k")], id = "k", subtitle = "S", onClick = { this.log = this.log + "card;" }),
+            Row([Text("plain")])
+        ])`, async (app) => {
+    for (const id of ["r", "c", "k"]) await app.send("click", id);
+    expect(app.texts()[0]).toBe("row;col;card;");
+    expect(app.nodes("row").map((node) => Boolean(node.clickable))).toEqual([true, false]);
+    expect(app.nodes("row")[0].noWrap).toBe(true);
+    expect(app.nodes("card")[0]).toMatchObject({ subtitle: "S", clickable: true });
+  });
+});
+
+it("keeps every Modifier key and leaves unset ones out", async () => {
+  await withApp(`return Column([
+            Text("a", Modifier(padding = 4, minWidth = 120, paddingHorizontal = 6, rounded = 8, noWrap = true, cursor = Cursor.POINTER)),
+            Text("b", Modifier(padding = 4)),
+            Title("Lớn"),
+            Title("Nhỏ", level = 2)
+        ])`, async (app) => {
+    const [a, b, large, small] = app.nodes("text");
+    expect(a.modifier).toEqual({ padding: 4, minWidth: 120, paddingHorizontal: 6, rounded: 8, noWrap: true, cursor: "pointer" });
+    expect(b.modifier).toEqual({ padding: 4 });
+    expect([large.variant, small.variant]).toEqual(["h1", "h2"]);
+  });
+});
+
+it("reports the source row for DataGrid clicks and right clicks", async () => {
+  await withApp(`return Column([
+            Text(this.log),
+            Split(Text("l"), Text("r"), ratio = 40, minFirstWidth = 200, maxFirstWidth = 500),
+            DataGrid(["Tên", GridColumn("Tuổi", key = "age", editable = false)], [Cells(["An", "3"]), Cells(["Bo", "5"])],
+                id = "g", editable = true,
+                onRowClick = { v -> this.log = this.log + "c" + v + ";" },
+                onRightClick = { v -> this.log = this.log + "r" + v + ";" })
+        ])`, async (app) => {
+    const [grid] = app.nodes("datagrid");
+    expect(grid).toMatchObject({ rightClick: true, columns: [{ label: "Tên" }, { key: "age", label: "Tuổi", editable: false }] });
+    expect(app.nodes("resizablesplit")[0]).toMatchObject({ ratio: 40, minFirstWidth: 200, maxFirstWidth: 500 });
+    await app.send("click", "g", "1");
+    await app.send("contextmenu", "g", "0");
+    expect(app.texts()[0]).toBe("c1;r0;");
+  });
+});
+
+it("returns typed entries from OsData.list and OsData.stat", async () => {
+  await withApp(`
+        OsData.writeText("a.txt", "abc")
+        val entries = OsData.list("")
+        val hit = OsData.stat("a.txt")
+        val miss = OsData.stat("none.txt")
+        val kind = if (hit != null) hit.kind else "?"
+        val gone = if (miss == null) "null" else "?"
+        return Text(entries[0].path + "|" + kind + "|" + gone)`, async (app) => {
+    expect(app.texts()[0]).toBe("a.txt|file|null");
   });
 });

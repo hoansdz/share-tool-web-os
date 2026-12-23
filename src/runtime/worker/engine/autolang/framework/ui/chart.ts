@@ -6,11 +6,6 @@ export const UI_CHART_SOURCE = joinParts(
   dsFun("__chartTypeStr"),
   uiNative("__ui_chart"),
   dsFun("Chart"),
-  dsFun("LineChart"),
-  dsFun("BarChart"),
-  dsFun("PieChart"),
-  dsFun("DonutChart"),
-  dsFun("AreaChart"),
   dsFun("Sparkline"),
   dsFun("Gauge"),
 );

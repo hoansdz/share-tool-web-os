@@ -11,8 +11,12 @@ export const UI_BASIC_SOURCE = joinParts(
   dsFun("__overflowStr"),
   dsFun("__cursorStr"),
   dsBlock("class Theme {"),
-  sdkNative("Title"),
-  sdkNative("Heading"),
+  sdkNative("__ui_title"),
+  sdkNative("__ui_heading"),
+  `fun Title(value: String, modifier: String = "", level: Int = 1): Widget {
+    if (level >= 2) { return __ui_heading(value, modifier) }
+    return __ui_title(value, modifier)
+}`,
   sdkNative("Text"),
   sdkNative("Muted"),
   sdkNative("Divider"),
@@ -94,7 +98,6 @@ export const UI_BASIC_SOURCE = joinParts(
   dsFun("ToggleButton"),
   dsFun("Link"),
   dsFun("Chip"),
-  dsFun("FilterChip"),
   dsFun("ActionMenu"),
   dsFun("Tooltip"),
   dsFun("Avatar"),

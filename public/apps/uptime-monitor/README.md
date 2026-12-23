@@ -11,7 +11,7 @@
 - Bảo vệ SSRF phía server qua `OsHttp` (`internal/httpguard`): chỉ cho phép HTTP/HTTPS, kiểm tra IP sau phân giải DNS, chặn địa chỉ nội bộ/metadata, giới hạn thời gian và dung lượng phản hồi.
 - Thống kê uptime 24 giờ, 7 ngày, 30 ngày, độ trễ trung bình, P50, P95 và độ phủ giám sát (monitoring coverage).
 - Quản lý sự cố tự động (mở khi xác nhận ngừng hoạt động, gộp số lần lỗi liên tiếp, đóng khi phục hồi).
-- Biểu đồ phản hồi (`AreaChart`) và dải trạng thái uptime (`Sparkline`).
+- Biểu đồ phản hồi (`Chart(ChartType.AREA)`) và dải trạng thái uptime (`Sparkline`).
 - Tích hợp Notification Center của WebOS và lưu lịch sử thông báo cục bộ.
 
 ## Cấu trúc dự án

@@ -789,7 +789,7 @@ class UptimeMonitorApp extends Application {
         ]
 
         val topBar = Toolbar([
-            Heading("Uptime Monitor"),
+            Title("Uptime Monitor", level = 2),
             Spacer(modifier = Modifier(fill = 1)),
             Button(label = "Làm mới", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = {
                 self.refreshState()
@@ -806,7 +806,7 @@ class UptimeMonitorApp extends Application {
         val dotColor = if (this.schedulerState == "Connected") "#16a34a" else "#d97706"
         val connLabel = if (this.schedulerState == "Connected") "Scheduler đã kết nối" else "Scheduler chưa kết nối"
         val noticeLabel = if (this.statusNotice != "") this.statusNotice else "Giám sát qua WebOS Scheduler"
-        val bottomBar = StatusBarEx(
+        val bottomBar = StatusBar(
             items = [connLabel, noticeLabel],
             right = [statusRight],
             dotColor = dotColor

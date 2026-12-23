@@ -229,7 +229,7 @@ val tricky = "Anh \"A\" \\ duong dan C:\\tmp"
 Render(Column([
     Title("T"),
     Image(src = "https://cdn.example.com/photo.webp", alt = "Cover", fit = ImageFit.COVER, modifier = Modifier(height = 180, rounded = 12)),
-    Heading("H"),
+    Title("H", level = 2),
     Text("B"),
     Muted("M"),
     Row([Badge("b")]),
@@ -238,7 +238,7 @@ Render(Column([
     Column([Divider()]),
     Column([Text("x")], gap = 4),
     Card("Card", [Code("y")]),
-    CardSub("Card", "Sub", [Progress(0.5)]),
+    Card("Card", subtitle = "Sub", children = [Progress(0.5)]),
     Panel([Text("p")]),
     Button("Save"),
     Input("Q", "v"),
@@ -476,9 +476,9 @@ class StaticOsApiApp extends Application {
     @override
     fun onCreate() {
         OsFs.writeText("Documents/hello.md", "# Title\\nBody words")
-        val entries = OsFs.listEntries("Documents")
-        val hit = OsFs.statEntry("Documents/hello.md")
-        val miss = OsFs.statEntry("Documents/missing.md")
+        val entries = OsFs.list("Documents")
+        val hit = OsFs.stat("Documents/hello.md")
+        val miss = OsFs.stat("Documents/missing.md")
         val stats = OsText.stats(OsFs.readText("Documents/hello.md"))
         var minErr: String = "ok"
         try {

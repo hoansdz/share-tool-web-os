@@ -1916,7 +1916,7 @@ function renderNode(
 
     // 5. Data Display
     case "datagrid":
-      return <DataGridNodeView node={node} instanceId={instanceId} />;
+      return <DataGridNodeView node={node} instanceId={instanceId} onOpenMenu={onOpenMenu} />;
     case "calendar":
       return <CalendarNodeView node={node} instanceId={instanceId} />;
     case "weekcalendar":
@@ -2040,7 +2040,7 @@ const NodeView = memo(function NodeView({
 
   const content = renderNode(node, instanceId, allowedOrigins, openDeclarativeMenu);
   const handlesOwnContextMenu =
-    node.type === "list" || node.type === "table" || node.type === "tree" || node.type === "filepicker";
+    node.type === "list" || node.type === "table" || node.type === "datagrid" || node.type === "tree" || node.type === "filepicker";
 
   const nodeContextMenu = "contextMenu" in node ? node.contextMenu : undefined;
   const nodeRightClick = "rightClick" in node ? node.rightClick : undefined;

@@ -1,12 +1,14 @@
 "use client";
 
 import { childKey } from "../child-key";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Copy, X } from "lucide-react";
 import { cn } from "@/lib/cn";
-import type { UICalendarEvent, UINode } from "@/runtime/contracts/ui";
+import type { UICalendarEvent, UIContextMenuItem, UINode } from "@/runtime/contracts/ui";
 import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
 import { modifierStyle } from "../modifier-style";
+
+type OpenMenuFn = (event: ReactMouseEvent<HTMLElement>, items: UIContextMenuItem[], targetValue: string) => void;
 
 const WEEKDAY_LABELS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
 
@@ -46,9 +48,11 @@ function shiftMonth(monthStr: string, delta: number) {
 export const DataGridNodeView = memo(function DataGridNodeView({
   node,
   instanceId,
+  onOpenMenu,
 }: {
   node: Extract<UINode, { type: "datagrid" }>;
   instanceId: string;
+  onOpenMenu: OpenMenuFn;
 }) {
   const [query, setQuery] = useState("");
   const [sortCol, setSortCol] = useState<number | null>(null);
@@ -145,6 +149,17 @@ export const DataGridNodeView = memo(function DataGridNodeView({
               <tr
                 key={row.originalIndex}
                 onClick={() => dispatchToolEvent(instanceId, "click", node.id, String(row.originalIndex))}
+                onContextMenu={
+                  node.contextMenu?.length
+                    ? (event) => onOpenMenu(event, node.contextMenu!, String(row.originalIndex))
+                    : node.rightClick
+                      ? (event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          dispatchToolEvent(instanceId, "contextmenu", node.id, String(row.originalIndex));
+                        }
+                      : undefined
+                }
                 className="cursor-pointer hover:bg-[var(--os-theme-secondary)]"
               >
                 {node.columns.map((col, ci) => {
