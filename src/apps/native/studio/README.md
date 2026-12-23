@@ -99,7 +99,8 @@ Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studi
   - `autolang-analysis-shadow.ts` tạo bản sao mã để hỏi vị trí: compiler không trả lời vị trí bên trong `constructor`, và gán số dòng của tệp SDK cho các hàm kế thừa. Bản sao lặp lại constructor dưới dạng hàm thường và đẩy mã xuống dưới các dòng đó; kết quả được ánh xạ về mã gốc.
   - Giới hạn của `autolang-compiler@0.0.38`: `getDefinitionAtPosition` hiện trả về `null` cho truy cập thành viên trên đối tượng của lớp nhập từ tệp khác; Studio giữ nguyên `null` để fallback văn bản xử lý. Tên lớp và enum duy nhất trong dự án được Studio tự tìm nơi khai báo.
 - Thư viện SDK được nạp với `checkOnly: true`, nên việc kiểm mã không cần hàm native giả.
-- `autolang-brackets.ts` báo ngoặc chưa đóng ngay tại dấu mở, mã lỗi `UNCLOSED_BRACKET`. Compiler báo thiếu `}` ở dòng 1, báo thiếu `)` ở các dấu `}` phía sau, và không báo gì khi chỉ thiếu `}` ở cuối tệp (app mở lên trống).
+- `autolang-brackets.ts` báo ngoặc chưa đóng ngay tại dấu mở, mã lỗi `UNCLOSED_BRACKET`. Compiler báo thiếu `}` ở dòng 1 hoặc cuối tệp, và báo thiếu `)` ở các dấu `}` phía sau.
+- Khi kiểm mã app và lịch, `autoCloseBracketsOnEof` được tắt. Compiler mặc định bật tùy chọn này để tự đóng khối còn mở ở cuối tệp; tệp bị cắt cụt khi đó biên dịch được nhưng app mở lên trống.
 - `checkAutolangPartial()` kiểm mã đang viết dở bằng `checkPartialScript`: chỉ báo lỗi chắc chắn sai và trả về các khối còn mở. Không dùng cho tệp trong `schedule/`.
 - `autolang-check.worker.ts` và `autolang-check-client.ts` chuyển toàn bộ các truy vấn ngữ nghĩa sang Web Worker.
 - `language-request-manager.ts` quản lý vòng đời độc lập cho từng loại yêu cầu (`symbols`, `hover`, `scope`, `completion`, `signature`, `definition`, `references`, `rename`), chuẩn hóa đường dẫn ảo giữ nguyên thư mục con (`resolveVirtualProjectPath`) và kiểm tra chồng lấn edit trước khi áp dụng rename (`applyNonOverlappingTextEdits`).

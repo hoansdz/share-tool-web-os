@@ -17,7 +17,7 @@ Module cung cấp nền tảng biên dịch, sinh mã tự động và thực th
 | `codegen/` | Sinh mã trong bộ nhớ cho Client Builder SDK (`Scheduler.<script>(...).start/last/lastOrStart`, `Scheduler.get<Script>()`) và Server SDK (`getInput()`, `setOutput()`). Lớp sinh ra đều là `@json`; script không có manifest nhận `getInput(): Json` |
 | `sdk/client/os-scheduler.ts` | Dịch vụ tĩnh `OsScheduler` (`list`, `get`, `cancel`, `restart`, `delete`, `enable`, `disable`, `getLogs`, `getHistory`, `getOutput`) và `ScheduleTrigger` (chỉ có trên target `client`) |
 | `sdk/server/os-task.ts` | Dịch vụ tĩnh `OsTask` (chỉ có trên target `schedule`) |
-| `compiler/target-compiler.ts` | Pipeline biên dịch tách biệt theo target (`compileScheduleEntry`, `buildProjectSchedules`) |
+| `compiler/target-compiler.ts` | Pipeline biên dịch tách biệt theo target (`compileScheduleEntry`, `buildProjectSchedules`); tắt `autoCloseBracketsOnEof` để tệp thiếu `}` ở cuối bị báo lỗi |
 | `transport/local-executor.ts` | Thực thi Schedule cục bộ kèm tiến độ, nhật ký, checkpoint, timeout, hủy và xác thực output |
 | `transport/http-transport.ts` | Lớp giao tiếp HTTP với backend Go (`/v1/execute`, `/v1/call`, `/v1/metrics`, `/v1/cache`, `/v1/storage/usage`, `/v1/deployments`, `/v1/deployments/compare`, `/v1/deployments/{id}/activate`, `/v1/tasks`, `/v1/runs`) |
 | `transport/native-bindings.ts` | Đăng ký 13 native binding `__sched_*` kết nối `HostAPI.scheduler` vào `AutolangEngineAdapter` |

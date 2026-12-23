@@ -805,6 +805,8 @@ async function ensureCompiler(
       file: { enabled: false },
       http: { enabled: false },
     },
+    // On by default: a file cut off before its last `}` would compile, and the app open blank.
+    compatibility: { autoCloseBracketsOnEof: false },
   });
 
   compiler.setOnError((msg: string) => collectedMessages.push({ severity: "error", text: msg }));

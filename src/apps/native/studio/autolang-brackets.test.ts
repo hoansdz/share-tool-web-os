@@ -45,6 +45,22 @@ describe("unclosed brackets", () => {
     }
   }, 30_000);
 
+  it("reports a file cut off before its last brace in modules and schedules too", async () => {
+    const files = {
+      "main.atl": `@import("lib/kho")\n${good}`,
+      "lib/kho.atl": "class Kho() {\n    fun dem(): Int { return 1 }\n",
+      "schedule/don.atl": "fun main() {\n    OsTask.log(\"x\")\n",
+    };
+    const errors = (await checkAutolangSyntaxAndTypes({ entryFile: "main.atl", files })).filter(
+      (item) => item.severity === "error",
+    );
+    for (const [file, column] of [["lib/kho.atl", 13], ["schedule/don.atl", 12]] as const) {
+      const own = errors.filter((item) => item.file === file);
+      expect(own).toHaveLength(1);
+      expect(own[0]).toMatchObject({ code: "UNCLOSED_BRACKET", line: 1, column });
+    }
+  }, 30_000);
+
   it("keeps the compiler's own message for an unfinished string and an extra brace", async () => {
     for (const source of [good.replace('"a"', '"a'), `${good}}\n`]) {
       const errors = (await check(source)).filter((item) => item.severity === "error");

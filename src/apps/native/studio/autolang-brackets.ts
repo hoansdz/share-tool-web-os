@@ -41,13 +41,12 @@ export function findUnclosedBracket(source: string): number | null {
   return open.length > 0 ? (misaligned ?? open.at(-1)!) : null;
 }
 
-const CAUSED_BY_BRACKET = /^(?:Error: )?(?:Expected \} but not found|Unexpected '[)\]}]', you must use)/;
+const CAUSED_BY_BRACKET = /^(?:Error: )?(?:Expected '?\}'? but not found|Unexpected '[)\]}]', you must use)/;
 const UNFINISHED_TEXT = /Expected '["']+' but not found|Cannot find \*\//;
 
 /**
- * The compiler reports a missing `}` at 1:1, a missing `)` at the braces after it, and
- * nothing at all when only the `}` at the end of the file is missing: such an app then
- * opens blank. Report one error at the bracket that was left open instead.
+ * The compiler reports a missing `}` at 1:1 or at the end of the file, and a missing `)`
+ * at the braces after it. Replace those by one error at the bracket that was left open.
  */
 export function locateUnclosedBrackets(
   diagnostics: ProjectDiagnostic[],
@@ -56,8 +55,9 @@ export function locateUnclosedBrackets(
   const located: ProjectDiagnostic[] = [];
   const locatedFiles = new Set<string>();
   for (const file of Object.keys(files)) {
-    if (!file.toLowerCase().endsWith(".atl")) continue;
-    if (diagnostics.some((item) => item.file === file && UNFINISHED_TEXT.test(item.message))) continue;
+    const own = diagnostics.filter((item) => item.file === file && item.severity === "error");
+    if (!own.some((item) => CAUSED_BY_BRACKET.test(item.message))) continue;
+    if (own.some((item) => UNFINISHED_TEXT.test(item.message))) continue;
     const offset = findUnclosedBracket(files[file]);
     if (offset === null) continue;
     const before = files[file].slice(0, offset).split("\n");
