@@ -427,5 +427,8 @@ setOutput(id = input.id, label = label)
 ```
 
 - Sau khi nâng cấp Scheduler Server, triển khai lại từ App Studio các lịch có `input` hoặc `output` để gửi kèm mã `getInput()`/`setOutput()`.
+- **Chạy thử trước khi đăng**: mỗi lần Build hoặc triển khai, máy chủ chạy từng lịch một lần. Có lịch lỗi thì Build dừng và bản đang chạy được giữ nguyên. Đạt hết thì bản mới thay bản cũ cho mọi tác vụ đã đặt; không lưu bản cũ để quay lại.
+  - `input` có trường bắt buộc thì phải khai báo dữ liệu chạy thử trong `<ten>.manifest.json`, cạnh `input`: `"test": { "input": { "url": "https://example.com" } }`. Thiếu hoặc sai kiểu báo `SCH013`.
+  - Khi chạy thử, `OsCloud` và `OsCache` rỗng, mỗi lịch có 30 giây. Script phải tự xử lý trường hợp chưa có tệp (`OsCloud.exists`) thay vì ném lỗi. `OsHttp` gọi mạng thật.
 - Dự án không có `schedule/` tiếp tục hoạt động bình thường.
 - Các tên thuộc tính cấp gốc `taskName`, `trigger`, `autoDelete`, `maxAgeSeconds` được dành riêng cho hệ thống.

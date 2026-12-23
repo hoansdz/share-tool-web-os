@@ -27,5 +27,6 @@
     "enabled": true,
     "retentionDays": 7
   },
-  "permissions": []
+  "permissions": [],
+  "test": { "input": { "title": "Bản thử" } }
 }

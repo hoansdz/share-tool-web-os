@@ -2,7 +2,8 @@ import { generateServerSdkForSchedule } from "@/runtime/autolang/scheduler/codeg
 import { discoverScheduleProject } from "@/runtime/autolang/scheduler/manifest/discovery";
 import { validateScheduleBoundaries } from "@/runtime/autolang/scheduler/manifest/boundaries";
 import { SchedulerHttpTransport } from "@/runtime/autolang/scheduler/transport/http-transport";
-import type { ScheduleDiagnostic } from "@/runtime/autolang/scheduler/contracts/types";
+import type { ScheduleDiagnostic, ScheduleEntry } from "@/runtime/autolang/scheduler/contracts/types";
+import { validateAndApplyDefaults } from "@/runtime/autolang/scheduler/schema/validator";
 
 export interface DeployProjectResult {
   ok: boolean;
@@ -30,10 +31,36 @@ async function sha256Hex(text: string): Promise<string> {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
+/** The server runs every schedule once with `test.input`, so that input has to match the schema. */
+function validateTestInputs(schedules: ScheduleEntry[]): ScheduleDiagnostic[] {
+  return schedules.flatMap((s) => {
+    if (!s.manifest?.input) return [];
+    const check = validateAndApplyDefaults(s.manifest.input, s.manifest.test?.input ?? {}, "test.input");
+    if (check.ok) return [];
+    const details = check.issues.map((i) => `${i.path}: ${i.message}`).join("; ");
+    return [
+      {
+        id: `sched-test-input-${s.name}`,
+        code: "SCH013",
+        severity: "error" as const,
+        file: s.manifestPath ?? s.sourcePath,
+        line: 1,
+        column: 1,
+        message: s.manifest.test
+          ? `SCH013: Dữ liệu chạy thử của ${s.name} không khớp input. ${details}`
+          : `SCH013: ${s.name} cần dữ liệu chạy thử, hãy thêm "test": { "input": { ... } } vào manifest. ${details}`,
+        target: "schedule" as const,
+      },
+    ];
+  });
+}
+
 /**
  * Discovers, validates, hashes, and deploys all `schedule/*.atl` entries and
  * `shared/*.atl` modules of a project through the WebOS Scheduler API Gateway.
- * Never uploads when validation or manifest diagnostics report errors.
+ * Never uploads when validation or manifest diagnostics report errors. The server
+ * runs each schedule once and rejects the deployment if any of them fails; otherwise
+ * the new version replaces the previous one for every task.
  */
 export async function deployProjectSchedules(options: {
   projectId: string;
@@ -44,14 +71,18 @@ export async function deployProjectSchedules(options: {
 }): Promise<DeployProjectResult> {
   const discovery = discoverScheduleProject(options.files);
   const boundaryDiagnostics = validateScheduleBoundaries(discovery);
-  const diagnostics = [...discovery.errors, ...boundaryDiagnostics];
+  const diagnostics = [
+    ...discovery.errors,
+    ...boundaryDiagnostics,
+    ...validateTestInputs(discovery.schedules),
+  ];
 
   if (diagnostics.some((d) => d.severity === "error")) {
     return {
       ok: false,
       scheduleCount: discovery.schedules.length,
       diagnostics,
-      error: "Dự án còn lỗi cấu hình hoặc ranh giới module nên chưa thể triển khai.",
+      error: "Dự án còn lỗi cấu hình, dữ liệu chạy thử hoặc ranh giới module nên chưa thể triển khai.",
     };
   }
 

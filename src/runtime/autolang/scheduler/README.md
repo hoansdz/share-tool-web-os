@@ -11,7 +11,7 @@ Module cung cấp nền tảng biên dịch, sinh mã tự động và thực th
 | `schema/validator.ts` | Xác thực JSON lúc chạy, phân biệt trường bị thiếu và giá trị `null`, tự áp dụng `default` |
 | `manifest/json-ast.ts` | Bộ phân tích JSON AST đệ quy giữ vị trí offset/line/column và phát hiện thuộc tính trùng (`SCH010`) |
 | `manifest/shorthand.ts` | Chuẩn hóa cú pháp manifest rút gọn Autolang về cùng mô hình nội bộ với JSON Schema tiêu chuẩn |
-| `manifest/parser.ts` | Phân tích và xác thực `<name>.manifest.json` kèm mã chẩn đoán `SCH001`–`SCH012` |
+| `manifest/parser.ts` | Phân tích và xác thực `<name>.manifest.json` kèm mã chẩn đoán `SCH001`–`SCH012`. `test.input` là dữ liệu máy chủ dùng để chạy thử trước khi nhận bản mới |
 | `manifest/discovery.ts` | Phát hiện `schedule/*.atl`, `schedule/*.manifest.json`, `shared/*.atl`; kiểm tra tên hợp lệ, trùng tên và manifest mồ côi (`SCH011`) |
 | `manifest/boundaries.ts` | Kiểm tra ranh giới import trực tiếp và gián tiếp giữa `client`, `schedule` và `shared` |
 | `codegen/` | Sinh mã trong bộ nhớ cho Client Builder SDK (`Scheduler.<script>(...).start/last/lastOrStart`, `Scheduler.get<Script>()`) và Server SDK (`getInput()`, `setOutput()`). Lớp sinh ra đều là `@json`; script không có manifest nhận `getInput(): Json` |
@@ -19,7 +19,7 @@ Module cung cấp nền tảng biên dịch, sinh mã tự động và thực th
 | `sdk/server/os-task.ts` | Dịch vụ tĩnh `OsTask` (chỉ có trên target `schedule`) |
 | `compiler/target-compiler.ts` | Pipeline biên dịch tách biệt theo target (`compileScheduleEntry`, `buildProjectSchedules`); tắt `autoCloseBracketsOnEof` để tệp thiếu `}` ở cuối bị báo lỗi |
 | `transport/local-executor.ts` | Thực thi Schedule cục bộ kèm tiến độ, nhật ký, checkpoint, timeout, hủy và xác thực output |
-| `transport/http-transport.ts` | Lớp giao tiếp HTTP với backend Go (`/v1/execute`, `/v1/call`, `/v1/metrics`, `/v1/cache`, `/v1/storage/usage`, `/v1/deployments`, `/v1/deployments/compare`, `/v1/deployments/{id}/activate`, `/v1/tasks`, `/v1/runs`) |
+| `transport/http-transport.ts` | Lớp giao tiếp HTTP với backend Go (`/v1/execute`, `/v1/call`, `/v1/metrics`, `/v1/cache`, `/v1/storage/usage`, `/v1/deployments`, `/v1/tasks`, `/v1/runs`) |
 | `transport/native-bindings.ts` | Đăng ký 13 native binding `__sched_*` kết nối `HostAPI.scheduler` vào `AutolangEngineAdapter` |
 | `transport/sse-client.ts` | Kết nối luồng sự kiện realtime SSE (`/api/scheduler/v1/events`) kèm fallback polling tự động |
 

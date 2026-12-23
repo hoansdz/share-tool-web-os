@@ -15,6 +15,7 @@ import (
 	"webos-autolang-scheduler/internal/monitor"
 	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
+	"webos-autolang-scheduler/internal/trial"
 	"webos-autolang-scheduler/internal/tempfs"
 )
 
@@ -25,11 +26,19 @@ type Server struct {
 	Dispatcher     *scheduler.Dispatcher
 	Monitor        *monitor.Monitor
 	AllowedOrigins []string
+	// Trial runs every schedule once before a deployment replaces the live version.
+	// Nil skips the trial (unit tests only).
+	Trial          Trial
 	StoreKind      string
 	WorkerCount    int
 	TempRoot       string
 	StartedAt      time.Time
 	mux            *http.ServeMux
+}
+
+// Trial reports the schedules that do not run cleanly. An empty result means all passed.
+type Trial interface {
+	Run(ctx context.Context, in store.CreateDeploymentInput) []trial.Failure
 }
 
 func NewServer(st store.Store, authTokens map[string]string) *Server {
@@ -156,10 +165,7 @@ func (s *Server) registerRoutes() {
 	// Deployments & versioning
 	s.mux.HandleFunc("POST /v1/deployments", s.withAuth(s.handleCreateDeployment))
 	s.mux.HandleFunc("GET /v1/deployments", s.withAuth(s.handleListDeployments))
-	s.mux.HandleFunc("GET /v1/deployments/compare", s.withAuth(s.handleCompareDeployments))
 	s.mux.HandleFunc("GET /v1/deployments/{id}", s.withAuth(s.handleGetDeployment))
-	s.mux.HandleFunc("POST /v1/deployments/{id}/activate", s.withAuth(s.handleActivateDeployment))
-	s.mux.HandleFunc("DELETE /v1/deployments/{id}", s.withAuth(s.handleDeleteDeployment))
 
 	// Cache inspection (owner + project scoped)
 	s.mux.HandleFunc("GET /v1/cache", s.withAuth(s.handleListCache))
@@ -275,7 +281,7 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	dep, _ := s.Store.CreateDeployment(store.CreateDeploymentInput{
+	in := store.CreateDeploymentInput{
 		OwnerID:         ownerID,
 		ProjectID:       body.ProjectID,
 		SourceHash:      body.SourceHash,
@@ -284,7 +290,22 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request, 
 		Schedules:       body.Schedules,
 		SharedModules:   body.SharedModules,
 		ServerModules:   body.ServerModules,
-	})
+	}
+	if s.Trial != nil {
+		if failures := s.Trial.Run(r.Context(), in); len(failures) > 0 {
+			lines := make([]string, 0, len(failures))
+			for _, f := range failures {
+				lines = append(lines, f.Schedule+": "+f.Error)
+			}
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+				"error":    "Chạy thử Schedule thất bại, bản đang chạy được giữ nguyên.\n" + strings.Join(lines, "\n"),
+				"failures": failures,
+			})
+			return
+		}
+	}
+
+	dep, _ := s.Store.CreateDeployment(in)
 	if dep == nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "deployment could not be saved"})
 		return
@@ -318,82 +339,6 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request, own
 		"status":          dep.Status,
 		"createdAt":       dep.CreatedAt,
 		"scripts":         scriptNames,
-	})
-}
-
-func (s *Server) handleActivateDeployment(w http.ResponseWriter, r *http.Request, ownerID string) {
-	dep, err := s.Store.ActivateDeployment(ownerID, r.PathValue("id"))
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeErr(w, http.StatusNotFound, "Không tìm thấy deployment")
-			return
-		}
-		writeErr(w, http.StatusConflict, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, dep)
-}
-
-func (s *Server) handleDeleteDeployment(w http.ResponseWriter, r *http.Request, ownerID string) {
-	err := s.Store.DeleteDeployment(ownerID, r.PathValue("id"))
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeErr(w, http.StatusNotFound, "Không tìm thấy deployment")
-			return
-		}
-		writeErr(w, http.StatusConflict, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-func (s *Server) handleCompareDeployments(w http.ResponseWriter, r *http.Request, ownerID string) {
-	fromID := strings.TrimSpace(r.URL.Query().Get("from"))
-	toID := strings.TrimSpace(r.URL.Query().Get("to"))
-	if fromID == "" || toID == "" {
-		writeErr(w, http.StatusBadRequest, "Thiếu tham số from hoặc to")
-		return
-	}
-	fromDep, fromScripts, ok1 := s.Store.GetDeployment(ownerID, fromID)
-	toDep, toScripts, ok2 := s.Store.GetDeployment(ownerID, toID)
-	if !ok1 || !ok2 {
-		writeErr(w, http.StatusNotFound, "Không tìm thấy một hoặc cả hai deployment cần so sánh")
-		return
-	}
-	fromMap := make(map[string]string, len(fromScripts))
-	for _, sc := range fromScripts {
-		fromMap[sc.Name] = sc.Source
-	}
-	toMap := make(map[string]string, len(toScripts))
-	for _, sc := range toScripts {
-		toMap[sc.Name] = sc.Source
-	}
-	added := []string{}
-	removed := []string{}
-	changed := []string{}
-	unchanged := []string{}
-	for name, src := range toMap {
-		prev, existed := fromMap[name]
-		if !existed {
-			added = append(added, name)
-		} else if prev != src {
-			changed = append(changed, name)
-		} else {
-			unchanged = append(unchanged, name)
-		}
-	}
-	for name := range fromMap {
-		if _, exists := toMap[name]; !exists {
-			removed = append(removed, name)
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"from":      fromDep,
-		"to":        toDep,
-		"added":     added,
-		"removed":   removed,
-		"changed":   changed,
-		"unchanged": unchanged,
 	})
 }
 

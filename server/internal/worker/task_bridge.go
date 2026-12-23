@@ -1,4 +1,4 @@
-package serverapp
+package worker
 
 import (
 	"encoding/json"
@@ -6,11 +6,17 @@ import (
 	"strings"
 	"time"
 
+	"webos-autolang-scheduler/internal/executor"
 	"webos-autolang-scheduler/internal/store"
 )
 
 type storeTaskBridge struct {
 	st store.Store
+}
+
+// NewTaskBridge lets a running script spawn and inspect child runs kept in st.
+func NewTaskBridge(st store.Store) executor.TaskBridge {
+	return &storeTaskBridge{st: st}
 }
 
 func (b *storeTaskBridge) SpawnChild(parentRunID, scriptName, childKey, inputJSON string) (string, error) {

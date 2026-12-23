@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deployProjectSchedules } from "@/apps/native/studio/scheduler/deploy-service";
@@ -189,7 +190,11 @@ describe("Transport", () => {
       projectId: "p",
       files: {
         "schedule/typed.atl": "",
-        "schedule/typed.manifest.json": JSON.stringify({ version: 1, input: { id: { type: "String" } } }),
+        "schedule/typed.manifest.json": JSON.stringify({
+          version: 1,
+          input: { id: { type: "String" } },
+          test: { input: { id: "a" } },
+        }),
         "schedule/plain.atl": "",
       },
     });
@@ -197,6 +202,38 @@ describe("Transport", () => {
     const byName = Object.fromEntries(body!.schedules.map((s) => [s.name, s]));
     expect(byName.typed.manifest?.serverSdk).toContain("fun getInput(): __Scheduler_typed_Input");
     expect(byName.plain.manifest?.serverSdk ?? "").not.toContain("__Scheduler_plain_Input");
+  });
+
+  it("does not deploy a schedule whose trial input is missing or wrong", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const deploy = (test?: unknown) =>
+      deployProjectSchedules({
+        projectId: "p",
+        files: {
+          "schedule/typed.atl": "",
+          "schedule/typed.manifest.json": JSON.stringify({ version: 1, input: { id: { type: "String" } }, test }),
+        },
+      });
+    expect((await deploy()).diagnostics).toMatchObject([
+      { code: "SCH013", file: "schedule/typed.manifest.json", message: expect.stringContaining("cần dữ liệu chạy thử") },
+    ]);
+    expect((await deploy({ input: { id: 5 } })).diagnostics[0].message).toContain("không khớp input");
+    expect((await deploy({ id: "a" })).diagnostics[0]).toMatchObject({ code: "SCH012", severity: "error" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("ships demo and app schedules that are ready to deploy", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ id: "d1", version: 1 })));
+    for (const dir of ["scheduler-demo", "public/apps/uptime-monitor"]) {
+      const files = Object.fromEntries(
+        readdirSync(dir, { recursive: true, encoding: "utf8" })
+          .filter((f) => /\.(atl|json)$/.test(f))
+          .map((f) => [f.replace(/\\/g, "/"), readFileSync(join(dir, f), "utf8")]),
+      );
+      const res = await deployProjectSchedules({ projectId: "p", files });
+      expect(res.ok, JSON.stringify(res.diagnostics)).toBe(true);
+    }
   });
 
   it("calls the global fetch unbound and reports HTML error pages by status", async () => {

@@ -53,7 +53,7 @@ Studio đọc lại file đang mở khi cửa sổ lấy lại tiêu điểm ho�
 
 ## Scheduler
 
-Tab Schedule lưu lựa chọn giữa các phiên. Khi lưu tệp trong `schedule/` hoặc `shared/`, App Studio tự động kiểm tra và đồng bộ lại bản triển khai lên Scheduler Server sau 1,2 giây (nếu không còn lỗi cấu hình). Nâng cấp Notepad++ chỉ thay workspace khớp bản mẫu đã biết.
+Tab Schedule lưu lựa chọn giữa các phiên. Khi lưu tệp trong `schedule/` hoặc `shared/`, App Studio tự động kiểm tra và gửi bản mới lên Scheduler Server sau 1,2 giây. Máy chủ chạy thử từng lịch trước, có lịch lỗi thì bản đang chạy được giữ nguyên. Nâng cấp Notepad++ chỉ thay workspace khớp bản mẫu đã biết.
 
 ## Tích hợp AI Coding Agent (AGY) trong Terminal
 
@@ -71,7 +71,7 @@ Thanh tiêu đề (`StudioHeader.tsx`) hiển thị gọn hai nút chính khi m�
 
 Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studio.tsx`):
 1. Bắt buộc kiểm tra biên dịch toàn bộ dự án; dừng lại nếu còn lỗi.
-2. Nếu dự án có thư mục `schedule/`, tự động triển khai bản cập nhật lên dịch vụ lập lịch.
+2. Nếu dự án có thư mục `schedule/`, máy chủ chạy thử từng lịch với `test.input` trong manifest. Đạt hết thì bản mới thay bản cũ cho mọi tác vụ đã đặt. Có lịch lỗi hoặc thiếu dữ liệu chạy thử thì Build dừng, không xuất tệp. Dự án không có `schedule/` bỏ qua bước này.
 3. Làm gọn mã nguồn an toàn (bỏ chú thích dòng/khối ngoài chuỗi ký tự, khoảng trắng và dòng trống thừa, nén tệp JSON) mà không đổi tên biến hay đường dẫn để giữ nguyên an toàn chuyển đổi dữ liệu và liên kết giao diện.
 4. Xuất riêng tệp `<appId>.build.webos-project.json` và giữ nguyên mã nguồn gốc trong `~/Apps/<appId>`.
 

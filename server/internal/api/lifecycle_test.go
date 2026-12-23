@@ -2,17 +2,20 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"webos-autolang-scheduler/internal/cache"
 	"webos-autolang-scheduler/internal/store"
+	"webos-autolang-scheduler/internal/trial"
 )
 
-func TestDeploymentVersioningRollbackCompareAndSafeDelete(t *testing.T) {
+func TestDeploymentReplacesPreviousVersionAndMetrics(t *testing.T) {
 	st := store.NewMemoryStore()
 	c := cache.NewMemoryCache(cache.DefaultQuotaBytes, cache.DefaultMaxTTLSecond)
 	srv := NewServer(st, map[string]string{"tok-a": "owner-a"})
@@ -46,46 +49,9 @@ func TestDeploymentVersioningRollbackCompareAndSafeDelete(t *testing.T) {
 		t.Fatalf("unexpected versions: v1=%d v2=%d", v1.Version, v2.Version)
 	}
 
-	// Compare v1 vs v2 should report "hello" as changed
-	cmpReq := httptest.NewRequest(http.MethodGet, "/v1/deployments/compare?from="+v1.ID+"&to="+v2.ID, nil)
-	cmpReq.Header.Set("Authorization", "Bearer tok-a")
-	cmpRec := httptest.NewRecorder()
-	srv.ServeHTTP(cmpRec, cmpReq)
-	if cmpRec.Code != http.StatusOK {
-		t.Fatalf("compare expected 200, got %d: %s", cmpRec.Code, cmpRec.Body.String())
-	}
-	var cmp map[string]any
-	_ = json.Unmarshal(cmpRec.Body.Bytes(), &cmp)
-	changed, _ := cmp["changed"].([]any)
-	if len(changed) != 1 || changed[0] != "hello" {
-		t.Fatalf("expected changed=[hello], got %+v", cmp)
-	}
-
-	// Deleting ACTIVE v2 must be rejected (409)
-	delActive := httptest.NewRequest(http.MethodDelete, "/v1/deployments/"+v2.ID, nil)
-	delActive.Header.Set("Authorization", "Bearer tok-a")
-	delActiveRec := httptest.NewRecorder()
-	srv.ServeHTTP(delActiveRec, delActive)
-	if delActiveRec.Code != http.StatusConflict {
-		t.Fatalf("expected 409 deleting active deployment, got %d", delActiveRec.Code)
-	}
-
-	// Rollback (activate v1)
-	actReq := httptest.NewRequest(http.MethodPost, "/v1/deployments/"+v1.ID+"/activate", nil)
-	actReq.Header.Set("Authorization", "Bearer tok-a")
-	actRec := httptest.NewRecorder()
-	srv.ServeHTTP(actRec, actReq)
-	if actRec.Code != http.StatusOK {
-		t.Fatalf("activate expected 200, got %d: %s", actRec.Code, actRec.Body.String())
-	}
-
-	// Deleting now-inactive, unreferenced v2 must succeed
-	delOld := httptest.NewRequest(http.MethodDelete, "/v1/deployments/"+v2.ID, nil)
-	delOld.Header.Set("Authorization", "Bearer tok-a")
-	delOldRec := httptest.NewRecorder()
-	srv.ServeHTTP(delOldRec, delOld)
-	if delOldRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 deleting unused deployment, got %d: %s", delOldRec.Code, delOldRec.Body.String())
+	deps := st.ListDeployments("owner-a", "demo")
+	if len(deps) != 1 || deps[0].ID != v2.ID {
+		t.Fatalf("expected only the new version to remain, got %+v", deps)
 	}
 
 	// Metrics endpoint returns live counts
@@ -101,6 +67,38 @@ func TestDeploymentVersioningRollbackCompareAndSafeDelete(t *testing.T) {
 	_ = json.Unmarshal(metRec.Body.Bytes(), &met)
 	if met["storeKind"] != "memory" || int(met["activeWorkers"].(float64)) != 2 {
 		t.Fatalf("unexpected metrics payload: %+v", met)
+	}
+}
+
+type stubTrial []trial.Failure
+
+func (f stubTrial) Run(context.Context, store.CreateDeploymentInput) []trial.Failure { return f }
+
+func TestFailedTrialKeepsLiveVersion(t *testing.T) {
+	st := store.NewMemoryStore()
+	srv := NewServer(st, map[string]string{"tok-a": "owner-a"})
+	deploy := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/deployments", strings.NewReader(
+			`{"projectId":"demo","schedules":[{"name":"hello","source":"setOutput(\"{}\")"}]}`))
+		req.Header.Set("Authorization", "Bearer tok-a")
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		return rec
+	}
+	srv.Trial = stubTrial(nil)
+	if rec := deploy(); rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	live := st.ListDeployments("owner-a", "demo")[0].ID
+
+	srv.Trial = stubTrial{{Schedule: "hello", Error: "chia cho 0"}}
+	rec := deploy()
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "hello: chia cho 0") {
+		t.Fatalf("expected 422 naming the schedule, got %d: %s", rec.Code, rec.Body.String())
+	}
+	deps := st.ListDeployments("owner-a", "demo")
+	if len(deps) != 1 || deps[0].ID != live || deps[0].Status != "ACTIVE" {
+		t.Fatalf("live version changed: %+v", deps)
 	}
 }
 

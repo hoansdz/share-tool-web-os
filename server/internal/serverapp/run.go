@@ -22,6 +22,7 @@ import (
 	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
 	"webos-autolang-scheduler/internal/tempfs"
+	"webos-autolang-scheduler/internal/trial"
 	"webos-autolang-scheduler/internal/worker"
 )
 
@@ -215,7 +216,7 @@ func Run() {
 		TempConfig: tempCfg,
 		Cloud:      cloudBridge,
 		HTTP:       httpguard.NewClient(),
-		Tasks:      &storeTaskBridge{st: st},
+		Tasks:      worker.NewTaskBridge(st),
 	}
 
 	pool := worker.NewPool(
@@ -238,6 +239,16 @@ func Run() {
 	apiSrv.Dispatcher = disp
 	apiSrv.Monitor = resMonitor
 	apiSrv.AllowedOrigins = parseCORSOrigins()
+	apiSrv.Trial = &trial.Runner{
+		NewExecutor: func(services *executor.RuntimeServices) worker.JobExecutor {
+			trialExec := executor.NewProcessExecutor(executorPath)
+			trialExec.Services = services
+			return trialExec
+		},
+		TempConfig: tempCfg,
+		HTTP:       httpguard.NewClient(),
+		HasCloud:   cloudBridge != nil,
+	}
 	apiSrv.StoreKind = storeKind
 	apiSrv.WorkerCount = workerCount
 	apiSrv.TempRoot = tempCfg.RootDir

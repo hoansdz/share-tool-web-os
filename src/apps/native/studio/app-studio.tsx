@@ -1057,21 +1057,23 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
       const files = await readProjectFilesWithDrafts(activeAppContext.appId, draftFilesRef.current);
       const discovery = discoverScheduleProject(files);
       if (discovery.schedules.length > 0) {
-        appendOutput(`Đang triển khai ${discovery.schedules.length} tác vụ Schedule...`);
+        appendOutput(`Đang chạy thử và triển khai ${discovery.schedules.length} tác vụ Schedule...`);
         const deployRes = await deployProjectSchedules({
           projectId: activeAppContext.appId,
           files,
         });
         if (!deployRes.ok) {
-          appendOutput(`Cảnh báo triển khai Schedule: ${deployRes.error ?? "Không thể triển khai."}`);
+          const msg = `Build dừng lại, Schedule chưa chạy được: ${deployRes.error ?? "Không thể triển khai."}`;
+          setError(msg);
+          appendOutput(msg);
           for (const d of deployRes.diagnostics) {
             appendOutput(`[${d.severity}] ${d.code} ${d.file}:${d.line}:${d.column} — ${d.message}`);
           }
-          notifySystem("error", `Triển khai Schedule thất bại khi Build: ${deployRes.error ?? "Lỗi cấu hình"}`);
+          notifySystem("error", msg);
           return;
         }
         setDeployVersion(deployRes.version ?? null);
-        appendOutput(`Đã triển khai Schedule v${deployRes.version ?? "?"}.`);
+        appendOutput(`Schedule chạy thử đạt, mọi tác vụ đã chuyển sang v${deployRes.version ?? "?"}.`);
       }
 
       const rawManifest = files["manifest.json"];
@@ -1130,7 +1132,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
       if (!res.ok) {
         if (!silent) {
           setError(res.error ?? "Triển khai Schedule thất bại.");
-          setBottomTab("problems");
+          setBottomTab("output");
         }
         appendOutput(`Đồng bộ Schedule thất bại: ${res.error ?? "Có lỗi cấu hình."}`);
         for (const d of res.diagnostics) {

@@ -406,6 +406,23 @@ export function parseScheduleManifest(
     }
   }
 
+  let test: ScheduleManifest["test"];
+  if (rec.test !== undefined) {
+    const testInput = (rec.test as { input?: unknown } | null)?.input;
+    if (!testInput || typeof testInput !== "object" || Array.isArray(testInput)) {
+      pushDiag(
+        diagnostics,
+        errors,
+        manifestFile,
+        "SCH012",
+        'Trường test phải có dạng { "input": { ... } }.',
+        getObjectProperty(rootNode, "test")?.keySpan,
+      );
+    } else {
+      test = { input: testInput as Record<string, unknown> };
+    }
+  }
+
   if (diagnostics.length > 0) {
     return { errors, diagnostics };
   }
@@ -419,6 +436,7 @@ export function parseScheduleManifest(
       execution,
       result,
       permissions,
+      ...(test ? { test } : {}),
     },
     errors: [],
     diagnostics: [],

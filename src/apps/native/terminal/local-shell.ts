@@ -489,7 +489,7 @@ async function runAtl(args: string[], ctx: LocalShellContext): Promise<LocalComm
             error: true,
           };
         }
-        lines.push(`  Schedule:    Đã triển khai v${deployRes.version ?? "?"} (${deployRes.scheduleCount} tác vụ).`);
+        lines.push(`  Schedule:    Chạy thử đạt, đã triển khai v${deployRes.version ?? "?"} (${deployRes.scheduleCount} tác vụ).`);
       }
     } else {
       lines.push(

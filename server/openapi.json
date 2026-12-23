@@ -128,7 +128,7 @@
     "/v1/deployments": {
       "post": {
         "operationId": "createDeployment",
-        "summary": "Tạo bản triển khai mới cho danh sách Schedule của dự án",
+        "summary": "Chạy thử từng Schedule rồi thay toàn bộ bản đang chạy của dự án",
         "requestBody": {
           "required": true,
           "content": {
@@ -173,6 +173,9 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Vi phạm ranh giới module, hoặc có lịch chạy thử bị lỗi (danh sách ở failures). Bản đang chạy được giữ nguyên"
           },
           "400": {
             "description": "Dữ liệu đầu vào không hợp lệ",

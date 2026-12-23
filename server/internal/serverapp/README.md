@@ -5,4 +5,4 @@
 
 ## Scheduler
 
-Run đăng ký pgx và khởi động dispatcher, worker, cleanup. Bản netgo cần executor CGO riêng.
+Run đăng ký pgx và khởi động dispatcher, worker, cleanup. Bản netgo cần executor CGO riêng. Bước chạy thử khi triển khai (`trial.Runner`) dùng cùng tệp executor này.

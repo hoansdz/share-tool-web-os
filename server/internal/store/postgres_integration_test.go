@@ -304,6 +304,75 @@ func runSharedBehaviorSuite(t *testing.T, st Store, label string) {
 			t.Fatalf("expected last() to fail after expiry")
 		}
 	})
+
+	t.Run(label+"/DeployReplacesEveryTask", func(t *testing.T) {
+		deploy := func(sources map[string]string) *Deployment {
+			t.Helper()
+			in := CreateDeploymentInput{OwnerID: "u-rep", ProjectID: "p-rep"}
+			for name, source := range sources {
+				in.Schedules = append(in.Schedules, struct {
+					Name     string          `json:"name"`
+					Source   string          `json:"source"`
+					Manifest *ScriptManifest `json:"manifest,omitempty"`
+				}{Name: name, Source: source})
+			}
+			dep, _ := st.CreateDeployment(in)
+			if dep == nil {
+				t.Fatal("deployment was not saved")
+			}
+			return dep
+		}
+		start := func(script, task string) *ExecuteResult {
+			t.Helper()
+			res, err := st.Execute(ExecuteInput{OwnerID: "u-rep", ProjectID: "p-rep", ScriptName: script, TaskName: task, Operation: "lastOrStart"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res
+		}
+		v1 := deploy(map[string]string{"keep": "v1", "drop": "v1"})
+		done := start("keep", "finished")
+		if _, err := st.CompleteRun(done.RunID, map[string]any{"v": 1}, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		if again := start("keep", "finished"); again.RunID != done.RunID {
+			t.Fatal("expected the cached result before the update")
+		}
+		queued := start("keep", "queued")
+		dropped := start("drop", "queued")
+
+		v2 := deploy(map[string]string{"keep": "v2"})
+		if v2.Version != v1.Version+1 {
+			t.Fatalf("version=%d want=%d", v2.Version, v1.Version+1)
+		}
+		for _, task := range st.ListTasks("u-rep", "p-rep", "", "") {
+			if task.DeploymentID != v2.ID || task.Enabled != (task.ScriptName == "keep") {
+				t.Fatalf("task not moved: %+v", task)
+			}
+		}
+		if run, _ := st.GetRun("u-rep", queued.RunID); run == nil || run.Status != StatusQueued || run.DeploymentID != v2.ID {
+			t.Fatalf("queued run should use the new version: %+v", run)
+		}
+		if run, _ := st.GetRun("u-rep", dropped.RunID); run == nil || run.Status != StatusCancelled {
+			t.Fatalf("run of a removed schedule should be cancelled: %+v", run)
+		}
+		if again := start("keep", "finished"); again.RunID == done.RunID {
+			t.Fatal("a result of the old version was reused")
+		}
+
+		// The old version remains only for the history of "drop"; once that is gone so is it.
+		if _, scripts, ok := st.GetDeployment("u-rep", v1.ID); !ok || len(scripts) != 1 || scripts[0].Name != "drop" {
+			t.Fatalf("unexpected old version: ok=%v scripts=%+v", ok, scripts)
+		}
+		if !st.DeleteTask("u-rep", dropped.TaskID) {
+			t.Fatal("could not delete the task of the removed schedule")
+		}
+		v3 := deploy(map[string]string{"keep": "v3"})
+		deps := st.ListDeployments("u-rep", "p-rep")
+		if len(deps) != 1 || deps[0].ID != v3.ID || deps[0].Status != "ACTIVE" {
+			t.Fatalf("expected only v3 to remain: %+v", deps)
+		}
+	})
 }
 
 func TestSharedBehaviorMemoryStore(t *testing.T) {

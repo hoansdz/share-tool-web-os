@@ -45,5 +45,6 @@
     "enabled": true,
     "retentionDays": 7
   },
-  "permissions": ["network", "cache", "cloud.read", "cloud.write"]
+  "permissions": ["network", "cache", "cloud.read", "cloud.write"],
+  "test": { "input": { "monitorId": "ban-thu", "url": "https://example.com" } }
 }

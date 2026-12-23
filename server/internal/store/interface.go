@@ -7,11 +7,11 @@ type Store interface {
 	SetQuotaBytes(quota int64)
 	GetStorageUsage(ownerID string) StorageUsage
 
+	// CreateDeployment replaces the project's current version. Every task moves to the new
+	// scripts and the old versions are removed. A nil deployment means nothing was saved.
 	CreateDeployment(in CreateDeploymentInput) (*Deployment, []*Script)
 	ListDeployments(ownerID, projectID string) []*Deployment
 	GetDeployment(ownerID, deploymentID string) (*Deployment, []*Script, bool)
-	ActivateDeployment(ownerID, deploymentID string) (*Deployment, error)
-	DeleteDeployment(ownerID, deploymentID string) error
 
 	CreateTask(in CreateTaskInput) (*TaskSummary, bool, error)
 	ListTasks(ownerID, projectID, scriptName string, status RunStatus) []*TaskSummary

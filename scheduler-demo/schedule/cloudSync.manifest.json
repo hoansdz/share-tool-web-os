@@ -2,16 +2,17 @@
   "version": 1,
   "description": "Minh họa OsTemp, OsCache và OsCloud trong một Schedule.",
   "input": {
-    "batchName": "string"
+    "batchName": { "type": "String" }
   },
   "output": {
-    "summary": "string",
-    "cached": "bool",
-    "cloudPath": "string"
+    "summary": { "type": "String" },
+    "cached": { "type": "Bool" },
+    "cloudPath": { "type": "String" }
   },
   "execution": {
     "timeoutSeconds": 60,
     "maxConcurrent": 2
   },
-  "permissions": ["cloud.read", "cloud.write", "temp", "cache"]
+  "permissions": ["cloud.read", "cloud.write", "temp", "cache"],
+  "test": { "input": { "batchName": "ban-thu" } }
 }

@@ -68,5 +68,6 @@ export function createDefaultScheduleManifest(name: string): ScheduleManifest {
       retry: 1,
     },
     permissions: [],
+    test: { input: { name: "Bản thử" } },
   };
 }

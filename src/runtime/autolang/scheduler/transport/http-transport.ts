@@ -11,14 +11,6 @@ export interface SchedulerHttpTransportConfig {
   fetchImpl?: typeof fetch;
 }
 
-export interface ScheduleDeployment {
-  id: string;
-  projectId: string;
-  version: number;
-  status: string;
-  createdAt: string;
-}
-
 export interface DeployProjectPayload {
   projectId: string;
   compilerVersion: string;
@@ -218,30 +210,6 @@ export class SchedulerHttpTransport {
       method: "POST",
       body: JSON.stringify(payload),
     });
-  }
-
-  activateDeployment(deploymentId: string) {
-    return this.request<ScheduleDeployment>(`/v1/deployments/${encodeURIComponent(deploymentId)}/activate`, {
-      method: "POST",
-    });
-  }
-
-  deleteDeployment(deploymentId: string) {
-    return this.request<{ ok: boolean }>(`/v1/deployments/${encodeURIComponent(deploymentId)}`, {
-      method: "DELETE",
-    });
-  }
-
-  compareDeployments(fromId: string, toId: string) {
-    const qs = new URLSearchParams({ from: fromId, to: toId });
-    return this.request<{
-      from: ScheduleDeployment;
-      to: ScheduleDeployment;
-      added: string[];
-      removed: string[];
-      changed: string[];
-      unchanged: string[];
-    }>(`/v1/deployments/compare?${qs.toString()}`);
   }
 
   getMetrics(projectId?: string) {

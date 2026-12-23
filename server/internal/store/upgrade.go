@@ -450,10 +450,10 @@ func (s *MemoryStore) SpawnChildRun(in SpawnChildInput) (*Run, bool, error) {
 		return nil, false, fmt.Errorf("%w: vượt quá giới hạn %d task mỗi cây", ErrConflict, s.limits.MaxTasksPerTree)
 	}
 
-	// Child must reference a deployed script belonging to the same owner, project, and deployment.
-	childScript := s.findScriptLocked(parentTask.OwnerID, parentTask.ProjectID, in.ScriptName, parent.DeploymentID)
+	// The task always points to the current deployment, even while a run of the previous one finishes.
+	childScript := s.findScriptLocked(parentTask.OwnerID, parentTask.ProjectID, in.ScriptName, parentTask.DeploymentID)
 	if childScript == nil {
-		return nil, false, fmt.Errorf("%w: không tìm thấy script con %q trong deployment %q", ErrNotFound, in.ScriptName, parent.DeploymentID)
+		return nil, false, fmt.Errorf("%w: không tìm thấy script con %q trong deployment %q", ErrNotFound, in.ScriptName, parentTask.DeploymentID)
 	}
 
 	input := in.Input

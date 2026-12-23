@@ -57,6 +57,7 @@ export function buildDefaultProjectAgentsMd(engine: "autolang" | "quickjs" = "au
     "- Respect client, `shared/`, and `schedule/` module boundaries.",
     "- Report compilation errors and unresolved issues clearly.",
     "- Do not deploy schedules without explicit user approval.",
+    "- Every schedule with required input needs `\"test\": { \"input\": { ... } }` in its `schedule/<name>.manifest.json`: the server runs each schedule once and rejects the deployment if any fails.",
     "- Do not modify credentials, SSH keys, or authentication configuration.",
     "",
     "## Useful CLI Commands",

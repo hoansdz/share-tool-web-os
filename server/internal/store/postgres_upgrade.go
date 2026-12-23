@@ -242,10 +242,10 @@ func (p *PostgresStore) SpawnChildRun(in SpawnChildInput) (*Run, bool, error) {
 	var parentTaskID, parentDepID, parentRootID, parentStatus string
 	var parentDepth int
 	err = tx.QueryRow(
-		`SELECT task_id, COALESCE(deployment_id,''), COALESCE(root_run_id, id), depth, status
+		`SELECT task_id, COALESCE(root_run_id, id), depth, status
 		 FROM scheduler_runs WHERE id = $1 FOR UPDATE`,
 		in.ParentRunID,
-	).Scan(&parentTaskID, &parentDepID, &parentRootID, &parentDepth, &parentStatus)
+	).Scan(&parentTaskID, &parentRootID, &parentDepth, &parentStatus)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, false, fmt.Errorf("%w: không tìm thấy parent run %q", ErrNotFound, in.ParentRunID)
@@ -261,9 +261,9 @@ func (p *PostgresStore) SpawnChildRun(in SpawnChildInput) (*Run, bool, error) {
 
 	var ownerID, projectID, parentTaskName, tz string
 	err = tx.QueryRow(
-		`SELECT owner_id, project_id, task_name, timezone FROM scheduler_tasks WHERE id = $1`,
+		`SELECT owner_id, project_id, task_name, timezone, deployment_id FROM scheduler_tasks WHERE id = $1`,
 		parentTaskID,
-	).Scan(&ownerID, &projectID, &parentTaskName, &tz)
+	).Scan(&ownerID, &projectID, &parentTaskName, &tz, &parentDepID)
 	if err != nil {
 		return nil, false, ErrNotFound
 	}

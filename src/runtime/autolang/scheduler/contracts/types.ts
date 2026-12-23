@@ -106,6 +106,8 @@ export interface ScheduleManifest {
   execution: ScheduleExecutionConfig;
   result?: ScheduleResultConfig;
   permissions: SchedulePermission[];
+  /** Input of the trial run the server makes before it accepts a deployment. */
+  test?: { input: Record<string, unknown> };
 }
 
 export interface ScheduleEntry {

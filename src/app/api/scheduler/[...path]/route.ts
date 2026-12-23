@@ -6,6 +6,9 @@ export const dynamic = "force-dynamic";
 
 const DEFAULT_BASE_URL = "https://share-tool-web-os.onrender.com";
 const REQUEST_TIMEOUT_MS = 25_000;
+/** A deployment first runs every schedule once on the server (at most 100 seconds). */
+const DEPLOY_TIMEOUT_MS = 115_000;
+export const maxDuration = 120;
 
 function isAllowedPath(segments: string[]): boolean {
   if (segments.length === 0) return false;
@@ -91,7 +94,8 @@ async function proxyRequest(
   }
 
   const controller = new AbortController();
-  const timer = isEvents ? null : setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeoutMs = method === "POST" && path.join("/") === "v1/deployments" ? DEPLOY_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+  const timer = isEvents ? null : setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const upstream = await fetch(targetUrl.toString(), {
@@ -127,7 +131,7 @@ async function proxyRequest(
   } catch (err) {
     const isAbort = err instanceof Error && err.name === "AbortError";
     if (isAbort) {
-      console.error(`[scheduler-proxy] 504 ${routeLabel}: upstream timeout after ${REQUEST_TIMEOUT_MS}ms`);
+      console.error(`[scheduler-proxy] 504 ${routeLabel}: upstream timeout after ${timeoutMs}ms`);
       return NextResponse.json(
         { error: "Dịch vụ Scheduler phản hồi quá chậm hoặc đang khởi động lại" },
         { status: 504 },

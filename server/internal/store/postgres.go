@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -77,17 +78,37 @@ func (p *PostgresStore) GetStorageUsage(ownerID string) StorageUsage {
 }
 
 func (p *PostgresStore) CreateDeployment(in CreateDeploymentInput) (*Deployment, []*Script) {
+	// A run queued while the old scripts are being removed can abort the transaction, so try again.
+	for attempt := 1; ; attempt++ {
+		dep, scripts, err := p.replaceDeployment(in)
+		if err == nil {
+			return dep, scripts
+		}
+		log.Printf("[postgres-store] deployment of project %q not saved (attempt %d): %v", in.ProjectID, attempt, err)
+		if attempt == 3 {
+			return nil, nil
+		}
+	}
+}
+
+func (p *PostgresStore) replaceDeployment(in CreateDeploymentInput) (*Deployment, []*Script, error) {
 	tx, err := p.db.Begin()
 	if err != nil {
-		return nil, nil
+		return nil, nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`, in.OwnerID, in.ProjectID); err != nil {
+		return nil, nil, err
+	}
 	var maxVer int
-	_ = tx.QueryRow(
+	err = tx.QueryRow(
 		`SELECT COALESCE(MAX(version), 0) FROM scheduler_deployments WHERE owner_id = $1 AND project_id = $2`,
 		in.OwnerID, in.ProjectID,
 	).Scan(&maxVer)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	compilerVer := in.CompilerVersion
 	if compilerVer == "" {
@@ -110,17 +131,20 @@ func (p *PostgresStore) CreateDeployment(in CreateDeploymentInput) (*Deployment,
 		Status:          "ACTIVE",
 		CreatedAt:       now.Format(time.RFC3339),
 	}
-	_, _ = tx.Exec(
+	_, err = tx.Exec(
 		`UPDATE scheduler_deployments SET status = 'INACTIVE' WHERE owner_id = $1 AND project_id = $2 AND status = 'ACTIVE'`,
 		in.OwnerID, in.ProjectID,
 	)
+	if err != nil {
+		return nil, nil, err
+	}
 	_, err = tx.Exec(
 		`INSERT INTO scheduler_deployments (id, project_id, owner_id, version, source_hash, compiler_version, sdk_version, status, created_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 		dep.ID, dep.ProjectID, dep.OwnerID, dep.Version, dep.SourceHash, dep.CompilerVersion, dep.SDKVersion, dep.Status, now,
 	)
 	if err != nil {
-		return nil, nil
+		return nil, nil, err
 	}
 
 	sharedJSON, _ := json.Marshal(in.SharedModules)
@@ -154,14 +178,64 @@ func (p *PostgresStore) CreateDeployment(in CreateDeploymentInput) (*Deployment,
 			scr.ID, scr.DeploymentID, scr.Name, scr.Source, manifestJSON, string(sharedJSON), string(serverJSON), now,
 		)
 		if err != nil {
-			return nil, nil
+			return nil, nil, err
 		}
 		created = append(created, scr)
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, nil
+	if err := replaceOldDeploymentsTx(tx, dep, now); err != nil {
+		return nil, nil, err
 	}
-	return dep, created
+	if err := tx.Commit(); err != nil {
+		return nil, nil, err
+	}
+	return dep, created, nil
+}
+
+// replaceOldDeploymentsTx mirrors MemoryStore.replaceOldDeploymentsLocked.
+func replaceOldDeploymentsTx(tx *sql.Tx, dep *Deployment, now time.Time) error {
+	steps := []struct {
+		query string
+		args  []any
+	}{
+		{`UPDATE scheduler_tasks SET deployment_id = $1 WHERE owner_id = $2 AND project_id = $3`,
+			[]any{dep.ID, dep.OwnerID, dep.ProjectID}},
+		{`UPDATE scheduler_tasks t SET enabled = FALSE, next_run_at = NULL
+		  WHERE t.owner_id = $2 AND t.project_id = $3
+		    AND NOT EXISTS (SELECT 1 FROM scheduler_scripts n WHERE n.deployment_id = $1 AND n.name = t.script_name)`,
+			[]any{dep.ID, dep.OwnerID, dep.ProjectID}},
+		// Finished runs keep the old deployment id so their cached results are not reused by new code.
+		{`UPDATE scheduler_runs r
+		  SET script_id = n.id,
+		      deployment_id = CASE WHEN r.status IN ('QUEUED','RETRY_WAIT','WAITING_CHILDREN') THEN n.deployment_id ELSE r.deployment_id END
+		  FROM scheduler_scripts o
+		  JOIN scheduler_deployments d ON d.id = o.deployment_id
+		  JOIN scheduler_scripts n ON n.name = o.name AND n.deployment_id = $1
+		  WHERE r.script_id = o.id AND d.id <> $1 AND d.owner_id = $2 AND d.project_id = $3`,
+			[]any{dep.ID, dep.OwnerID, dep.ProjectID}},
+		{`UPDATE scheduler_runs r
+		  SET finished_at = CASE WHEN r.status = 'RUNNING' THEN r.finished_at ELSE $4 END,
+		      status = CASE WHEN r.status = 'RUNNING' THEN 'CANCELLING' ELSE 'CANCELLED' END,
+		      message = $5
+		  FROM scheduler_scripts o
+		  JOIN scheduler_deployments d ON d.id = o.deployment_id
+		  WHERE r.script_id = o.id AND d.id <> $1 AND d.owner_id = $2 AND d.project_id = $3
+		    AND r.status IN ('QUEUED','RETRY_WAIT','WAITING_CHILDREN','RUNNING')`,
+			[]any{dep.ID, dep.OwnerID, dep.ProjectID, now, removedScheduleMessage}},
+		{`DELETE FROM scheduler_scripts o USING scheduler_deployments d
+		  WHERE d.id = o.deployment_id AND d.id <> $1 AND d.owner_id = $2 AND d.project_id = $3
+		    AND NOT EXISTS (SELECT 1 FROM scheduler_runs r WHERE r.script_id = o.id)`,
+			[]any{dep.ID, dep.OwnerID, dep.ProjectID}},
+		{`DELETE FROM scheduler_deployments d
+		  WHERE d.id <> $1 AND d.owner_id = $2 AND d.project_id = $3
+		    AND NOT EXISTS (SELECT 1 FROM scheduler_scripts o WHERE o.deployment_id = d.id)`,
+			[]any{dep.ID, dep.OwnerID, dep.ProjectID}},
+	}
+	for _, step := range steps {
+		if _, err := tx.Exec(step.query, step.args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (p *PostgresStore) ListDeployments(ownerID, projectID string) []*Deployment {
@@ -230,81 +304,6 @@ func (p *PostgresStore) GetDeployment(ownerID, deploymentID string) (*Deployment
 		}
 	}
 	return &d, scripts, true
-}
-
-func (p *PostgresStore) ActivateDeployment(ownerID, deploymentID string) (*Deployment, error) {
-	tx, err := p.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var d Deployment
-	var createdAt time.Time
-	err = tx.QueryRow(
-		`SELECT id, project_id, owner_id, version, COALESCE(source_hash,''), compiler_version, sdk_version, status, created_at
-		 FROM scheduler_deployments WHERE owner_id = $1 AND id = $2`,
-		ownerID, deploymentID,
-	).Scan(&d.ID, &d.ProjectID, &d.OwnerID, &d.Version, &d.SourceHash, &d.CompilerVersion, &d.SDKVersion, &d.Status, &createdAt)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrNotFound
-		}
-		return nil, err
-	}
-	if _, err := tx.Exec(
-		`UPDATE scheduler_deployments SET status = 'INACTIVE' WHERE owner_id = $1 AND project_id = $2 AND status = 'ACTIVE'`,
-		ownerID, d.ProjectID,
-	); err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec(
-		`UPDATE scheduler_deployments SET status = 'ACTIVE' WHERE id = $1 AND owner_id = $2`,
-		deploymentID, ownerID,
-	); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	d.Status = "ACTIVE"
-	d.CreatedAt = createdAt.UTC().Format(time.RFC3339)
-	return &d, nil
-}
-
-func (p *PostgresStore) DeleteDeployment(ownerID, deploymentID string) error {
-	tx, err := p.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var status string
-	err = tx.QueryRow(
-		`SELECT status FROM scheduler_deployments WHERE owner_id = $1 AND id = $2`,
-		ownerID, deploymentID,
-	).Scan(&status)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		return err
-	}
-	if status == "ACTIVE" {
-		return fmt.Errorf("%w: không thể xóa deployment đang hoạt động", ErrConflict)
-	}
-	var refCount int
-	_ = tx.QueryRow(
-		`SELECT COUNT(*) FROM scheduler_tasks WHERE owner_id = $1 AND deployment_id = $2`,
-		ownerID, deploymentID,
-	).Scan(&refCount)
-	if refCount > 0 {
-		return fmt.Errorf("%w: deployment đang được tham chiếu bởi %d tác vụ", ErrConflict, refCount)
-	}
-	if _, err := tx.Exec(`DELETE FROM scheduler_deployments WHERE id = $1 AND owner_id = $2`, deploymentID, ownerID); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 func (p *PostgresStore) findScriptTx(tx *sql.Tx, ownerID, projectID, scriptName, deploymentID string) (*Script, error) {

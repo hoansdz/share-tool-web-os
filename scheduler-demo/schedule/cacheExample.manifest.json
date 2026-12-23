@@ -2,18 +2,19 @@
   "version": 1,
   "description": "Minh họa OsCache TTL giữa các lần thực thi.",
   "input": {
-    "key": "string",
-    "value": "string",
-    "ttlSeconds": "int = 300"
+    "key": { "type": "String" },
+    "value": { "type": "String" },
+    "ttlSeconds": { "type": "Int", "default": 300 }
   },
   "output": {
-    "key": "string",
-    "value": "string",
-    "ttl": "int"
+    "key": { "type": "String" },
+    "value": { "type": "String" },
+    "ttl": { "type": "Int" }
   },
   "execution": {
     "timeoutSeconds": 30,
     "maxConcurrent": 2
   },
-  "permissions": ["cache"]
+  "permissions": ["cache"],
+  "test": { "input": { "key": "ban-thu", "value": "xin chào" } }
 }
