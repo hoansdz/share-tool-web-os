@@ -1,17 +1,14 @@
-import { joinParts, sliceNative } from "../sdk/source-slice";
+import { defineAutolangModule, joinParts, specNatives } from "./define";
 
-export const FRAMEWORK_TERMINAL_SOURCE = joinParts(
-  sliceNative("__os_term_print"),
-  sliceNative("__os_term_println"),
-  sliceNative("__os_term_args"),
-  sliceNative("__os_term_command"),
-  sliceNative("__os_term_prompt"),
-  sliceNative("__os_term_password"),
-  sliceNative("__os_term_progress"),
-  sliceNative("__os_term_clear"),
-  sliceNative("__os_term_color"),
-  sliceNative("__os_term_exit"),
-  `class TerminalApplication {
+export const APP_TERMINAL = defineAutolangModule({
+  id: "app/terminal",
+  category: "app",
+  autoImport: false,
+  description: "TerminalApplication và các hàm dòng lệnh CLI",
+  deps: [],
+  source: joinParts(
+    specNatives("__os_term_print", "__os_term_println", "__os_term_args", "__os_term_command", "__os_term_prompt", "__os_term_password", "__os_term_progress", "__os_term_clear", "__os_term_color", "__os_term_exit"),
+    `class TerminalApplication {
     fun onStart() {}
     fun onInput(value: String) {}
     fun onInterrupt() {}
@@ -27,4 +24,5 @@ fun progress(value: Int) { __os_term_progress(value) }
 fun clear() { __os_term_clear() }
 fun color(value: String) { __os_term_color(value) }
 fun exit(code: Int = 0) { __os_term_exit(code) }`,
-);
+  ),
+});

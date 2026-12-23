@@ -6,7 +6,7 @@ import type { HostAPI } from "../../../contracts/host-api";
 import { validateUiJson, type UINode, type UISchema } from "../../../contracts/ui";
 import { prepareAutolangEntrySource } from "./AutolangEngineAdapter";
 import { registerAutolangModules } from "./framework/resolver";
-import { createOsSdkMethods } from "./os_sdk.auto";
+import { createOsSdkMethods } from "../../../api/os-sdk";
 
 type Event = { type: string; node: string; value: string } | null;
 

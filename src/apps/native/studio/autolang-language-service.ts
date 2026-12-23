@@ -1,4 +1,8 @@
-import { ALL_AUTOLANG_MODULES, buildAllModulesSourceText } from "@/runtime/worker/engine/autolang/framework/registry";
+import {
+  ALL_AUTOLANG_MODULES,
+  AUTOLANG_SERVICE_DOCS,
+  buildAllModulesSourceText,
+} from "@/runtime/worker/engine/autolang/framework/registry";
 import { AUTOLANG_RESERVED_WORDS } from "@/runtime/autolang/scheduler/schema/parser";
 import { maskAutolangSource } from "./autolang-source-mask";
 
@@ -133,29 +137,6 @@ const AUTOLANG_KEYWORDS: readonly string[] = [
   "@import",
 ];
 
-const SERVICE_DOCS: Record<string, string> = {
-  Os: "Thông báo hệ thống và ghi nhật ký.",
-  OsUi: "Điều khiển giao diện, thông báo ngắn và đọc sự kiện tương tác.",
-  OsWindow: "Cập nhật tiêu đề cửa sổ và trạng thái chưa lưu.",
-  OsDialog: "Hộp thoại chọn tệp, chọn thư mục và xác nhận dùng chung.",
-  OsState: "Lưu trạng thái tạm theo phiên chạy của ứng dụng.",
-  OsData: "Kho tệp riêng của ứng dụng (không cần quyền truy cập tệp).",
-  OsFs: "Thao tác tệp và thư mục trong ~/ theo quyền đã khai báo.",
-  OsSearch: "Tìm kiếm tệp và nội dung trong ~/ theo quyền đọc.",
-  OsEditor: "Định dạng và tô sáng cú pháp mã nguồn.",
-  OsPath: "Ghép, tách và chuẩn hóa đường dẫn tệp.",
-  OsText: "Thống kê, tìm đếm, thay thế và tách dòng văn bản.",
-  OsFormat: "Định dạng mã nguồn và JSON an toàn.",
-  OsTime: "Làm việc với thời gian và ngày giờ địa phương.",
-  OsSchedule: "Lên lịch nhắc việc định kỳ hoặc tác vụ nền.",
-  OsDb: "Kho lưu trữ bản ghi JSON riêng theo nhóm.",
-  OsNet: "Gọi mạng tới các tên miền đã cấp phép trong manifest.",
-  OsEnv: "Đọc hồ sơ môi trường ảo.",
-  OsApp: "Khởi chạy ứng dụng hoặc mở tệp bằng ứng dụng phù hợp.",
-  OsAuth: "Đọc định danh người dùng và kiểm tra quyền hạn.",
-  OsClipboard: "Đọc và ghi bộ nhớ tạm.",
-};
-
 /**
  * Offsets in `code` (masked, see `maskAutolangSource`) where one of `targets`
  * appears outside every bracket pair.
@@ -283,7 +264,7 @@ function parseSdkMetadataFromSource(source: string): SdkMetadata {
         returnType: header.returnType,
         signatureText: formatSignature(methodName, header.params, header.returnType, name),
         kind: "method",
-        doc: SERVICE_DOCS[name],
+        doc: AUTOLANG_SERVICE_DOCS[name],
       });
     }
     services.set(name, { name, methods });
@@ -766,7 +747,7 @@ export function getCompletions(
       insertText: `${svc.name}.`,
       kind: "service",
       detail: `Dịch vụ tĩnh ${svc.name}`,
-      documentation: SERVICE_DOCS[svc.name],
+      documentation: AUTOLANG_SERVICE_DOCS[svc.name],
     });
   }
 
@@ -959,7 +940,7 @@ export function getHoverInfo(
       symbol: service.name,
       kind: "service",
       signature: `class ${service.name} (${service.methods.length} phương thức)`,
-      documentation: SERVICE_DOCS[service.name],
+      documentation: AUTOLANG_SERVICE_DOCS[service.name],
     };
   }
 

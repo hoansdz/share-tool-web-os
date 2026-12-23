@@ -1,8 +1,16 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const sourcePath = resolve(process.cwd(), "src/runtime/api/autolang-os-api.ts");
-const source = readFileSync(sourcePath, "utf8");
+const sdkDir = "src/runtime/worker/engine/autolang/sdk";
+// These two modules keep their Autolang source next to the scheduler runtime.
+const schedulerSources = [
+  "src/runtime/autolang/scheduler/sdk/client/os-scheduler.ts",
+  "src/runtime/autolang/scheduler/sdk/shared/os-cloud.ts",
+];
+const source = [
+  ...readdirSync(resolve(process.cwd(), sdkDir)).filter((name) => name.endsWith(".ts")).map((name) => `${sdkDir}/${name}`),
+  ...schedulerSources,
+].map((path) => readFileSync(resolve(process.cwd(), path), "utf8").replaceAll("\r\n", "\n")).join("\n");
 
 function extractDtos(text) {
   const dtos = [];
@@ -16,7 +24,7 @@ function extractServices(text) {
   const services = [];
   for (const match of text.matchAll(/^class (Os\w*) \{([^]*?)^\}/gm)) {
     const methods = Array.from(
-      match[2].matchAll(/static fun ((?!__)\w+\([^)]*\): [\w<>?\[\]]+)/g),
+      match[2].matchAll(/static fun ((?!__)\w+(?:<\w+>)?\([^)]*\): [\w<>?\[\]]+)/g),
       ([, signature]) => signature.replace(/\s+/g, " ").replace("( ", "(").replace(" )", ")"),
     );
     services.push({ name: match[1], methods });
@@ -29,7 +37,7 @@ const services = extractServices(source);
 const args = process.argv.slice(2);
 
 if (args.includes("--json")) {
-  const output = JSON.stringify({ generatedFrom: "src/runtime/api/autolang-os-api.ts", dtos, services }, null, 2);
+  const output = JSON.stringify({ generatedFrom: sdkDir, dtos, services }, null, 2);
   console.log(output);
   process.exit(0);
 }
@@ -37,7 +45,7 @@ if (args.includes("--json")) {
 const lines = [
   "# Autolang SDK API Reference (Tự động sinh)",
   "",
-  "Nguồn: `src/runtime/api/autolang-os-api.ts`",
+  `Nguồn: \`${sdkDir}\``,
   "",
   "## DTO",
   "",

@@ -135,3 +135,5 @@ Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studi
 Khi đổi tên bằng F2, Studio ẩn gợi ý và thanh thông tin của tên cũ cho đến khi con trỏ di chuyển.
 
 Mở nhanh (Ctrl+P) và Bảng lệnh (Ctrl+Shift+P) nhận chữ gõ ngay khi mở. Chọn tệp trong Mở nhanh đưa tiêu điểm vào trình soạn thảo và giữ nguyên vị trí con trỏ.
+- Mô tả các dịch vụ `Os*` trong gợi ý mã lấy từ `services` của từng module SDK (`AUTOLANG_SERVICE_DOCS`). Studio và runtime nạp cùng danh sách module, nên `OsScheduler` và `@import("os/cloud")` được kiểm tra giống lúc chạy.
+- `rememberSaveable` viết sai chỗ, sai dạng hoặc trùng khóa được báo lỗi tại đúng dòng kèm cách viết đúng.

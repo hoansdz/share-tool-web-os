@@ -9,7 +9,7 @@ import type { HostAPI } from "@/runtime/contracts/host-api";
 import { validateUiJson } from "@/runtime/contracts/ui";
 import { prepareAutolangEntrySource } from "@/runtime/worker/engine/autolang/AutolangEngineAdapter";
 import { registerAutolangModules } from "@/runtime/worker/engine/autolang/framework/resolver";
-import { createOsSdkMethods } from "@/runtime/worker/engine/autolang/os_sdk.auto";
+import { createOsSdkMethods } from "@/runtime/api/os-sdk";
 
 function createTestHost() {
   let schemaJson = "";

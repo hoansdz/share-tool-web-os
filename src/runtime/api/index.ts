@@ -3,13 +3,12 @@
  *
  * - `createOsApi(host)` — capability object for a JS runtime (QuickJS later).
  * - `uiApi` — pure UI schema builders.
- * - `OS_SDK_SOURCE` / `createOsSdkMethods(host)` — Autolang binding generated
- *   from the same specs.
+ * - `createOsSdkMethods(host)` — JS side of every Autolang `@native`; the Autolang
+ *   side lives in the modules under `worker/engine/autolang`.
  */
 export { createOsApi, OS_CAPABILITY_SPECS, type OsApi } from "./os-api";
 export { uiApi, COMPOSE_UI_SPECS, UI_SPECS, UI_SPECS_BASE } from "./ui-api";
 export {
-  OS_SDK_SOURCE,
   OS_SDK_SPECS,
   createOsSdkMethods,
 } from "./os-sdk";

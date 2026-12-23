@@ -1,14 +1,12 @@
 import type { ACompiler } from "autolang-compiler";
 import type { RunResult, RuntimeContext, RuntimeEngine } from "../../../contracts/engine";
 import type { ToolEvent } from "../../../contracts/ui";
-import { createOsSdkMethods } from "./os_sdk.auto";
+import { createOsSdkMethods } from "../../../api/os-sdk";
 import { WidgetHandlePool } from "../../../api/widget-handles";
 import { registerAutolangModules, validateModuleImports } from "./framework/resolver";
 import { discoverScheduleProject } from "../../../autolang/scheduler/manifest/discovery";
 import { generateClientSdk } from "../../../autolang/scheduler/codegen";
-import { OS_SCHEDULER_CLIENT_SDK_SOURCE } from "../../../autolang/scheduler/sdk/client/os-scheduler";
 import { createSchedulerNativeBindings } from "../../../autolang/scheduler/transport/native-bindings";
-import { createCloudStubs, OS_CLOUD_SDK_SOURCE } from "../../../autolang/scheduler/sdk/shared/os-cloud";
 
 /**
  * One ACompiler instance per tool worker. WASM is bundled inside
@@ -78,49 +76,12 @@ export class AutolangEngineAdapter implements RuntimeEngine {
       const scheduleDiscovery = discoverScheduleProject(projectFiles);
       const hasSchedules = scheduleDiscovery.schedules.length > 0;
 
-      const schedBindings = createSchedulerNativeBindings(this.ctx.host.scheduler);
-      compiler.registerBuiltInLibrary("os/scheduler", OS_SCHEDULER_CLIENT_SDK_SOURCE, {
-        autoImport: true,
-      }, schedBindings);
-
       if (hasSchedules) {
         const clientSchedulerSdk = generateClientSdk(scheduleDiscovery.schedules);
         compiler.registerBuiltInLibrary("__scheduler_client_sdk", clientSchedulerSdk.source, {
           autoImport: true,
-        }, schedBindings);
+        }, createSchedulerNativeBindings(this.ctx.host.scheduler));
       }
-
-      const cloudBridge = this.ctx.host.cloud;
-      const cloudBindings = cloudBridge
-        ? {
-            __cloud_write_text: (path: unknown, content: unknown) => cloudBridge.writeText(String(path ?? ""), String(content ?? "")),
-            __cloud_read_text: (path: unknown) => cloudBridge.readText(String(path ?? "")),
-            __cloud_write_base64: (path: unknown, content: unknown) => cloudBridge.writeBase64(String(path ?? ""), String(content ?? "")),
-            __cloud_read_base64: (path: unknown) => cloudBridge.readBase64(String(path ?? "")),
-            __cloud_exists: (path: unknown) => cloudBridge.exists(String(path ?? "")),
-            __cloud_delete: (path: unknown) => cloudBridge.delete(String(path ?? "")),
-            __cloud_list: (path: unknown) => cloudBridge.list(String(path ?? "")),
-            __cloud_size: (path: unknown) => cloudBridge.size(String(path ?? "")),
-            __cloud_copy: (src: unknown, dst: unknown) => cloudBridge.copy(String(src ?? ""), String(dst ?? "")),
-            __cloud_move: (src: unknown, dst: unknown) => cloudBridge.move(String(src ?? ""), String(dst ?? "")),
-            __cloud_get_usage: () => cloudBridge.getUsage(),
-            __cloud_get_quota: () => cloudBridge.getQuota(),
-            __cloud_set: (k: unknown, v: unknown) => cloudBridge.set(String(k ?? ""), String(v ?? "")),
-            __cloud_get: (k: unknown, def: unknown) => cloudBridge.get(String(k ?? ""), String(def ?? "")),
-            __cloud_set_int: (k: unknown, v: unknown) => cloudBridge.setInt(String(k ?? ""), Number(v ?? 0)),
-            __cloud_get_int: (k: unknown, def: unknown) => cloudBridge.getInt(String(k ?? ""), Number(def ?? 0)),
-            __cloud_set_double: (k: unknown, v: unknown) => cloudBridge.setDouble(String(k ?? ""), Number(v ?? 0)),
-            __cloud_get_double: (k: unknown, def: unknown) => cloudBridge.getDouble(String(k ?? ""), Number(def ?? 0)),
-            __cloud_set_bool: (k: unknown, v: unknown) => cloudBridge.setBool(String(k ?? ""), Boolean(v)),
-            __cloud_get_bool: (k: unknown, def: unknown) => cloudBridge.getBool(String(k ?? ""), Boolean(def)),
-            __cloud_has: (k: unknown) => cloudBridge.has(String(k ?? "")),
-            __cloud_remove: (k: unknown) => cloudBridge.remove(String(k ?? "")),
-            __cloud_keys: () => cloudBridge.keys(),
-          }
-        : createCloudStubs();
-      compiler.registerBuiltInLibrary("os/cloud", OS_CLOUD_SDK_SOURCE, {
-        autoImport: false,
-      }, cloudBindings);
 
       for (const { name, source } of sortAutolangModules(clientModules, this.ctx.manifest.entry)) {
         compiler.registerBuiltInLibrary(name, source, { autoImport: false });
@@ -129,7 +90,8 @@ export class AutolangEngineAdapter implements RuntimeEngine {
       const entrySource = prepareAutolangEntrySource(this.ctx.source, !!this.ctx.host.terminal);
       const compiled = await compiler.compile(this.ctx.manifest.entry, entrySource);
       if (!compiled || compiler.hasCompilerError()) {
-        const structuredErrors = typeof compiler.getErrors === "function" ? compiler.getErrors() : [];
+        const structuredErrors = (typeof compiler.getErrors === "function" ? compiler.getErrors() : [])
+          .map((d) => ({ ...d, message: explainAutolangMessage(d.message) }));
         const firstErr = structuredErrors[0];
         const detail =
           structuredErrors.length > 0
@@ -283,6 +245,17 @@ function detectAutolangAppClass(source: string): string | null {
   return matches.includes("App") ? "App" : matches[matches.length - 1];
 }
 
+/**
+ * `rememberSaveable` is expanded before compiling, so any call left over was written in a
+ * place or form that cannot be saved. The compiler only knows it as a missing function.
+ */
+export function explainAutolangMessage(message: string): string {
+  if (!/Cannot find function name 'rememberSaveable'/.test(message)) return message;
+  return "rememberSaveable phải nằm trên một dòng, là trường var của lớp ứng dụng trong tệp chính, "
+    + 'ví dụ: var count: Int = rememberSaveable("count", 0). Mỗi khóa chỉ dùng một lần, dài 1–59 ký tự gồm '
+    + "chữ không dấu, số hoặc . _ : -. Kiểu hỗ trợ: Int, String, Boolean, Double, String[], Int[], lớp dữ liệu và Array<Lớp>.";
+}
+
 // Expand opt-in fields only at the top level of the bootstrapped Application.
 // Mask strings and comments before tracking braces so examples remain inert.
 // `persist: false` leaves only the default values, for the class of a hybrid app that does not run.
@@ -313,14 +286,14 @@ function saveableFields(source: string, className: string, base = "Application",
     }
     if (depth !== 1 || !masked.slice(pos, offset).includes("rememberSaveable")) continue;
     const match = field.exec(lines[i]);
-    if (!match) continue;
+    // Left as written, so the compiler reports the line (see explainAutolangMessage).
+    if (!match || (persist && keys.has(match[4]))) continue;
     const [, indent, name, explicit, key, rawValue] = match;
     const value = rawValue.trim();
     if (!persist) {
       lines[i] = `${indent}var ${name}${explicit ? `: ${explicit}` : ""} = ${value}`;
       continue;
     }
-    if (keys.has(key)) throw new Error("Duplicate rememberSaveable key: " + key);
     keys.add(key);
 
     const inferred =

@@ -1,4 +1,14 @@
 import type { AutolangNativeFunc } from "autolang-compiler";
+import type { OsApi } from "../../../../api/os-api";
+import type { WidgetHandlePool } from "../../../../api/widget-handles";
+import type { HostAPI } from "../../../../contracts/host-api";
+
+/** What a module's natives may use. `api` validates and coerces; prefer it to the raw `host`. */
+export interface AutolangNativeContext {
+  readonly api: OsApi;
+  readonly host: HostAPI;
+  readonly pool: WidgetHandlePool;
+}
 
 export interface AutolangModuleDef {
   /** Import path used in `@import("...")`, e.g. `"os/core"` or `"ui/navigation"`. */
@@ -13,8 +23,12 @@ export interface AutolangModuleDef {
   readonly deps: readonly string[];
   /** Autolang source code for this module. */
   readonly source: string;
-  /** Native function names owned by this module (filtered from the full native map). */
-  readonly nativeNames?: readonly string[];
+  /** One-line description of each `Os*` class, used by completion and hover. */
+  readonly services?: Readonly<Record<string, string>>;
+  /** JS implementation of this module's `@native` functions, keyed by native name. */
+  readonly natives?: (context: AutolangNativeContext) => Record<string, AutolangNativeFunc>;
+  /** Native function names owned by this module (derived from `source`). */
+  readonly nativeNames: readonly string[];
 }
 
 export function extractNativeNames(source: string): string[] {
@@ -23,13 +37,13 @@ export function extractNativeNames(source: string): string[] {
 
 export function pickNativeMethods(
   allMethods: Record<string, AutolangNativeFunc>,
-  nativeNames: readonly string[],
+  mod: AutolangModuleDef,
 ): Record<string, AutolangNativeFunc> {
   const out: Record<string, AutolangNativeFunc> = {};
-  for (const name of nativeNames) {
-    if (name in allMethods) {
-      out[name] = allMethods[name];
-    }
+  for (const name of mod.nativeNames) {
+    const method = allMethods[name];
+    if (!method) throw new Error(`Autolang module "${mod.id}" declares native "${name}" without a binding`);
+    out[name] = method;
   }
   return out;
 }

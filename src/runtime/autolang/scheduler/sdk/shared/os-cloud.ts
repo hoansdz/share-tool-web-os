@@ -1,4 +1,5 @@
 import type { AutolangNativeFunc } from "autolang-compiler";
+import type { HostAPI } from "../../../../contracts/host-api";
 
 /**
  * Cross-target static service `OsCloud` (Supabase Storage + PostgreSQL KV).
@@ -148,7 +149,7 @@ class OsCloud {
 }
 `;
 
-export function createCloudStubs(): Record<string, AutolangNativeFunc> {
+function createCloudStubs(): Record<string, AutolangNativeFunc> {
   return {
     __cloud_write_text: () => true,
     __cloud_read_text: () => "",
@@ -173,5 +174,35 @@ export function createCloudStubs(): Record<string, AutolangNativeFunc> {
     __cloud_has: () => false,
     __cloud_remove: () => true,
     __cloud_keys: () => "[]",
+  };
+}
+
+/** Bind `OsCloud` to the host bridge; without one it behaves like an empty store. */
+export function createCloudNativeBindings(bridge: HostAPI["cloud"]): Record<string, AutolangNativeFunc> {
+  if (!bridge) return createCloudStubs();
+  return {
+    __cloud_write_text: (path, content) => bridge.writeText(String(path ?? ""), String(content ?? "")),
+    __cloud_read_text: (path) => bridge.readText(String(path ?? "")),
+    __cloud_write_base64: (path, content) => bridge.writeBase64(String(path ?? ""), String(content ?? "")),
+    __cloud_read_base64: (path) => bridge.readBase64(String(path ?? "")),
+    __cloud_exists: (path) => bridge.exists(String(path ?? "")),
+    __cloud_delete: (path) => bridge.delete(String(path ?? "")),
+    __cloud_list: (path) => bridge.list(String(path ?? "")),
+    __cloud_size: (path) => bridge.size(String(path ?? "")),
+    __cloud_copy: (src, dst) => bridge.copy(String(src ?? ""), String(dst ?? "")),
+    __cloud_move: (src, dst) => bridge.move(String(src ?? ""), String(dst ?? "")),
+    __cloud_get_usage: () => bridge.getUsage(),
+    __cloud_get_quota: () => bridge.getQuota(),
+    __cloud_set: (k, v) => bridge.set(String(k ?? ""), String(v ?? "")),
+    __cloud_get: (k, def) => bridge.get(String(k ?? ""), String(def ?? "")),
+    __cloud_set_int: (k, v) => bridge.setInt(String(k ?? ""), Number(v ?? 0)),
+    __cloud_get_int: (k, def) => bridge.getInt(String(k ?? ""), Number(def ?? 0)),
+    __cloud_set_double: (k, v) => bridge.setDouble(String(k ?? ""), Number(v ?? 0)),
+    __cloud_get_double: (k, def) => bridge.getDouble(String(k ?? ""), Number(def ?? 0)),
+    __cloud_set_bool: (k, v) => bridge.setBool(String(k ?? ""), Boolean(v)),
+    __cloud_get_bool: (k, def) => bridge.getBool(String(k ?? ""), Boolean(def)),
+    __cloud_has: (k) => bridge.has(String(k ?? "")),
+    __cloud_remove: (k) => bridge.remove(String(k ?? "")),
+    __cloud_keys: () => bridge.keys(),
   };
 }

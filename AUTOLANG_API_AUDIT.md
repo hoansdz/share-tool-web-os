@@ -47,12 +47,12 @@ P0 ưu tiên tránh mất dữ liệu và làm rõ trạng thái lưu. P1 giải
 
 ## Bằng chứng và phạm vi xác minh
 
-- 20 lớp, 103 phương thức công khai. Đã đối chiếu 184 khai báo @native trong OS_SDK_SOURCE với bảng hàm tạo bởi createOsSdkMethods trong bộ thử. Không thiếu tên. Kiểm tra này chưa chứng minh mọi chữ ký hoặc hành vi đều đúng.
+- 20 lớp, 103 phương thức công khai. Đã đối chiếu 184 khai báo @native của SDK với bảng hàm tạo bởi createOsSdkMethods trong bộ thử. Không thiếu tên. Kiểm tra này chưa chứng minh mọi chữ ký hoặc hành vi đều đúng.
 - 140/141 kiểm thử đạt trong 18 tệp thuộc runtime, app Autolang, tài liệu Studio, MCP và compile-all. lifecycle.test.ts dòng 189 nhận schema rỗng. Bài thử chỉ chặn render trong khi SDK có thể gọi renderSchema. Lần thử riêng trước đó theo dõi cả hai đường đã đạt. Cần sửa bài thử gốc và giữ kiểm tra khôi phục sau khi khởi tạo lại.
 - Thử nghiệm trong bộ giả lập host với compiler thật xác nhận OsState.get trả fallback sau khi lưu chuỗi rỗng. Nguy cơ mất dữ liệu ở move là kết luận từ luồng mã, chưa tái hiện bằng thao tác trên ổ đĩa. Chưa thử trình duyệt hoặc đo hiệu năng.
 
 ## Vị trí đối chiếu
 
-- [Khai báo và binding](src/runtime/api/autolang-os-api.ts), [lọc API công khai](src/runtime/api/os-sdk.ts), [widget](src/runtime/api/ui-api.ts), [Terminal](src/runtime/api/terminal-api.ts).
+- [Khai báo và binding](src/runtime/worker/engine/autolang/sdk/), [lọc API công khai](src/runtime/api/os-sdk.ts), [widget](src/runtime/api/ui-api.ts), [Terminal](src/runtime/api/terminal-api.ts).
 - [Xử lý API và giới hạn](src/runtime/api/os-api.ts), [Worker host](src/runtime/worker/host/WorkerHostAPI.ts), [VFS](src/runtime/worker/host/VirtualFileSystem.ts), [provider mạng](src/runtime/worker/host/providers/mock/net.ts).
 - [Vòng đời](src/runtime/worker/engine/autolang/AutolangEngineAdapter.ts), [kiểm thử vòng đời](src/runtime/worker/lifecycle.test.ts), [hướng dẫn](AUTOLANG_AGENT_GUIDE.md).

@@ -59,7 +59,7 @@ Valid `icon` values: `notebook`, `plug`, `folder`, `editor`, `terminal`, `store`
 - Các hàm vòng đời có thể `@override`: `fun onCreate()`, `fun onOpenFile(path: String)`, `fun onFocus()`, `fun onBlur()`, `fun onFileChanged(path: String)`, `fun onClose()`, `fun onEvent(eventType: String, nodeId: String, value: String)`, `fun onResize(width: Int, height: Int)`, `fun onTimer(id: String)`, `fun onShortcut(id: String)`, `fun onThemeChanged()`, `fun onBuild(): Widget`.
 - Khi cửa sổ bật `OsWindow.setDirty(true)`, shell sẽ tự hiển thị hộp thoại xác nhận trước khi đóng.
 - Hỗ trợ tự động lưu trường ở cấp top-level của lớp `Application` qua `rememberSaveable("key", defaultValue)` cho các kiểu `Int`, `String`, `Bool`/`Boolean`, `Double`, `String[]`, `Int[]`, lớp dữ liệu JSON và `Array<Class>`.
-- Trường `var` thường trở về giá trị khởi tạo ở mỗi sự kiện. Dữ liệu cần giữ giữa hai lần bấm phải dùng `rememberSaveable`, `OsState` hoặc `OsPreferences`. `rememberSaveable` dùng được cả trong app tự quản lý một phần trạng thái.
+- Trường `var` thường trở về giá trị khởi tạo ở mỗi sự kiện. Dữ liệu cần giữ giữa hai lần bấm nên dùng `rememberSaveable`. Khai báo trên một dòng, mỗi khóa một lần; viết sai chỗ hoặc sai dạng sẽ bị báo lỗi biên dịch. Giá trị được lưu sau mỗi lượt chạy thành công; nếu sự kiện bị lỗi giữa chừng, giá trị đã lưu trước đó được giữ nguyên. Chỉ dùng `OsState` khi tên khóa được tạo lúc chạy hoặc khi cần ghi ngay, và `OsPreferences` cho cài đặt của người dùng.
 - Chỉ lưu mỗi dữ liệu ở một nơi. `OsDb.put` báo lỗi khi vượt 32 KB mỗi bản ghi hoặc 2000 bản ghi, nên chép sang `OsDb` trước khi ghi `OsData` có thể làm mất dữ liệu. Chỉ tạo dữ liệu mẫu khi tệp dữ liệu chưa tồn tại, không chỉ dựa vào cờ trong `OsState`.
 - Gọi `OsWindow.setDirty(true)` khi còn nội dung chưa lưu và `setDirty(false)` sau khi lưu. WebOS dựa vào đó để hỏi lại khi người dùng đóng cửa sổ hoặc tải lại trang.
 - `OsFs` nhận tối đa 4 MB mỗi tệp. `readText` và `appendText` báo lỗi với tệp lớn hơn hoặc không đọc được, nên hãy bọc trong `try/catch`.
@@ -72,9 +72,9 @@ Valid `icon` values: `notebook`, `plug`, `folder`, `editor`, `terminal`, `store`
 
 ### 2.4. Kiến trúc mô-đun & `@import`
 
-- **8 module mặc định (`autoImport: true`, không cần import)**: `app/core`, `ui/basic`, `ui/layout`, `ui/input`, `os/core`, `os/storage`, `os/time`, `os/theme`.
+- **9 module mặc định (`autoImport: true`, không cần import)**: `app/core`, `ui/basic`, `ui/layout`, `ui/input`, `os/core`, `os/storage`, `os/time`, `os/theme`, `os/scheduler`.
 - **Module giao diện chuyên dụng (bắt buộc `@import`)**: `ui/navigation`, `ui/forms`, `ui/data`, `ui/overlay`, `ui/editor`, `ui/calendar`, `ui/chart`, `ui/canvas`, `ui/media`.
-- **Module hệ thống & CLI chuyên dụng (bắt buộc `@import`)**: `os/fs` (gồm `OsFs`, `OsPath`, `OsSearch`, `FilePicker`), `os/db`, `os/net`, `os/schedule`, `os/dialog`, `os/editor` (`OsEditor`, `OsFormat`, `OsText`), `os/clipboard`, `os/keyboard`, `os/env` (`OsEnv`, `OsAuth`), `app/terminal`.
+- **Module hệ thống & CLI chuyên dụng (bắt buộc `@import`)**: `os/fs` (gồm `OsFs`, `OsPath`, `OsSearch`, `FilePicker`), `os/db`, `os/net`, `os/schedule`, `os/dialog`, `os/editor` (`OsEditor`, `OsFormat`, `OsText`), `os/clipboard`, `os/keyboard`, `os/env` (`OsEnv`, `OsAuth`), `os/cloud` (`OsCloud`), `app/terminal`.
 - **Không hỗ trợ** `@import("app/all")`, không còn chế độ legacy hay gộp toàn bộ SDK vào một không gian tên duy nhất.
 - Import module không tự cấp quyền hệ thống — vẫn phải khai báo `permissions` tương ứng trong `manifest.json`.
 - Module nội bộ trong cùng dự án dùng `@import("lib/ten-module")` (không ghi đuôi `.atl`); thư viện chuẩn dùng `@import("std/json")`, `@import("std/math")`, `@import("std/regex")`, `@import("std/bytes")`, `@import("std/date")`.
@@ -94,7 +94,7 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 - `EventInfo(val hasEvent: Bool, val type: String, val nodeId: String, val value: String)`
 - `Viewport(val width: Int, val height: Int)`
 
-### 3.2. Danh sách 24 lớp dịch vụ tĩnh
+### 3.2. Danh sách các lớp dịch vụ tĩnh
 
 | Lớp | Phương thức chính | Ghi chú / Quyền |
 | --- | --- | --- |
@@ -122,6 +122,8 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 | `OsPreferences` | `setString/getString`, `setInt/getInt`, `setBool/getBool`, `has(key): Bool`, `remove(key): Void`, `clear(): Void` | Cấu hình bền vững theo ứng dụng (lưu trong `preferences.json`) |
 | `OsKeyboard` | `register(id: String, shortcut: String): Void`, `unregister(id: String): Void`, `clear(): Void`, `listJson(): String` | Đăng ký phím tắt cục bộ (tối đa 64 mục); tự động đồng bộ lên cửa sổ đang focus và gọi `@override fun onShortcut(id: String)` (bỏ qua khi đang gõ bộ gõ IME hoặc nhấn phím đơn không kèm `Ctrl`/`Alt`/`Meta` trong ô nhập liệu, trừ `Enter` trong ô một dòng) |
 | `OsTheme` | `isDark(): Bool`, `mode(): String`, `primary(): String`, `background(): String`, `foreground(): String`, `accent(): String` | Đọc chủ đề giao diện (WebOS hiện luôn báo `light`); cập nhật qua `@override fun onThemeChanged()` |
+| `OsScheduler` | `list(script: String = ""): String`, `get(script: String, taskName: String): String`, `cancel(script: String, taskName: String): Bool`, `restart(script: String, taskName: String): Bool`, `delete(script: String, taskName: String): Bool`, `enable(script: String, taskName: String): Bool`, `disable(script: String, taskName: String): Bool`, `getLogs(script: String, taskName: String): String`, `getHistory(script: String, taskName: String): String`, `getOutput(script: String, taskName: String): String` | Quản lý tác vụ trên máy chủ Scheduler (tự nạp) |
+| `OsCloud` | `writeText(path: String, content: String): Bool`, `readText(path: String): String`, `writeBase64(path: String, content: String): Bool`, `readBase64(path: String): String`, `exists(path: String): Bool`, `delete(path: String): Bool`, `list(path: String = ""): String`, `size(path: String): Int`, `copy(source: String, destination: String): Bool`, `move(source: String, destination: String): Bool`, `getUsage(): Int`, `getQuota(): Int`, `set(key: String, value: String): Bool`, `get(key: String, defaultValue: String = ""): String`, `setInt(key: String, value: Int): Bool`, `getInt(key: String, defaultValue: Int = 0): Int`, `setDouble(key: String, value: Double): Bool`, `getDouble(key: String, defaultValue: Double = 0.0): Double`, `setBool(key: String, value: Bool): Bool`, `getBool(key: String, defaultValue: Bool = false): Bool`, `has(key: String): Bool`, `remove(key: String): Bool`, `keys(): String` | Kho đám mây riêng của ứng dụng, dùng chung với script lịch, tối đa 100 MB. Cần `@import("os/cloud")` |
 
 ---
 
@@ -330,19 +332,13 @@ Mọi POST cần header `Authorization: Bearer <token>`. Stdio lấy token từ 
 
 ## 7. Mẫu khởi đầu tối thiểu chuẩn hóa
 
-### 7.1. Ứng dụng GUI tối giản dùng `OsState` và `Tone`
+### 7.1. Ứng dụng GUI tối giản dùng `rememberSaveable` và `Tone`
 
 ```kotlin
 class DemoGuiApp extends Application {
-    var count: Int = 0
+    var count: Int = rememberSaveable("count", 0)
 
-    constructor() {
-        super()
-        val saved = OsState.get("count")
-        if (saved != "") {
-            this.count = saved.toInt()
-        }
-    }
+    constructor() { super() }
 
     @override
     fun onBuild(): Widget {
@@ -352,12 +348,10 @@ class DemoGuiApp extends Application {
             Row([
                 Button(label = "Tăng +1", tone = ButtonTone.PRIMARY, modifier = Modifier(fill = 1), onClick = {
                     this.count = this.count + 1
-                    OsState.set("count", this.count.toString())
                     Os.notify("Giá trị mới: " + this.count.toString())
                 }),
                 Button(label = "Đặt lại", tone = ButtonTone.GHOST, modifier = Modifier(fill = 1), onClick = {
                     this.count = 0
-                    OsState.set("count", "0")
                 })
             ], gap = 8)
         ])

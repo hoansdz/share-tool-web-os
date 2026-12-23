@@ -3,10 +3,9 @@
 | File | Vai trò |
 | --- | --- |
 | `AutolangEngineAdapter.ts` | `ACompiler.create()` → `validateModuleImports(...)` → `registerAutolangModules(...)` → `compile()`; `run()` gọi `compiler.run()` |
-| `framework/` | Registry, resolver (`@import` tự giải quyết phụ thuộc, mỗi module nạp đúng một lần, cấm `app/all`), `core.ts`, `lifecycle.ts`, `saveable.ts`, `terminal.ts` và các module giao diện `ui/basic`, `ui/layout`, `ui/input` (mặc định `autoImport: true`) cùng `ui/navigation`, `ui/forms`, `ui/data`, `ui/overlay`, `ui/editor`, `ui/calendar`, `ui/chart`, `ui/canvas`, `ui/media` (phải khai báo `@import`) |
-| `sdk/` | Registry và module dịch vụ hệ thống: `os/core`, `os/storage`, `os/time`, `os/theme` (mặc định `autoImport: true`) cùng `os/fs`, `os/db`, `os/net`, `os/schedule`, `os/dialog`, `os/editor`, `os/clipboard`, `os/keyboard`, `os/env` (phải khai báo `@import`) |
-| `autolang-design-system.ts` | Nguồn định nghĩa các enum (`ButtonSize`, `Overflow`, `Cursor`, `ChartType`), `Theme`, `Modifier` và widget Design System được tách vào từng module `framework/ui/*` |
-| `os_sdk.auto.ts` | Adapter mỏng: re-export `OS_SDK_SOURCE` + `createOsSdkMethods(host)` từ `src/runtime/api` |
+| `framework/` | `define.ts` (`defineAutolangModule`, `specNatives`), `registry.ts`, `resolver.ts` (`@import` tự giải quyết phụ thuộc, mỗi module nạp đúng một lần, cấm `app/all`), `core.ts`, `terminal.ts` và các module giao diện `ui/basic`, `ui/layout`, `ui/input` (mặc định `autoImport: true`) cùng `ui/navigation`, `ui/forms`, `ui/data`, `ui/overlay`, `ui/editor`, `ui/calendar`, `ui/chart`, `ui/canvas`, `ui/media` (phải khai báo `@import`) |
+| `sdk/` | Module dịch vụ hệ thống: `os/core`, `os/storage`, `os/time`, `os/theme`, `os/scheduler` (mặc định `autoImport: true`) cùng `os/fs`, `os/db`, `os/net`, `os/schedule`, `os/dialog`, `os/editor`, `os/clipboard`, `os/keyboard`, `os/env`, `os/cloud` (phải khai báo `@import`). Mỗi tệp chứa trọn khai báo Autolang, binding và mô tả của module |
+| `modules.test.ts` | Kiểm tra mọi module: id không trùng, phụ thuộc tồn tại, mỗi lớp khai báo một lần, native khớp binding, dịch vụ có mô tả, tệp mới đã vào registry |
 | `os_sdk_ui.test.ts` | Compile các app mẫu thật bằng `registerAutolangModules`, validate schema + kiểm tra escape |
 | `sdk-behavior.test.ts` | Chạy app trên engine thật và gửi sự kiện: `MenuItem.onSelect`, nút của `AppBar`/`Banner`, `OsState.get`, `Items`, `try/catch` |
 
@@ -16,7 +15,7 @@
 libraries: { file: { enabled: false }, http: { enabled: false } }
 ```
 
-Không gọi `loadBuiltInLibraries()`: file/http built-in bị tắt, tool chỉ thấy `os_sdk` với `autoImport: true`. WASM (~6.4 MB base64) nằm trong `dist/index.mjs` của package, nạp bằng `import()` động nên không nằm trên critical path của shell.
+Không gọi `loadBuiltInLibraries()`: file/http built-in bị tắt, tool chỉ thấy các module trong `framework/` và `sdk/`. WASM (~6.4 MB base64) nằm trong `dist/index.mjs` của package, nạp bằng `import()` động nên không nằm trên critical path của shell.
 
 Giới hạn: `maxOpcodeCount` + `maxMemoryBytes` từ manifest; exception lấy qua `compiler.hasException()`.
 
@@ -26,7 +25,7 @@ Giới hạn: `maxOpcodeCount` + `maxMemoryBytes` từ manifest; exception lấy
 2. Hàm khai báo `Void` phải `return undefined` — trả `null` sẽ lỗi `Void function should not return a value`.
 3. `String` native trả về `string`; `Int`/`Double` trả về `number`; `String[]` nhận và trả về `string[]` thật (đã kiểm chứng: phần tử là string, `Array.isArray === true`).
 4. Khai báo `@native` **hỗ trợ default argument** (`tone: String = "primary"`). Compiler điền default trước khi gọi native, nên JS luôn nhận đủ tham số.
-5. Tên hàm native **khớp đúng** tên trong `OS_SDK_SOURCE`.
+5. Tên hàm native **khớp đúng** tên trong khai báo `@native` của module. Thiếu binding thì app dừng ngay khi nạp, không chờ tới lúc gọi.
 
 ## Bẫy chuỗi trong raw string
 
@@ -47,7 +46,7 @@ val schema = tpl.replace("__X__", os_json_escape(x))
 
 ## UI library — Compose-style surface, hiện thực bằng TypeScript
 
-`OS_SDK_SOURCE` chỉ còn **khai báo `@native`** sinh tự động từ spec TS. Toàn bộ builder nằm trong `src/runtime/api/ui-api.ts`:
+Khai báo `@native` của widget sinh từ spec TS bằng `specNatives(...)`. Toàn bộ builder nằm trong `src/runtime/api/ui-api.ts`:
 
 - `uiApi.*` là hàm thuần TS trả chuỗi JSON schema; `JSON.stringify` lo escape.
 - `UI_SPECS_BASE` bind các tên cũ `ui_*`; `COMPOSE_UI_SPECS` là alias viết hoa (`Row`, `TextArea`, `Button`, …) trỏ cùng handler.
@@ -74,22 +73,43 @@ Render([
 
 Danh sách đầy đủ ở `public/apps/README.md`. Khi thêm helper: thêm hàm vào `uiApi`, thêm một entry `builder(...)` trong `UI_SPECS_BASE`, rồi thêm alias vào `COMPOSE_UI_SPECS` nếu muốn tên Compose-style; test tổng hợp trong `os_sdk_ui.test.ts` sẽ compile cả hai surface.
 
-## Thêm một native mới
+## Mở rộng SDK
 
-1. Thêm spec trong `src/runtime/api/os-api.ts` (năng lực) hoặc `ui-api.ts` (UI).
-2. Khai báo `params`/`returns` đúng kiểu Autolang; handler nhận `(host, args)`.
-3. Nếu native mở quyền mới → thêm field vào `permissions` trong `contracts/manifest.ts` và kiểm tra trong `WorkerHostAPI`.
-4. Cập nhật `public/apps/README.md` (tài liệu cho người viết app).
-5. Chạy `npx tsc --noEmit` + `npm test`: test sẽ báo nếu spec trùng tên, default sai vị trí, hoặc khai báo không sinh ra.
+Thêm một dịch vụ hoặc nhóm widget là tạo một tệp và thêm một dòng vào registry:
+
+```ts
+// sdk/weather.ts
+export const OS_WEATHER = defineAutolangModule({
+  id: "os/weather",
+  category: "os",
+  autoImport: false,
+  description: "Dự báo thời tiết: OsWeather",
+  deps: ["os/core"],
+  services: { OsWeather: "Đọc dự báo thời tiết." },
+  source: `
+@no_constructor
+class OsWeather {
+    @native("weather_today")
+    static fun today(city: String): String
+}`,
+  natives: ({ host }) => ({ weather_today: (city: string) => host.weather.today(city) }),
+});
+```
+
+1. Tạo tệp trong `sdk/` (dịch vụ) hoặc `framework/ui/` (widget).
+2. Thêm hằng vừa tạo vào `sdk/registry.ts` hoặc `framework/registry.ts`. Engine, App Studio, gợi ý mã và tài liệu tự động đều đọc từ đây.
+3. Widget dùng builder có sẵn thì khai báo native bằng `specNatives("TenNative")` và thêm builder trong `src/runtime/api/ui-api.ts`.
+4. Nếu cần quyền mới, thêm vào `permissions` trong `contracts/manifest.ts` và kiểm tra trong `WorkerHostAPI`.
+5. Thêm dịch vụ vào bảng `api` trong `autolang-docs.ts`, rồi chạy `npm run test:autolang`. Bộ thử báo nếu quên registry, thiếu binding, trùng tên hoặc thiếu tài liệu.
 
 ### Lưu trạng thái tự động
 
-Khai báo trường trên một dòng trong lớp Application tự khởi chạy ở main.atl, ví dụ `var count = rememberSaveable("count", 0)`. Trình chạy đọc lại giá trị khi tạo đối tượng và lưu sau mỗi lần dựng giao diện. Hỗ trợ Int, Boolean, Double và String. Khóa riêng của từng trường dài tối đa 59 ký tự ASCII gồm chữ, số, dấu chấm, gạch dưới, gạch ngang hoặc dấu hai chấm. Tiền tố `save:` được dành cho các giá trị JSON này trong AppData. Khi trình duyệt không cung cấp OPFS, trạng thái chỉ tồn tại trong bộ nhớ tạm.
+Khai báo trường trên một dòng trong lớp Application tự khởi chạy ở main.atl, ví dụ `var count = rememberSaveable("count", 0)`. Trình chạy đọc lại giá trị khi tạo đối tượng và lưu sau mỗi lượt chạy thành công. Sự kiện bị lỗi giữa chừng không ghi gì, nên trạng thái hỏng không theo app sang lần mở sau. Hỗ trợ Int, Boolean, Double, String, String[], Int[], lớp dữ liệu và Array<Lớp>. Khai báo sai chỗ, sai dạng hoặc trùng khóa bị báo lỗi biên dịch tại đúng dòng (`explainAutolangMessage`). Khóa riêng của từng trường dài tối đa 59 ký tự ASCII gồm chữ, số, dấu chấm, gạch dưới, gạch ngang hoặc dấu hai chấm. Tiền tố `save:` được dành cho các giá trị JSON này trong AppData. Khi trình duyệt không cung cấp OPFS, trạng thái chỉ tồn tại trong bộ nhớ tạm.
 
 
 ## Scheduler
 
-Adapter đăng ký binding của os/scheduler bằng tham số methods của registerBuiltInLibrary.
+`sdk/scheduler.ts` và `sdk/cloud.ts` lấy khai báo từ `src/runtime/autolang/scheduler/sdk/`. Adapter chỉ đăng ký thêm API sinh riêng cho từng dự án có thư mục `schedule/`.
 
 ## `rememberSaveable` và vị trí lỗi
 

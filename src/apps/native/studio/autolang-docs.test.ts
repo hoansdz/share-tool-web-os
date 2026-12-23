@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { AUTOLANG_OS_API_SOURCE } from "../../../runtime/api/autolang-os-api";
+import { SDK_MODULES } from "@/runtime/worker/engine/autolang/sdk/registry";
 import { AUTOLANG_DOC_SECTIONS, autolangDocsPlainText } from "./autolang-docs";
+
+const SDK_SOURCE = SDK_MODULES.map((mod) => mod.source).join("\n\n");
 
 describe("Autolang docs in App Studio", () => {
   const text = autolangDocsPlainText();
@@ -9,14 +11,14 @@ describe("Autolang docs in App Studio", () => {
     const api = AUTOLANG_DOC_SECTIONS.find(section => section.id === "api")!;
     const rows = api.blocks.flatMap(block => block.kind === "table" ? block.rows : []);
     const reference = new Map(rows.map(([name, value]) => [name, value]));
-    for (const [, name, body] of AUTOLANG_OS_API_SOURCE.matchAll(/^class (Os\w*) \{([^]*?)^\}/gm)) {
+    for (const [, name, body] of SDK_SOURCE.matchAll(/^class (Os\w*) \{([^]*?)^\}/gm)) {
       const signatures = Array.from(
         body.matchAll(/static fun ((?!__)\w+(?:<\w+>)?\([^)]*\): [\w<>?\[\]]+)/g),
         ([, signature]) => name + "." + signature.replace(/\s+/g, " ").replace("( ", "(").replace(" )", ")"),
       );
       expect(reference.get(name)?.split("\n"), name).toEqual(signatures);
     }
-    for (const [, name, fields] of AUTOLANG_OS_API_SOURCE.matchAll(/^class (\w+)\(val (.*)\)/gm)) {
+    for (const [, name, fields] of SDK_SOURCE.matchAll(/^class (\w+)\(val (.*)\)/gm)) {
       expect(reference.get(name), name).toBe(fields.replaceAll("val ", ""));
     }
   });

@@ -1,10 +1,14 @@
-import { joinParts } from "../../sdk/source-slice";
-import { sdkNative } from "./ui-slice";
+import { defineAutolangModule, joinParts, specNatives } from "../define";
 
-export const UI_EDITOR_SOURCE = joinParts(
-  sdkNative("Markdown"),
-  sdkNative("__ui_code_editor"),
-  `fun CodeEditor(
+export const UI_EDITOR = defineAutolangModule({
+  id: "ui/editor",
+  category: "ui",
+  autoImport: false,
+  description: "CodeEditor, Markdown",
+  deps: ["app/core", "os/core"],
+  source: joinParts(
+    specNatives("Markdown", "__ui_code_editor"),
+    `fun CodeEditor(
     value: String,
     language: String = "txt",
     onChange: (String) -> Void = __os_noop_str,
@@ -26,4 +30,5 @@ export const UI_EDITOR_SOURCE = joinParts(
     val readOnlyFlag = if (readOnly) 1 else 0
     return __ui_code_editor(wid, value, language, height, wrapFlag, fontSize, readOnlyFlag, label, modifier)
 }`,
-);
+  ),
+});

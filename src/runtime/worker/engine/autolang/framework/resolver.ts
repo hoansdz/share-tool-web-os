@@ -37,7 +37,8 @@ export function resolveOrderedModules(modules: readonly AutolangModuleDef[] = AL
     state.set(mod.id, "visiting");
     for (const depId of mod.deps) {
       const dep = MODULE_MAP.get(depId);
-      if (dep) visit(dep);
+      if (!dep) throw new Error(`Autolang module "${mod.id}" depends on unknown module "${depId}"`);
+      visit(dep);
     }
     state.set(mod.id, "done");
     ordered.push(mod);
@@ -63,8 +64,7 @@ export function validateModuleImports(sources: readonly string[]): string | null
 
 /**
  * Register the entire modular Autolang runtime on an `ACompiler` instance.
- * - Default modules (`app/core`, `ui/basic`, `ui/layout`, `ui/input`, `os/core`,
- *   `os/storage`, `os/time`, `os/theme`) are registered with `autoImport: true`.
+ * - Default modules are registered with `autoImport: true`.
  * - Specialized modules are registered with `autoImport: false` and require
  *   explicit `@import("...")`.
  * - Each module receives only the native function bindings it owns.
@@ -83,15 +83,11 @@ export function registerAutolangModules(
       compiler.registerBuiltInLibrary(mod.id, mod.source, { autoImport: mod.autoImport, checkOnly: true });
       continue;
     }
-    const methods =
-      mod.nativeNames && mod.nativeNames.length > 0
-        ? pickNativeMethods(allNativeMethods, mod.nativeNames)
-        : undefined;
     compiler.registerBuiltInLibrary(
       mod.id,
       mod.source,
       { autoImport: mod.autoImport },
-      methods && Object.keys(methods).length > 0 ? methods : undefined,
+      mod.nativeNames.length > 0 ? pickNativeMethods(allNativeMethods, mod) : undefined,
     );
   }
 }

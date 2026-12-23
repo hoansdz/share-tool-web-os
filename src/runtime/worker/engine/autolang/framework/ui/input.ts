@@ -1,15 +1,23 @@
-import { joinParts } from "../../sdk/source-slice";
-import { sdkNative, uiNative } from "./ui-slice";
+import { defineAutolangModule, joinParts, specNatives } from "../define";
 
-export const UI_INPUT_SOURCE = joinParts(
-  sdkNative("__ui_input"),
-  sdkNative("__ui_textarea"),
-  sdkNative("__ui_select"),
-  sdkNative("__ui_checkbox"),
-  uiNative("__ui_input_ext"),
-  uiNative("__ui_textarea_ext"),
-  uiNative("__ui_switch"),
-  `fun Input(
+export const UI_INPUT = defineAutolangModule({
+  id: "ui/input",
+  category: "ui",
+  autoImport: true,
+  description: "Input, TextArea, Checkbox, Switch, Select",
+  deps: ["app/core", "ui/basic"],
+  source: joinParts(
+    specNatives("__ui_input", "__ui_textarea", "__ui_select", "__ui_checkbox"),
+    `@native("__ui_input_ext")
+fun __ui_input_ext(id: String, label: String, value: String, placeholder: String, required: Int, disabled: Int, error: String, helperText: String, maxLength: Int, prefixIcon: String, suffixIcon: String, modifier: String): String
+
+@native("__ui_textarea_ext")
+fun __ui_textarea_ext(id: String, label: String, value: String, rows: Int, placeholder: String, error: String, helperText: String, disabled: Int, readOnly: Int, monospace: Int, dark: Int, modifier: String): String
+
+@native("__ui_switch")
+fun __ui_switch(id: String, label: String, checked: Int, modifier: String): String
+
+fun Input(
     label: String,
     value: String,
     onChange: (String) -> Void = __os_noop_str,
@@ -36,8 +44,9 @@ export const UI_INPUT_SOURCE = joinParts(
     val reqFlag = if (required) 1 else 0
     val disFlag = if (disabled) 1 else 0
     return __ui_input_ext(wid, label, value, placeholder, reqFlag, disFlag, error, helperText, maxLength, prefixIcon, suffixIcon, modifier)
-}`,
-  `fun TextArea(
+}
+
+fun TextArea(
     label: String,
     value: String,
     onChange: (String) -> Void = __os_noop_str,
@@ -66,8 +75,9 @@ export const UI_INPUT_SOURCE = joinParts(
     val monoFlag = if (monospace) 1 else 0
     val darkFlag = if (dark) 1 else 0
     return __ui_textarea_ext(wid, label, value, rows, placeholder, error, helperText, disFlag, roFlag, monoFlag, darkFlag, modifier)
-}`,
-  `fun Select(
+}
+
+fun Select(
     label: String,
     value: String,
     options: String[],
@@ -82,8 +92,9 @@ export const UI_INPUT_SOURCE = joinParts(
         OsUi.__setSkipAlloc(1)
     }
     return __ui_select(wid, label, value, options, modifier)
-}`,
-  `fun Checkbox(
+}
+
+fun Checkbox(
     label: String,
     checked: Bool,
     onChange: (Bool) -> Void = __os_noop_bool,
@@ -98,8 +109,9 @@ export const UI_INPUT_SOURCE = joinParts(
     }
     val checkedFlag = if (checked) 1 else 0
     return __ui_checkbox(wid, label, checkedFlag, modifier)
-}`,
-  `fun Switch(
+}
+
+fun Switch(
     label: String,
     checked: Bool,
     onChange: (Bool) -> Void = __os_noop_bool,
@@ -115,4 +127,5 @@ export const UI_INPUT_SOURCE = joinParts(
     val checkedFlag = if (checked) 1 else 0
     return __ui_switch(wid, label, checkedFlag, modifier)
 }`,
-);
+  ),
+});

@@ -136,13 +136,13 @@ Ghi chú:
 | `src/runtime/api/os-api.ts` | API năng lực `createOsApi(host)` + bảng bind `os_*` |
 | `src/runtime/api/ui-api.ts` | `uiApi` (builder thuần TS) + bảng bind `ui_*` |
 | `src/runtime/api/native-spec.ts` | Kiểu spec, sinh khai báo `@native`, bind method |
-| `src/runtime/api/os-sdk.ts` | Ghép thành `OS_SDK_SOURCE` + `createOsSdkMethods(host)` |
-| `src/runtime/worker/engine/autolang/os_sdk.auto.ts` | Adapter mỏng cho engine Autolang (re-export) |
+| `src/runtime/api/os-sdk.ts` | `createOsSdkMethods(host)`: gộp mọi binding cho engine |
+| `src/runtime/worker/engine/autolang/sdk/`, `framework/` | Mỗi module Autolang một tệp: khai báo, binding và mô tả |
 
-Autolang không chứa logic API: `OS_SDK_SOURCE` chỉ gồm khai báo `@native` sinh tự động từ spec TS.
+Lớp Autolang chỉ bọc các hàm `@native`; logic nằm trong TypeScript. Cách thêm module: `src/runtime/worker/engine/autolang/README.md`, mục "Mở rộng SDK".
 
-- Thêm một helper UI = thêm một entry trong `ui-api.ts`; không sửa `.atl`.
-- Thêm một năng lực = thêm một spec `os_*` trong `os-api.ts` (kèm helper trên `createOsApi` nếu cần); `WorkerHostAPI` chịu trách nhiệm kiểm quyền, giới hạn và hàng rào path. Các method shell mới (`ui.toast`, `app.open`, `auth`) là tùy chọn trên `HostAPI` để tương thích ngược với host cũ, còn worker luôn triển khai chúng.
+- Thêm một helper UI = thêm builder trong `ui-api.ts` và khai báo trong module `framework/ui/` tương ứng.
+- Thêm một năng lực = thêm một module trong `autolang/sdk/`; `WorkerHostAPI` chịu trách nhiệm kiểm quyền, giới hạn và hàng rào path. Các method shell mới (`ui.toast`, `app.open`, `auth`) là tùy chọn trên `HostAPI` để tương thích ngược với host cũ, còn worker luôn triển khai chúng.
 
 ## Bẫy chuỗi khi tự viết JSON
 

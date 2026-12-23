@@ -45,7 +45,7 @@ Không có đường dẫn `replace` cục bộ, không dùng pseudo-version. `A
 | Gán `Json.encodeToString()` vào biến trung gian | PASS khi truyền trực tiếp vào hàm | Loại bỏ khỏi quy tắc bắt buộc |
 | Gán property vào biến `val` trước khi truyền hàm | PASS khi truyền trực tiếp `it.title` | Loại bỏ khỏi quy tắc bắt buộc |
 | Higher-order function / trailing lambda | PASS (`apply(5) { n -> n * 3 } => "15"`) | Cập nhật hướng dẫn AI |
-| Clone native DTO (`FsEntry`, `GrepHit`, `SearchPage`, `ReplaceResult`) | Chưa kiểm chứng hết boundary native | Giữ tạm trong `autolang-os-api.ts` để đảm bảo an toàn |
+| Clone native DTO (`FsEntry`, `GrepHit`, `SearchPage`, `ReplaceResult`) | Chưa kiểm chứng hết boundary native | Giữ tạm trong `autolang/sdk/` để đảm bảo an toàn |
 
 ## 4. Kết quả kiểm thử sau nâng cấp
 

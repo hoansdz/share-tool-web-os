@@ -14,7 +14,7 @@ import {
 import { maskAutolangSource } from "./autolang-source-mask";
 
 describe("autolang-language-service", () => {
-  it("extracts core Os* services, enums, DTOs, and widgets directly from OS_SDK_SOURCE", () => {
+  it("extracts core Os* services, enums, DTOs, and widgets directly from the SDK modules", () => {
     const sdk = getAutolangSdkMetadata();
     expect(sdk.services.has("OsFs")).toBe(true);
     expect(sdk.services.has("OsState")).toBe(true);

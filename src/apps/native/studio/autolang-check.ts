@@ -14,6 +14,7 @@ import type {
   APartialCheckResult,
 } from "autolang-compiler";
 import {
+  explainAutolangMessage,
   prepareAutolangEntrySource,
   sortAutolangModules,
 } from "@/runtime/worker/engine/autolang/AutolangEngineAdapter";
@@ -23,7 +24,6 @@ import {
   buildProjectSchedules,
   discoverScheduleProject,
   generateClientSdk,
-  OS_SCHEDULER_CLIENT_SDK_SOURCE,
 } from "@/runtime/autolang/scheduler";
 import { buildAnalysisShadow, matchingClose } from "./autolang-analysis-shadow";
 import { locateUnclosedBrackets } from "./autolang-brackets";
@@ -818,11 +818,6 @@ async function ensureCompiler(
 
   if (clientSchedulerSource) {
     compiler.registerBuiltInLibrary(
-      "os_scheduler_sdk",
-      OS_SCHEDULER_CLIENT_SDK_SOURCE,
-      { autoImport: true, checkOnly: true },
-    );
-    compiler.registerBuiltInLibrary(
       "__scheduler_client_generated",
       clientSchedulerSource,
       { autoImport: true },
@@ -907,7 +902,7 @@ export function adaptStructuredDiagnostic(
     ...(column !== undefined ? { column } : {}),
     ...(endLine !== undefined ? { endLine } : {}),
     ...(endColumn !== undefined ? { endColumn } : {}),
-    message: (diag.message || "").trim(),
+    message: explainAutolangMessage((diag.message || "").trim()),
   };
 }
 

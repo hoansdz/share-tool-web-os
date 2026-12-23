@@ -9,10 +9,11 @@ import {
   createOsApi,
   osFilePickerNode,
 } from "./os-api";
-import { AUTOLANG_OS_NATIVE_NAMES } from "./autolang-os-api";
-import { OS_SDK_SOURCE, OS_SDK_SPECS, createOsSdkMethods } from "./os-sdk";
+import { OS_SDK_SPECS, createOsSdkMethods } from "./os-sdk";
 import { COMPOSE_UI_SPECS, UI_SPECS, modifierField, uiApi } from "./ui-api";
-import { FRAMEWORK_MODULES } from "../worker/engine/autolang/framework/registry";
+import { ALL_AUTOLANG_MODULES, buildAllModulesSourceText, FRAMEWORK_MODULES } from "../worker/engine/autolang/framework/registry";
+
+const SDK_SOURCE = buildAllModulesSourceText();
 
 describe("app API specs", () => {
   it("has no duplicate or malformed natives", () => {
@@ -25,7 +26,7 @@ describe("app API specs", () => {
       "Scaffold",
       "Text",
     ]) {
-      expect(OS_SDK_SOURCE).toContain(`fun ${name}(`);
+      expect(SDK_SOURCE).toContain(`fun ${name}(`);
     }
     const frameworkText = FRAMEWORK_MODULES.map((m) => m.source).join("\n");
     for (const name of [
@@ -52,13 +53,13 @@ describe("app API specs", () => {
       "Image",
       "FilePicker",
     ]) {
-      const target = name === "FilePicker" ? OS_SDK_SOURCE : frameworkText;
+      const target = name === "FilePicker" ? SDK_SOURCE : frameworkText;
       expect(target).toContain(name === "FilePicker" ? "ui_file_picker" : `fun ${name}(`);
     }
-    expect(OS_SDK_SOURCE).toContain('tone: String = "primary"');
-    expect(OS_SDK_SOURCE).toContain('rows: Int = 8');
-    expect(OS_SDK_SOURCE).toContain("fun __ui_textarea(");
-    expect(OS_SDK_SOURCE).toContain("fun Render(widget: String): Void");
+    expect(SDK_SOURCE).toContain('tone: String = "primary"');
+    expect(SDK_SOURCE).toContain('rows: Int = 8');
+    expect(SDK_SOURCE).toContain("fun __ui_textarea(");
+    expect(SDK_SOURCE).toContain("fun Render(widget: String): Void");
     for (const legacyFn of [
       "fun os_state_set(",
       "fun os_notify(",
@@ -68,7 +69,7 @@ describe("app API specs", () => {
       "fun Clicked(",
       "fun Changed(",
     ]) {
-      expect(OS_SDK_SOURCE).not.toContain(legacyFn);
+      expect(SDK_SOURCE).not.toContain(legacyFn);
     }
     const publicText = FRAMEWORK_MODULES.map((m) => m.source)
       .join("\n")
@@ -89,7 +90,7 @@ describe("app API specs", () => {
   });
 
   it("declares each merged widget once, without its former duplicates", () => {
-    const source = [OS_SDK_SOURCE, ...FRAMEWORK_MODULES.map((m) => m.source)].join("\n");
+    const source = SDK_SOURCE;
     for (const name of [
       "RowEx", "ColumnEx", "CardEx", "CardSub", "ToolbarEx", "StatusBarEx", "ModifierEx", "Heading",
       "FilterChip", "LineChart", "BarChart", "PieChart", "DonutChart", "AreaChart", "ResizableSplit", "LazyTable",
@@ -115,8 +116,8 @@ describe("app API specs", () => {
     ]) {
       expect(names.has(name)).toBe(true);
     }
-    expect(OS_SDK_SOURCE).toContain("fun __ui_textarea(");
-    expect(OS_SDK_SOURCE).toContain("fun Render(widget: String): Void");
+    expect(SDK_SOURCE).toContain("fun __ui_textarea(");
+    expect(SDK_SOURCE).toContain("fun Render(widget: String): Void");
   });
 
   it("keeps capability names stable", () => {
@@ -181,16 +182,16 @@ describe("app API specs", () => {
   });
 
   it("exposes the standardized static Os* API with enums and binds all natives", () => {
-    expect(OS_SDK_SOURCE).toContain("@no_constructor");
-    expect(OS_SDK_SOURCE).toContain("class OsFs {");
-    expect(OS_SDK_SOURCE).toContain("class Os {");
-    expect(OS_SDK_SOURCE).toContain("enum Tone {");
-    expect(OS_SDK_SOURCE).toContain("enum ButtonTone {");
-    expect(OS_SDK_SOURCE).toContain("enum SplitDirection {");
-    expect(OS_SDK_SOURCE).toContain("enum TreeNodeKind {");
-    expect(OS_SDK_SOURCE).toContain("enum ImageFit {");
-    expect(OS_SDK_SOURCE).toContain("enum FilePickerMode {");
-    expect(OS_SDK_SOURCE).not.toContain("@js_object");
+    expect(SDK_SOURCE).toContain("@no_constructor");
+    expect(SDK_SOURCE).toContain("class OsFs {");
+    expect(SDK_SOURCE).toContain("class Os {");
+    expect(SDK_SOURCE).toContain("enum Tone {");
+    expect(SDK_SOURCE).toContain("enum ButtonTone {");
+    expect(SDK_SOURCE).toContain("enum SplitDirection {");
+    expect(SDK_SOURCE).toContain("enum TreeNodeKind {");
+    expect(SDK_SOURCE).toContain("enum ImageFit {");
+    expect(SDK_SOURCE).toContain("enum FilePickerMode {");
+    expect(SDK_SOURCE).not.toContain("@js_object");
     const noop = () => undefined;
     const methods = createOsSdkMethods({
       notify: noop,
@@ -205,7 +206,7 @@ describe("app API specs", () => {
       net: { fetchJson: () => "{}" },
       json: { escape: (v) => v },
     });
-    for (const nativeName of AUTOLANG_OS_NATIVE_NAMES) {
+    for (const nativeName of ALL_AUTOLANG_MODULES.flatMap((m) => m.nativeNames)) {
       expect(typeof methods[nativeName]).toBe("function");
     }
   });
@@ -383,7 +384,7 @@ describe("Modifier", () => {
     expect(names.has("Modifier")).toBe(true);
     expect(names.has("Value")).toBe(true);
     expect(FRAMEWORK_MODULES.map((m) => m.source).join("\n")).toContain("fun Modifier(");
-    expect(OS_SDK_SOURCE).toContain("modifier: String = \"\"");
+    expect(SDK_SOURCE).toContain("modifier: String = \"\"");
   });
 
   it("builds valid WebView, ContextMenu, listId and tableId schemas", () => {
@@ -409,7 +410,7 @@ describe("Modifier", () => {
     expect(names.has("Resized")).toBe(true);
     expect(names.has("ViewportWidth")).toBe(true);
     expect(names.has("ViewportHeight")).toBe(true);
-    expect(OS_SDK_SOURCE).toContain("fun __ui_lazy_list(");
+    expect(SDK_SOURCE).toContain("fun __ui_lazy_list(");
   });
 
   it("reads resize viewport dimensions cleanly in createOsApi", () => {
