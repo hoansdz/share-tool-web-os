@@ -456,12 +456,14 @@ export async function detectPublicBundleUpdates(appIds?: string[]): Promise<Publ
 
       const localFiles = packageFilesMap(localPkg);
       const diff = compareFilesMaps(localFiles, bundle.files);
-      if (diff.changed) {
+      const remoteVersion = String(bundle.manifest?.version ?? manifest.version);
+      // A release may change only the manifest, which the file comparison leaves out.
+      if (diff.changed || compareVersions(remoteVersion, manifest.version) > 0) {
         updates.push({
           appId: manifest.id,
           name: manifest.name,
           localVersion: manifest.version,
-          remoteVersion: String(bundle.manifest?.version ?? manifest.version),
+          remoteVersion,
           localBytes: diff.localBytes,
           remoteBytes: diff.remoteBytes,
           byteDiff: diff.byteDiff,

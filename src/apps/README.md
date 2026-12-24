@@ -79,6 +79,7 @@ Bản cài từ mẫu lưu `templateHash`. `detectTemplateStatus()` so tệp tr�
 Khi mở WebOS, sau bước đồng bộ đám mây, `autoUpdateApps()` ép mọi app mẫu và app có gói public lên bản mới nhất, không hỏi người dùng:
 
 - App đã sửa trong App Studio hoặc đã khôi phục bản cũ cũng bị thay. Shell thông báo tên các app này (`overwritten`). Muốn giữ bản riêng thì dùng mã app khác.
+- Bản phát hành chỉ đổi `manifest.json` cũng được cập nhật, miễn là số phiên bản tăng: mã băm và so sánh tệp không tính manifest.
 - `templateHash`, `RELEASED_STARTER_HASHES` và `public/apps/bundle-history.json` (do `npm run sync:bundles` ghi) cho biết bản trên máy là bản phát hành hay bản đã sửa.
 - Trang hoặc máy chủ cũ hơn không hạ cấp bản phát hành mới hơn: bỏ qua khi số phiên bản trên máy cao hơn, hoặc khi bản chưa sửa không có trong danh sách đã phát hành. Bản trước khi cập nhật vẫn nằm trong lịch sử phiên bản.
 
