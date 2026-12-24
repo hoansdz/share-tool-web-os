@@ -83,6 +83,31 @@ async function readUsage(client: CloudClient, bucket: string, userId: string, ap
   return { fileSizes, kvSizes, usedBytes: sumSizes(fileSizes.values()) + sumSizes(kvSizes.values()) };
 }
 
+/** Every app of this account that keeps a cloud file or key. */
+async function listCloudAppIds(client: CloudClient, bucket: string, userId: string): Promise<string[]> {
+  const ids = new Set<string>();
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await client.storage.from(bucket).list(userId, { limit: pageSize, offset });
+    if (error) throw new Error(error.message);
+    for (const entry of data ?? []) if (entry.id === null && APP_ID_RE.test(entry.name)) ids.add(entry.name);
+    if ((data?.length ?? 0) < pageSize) break;
+  }
+  const rows = await readAllRows(async (from, to) => {
+    const { data, error } = await client
+      .from("webos_app_cloud_kv")
+      .select("app_id")
+      .eq("owner_id", userId)
+      .order("app_id", { ascending: true })
+      .order("key", { ascending: true })
+      .range(from, to);
+    if (error && error.code !== PG_PERMISSION_DENIED) throw new Error(error.message);
+    return data ?? [];
+  });
+  for (const row of rows) ids.add(String(row.app_id));
+  return [...ids].sort();
+}
+
 function validateAppId(appId: string | null | undefined): string | null {
   const clean = (appId ?? "").trim().toLowerCase();
   if (!APP_ID_RE.test(clean)) return null;
@@ -99,6 +124,16 @@ export async function GET(
   const { client, userId } = auth;
   const { bucket, quotaBytes } = getCloudConfig();
   const route = path.join("/");
+  if (route === "apps") {
+    try {
+      return NextResponse.json({ appIds: await listCloudAppIds(client, bucket, userId) });
+    } catch (err) {
+      return NextResponse.json(
+        { error: `STORAGE_UNAVAILABLE: ${err instanceof Error ? err.message : String(err)}` },
+        { status: 500 },
+      );
+    }
+  }
   const appId = validateAppId(req.nextUrl.searchParams.get("appId"));
   if (!appId) {
     return NextResponse.json({ error: "INVALID_PATH: appId không hợp lệ." }, { status: 400 });

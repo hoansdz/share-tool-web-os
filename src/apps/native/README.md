@@ -24,6 +24,7 @@ Mục Cài đặt đọc phiên bản WebOS từ trường `version` trong `pack
 ## Gỡ ứng dụng
 
 - Nút gỡ ở Cài đặt, Kho, trình khởi chạy, desktop và thanh tác vụ đều gọi `requestUninstallApp()`. Hàm này hỏi lại trước vì gỡ sẽ xóa cả mã nguồn và dữ liệu. App Studio dùng hộp xác nhận riêng.
+- "Xuất dữ liệu" trong Cài đặt → Bộ nhớ gọi `exportAllData()` và tải về một ZIP không mã hóa. Mục bị thiếu được liệt kê ngay dưới nút. Dữ liệu app chỉ gồm phần nằm trên thiết bị đang dùng và phần trên OsCloud.
 - "Xoá toàn bộ tệp" trong Cài đặt chỉ xóa trên thiết bị; hộp thoại nói rõ bản trên đám mây sẽ được tải về lại.
 
 `ToolButton` có màu di chuột riêng cho nút chính và nút đang bật để chữ luôn đọc được (`ui.test.ts`).

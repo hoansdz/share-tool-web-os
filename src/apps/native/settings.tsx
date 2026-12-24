@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Check,
   Database,
+  Download,
   HardDrive,
   History,
   Info,
@@ -34,6 +35,7 @@ import { AppIcon } from "@/components/shell/AppIcon";
 import { notifySystem } from "@/components/notifications/notify";
 import { CloudSyncStatusBadge } from "@/components/cloud-sync-status";
 import { listInstalls, subscribeInstalls } from "@/lib/install-repository";
+import { downloadExport, exportAllData, type ExportProblem } from "@/lib/data-export";
 import { osFs, type FsStats } from "@/lib/os-fs";
 import {
   PERMISSION_LABELS,
@@ -93,6 +95,8 @@ export function SettingsApp() {
   const [snapshots, setSnapshots] = useState<AppVersionSnapshot[]>([]);
   const [appBusyId, setAppBusyId] = useState<string | null>(null);
   const [syncingCloud, setSyncingCloud] = useState(false);
+  const [exportStep, setExportStep] = useState<string | null>(null);
+  const [exportProblems, setExportProblems] = useState<ExportProblem[]>([]);
   const settings = useSettingsStore();
   const auth = useAuthStore();
   const [cloudStatus, setCloudStatus] = useState<CloudStorageStatus>(() => getCloudStorageStatus(auth.user.id));
@@ -107,6 +111,33 @@ export function SettingsApp() {
     setInstalls(records.map((record) => record.appId));
     setRegistry(registryEntries);
   }, []);
+
+  const handleExport = async () => {
+    setExportProblems([]);
+    setExportStep("Đang chuẩn bị…");
+    const userId = auth.user.id;
+    try {
+      const result = await exportAllData({
+        userId,
+        includeCloud: auth.hydratedFromSupabase && auth.cloudSyncEnabled,
+        onProgress: setExportStep,
+      });
+      // A half-switched account would mix two people's data in one file.
+      if (useAuthStore.getState().user.id !== userId) throw new Error("Tài khoản đã đổi trong lúc xuất. Hãy thử lại.");
+      downloadExport(result);
+      setExportProblems(result.problems);
+      notifySystem(
+        "info",
+        `Đã xuất ${result.files} tệp (${formatBytes(result.blob.size)}).${
+          result.problems.length > 0 ? ` Thiếu ${result.problems.length} mục, xem trong Bộ nhớ.` : ""
+        }`,
+      );
+    } catch (cause) {
+      notifyFailure("Không xuất được dữ liệu")(cause);
+    } finally {
+      setExportStep(null);
+    }
+  };
 
   const openVersionHistory = async (entry: AppRegistryEntry) => {
     setHistoryApp(entry);
@@ -569,6 +600,34 @@ export function SettingsApp() {
                 <Trash2 className="size-3" aria-hidden /> Xoá toàn bộ tệp
               </ToolButton>
             </div>
+
+            <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+              <h2 className="text-[13px] font-semibold text-[var(--os-fg)]">Xuất toàn bộ dữ liệu</h2>
+              <p className="text-xs leading-relaxed text-slate-600">
+                Tải về một tệp ZIP gồm tệp của bạn, dữ liệu ứng dụng trên máy này và dữ liệu ứng dụng trên đám mây. Tệp
+                không được mã hóa, hãy cất ở nơi an toàn.
+              </p>
+              <ToolButton
+                tone="primary"
+                disabled={exportStep !== null || !auth.can("fs.read")}
+                onClick={() => void handleExport()}
+              >
+                <Download className="size-3" aria-hidden /> {exportStep ?? "Xuất dữ liệu"}
+              </ToolButton>
+              {exportProblems.length > 0 ? (
+                <div role="status" className="text-xs leading-relaxed text-slate-700">
+                  <p className="font-medium">Tệp vừa xuất thiếu {exportProblems.length} mục:</p>
+                  <ul className="mt-1 max-h-40 list-disc overflow-auto break-words pl-4">
+                    {exportProblems.slice(0, 50).map((problem, index) => (
+                      <li key={`${problem.path}-${index}`}>
+                        {problem.path}: {problem.message}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-1">Danh sách đầy đủ nằm trong THIEU-DU-LIEU.txt.</p>
+                </div>
+              ) : null}
+            </section>
 
             <p className="text-xs leading-relaxed text-slate-600">
               Kho riêng của tài khoản hiện tại nằm tại <code className="font-mono">{cloudStatus.bucket}/{cloudStatus.prefix}</code>.
