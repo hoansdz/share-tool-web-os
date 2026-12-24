@@ -12,18 +12,21 @@ type SDKDependencies struct {
 	NeedTemp      bool
 	NeedCloud     bool
 	NeedHttp      bool
+	NeedAI        bool
 	CacheExplicit bool
 	TempExplicit  bool
 	CloudExplicit bool
 	HttpExplicit  bool
+	AIExplicit    bool
 }
 
 var (
-	sdkImportRe = regexp.MustCompile(`@import\s*\(\s*"(os/(?:cache|temp|cloud|http))"\s*\)`)
+	sdkImportRe = regexp.MustCompile(`@import\s*\(\s*"(os/(?:cache|temp|cloud|http|ai))"\s*\)`)
 	reOsCache   = regexp.MustCompile(`\bOsCache\s*\.`)
 	reOsTemp    = regexp.MustCompile(`\bOsTemp\s*\.`)
 	reOsCloud   = regexp.MustCompile(`\bOsCloud\s*\.`)
 	reOsHttp    = regexp.MustCompile(`\bOsHttp\s*\.`)
+	reOsAi      = regexp.MustCompile(`\bOsAi\s*\.`)
 )
 
 // StripCommentsAndStrings removes comments and string contents while preserving
@@ -164,6 +167,9 @@ func AnalyzeSDKDependencies(entry string, shared map[string]string, server map[s
 			case "os/http":
 				deps.NeedHttp = true
 				deps.HttpExplicit = true
+			case "os/ai":
+				deps.NeedAI = true
+				deps.AIExplicit = true
 			}
 		}
 		// Legacy compatibility fallback: register when symbol is referenced without explicit @import
@@ -179,6 +185,9 @@ func AnalyzeSDKDependencies(entry string, shared map[string]string, server map[s
 		}
 		if reOsHttp.MatchString(clean) {
 			deps.NeedHttp = true
+		}
+		if reOsAi.MatchString(clean) {
+			deps.NeedAI = true
 		}
 	}
 

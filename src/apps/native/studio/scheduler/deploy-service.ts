@@ -46,7 +46,7 @@ function validateTestInputs(schedules: ScheduleEntry[]): ScheduleDiagnostic[] {
         file: s.manifestPath ?? s.sourcePath,
         line: 1,
         column: 1,
-        message: s.manifest.test
+        message: s.manifest.test?.input
           ? `SCH013: Dữ liệu chạy thử của ${s.name} không khớp input. ${details}`
           : `SCH013: ${s.name} cần dữ liệu chạy thử, hãy thêm "test": { "input": { ... } } vào manifest. ${details}`,
         target: "schedule" as const,

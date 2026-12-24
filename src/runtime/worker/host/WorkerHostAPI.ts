@@ -11,6 +11,7 @@ import { isPathAllowed } from "./PathSandbox";
 import { VirtualFileSystem } from "./VirtualFileSystem";
 import { createSchedulerHostBridge } from "./SchedulerHostBridge";
 import { createCloudHostBridge } from "./CloudHostBridge";
+import { createAiHostBridge } from "./AiHostBridge";
 
 interface WorkerHostOptions {
   instanceId: string;
@@ -53,6 +54,7 @@ export class WorkerHostAPI implements HostAPI {
   readonly schedule: NonNullable<HostAPI["schedule"]>;
   readonly scheduler: NonNullable<HostAPI["scheduler"]>;
   readonly cloud: NonNullable<HostAPI["cloud"]>;
+  readonly ai: NonNullable<HostAPI["ai"]>;
   readonly auth: NonNullable<HostAPI["auth"]>;
 
   private readonly manifest: ToolManifest;
@@ -108,6 +110,10 @@ export class WorkerHostAPI implements HostAPI {
       appId: options.manifest.id,
       canRead: Boolean(cloudPermission?.read),
       canWrite: Boolean(cloudPermission?.write),
+      onWait,
+    });
+    this.ai = createAiHostBridge({
+      enabled: Boolean(options.manifest.permissions.ai),
       onWait,
     });
 

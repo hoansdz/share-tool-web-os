@@ -47,6 +47,12 @@ type TaskBridge interface {
 	AreChildrenDone(parentRunID, mode, targetID string) bool
 }
 
+// AIBridge exposes host-managed OsAi calls without giving scripts credentials.
+type AIBridge interface {
+	Ask(ctx context.Context, ownerID, scriptName, prompt, system string, maxTokens int, jsonMode bool) (string, error)
+	Remaining(ctx context.Context, ownerID string) (int, error)
+}
+
 // RuntimeServices holds shared host-side services exposed to executor subprocesses
 // through permission-checked bidirectional JSONL RPC.
 type RuntimeServices struct {
@@ -55,6 +61,7 @@ type RuntimeServices struct {
 	Cloud      CloudBridge
 	HTTP       *httpguard.Client
 	Tasks      TaskBridge
+	AI         AIBridge
 }
 
 func hasPermission(perms []string, required string) bool {
@@ -88,6 +95,7 @@ func formatTempErr(err error) string {
 }
 
 func (s *RuntimeServices) handleRPC(
+	ctx context.Context,
 	req ExecutionRequest,
 	runSpace *tempfs.RunSpace,
 	rpc *RPCRequest,
@@ -97,7 +105,8 @@ func (s *RuntimeServices) handleRPC(
 	}
 	ownerID := req.OwnerID
 	if ownerID == "" {
-		ownerID = "default-owner"
+		// Never guess an owner: a guess would mix the data of different users.
+		return rpcErr(rpc.ID, "PERMISSION_DENIED: Lượt chạy không có chủ sở hữu")
 	}
 	projectID := req.ProjectID
 	if projectID == "" {
@@ -127,6 +136,8 @@ func (s *RuntimeServices) handleRPC(
 		return s.handleHttpRPC(req, rpc)
 	case "task":
 		return s.handleTaskRPC(req, ownerID, rpc)
+	case "ai":
+		return s.handleAIRPC(ctx, req, ownerID, rpc)
 	default:
 		return rpcErr(rpc.ID, fmt.Sprintf("Dịch vụ RPC không hỗ trợ: %s", rpc.Service))
 	}
@@ -181,6 +192,47 @@ func (s *RuntimeServices) handleTaskRPC(req ExecutionRequest, ownerID string, rp
 		return rpcOK(rpc.ID, strconv.FormatBool(done))
 	default:
 		return rpcErr(rpc.ID, "Phương thức OsTask không hợp lệ: "+rpc.Method)
+	}
+}
+
+func (s *RuntimeServices) handleAIRPC(ctx context.Context, req ExecutionRequest, ownerID string, rpc *RPCRequest) RPCResponse {
+	if !hasPermission(req.Permissions, "ai") {
+		return rpcErr(rpc.ID, "PERMISSION_DENIED: Schedule chưa được cấp quyền ai")
+	}
+	if s.AI == nil {
+		return rpcErr(rpc.ID, "AI_NOT_CONFIGURED: Dịch vụ OsAi chưa được cấu hình")
+	}
+	arg := func(i int) string {
+		if i < len(rpc.Args) {
+			return rpc.Args[i]
+		}
+		return ""
+	}
+	parseMaxTokens := func(raw string) (int, error) {
+		if raw == "" {
+			return 0, nil
+		}
+		return strconv.Atoi(raw)
+	}
+	switch rpc.Method {
+	case "ask", "askJson":
+		maxTokens, err := parseMaxTokens(arg(2))
+		if err != nil {
+			return rpcErr(rpc.ID, "AI_BAD_REQUEST: maxTokens không hợp lệ")
+		}
+		text, err := s.AI.Ask(ctx, ownerID, req.ScriptName, arg(0), arg(1), maxTokens, rpc.Method == "askJson")
+		if err != nil {
+			return rpcErr(rpc.ID, err.Error())
+		}
+		return rpcOK(rpc.ID, text)
+	case "remaining":
+		rem, err := s.AI.Remaining(ctx, ownerID)
+		if err != nil {
+			return rpcErr(rpc.ID, err.Error())
+		}
+		return rpcOK(rpc.ID, strconv.Itoa(rem))
+	default:
+		return rpcErr(rpc.ID, "Phương thức OsAi không hợp lệ: "+rpc.Method)
 	}
 }
 

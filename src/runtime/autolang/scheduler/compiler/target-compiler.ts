@@ -5,6 +5,7 @@ import { OS_TEMP_SERVER_SDK_SOURCE } from "../sdk/server/os-temp";
 import { OS_CACHE_SERVER_SDK_SOURCE } from "../sdk/server/os-cache";
 import { OS_HTTP_SERVER_SDK_SOURCE } from "../sdk/server/os-http";
 import { OS_CLOUD_SDK_SOURCE } from "../sdk/shared/os-cloud";
+import { OS_AI_SDK_SOURCE } from "../sdk/shared/os-ai";
 import { generateClientSdk, generateServerSdkForSchedule, type GeneratedClientSdk } from "../codegen";
 import type {
   ScheduleDiagnostic,
@@ -125,6 +126,11 @@ export async function compileScheduleEntry(
       "os_http_sdk",
       OS_HTTP_SERVER_SDK_SOURCE,
       { autoImport: true, checkOnly: true },
+    );
+    compiler.registerBuiltInLibrary(
+      "os/ai",
+      OS_AI_SDK_SOURCE,
+      { autoImport: false, checkOnly: true },
     );
     compiler.registerBuiltInLibrary(
       `__scheduler_server_${entry.name}`,

@@ -80,6 +80,12 @@ const OS_CLOUD_COMPLETIONS: SchedulerCompletionItem[] = [
   { label: "keys", detail: "(): String", insertText: "keys()", kind: "method", permission: "cloud.read" },
 ];
 
+const OS_AI_COMPLETIONS: SchedulerCompletionItem[] = [
+  { label: "ask", detail: "(prompt: String, system: String = \"\", maxTokens: Int = 0): String", insertText: "ask(", kind: "method", permission: "ai", documentation: "Gửi yêu cầu AI và nhận văn bản trả về. Cần quyền ai; nội dung được gửi tới nhà cung cấp AI đã cấu hình." },
+  { label: "askJson", detail: "(prompt: String, system: String = \"\", maxTokens: Int = 0): String", insertText: "askJson(", kind: "method", permission: "ai", documentation: "Gửi yêu cầu AI và nhận chuỗi JSON hợp lệ của một đối tượng. Lúc chạy thử dùng test.ai." },
+  { label: "remaining", detail: "(): Int", insertText: "remaining()", kind: "method", permission: "ai", documentation: "Trả về số lượt gọi AI còn lại trong ngày." },
+];
+
 const OS_SCHEDULER_COMPLETIONS: SchedulerCompletionItem[] = [
   { label: "list", detail: "(script: String = \"\"): String", insertText: "list(", kind: "method" },
   { label: "get", detail: "(script: String, taskName: String): String", insertText: "get(", kind: "method" },
@@ -147,6 +153,7 @@ export function getSchedulerCompletions(
     if (/\bOsTemp\.\s*$/.test(prefixBeforeCursor)) return OS_TEMP_COMPLETIONS;
     if (/\bOsCache\.\s*$/.test(prefixBeforeCursor)) return OS_CACHE_COMPLETIONS;
     if (/\bOsCloud\.\s*$/.test(prefixBeforeCursor)) return OS_CLOUD_COMPLETIONS;
+    if (/\bOsAi\.\s*$/.test(prefixBeforeCursor)) return OS_AI_COMPLETIONS;
 
     if (isScheduleEntry) {
       const scriptName = normFile.slice("schedule/".length).replace(/\.atl$/i, "");
@@ -168,6 +175,7 @@ export function getSchedulerCompletions(
   // Client target
   if (/\bOsScheduler\.\s*$/.test(prefixBeforeCursor)) return OS_SCHEDULER_COMPLETIONS;
   if (/\bOsCloud\.\s*$/.test(prefixBeforeCursor)) return OS_CLOUD_COMPLETIONS;
+  if (/\bOsAi\.\s*$/.test(prefixBeforeCursor)) return OS_AI_COMPLETIONS;
 
   // Callback result member completion: Scheduler.abc(...).start { result -> result.
   const callbackMatch = /Scheduler\.([A-Za-z_][A-Za-z0-9_]*)\([^)]*\)[\s\S]*?\.(?:start|last|lastOrStart)\s*\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*->[\s\S]*?\b([A-Za-z_][A-Za-z0-9_]*)\.\s*$/.exec(

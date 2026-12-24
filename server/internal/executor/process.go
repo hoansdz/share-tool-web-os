@@ -111,6 +111,9 @@ func (p *ProcessExecutor) Execute(ctx context.Context, req ExecutionRequest, emi
 	// Give subprocess a small grace buffer over VM timeout so it can report clean TIMEOUT/error JSON.
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec+5)*time.Second)
 	defer cancel()
+	// Host RPC calls (such as OsAi) stop at the script timeout, without the grace buffer.
+	scriptCtx, cancelScript := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
+	defer cancelScript()
 
 	payload, err := json.Marshal(req)
 	if err != nil {
@@ -189,7 +192,7 @@ func (p *ProcessExecutor) Execute(ctx context.Context, req ExecutionRequest, emi
 			continue
 		}
 		if ev.Type == "rpc" && ev.RPC != nil {
-			resp := p.Services.handleRPC(req, runSpace, ev.RPC)
+			resp := p.Services.handleRPC(scriptCtx, req, runSpace, ev.RPC)
 			if rawResp, marshalErr := json.Marshal(resp); marshalErr == nil {
 				_, _ = stdin.Write(append(rawResp, '\n'))
 			}

@@ -3,10 +3,12 @@ package trial
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"time"
 
+	"webos-autolang-scheduler/internal/ai"
 	"webos-autolang-scheduler/internal/cache"
 	"webos-autolang-scheduler/internal/cloud"
 	"webos-autolang-scheduler/internal/executor"
@@ -37,7 +39,9 @@ type Runner struct {
 	TempConfig  tempfs.Config
 	HTTP        *httpguard.Client
 	// HasCloud is false when the server has no OsCloud, so the trial fails like a real run would.
-	HasCloud        bool
+	HasCloud bool
+	// HasAI is false when OsAi is not configured, so the trial fails like a real run would.
+	HasAI           bool
 	ScheduleTimeout time.Duration
 	TotalTimeout    time.Duration
 
@@ -71,6 +75,19 @@ func (r *Runner) Run(ctx context.Context, in store.CreateDeploymentInput) []Fail
 	}
 	if r.HasCloud {
 		services.Cloud = cloud.NewMemoryBridge()
+	}
+	if r.HasAI {
+		fixtures := make(map[string]string, len(in.Schedules))
+		for _, item := range in.Schedules {
+			if item.Manifest != nil && item.Manifest.Test != nil && item.Manifest.Test.AI != nil {
+				if raw, err := json.Marshal(item.Manifest.Test.AI); err == nil {
+					fixtures[item.Name] = string(raw)
+				}
+			}
+		}
+		services.AI = fakeAIBridge{fake: ai.Fake{
+			JSON: func(scriptName string) string { return fixtures[scriptName] },
+		}}
 	}
 	pool := worker.NewPool(st, r.NewExecutor(services), scheduler.NewDispatcher(), worker.PoolConfig{
 		Workers:      2,
@@ -135,6 +152,21 @@ func prepare(in store.CreateDeploymentInput, limit time.Duration) store.CreateDe
 		out.Schedules[i].Manifest = &manifest
 	}
 	return out
+}
+
+type fakeAIBridge struct{ fake ai.Fake }
+
+func (b fakeAIBridge) Ask(_ context.Context, _, scriptName, prompt, system string, maxTokens int, jsonMode bool) (string, error) {
+	return b.fake.Ask(scriptName, ai.Request{
+		Prompt:    prompt,
+		System:    system,
+		MaxTokens: maxTokens,
+		JSON:      jsonMode,
+	})
+}
+
+func (b fakeAIBridge) Remaining(_ context.Context, _ string) (int, error) {
+	return b.fake.Remaining(), nil
 }
 
 func wait(ctx context.Context, st store.Store, ownerID, runID string, limit time.Duration) string {

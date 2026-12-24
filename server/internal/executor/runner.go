@@ -508,6 +508,29 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 		}
 	}
 
+	if deps.NeedAI {
+		if err := compiler.RegisterBuiltInLibrary(
+			"os_ai_sdk",
+			OsAiServerSDKSource,
+			autolang.LibraryConfig{AutoImport: !deps.AIExplicit},
+			buildAINatives(rpcCaller),
+		); err != nil {
+			res.Status = "FAILED"
+			res.Error = "Không thể đăng ký OsAi SDK: " + err.Error()
+			res.Message = res.Error
+			res.DurationMs = time.Since(started).Milliseconds()
+			return res
+		}
+		if deps.AIExplicit {
+			_ = compiler.RegisterBuiltInLibrary(
+				"os/ai",
+				OsAiServerSDKSource,
+				autolang.LibraryConfig{AutoImport: false},
+				buildAINatives(rpcCaller),
+			)
+		}
+	}
+
 	serverSDK := strings.TrimSpace(req.ServerSDK)
 	if serverSDK == "" {
 		serverSDK = defaultUntypedServerSDK

@@ -13,6 +13,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"webos-autolang-scheduler/internal/ai"
 	"webos-autolang-scheduler/internal/api"
 	"webos-autolang-scheduler/internal/cache"
 	"webos-autolang-scheduler/internal/cloud"
@@ -220,6 +221,19 @@ func Run() {
 		log.Printf("[scheduler-server] OsCloud disabled (SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY not set)")
 	}
 
+	var aiCounter ai.Counter
+	if c, ok := st.(ai.Counter); ok {
+		aiCounter = c
+	}
+	aiSvc := ai.FromEnv(aiCounter)
+	var aiBridge executor.AIBridge
+	if aiSvc.Configured() {
+		aiBridge = aiServiceBridge{svc: aiSvc}
+		log.Printf("[scheduler-server] OsAi enabled, model %s, %d calls a day", aiSvc.Model, aiSvc.DailyLimit)
+	} else {
+		log.Printf("[scheduler-server] OsAi disabled (%s)", aiSvc.DisabledReason())
+	}
+
 	procExec := executor.NewProcessExecutor(executorPath)
 	procExec.Args = executorArgs
 	procExec.Services = &executor.RuntimeServices{
@@ -228,6 +242,7 @@ func Run() {
 		Cloud:      cloudBridge,
 		HTTP:       httpguard.NewClient(),
 		Tasks:      worker.NewTaskBridge(st),
+		AI:         aiBridge,
 	}
 
 	pool := worker.NewPool(
@@ -247,6 +262,7 @@ func Run() {
 
 	apiSrv := api.NewServer(st, tokens)
 	apiSrv.Cache = cacheStore
+	apiSrv.AI = aiSvc
 	apiSrv.Dispatcher = disp
 	apiSrv.Monitor = resMonitor
 	apiSrv.AllowedOrigins = parseCORSOrigins()
@@ -260,6 +276,7 @@ func Run() {
 		TempConfig: tempCfg,
 		HTTP:       httpguard.NewClient(),
 		HasCloud:   cloudBridge != nil,
+		HasAI:      aiSvc.Configured(),
 	}
 	apiSrv.StoreKind = storeKind
 	apiSrv.WorkerCount = workerCount
@@ -291,4 +308,24 @@ func Run() {
 	}
 	pool.Wait()
 	log.Printf("[scheduler-server] stopped")
+}
+
+type aiServiceBridge struct{ svc *ai.Service }
+
+func (b aiServiceBridge) Ask(ctx context.Context, ownerID, _, prompt, system string, maxTokens int, jsonMode bool) (string, error) {
+	text, _, err := b.svc.Ask(ctx, ownerID, ai.Request{
+		Prompt:    prompt,
+		System:    system,
+		MaxTokens: maxTokens,
+		JSON:      jsonMode,
+	})
+	return text, err
+}
+
+func (b aiServiceBridge) Remaining(ctx context.Context, ownerID string) (int, error) {
+	usage, err := b.svc.Usage(ctx, ownerID)
+	if err != nil {
+		return 0, err
+	}
+	return usage.Remaining, nil
 }

@@ -1,4 +1,5 @@
 import type { AutolangModuleDef } from "../framework/types";
+import { OS_AI } from "./ai";
 import { OS_CLIPBOARD } from "./clipboard";
 import { OS_CLOUD } from "./cloud";
 import { OS_CORE } from "./core";
@@ -32,4 +33,5 @@ export const SDK_MODULES: readonly AutolangModuleDef[] = [
   OS_KEYBOARD,
   OS_ENV,
   OS_CLOUD,
+  OS_AI,
 ];

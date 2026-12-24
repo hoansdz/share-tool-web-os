@@ -985,6 +985,80 @@
           }
         }
       }
+    },
+    "/v1/ai/ask": {
+      "post": {
+        "operationId": "askAI",
+        "summary": "Gọi mô hình AI qua cổng OpenAI tương thích theo hạn mức ngày",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["prompt"],
+                "properties": {
+                  "prompt": { "type": "string" },
+                  "system": { "type": "string" },
+                  "maxTokens": { "type": "integer", "minimum": 0 },
+                  "json": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Phản hồi từ AI",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["text", "remaining"],
+                  "properties": {
+                    "text": { "type": "string" },
+                    "remaining": { "type": "integer" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Yêu cầu không hợp lệ (AI_BAD_REQUEST)" },
+          "401": { "description": "Chưa xác thực hoặc token không hợp lệ" },
+          "413": { "description": "Nội dung vượt quá giới hạn (AI_INPUT_TOO_LARGE)" },
+          "429": { "description": "Vượt quá hạn mức ngày (AI_QUOTA_EXCEEDED)" },
+          "502": { "description": "Phản hồi không hợp lệ hoặc bị cắt ngắn (AI_BAD_RESPONSE, AI_TRUNCATED)" },
+          "503": { "description": "Chưa cấu hình hoặc không sẵn sàng (AI_NOT_CONFIGURED, AI_UNAVAILABLE)" },
+          "504": { "description": "Quá thời gian chờ (AI_TIMEOUT)" }
+        }
+      }
+    },
+    "/v1/ai/usage": {
+      "get": {
+        "operationId": "getAIUsage",
+        "summary": "Xem hạn mức gọi AI trong ngày của tài khoản",
+        "responses": {
+          "200": {
+            "description": "Trạng thái hạn mức AI",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["configured", "limit", "used", "remaining"],
+                  "properties": {
+                    "configured": { "type": "boolean" },
+                    "limit": { "type": "integer" },
+                    "used": { "type": "integer" },
+                    "remaining": { "type": "integer" }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Chưa xác thực hoặc token không hợp lệ" },
+          "503": { "description": "Không thể kiểm tra hạn mức AI (AI_UNAVAILABLE)" }
+        }
+      }
     }
   },
   "components": {

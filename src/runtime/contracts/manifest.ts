@@ -41,6 +41,7 @@ export const permissionsSchema = z
       })
       .strict()
       .optional(),
+    ai: z.boolean().optional(),
   })
   .strict();
 

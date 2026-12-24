@@ -77,7 +77,7 @@ export class AutolangEngineAdapter implements RuntimeEngine {
       };
       const scheduleDiscovery = discoverScheduleProject(projectFiles);
       const hasSchedules = scheduleDiscovery.schedules.length > 0;
-      if (hasSchedules || this.ctx.manifest.permissions.cloud) {
+      if (hasSchedules || this.ctx.manifest.permissions.cloud || this.ctx.manifest.permissions.ai) {
         // The VM clock also runs while a request blocks. The shell watchdog tells the two apart.
         compiler.setExecutionTimeoutMs(this.ctx.manifest.limits.timeoutMs + NETWORK_WAIT_MAX_MS);
       }

@@ -22,9 +22,9 @@
 Sửa contract = sửa cả hai phía; luôn chạy `npm run typecheck` + `npm test`.
 
 
-## Scheduler
+## Scheduler & AI
 
-Host API có trường scheduler tùy chọn để quản lý lịch và lấy kết quả.
+Host API có trường `scheduler` tùy chọn để quản lý lịch và lấy kết quả, và `ai` tùy chọn cho `OsAi` (yêu cầu `permissions.ai: true` ở app hoặc quyền `"ai"` ở lịch).
 
 ## Đa cửa sổ & Chế độ Runtime
 

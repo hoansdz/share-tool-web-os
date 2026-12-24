@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 )
@@ -551,6 +552,58 @@ func buildHttpNatives(call RPCCaller, onFail func(string)) map[string]any {
 				return `{"ok":false,"statusCode":0,"durationMs":0,"errorType":"PERMISSION_DENIED","error":"Yêu cầu HTTP bị từ chối"}`
 			}
 			return val
+		},
+	}
+}
+
+const OsAiServerSDKSource = `
+@native("__ai_ask")
+fun __ai_ask(prompt: String, system: String, maxTokens: Int): String
+
+@native("__ai_ask_json")
+fun __ai_ask_json(prompt: String, system: String, maxTokens: Int): String
+
+@native("__ai_remaining")
+fun __ai_remaining(): Int
+
+@no_constructor
+class OsAi {
+    static fun ask(prompt: String, system: String = "", maxTokens: Int = 0): String {
+        return __ai_ask(prompt, system, maxTokens)
+    }
+    static fun askJson(prompt: String, system: String = "", maxTokens: Int = 0): String {
+        return __ai_ask_json(prompt, system, maxTokens)
+    }
+    static fun remaining(): Int {
+        return __ai_remaining()
+    }
+}
+`
+
+func buildAINatives(call RPCCaller) map[string]any {
+	invoke := func(method string, args ...string) (string, error) {
+		if call == nil {
+			return "", errors.New("AI_NOT_CONFIGURED: Dịch vụ OsAi chưa được kết nối")
+		}
+		return call("ai", method, args...)
+	}
+	return map[string]any{
+		"__ai_ask": func(prompt, system string, maxTokens int64) (string, error) {
+			return invoke("ask", prompt, system, strconv.FormatInt(maxTokens, 10))
+		},
+		"__ai_ask_json": func(prompt, system string, maxTokens int64) (string, error) {
+			return invoke("askJson", prompt, system, strconv.FormatInt(maxTokens, 10))
+		},
+		"__ai_remaining": func() (int64, error) {
+			raw, err := invoke("remaining")
+			if err != nil {
+				return 0, err
+			}
+			v, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil {
+				return 0, errors.New("AI_BAD_RESPONSE: Không đọc được số lượt AI còn lại")
+			}
+			return v, nil
 		},
 	}
 }

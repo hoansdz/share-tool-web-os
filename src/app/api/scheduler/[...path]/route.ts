@@ -6,16 +6,29 @@ export const dynamic = "force-dynamic";
 
 const DEFAULT_BASE_URL = "https://share-tool-web-os.onrender.com";
 const REQUEST_TIMEOUT_MS = 25_000;
+const AI_ASK_TIMEOUT_MS = 50_000;
+const AI_ASK_MAX_BYTES = 256 * 1024;
 /** A deployment first runs every schedule once on the server (at most 100 seconds). */
 const DEPLOY_TIMEOUT_MS = 115_000;
 export const maxDuration = 120;
 
-function isAllowedPath(segments: string[]): boolean {
+function isAiRoute(segments: string[]): boolean {
+  return segments.length >= 2 && segments[0] === "v1" && segments[1] === "ai";
+}
+
+function isAllowedPath(segments: string[], method: string): boolean {
   if (segments.length === 0) return false;
   if (segments.length === 1 && segments[0] === "health") return true;
   if (segments[0] !== "v1") return false;
   const section = segments[1];
   if (!section) return false;
+  if (section === "ai") {
+    return (
+      segments.length === 3 &&
+      ((method === "POST" && segments[2] === "ask") ||
+        (method === "GET" && segments[2] === "usage"))
+    );
+  }
   return (
     section === "execute" ||
     section === "call" ||
@@ -40,15 +53,18 @@ async function proxyRequest(
   context: { params: Promise<{ path: string[] }> },
 ): Promise<Response> {
   const { path } = await context.params;
-  if (!isAllowedPath(path)) {
+  const method = req.method.toUpperCase();
+  if (!isAllowedPath(path, method)) {
     return NextResponse.json({ error: "Đường dẫn Scheduler API không hợp lệ" }, { status: 400 });
   }
 
   const { baseUrl, token } = getServerConfig();
   const isHealth = path.length === 1 && path[0] === "health";
   const isEvents = path.length === 2 && path[0] === "v1" && path[1] === "events";
+  const isAi = isAiRoute(path);
+  const isAiAsk = isAi && method === "POST" && path[2] === "ask";
 
-  const routeLabel = `${req.method.toUpperCase()} /${path.join("/")}`;
+  const routeLabel = `${method} /${path.join("/")}`;
 
   if (!isHealth && !token) {
     console.warn(`[scheduler-proxy] 503 ${routeLabel}: missing SCHEDULER_API_TOKEN`);
@@ -86,16 +102,45 @@ async function proxyRequest(
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const method = req.method.toUpperCase();
   let body: string | undefined;
   if (method !== "GET" && method !== "HEAD" && method !== "DELETE") {
+    if (isAiAsk) {
+      const contentLength = Number(req.headers.get("content-length") ?? 0);
+      if (Number.isFinite(contentLength) && contentLength > AI_ASK_MAX_BYTES) {
+        console.warn(`[scheduler-proxy] 413 ${routeLabel}`);
+        return NextResponse.json(
+          { error: "AI_INPUT_TOO_LARGE: Nội dung yêu cầu AI vượt quá 256 KB." },
+          { status: 413 },
+        );
+      }
+    }
     headers["Content-Type"] = "application/json";
     body = await req.text();
+    if (isAiAsk && Buffer.byteLength(body, "utf8") > AI_ASK_MAX_BYTES) {
+      console.warn(`[scheduler-proxy] 413 ${routeLabel}`);
+      return NextResponse.json(
+        { error: "AI_INPUT_TOO_LARGE: Nội dung yêu cầu AI vượt quá 256 KB." },
+        { status: 413 },
+      );
+    }
   }
 
   const controller = new AbortController();
-  const timeoutMs = method === "POST" && path.join("/") === "v1/deployments" ? DEPLOY_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
-  const timer = isEvents ? null : setTimeout(() => controller.abort(), timeoutMs);
+  const timeoutMs = isAiAsk
+    ? AI_ASK_TIMEOUT_MS
+    : method === "POST" && path.join("/") === "v1/deployments"
+      ? DEPLOY_TIMEOUT_MS
+      : REQUEST_TIMEOUT_MS;
+  let timedOut = false;
+  const onClientAbort = () => controller.abort();
+  if (isAi) {
+    if (req.signal.aborted) {
+      controller.abort();
+    } else {
+      req.signal.addEventListener("abort", onClientAbort, { once: true });
+    }
+  }
+  const timer = isEvents ? null : setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
 
   try {
     const upstream = await fetch(targetUrl.toString(), {
@@ -119,9 +164,13 @@ async function proxyRequest(
 
     const text = await upstream.text();
     if (upstream.status >= 400) {
-      console.warn(
-        `[scheduler-proxy] ${upstream.status} ${routeLabel}: ${text.slice(0, 240).replace(/\s+/g, " ").trim()}`,
-      );
+      if (isAi) {
+        console.warn(`[scheduler-proxy] ${upstream.status} ${routeLabel}`);
+      } else {
+        console.warn(
+          `[scheduler-proxy] ${upstream.status} ${routeLabel}: ${text.slice(0, 240).replace(/\s+/g, " ").trim()}`,
+        );
+      }
     }
     const contentType = upstream.headers.get("content-type") || "application/json; charset=utf-8";
     return new Response(text, {
@@ -130,6 +179,24 @@ async function proxyRequest(
     });
   } catch (err) {
     const isAbort = err instanceof Error && err.name === "AbortError";
+    if (isAi) {
+      if (isAbort && !timedOut && req.signal.aborted) {
+        console.warn(`[scheduler-proxy] 499 ${routeLabel}`);
+        return new Response(null, { status: 499 });
+      }
+      if (isAbort) {
+        console.error(`[scheduler-proxy] 504 ${routeLabel}`);
+        return NextResponse.json(
+          { error: "AI_TIMEOUT: Dịch vụ AI phản hồi quá chậm." },
+          { status: 504 },
+        );
+      }
+      console.error(`[scheduler-proxy] 502 ${routeLabel}`);
+      return NextResponse.json(
+        { error: "AI_UNAVAILABLE: Không thể kết nối tới dịch vụ AI." },
+        { status: 502 },
+      );
+    }
     if (isAbort) {
       console.error(`[scheduler-proxy] 504 ${routeLabel}: upstream timeout after ${timeoutMs}ms`);
       return NextResponse.json(
@@ -144,6 +211,7 @@ async function proxyRequest(
     );
   } finally {
     if (timer) clearTimeout(timer);
+    if (isAi) req.signal.removeEventListener("abort", onClientAbort);
   }
 }
 

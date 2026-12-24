@@ -23,3 +23,11 @@ services:
         value: "*"
       - key: SCHEDULER_QUOTA_BYTES
         value: "104857600"
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_MODEL
+        sync: false
+      - key: AI_DAILY_LIMIT
+        value: "50"
+      - key: AI_BASE_URL
+        value: https://api.vilao.ai/v1

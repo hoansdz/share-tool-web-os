@@ -11,7 +11,7 @@ Module cung cấp nền tảng biên dịch, sinh mã tự động và thực th
 | `schema/validator.ts` | Xác thực JSON lúc chạy, phân biệt trường bị thiếu và giá trị `null`, tự áp dụng `default` |
 | `manifest/json-ast.ts` | Bộ phân tích JSON AST đệ quy giữ vị trí offset/line/column và phát hiện thuộc tính trùng (`SCH010`) |
 | `manifest/shorthand.ts` | Chuẩn hóa cú pháp manifest rút gọn Autolang về cùng mô hình nội bộ với JSON Schema tiêu chuẩn |
-| `manifest/parser.ts` | Phân tích và xác thực `<name>.manifest.json` kèm mã chẩn đoán `SCH001`–`SCH012`. `test.input` là dữ liệu máy chủ dùng để chạy thử trước khi nhận bản mới |
+| `manifest/parser.ts` | Phân tích và xác thực `<name>.manifest.json` kèm mã chẩn đoán `SCH001`–`SCH012`. `test.input` là dữ liệu đầu vào và `test.ai` là phản hồi giả cho `OsAi.askJson` khi máy chủ chạy thử trước khi nhận bản mới (cần ít nhất một trong hai nếu khai báo `test`) |
 | `manifest/discovery.ts` | Phát hiện `schedule/*.atl`, `schedule/*.manifest.json`, `shared/*.atl`; kiểm tra tên hợp lệ, trùng tên và manifest mồ côi (`SCH011`) |
 | `manifest/boundaries.ts` | Kiểm tra ranh giới import trực tiếp và gián tiếp giữa `client`, `schedule` và `shared` |
 | `codegen/` | Sinh mã trong bộ nhớ cho Client Builder SDK (`Scheduler.<script>(...).start/last/lastOrStart`, `Scheduler.get<Script>()`) và Server SDK (`getInput()`, `setOutput()`). Lớp sinh ra đều là `@json`; script không có manifest nhận `getInput(): Json` |
@@ -54,6 +54,7 @@ Module cung cấp nền tảng biên dịch, sinh mã tự động và thực th
 - `sdk/server/os-temp.ts`: Dịch vụ tĩnh `OsTemp` (hỗ trợ text, Base64, quota, transfer với Cloud).
 - `sdk/server/os-cache.ts`: Dịch vụ tĩnh `OsCache` (TTL cache dùng chung giữa các lần chạy).
 - `sdk/shared/os-cloud.ts`: `createCloudNativeBindings(bridge)` và dịch vụ tĩnh `OsCloud` (Supabase Storage và PostgreSQL KV).
+- `sdk/shared/os-ai.ts`: `createAiNativeBindings(bridge)` và dịch vụ tĩnh `OsAi` (import tường minh `@import("os/ai")`, quyền `"ai"` trong manifest lịch hoặc `permissions.ai: true` trong app). Mặc định 50 lượt/ngày (tính trước khi gửi, gồm cả retry), tối đa 24000 ký tự `prompt + system`; lịch nên đặt `timeoutSeconds >= 60`; chạy thử dùng phản hồi giả và `test.ai`; nội dung được gửi tới nhà cung cấp AI đã cấu hình.
 
 Chạy `npm test -- uptime-monitor.test.ts` để kiểm tra hộp thoại Thêm Monitor vẫn mở và giữ tên sau ký tự đầu tiên, khi nhập tiếp và khi bật hoặc tắt giám sát.
 

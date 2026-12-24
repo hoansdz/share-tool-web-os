@@ -9,31 +9,33 @@ import (
 	"strings"
 	"time"
 
+	"webos-autolang-scheduler/internal/ai"
 	"webos-autolang-scheduler/internal/boundaries"
 	"webos-autolang-scheduler/internal/cache"
 	"webos-autolang-scheduler/internal/cron"
 	"webos-autolang-scheduler/internal/monitor"
 	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
-	"webos-autolang-scheduler/internal/trial"
 	"webos-autolang-scheduler/internal/tempfs"
+	"webos-autolang-scheduler/internal/trial"
 )
 
 type Server struct {
 	Store          store.Store
 	Cache          cache.Store
+	AI             *ai.Service
 	AuthTokens     map[string]string // bearer token -> ownerId
 	Dispatcher     *scheduler.Dispatcher
 	Monitor        *monitor.Monitor
 	AllowedOrigins []string
 	// Trial runs every schedule once before a deployment replaces the live version.
 	// Nil skips the trial (unit tests only).
-	Trial          Trial
-	StoreKind      string
-	WorkerCount    int
-	TempRoot       string
-	StartedAt      time.Time
-	mux            *http.ServeMux
+	Trial       Trial
+	StoreKind   string
+	WorkerCount int
+	TempRoot    string
+	StartedAt   time.Time
+	mux         *http.ServeMux
 }
 
 // Trial reports the schedules that do not run cleanly. An empty result means all passed.
@@ -192,6 +194,10 @@ func (s *Server) registerRoutes() {
 
 	// Realtime SSE stream
 	s.mux.HandleFunc("GET /v1/events", s.withAuth(s.handleEvents))
+
+	// OsAi gateway
+	s.mux.HandleFunc("POST /v1/ai/ask", s.withAuth(s.handleAIAsk))
+	s.mux.HandleFunc("GET /v1/ai/usage", s.withAuth(s.handleAIUsage))
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, ownerID string) {
@@ -504,8 +510,8 @@ func (s *Server) handleScriptMetrics(w http.ResponseWriter, r *http.Request, own
 func (s *Server) handleSystemResources(w http.ResponseWriter, _ *http.Request, _ string) {
 	if s.Monitor == nil {
 		writeJSON(w, http.StatusOK, map[string]any{
-			"status":        "online",
-			"baseWorkers":   s.WorkerCount,
+			"status":         "online",
+			"baseWorkers":    s.WorkerCount,
 			"allowedWorkers": s.WorkerCount,
 		})
 		return

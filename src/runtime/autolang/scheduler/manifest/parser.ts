@@ -22,6 +22,7 @@ export const ALLOWED_PERMISSIONS = new Set<SchedulePermission>([
   "cloud.write",
   "temp",
   "cache",
+  "ai",
 ]);
 
 export interface ManifestParseResult {
@@ -408,18 +409,37 @@ export function parseScheduleManifest(
 
   let test: ScheduleManifest["test"];
   if (rec.test !== undefined) {
-    const testInput = (rec.test as { input?: unknown } | null)?.input;
-    if (!testInput || typeof testInput !== "object" || Array.isArray(testInput)) {
+    const isPlainObj = (v: unknown): v is Record<string, unknown> =>
+      Boolean(v) && typeof v === "object" && !Array.isArray(v);
+    if (!isPlainObj(rec.test)) {
       pushDiag(
         diagnostics,
         errors,
         manifestFile,
         "SCH012",
-        'Trường test phải có dạng { "input": { ... } }.',
+        'Trường test phải có dạng { "input": { ... }, "ai": { ... } }.',
         getObjectProperty(rootNode, "test")?.keySpan,
       );
     } else {
-      test = { input: testInput as Record<string, unknown> };
+      const hasInput = rec.test.input !== undefined;
+      const hasAi = rec.test.ai !== undefined;
+      const validInput = !hasInput || isPlainObj(rec.test.input);
+      const validAi = !hasAi || isPlainObj(rec.test.ai);
+      if ((!hasInput && !hasAi) || !validInput || !validAi) {
+        pushDiag(
+          diagnostics,
+          errors,
+          manifestFile,
+          "SCH012",
+          'Trường test phải có dạng { "input": { ... }, "ai": { ... } }.',
+          getObjectProperty(rootNode, "test")?.keySpan,
+        );
+      } else {
+        test = {
+          ...(hasInput ? { input: rec.test.input as Record<string, unknown> } : {}),
+          ...(hasAi ? { ai: rec.test.ai as Record<string, unknown> } : {}),
+        };
+      }
     }
   }
 

@@ -194,6 +194,11 @@ export interface HostAPI {
     remove(key: string): boolean;
     keys(): string;
   };
+  ai?: {
+    ask(prompt: string, system: string, maxTokens: number): string;
+    askJson(prompt: string, system: string, maxTokens: number): string;
+    remaining(): number;
+  };
 }
 
 export interface HostRuntimeState {

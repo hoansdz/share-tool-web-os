@@ -11,20 +11,20 @@ import (
 )
 
 type openAPIDoc struct {
-	OpenAPI string                                `json:"openapi"`
+	OpenAPI string                                 `json:"openapi"`
 	Paths   map[string]map[string]openAPIOperation `json:"paths"`
 }
 
 type openAPIOperation struct {
-	OperationID string                      `json:"operationId"`
-	Security    *[]map[string][]string      `json:"security,omitempty"`
-	RequestBody *openAPIRequestBody         `json:"requestBody,omitempty"`
-	Responses   map[string]openAPIResponse  `json:"responses"`
+	OperationID string                     `json:"operationId"`
+	Security    *[]map[string][]string     `json:"security,omitempty"`
+	RequestBody *openAPIRequestBody        `json:"requestBody,omitempty"`
+	Responses   map[string]openAPIResponse `json:"responses"`
 }
 
 type openAPIRequestBody struct {
-	Required bool                         `json:"required"`
-	Content  map[string]openAPIMediaType  `json:"content"`
+	Required bool                        `json:"required"`
+	Content  map[string]openAPIMediaType `json:"content"`
 }
 
 type openAPIMediaType struct {
@@ -89,6 +89,8 @@ func TestOpenAPIContractMatchesRoutes(t *testing.T) {
 		"/v1/runs/{id}/logs":     {"get"},
 		"/v1/runs/{id}/output":   {"get"},
 		"/v1/events":             {"get"},
+		"/v1/ai/ask":             {"post"},
+		"/v1/ai/usage":           {"get"},
 	}
 
 	if len(doc.Paths) != len(expected) {
