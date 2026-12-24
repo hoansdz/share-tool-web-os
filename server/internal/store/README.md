@@ -9,3 +9,5 @@ Dùng PostgreSQL riêng cho kiểm thử, chạy `migrations/all_scheduler_migra
 `CreateDeployment` thay bản cũ trong một giao dịch. Mọi tác vụ chuyển sang bản mới, lượt đang chờ chạy bằng mã mới, lượt đang chạy dở chạy nốt bằng mã cũ. Lịch không còn trong bản mới thì tác vụ bị tắt và lượt chưa xong bị hủy. Bản cũ bị xóa, trừ phần mà lịch sử chạy còn tham chiếu; phần đó được xóa ở lần triển khai sau, khi lịch sử đã hết.
 
 `ValidateSchemaPayload` chấp nhận `null` cho trường bắt buộc nếu kiểu cho phép `null`. `ApplySchemaDefaults` trả bản sao đã điền `default`, kể cả trong object và mảng lồng nhau, và không sửa payload gốc.
+
+`save_error.go`: đổi lỗi ghi bản triển khai (`SaveDeployment`) thành lời hướng dẫn cho chủ tài khoản.

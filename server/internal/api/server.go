@@ -305,9 +305,9 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 
-	dep, _ := s.Store.CreateDeployment(in)
-	if dep == nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "deployment could not be saved"})
+	dep, _, err := s.Store.SaveDeployment(in)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": store.ExplainSaveError(err)})
 		return
 	}
 	writeJSON(w, http.StatusCreated, dep)

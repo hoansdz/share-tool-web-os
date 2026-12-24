@@ -1,0 +1,20 @@
+package store
+
+import "errors"
+
+// ExplainSaveError tells the owner why a deployment was not saved, without connection details or SQL.
+func ExplainSaveError(err error) string {
+	const kept = "Không lưu được bản triển khai, bản đang chạy được giữ nguyên. "
+	var db interface{ SQLState() string }
+	if !errors.As(err, &db) {
+		return kept + "Máy chủ mất kết nối tới cơ sở dữ liệu, hãy thử lại sau."
+	}
+	code := db.SQLState()
+	switch code {
+	case "42P01", "42703", "23514":
+		return kept + "Cơ sở dữ liệu Scheduler thiếu bảng hoặc cột (mã " + code + "). Hãy chạy server/migrations/all_scheduler_migrations.sql rồi thử lại."
+	case "42501":
+		return kept + "Tài khoản trong DATABASE_URL không có quyền ghi vào các bảng scheduler_* (mã 42501)."
+	}
+	return kept + "Cơ sở dữ liệu báo lỗi mã " + code + "."
+}

@@ -78,15 +78,21 @@ func (p *PostgresStore) GetStorageUsage(ownerID string) StorageUsage {
 }
 
 func (p *PostgresStore) CreateDeployment(in CreateDeploymentInput) (*Deployment, []*Script) {
+	dep, scripts, _ := p.SaveDeployment(in)
+	return dep, scripts
+}
+
+// SaveDeployment is CreateDeployment that also reports why nothing was saved.
+func (p *PostgresStore) SaveDeployment(in CreateDeploymentInput) (*Deployment, []*Script, error) {
 	// A run queued while the old scripts are being removed can abort the transaction, so try again.
 	for attempt := 1; ; attempt++ {
 		dep, scripts, err := p.replaceDeployment(in)
 		if err == nil {
-			return dep, scripts
+			return dep, scripts, nil
 		}
 		log.Printf("[postgres-store] deployment of project %q not saved (attempt %d): %v", in.ProjectID, attempt, err)
 		if attempt == 3 {
-			return nil, nil
+			return nil, nil, err
 		}
 	}
 }

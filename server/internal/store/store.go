@@ -490,6 +490,12 @@ func ComputeDeploymentSourceHash(in CreateDeploymentInput) string {
 
 const removedScheduleMessage = "Đã hủy vì bản mới của ứng dụng không còn Schedule này"
 
+// SaveDeployment is CreateDeployment for callers that need the reason of a failure; memory never fails.
+func (s *MemoryStore) SaveDeployment(in CreateDeploymentInput) (*Deployment, []*Script, error) {
+	dep, scripts := s.CreateDeployment(in)
+	return dep, scripts, nil
+}
+
 func (s *MemoryStore) CreateDeployment(in CreateDeploymentInput) (*Deployment, []*Script) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

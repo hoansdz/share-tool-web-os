@@ -10,6 +10,7 @@ type Store interface {
 	// CreateDeployment replaces the project's current version. Every task moves to the new
 	// scripts and the old versions are removed. A nil deployment means nothing was saved.
 	CreateDeployment(in CreateDeploymentInput) (*Deployment, []*Script)
+	SaveDeployment(in CreateDeploymentInput) (*Deployment, []*Script, error)
 	ListDeployments(ownerID, projectID string) []*Deployment
 	GetDeployment(ownerID, deploymentID string) (*Deployment, []*Script, bool)
 
