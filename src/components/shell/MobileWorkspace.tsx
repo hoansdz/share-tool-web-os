@@ -4,12 +4,15 @@ import { LogOut } from "lucide-react";
 import { resolveAppVisual } from "@/apps/app-visual";
 import { notifySystem } from "@/components/notifications/notify";
 import { manifestSupportsMobile } from "@/lib/mobile-support";
+import { unsubscribeThisDeviceBestEffort } from "@/lib/push";
 import type { ToolManifest } from "@/runtime/contracts/manifest";
 import { buildSharedAppPath } from "@/runtime/shell/shared-app";
 import { useAuthStore } from "@/store/auth-store";
 import { useShellStore } from "@/store/shell-store";
 import { createClient } from "@/utils/supabase/client";
 import { AppIcon } from "./AppIcon";
+import { NotificationCenter } from "./NotificationCenter";
+import { PushPrompt } from "./PushPrompt";
 
 export function MobileWorkspace() {
   const apps = useShellStore((state) => state.apps);
@@ -17,6 +20,7 @@ export function MobileWorkspace() {
   const user = useAuthStore((state) => state.user);
 
   async function signOut() {
+    await unsubscribeThisDeviceBestEffort(2000);
     try {
       const result = await createClient()?.auth.signOut({ scope: "local" });
       if (!result || result.error) throw new Error();
@@ -30,11 +34,15 @@ export function MobileWorkspace() {
       {signedIn && (
         <div className="mb-5 flex items-center justify-between gap-3 text-sm text-[var(--os-fg)]">
           <span className="truncate font-medium">{user.name}</span>
-          <button type="button" onClick={signOut} className="flex shrink-0 items-center gap-2 rounded-full bg-white/60 px-3 py-2">
-            <LogOut className="size-4" aria-hidden /> Đăng xuất
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <NotificationCenter mobile />
+            <button type="button" onClick={signOut} className="flex items-center gap-2 rounded-full bg-white/60 px-3 py-2">
+              <LogOut className="size-4" aria-hidden /> Đăng xuất
+            </button>
+          </div>
         </div>
       )}
+      {signedIn && <PushPrompt className="mb-5" />}
       <MobileAppGrid apps={Object.values(apps)} />
     </div>
   );

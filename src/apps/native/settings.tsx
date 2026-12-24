@@ -822,7 +822,8 @@ function NotificationsSettings() {
       }
       const sub = await getCurrentPushSubscription().catch(() => null);
       setConfig(data);
-      setSubscribedHere(Boolean(sub));
+      // A device removed on the server must be able to turn notifications on again.
+      setSubscribedHere(Boolean(sub) && data.devices.length > 0);
     } catch (cause) {
       if (cause instanceof NotifyApiError && (cause.status === 401 || cause.status === 403)) {
         setError("Hãy đăng nhập bằng tài khoản chủ sở hữu để dùng thông báo thiết bị.");

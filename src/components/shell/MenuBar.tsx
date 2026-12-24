@@ -1,16 +1,17 @@
 "use client";
 
-import { memo, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { Bell, LogOut, Maximize2, Minimize2, Search, Settings2, Trash2, UserRound } from "lucide-react";
+import { memo, useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { LogOut, Maximize2, Minimize2, Search, Settings2, UserRound } from "lucide-react";
 import { CloudSyncStatusBadge } from "@/components/cloud-sync-status";
 import { createClient } from "@/utils/supabase/client";
 import { ROLE_LABELS } from "@/lib/permissions";
-import { isValidAppId, unsubscribeThisDeviceBestEffort } from "@/lib/push";
+import { unsubscribeThisDeviceBestEffort } from "@/lib/push";
 import { openApp } from "@/runtime/shell/app-host-manager";
 import { useAuthStore } from "@/store/auth-store";
 import { useNotificationStore } from "@/store/notification-store";
 import { useShellStore } from "@/store/shell-store";
 import { useContextMenu, type ContextMenuItem } from "./ContextMenu";
+import { NotificationCenter } from "./NotificationCenter";
 
 const TIME_FORMATTER = new Intl.DateTimeFormat("vi-VN", {
   hour: "2-digit",
@@ -29,14 +30,6 @@ const FULL_DATE_FORMATTER = new Intl.DateTimeFormat("vi-VN", {
   day: "2-digit",
   month: "2-digit",
   year: "numeric",
-});
-
-const ITEM_TIME_FORMATTER = new Intl.DateTimeFormat("vi-VN", {
-  day: "2-digit",
-  month: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
 });
 
 const MenuBarClock = memo(function MenuBarClock() {
@@ -98,12 +91,8 @@ export const MenuBar = memo(function MenuBar() {
 
   const signedIn = useAuthStore((state) => state.hydratedFromSupabase);
   const user = useAuthStore((state) => state.user);
-  const notifications = useNotificationStore((state) => state.items);
-  const unreadCount = notifications.filter((item) => !item.read).length;
 
-  const [notifyOpen, setNotifyOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
-  const notifyPanelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const syncFullscreen = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -111,39 +100,6 @@ export const MenuBar = memo(function MenuBar() {
     document.addEventListener("fullscreenchange", syncFullscreen);
     return () => document.removeEventListener("fullscreenchange", syncFullscreen);
   }, []);
-
-  useEffect(() => {
-    if (!signedIn) return;
-    void useNotificationStore.getState().syncFromServer({ force: true });
-
-    const onFocus = () => {
-      void useNotificationStore.getState().syncFromServer();
-    };
-    const onSwMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: unknown } | null;
-      if (data && data.type === "webos:push") {
-        void useNotificationStore.getState().syncFromServer({ force: true });
-      }
-    };
-    window.addEventListener("focus", onFocus);
-    navigator.serviceWorker?.addEventListener("message", onSwMessage);
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      navigator.serviceWorker?.removeEventListener("message", onSwMessage);
-    };
-  }, [signedIn]);
-
-  useEffect(() => {
-    if (!notifyOpen) return;
-    useNotificationStore.getState().markAllRead();
-    const onPointerDown = (event: PointerEvent) => {
-      if (notifyPanelRef.current && !notifyPanelRef.current.contains(event.target as Node)) {
-        setNotifyOpen(false);
-      }
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    return () => window.removeEventListener("pointerdown", onPointerDown);
-  }, [notifyOpen]);
 
   const toggleFullscreen = () => {
     if (typeof document === "undefined") return;
@@ -212,91 +168,7 @@ export const MenuBar = memo(function MenuBar() {
         <span className="ml-1 hidden truncate lg:inline">{user.name}</span>
       </button>
 
-      <div ref={notifyPanelRef}>
-        <button
-          type="button"
-          aria-label="Trung tâm thông báo"
-          aria-expanded={notifyOpen}
-          className="os-menu-button relative"
-          onClick={() => setNotifyOpen((current) => !current)}
-        >
-          <Bell className="size-3.5" aria-hidden />
-          {unreadCount > 0 ? (
-            <span className="ml-0.5 rounded-full bg-[var(--os-accent)] px-1 text-[9px] font-semibold text-white">
-              {unreadCount}
-            </span>
-          ) : null}
-        </button>
-
-        {notifyOpen ? (
-          <div
-            role="dialog"
-            aria-label="Trung tâm thông báo"
-            className="absolute right-1 bottom-full mb-2 z-[9600] w-[480px] max-w-[calc(100vw-24px)] rounded-xl border border-[var(--os-line)] bg-[var(--os-surface-strong)] p-3.5 shadow-lg"
-          >
-            <div className="mb-2 flex items-center justify-between border-b border-[var(--os-line-soft)] pb-1.5">
-              <span className="text-[12px] font-semibold text-[var(--os-fg)]">Thông báo ({notifications.length})</span>
-              <button
-                type="button"
-                aria-label="Xóa tất cả thông báo"
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
-                onClick={() => useNotificationStore.getState().clear()}
-              >
-                <Trash2 className="size-3" aria-hidden /> Xóa hết
-              </button>
-            </div>
-            {notifications.length === 0 ? (
-              <p className="py-9 text-center text-[11px] text-[var(--os-muted)]">Chưa có thông báo nào.</p>
-            ) : (
-              <ul className="os-scroll max-h-[min(27rem,75dvh)] space-y-1.5 overflow-y-auto">
-                {notifications.map((item) => {
-                  const canOpen = isValidAppId(item.appId);
-                  const content = (
-                    <>
-                      <div className="flex items-center justify-between gap-2 text-[10px]">
-                        <span className="truncate font-semibold text-[var(--os-fg)]">
-                          {item.title || item.source}
-                        </span>
-                        <span className="shrink-0 tabular-nums text-[var(--os-muted)]">
-                          {ITEM_TIME_FORMATTER.format(new Date(item.createdAt))}
-                        </span>
-                      </div>
-                      {item.message ? (
-                        <p className="mt-0.5 leading-snug text-[var(--os-fg)]">{item.message}</p>
-                      ) : null}
-                      {item.title && item.source ? (
-                        <div className="mt-0.5 text-[10px] text-[var(--os-muted)]">{item.source}</div>
-                      ) : null}
-                    </>
-                  );
-                  return (
-                    <li
-                      key={item.id}
-                      className="rounded-lg border border-[var(--os-line-soft)] bg-[var(--os-card-bg)] text-[11px]"
-                    >
-                      {canOpen ? (
-                        <button
-                          type="button"
-                          className="w-full rounded-lg p-2 text-left hover:bg-[var(--os-line-soft)]/50"
-                          onClick={() => {
-                            useNotificationStore.getState().markItemRead(item.id);
-                            setNotifyOpen(false);
-                            if (item.appId) void openApp(item.appId);
-                          }}
-                        >
-                          {content}
-                        </button>
-                      ) : (
-                        <div className="p-2">{content}</div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        ) : null}
-      </div>
+      <NotificationCenter />
 
       <button
         type="button"

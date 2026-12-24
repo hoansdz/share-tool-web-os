@@ -6,7 +6,7 @@ Thanh tài khoản hiển thị tên của phiên Supabase hoặc “Thiết b�
 | --- | --- |
 | `DesktopShell.tsx` | Gốc: boot, chọn layout desktop/mobile theo `useMediaQuery("(max-width: 767px)")`, áp settings (`data-wallpaper`, `data-compact`, `--os-accent`), gắn `pagehide` → `shutdownAll()`, hỏi lại trước khi tải lại trang nếu còn thay đổi chưa lưu, host menu desktop và quản lý icon đang chọn |
 | `BootScreen.tsx` | Màn hình khởi động nền sáng với logo W, thanh tiến trình trong lúc `bootstrapShell()` chạy |
-| `MenuBar.tsx` | Tài khoản, thông báo, toàn màn hình, tìm kiếm và đồng hồ 24h (`HH:mm`, `tabular-nums`, bấm để hiện/ẩn ngày `dd/MM/yyyy`, đồng bộ theo đầu phút và `visibilitychange`) trong thanh tác vụ desktop |
+| `MenuBar.tsx` | Tài khoản, chuông (`NotificationCenter.tsx`), toàn màn hình, tìm kiếm và đồng hồ 24h (`HH:mm`, `tabular-nums`, bấm để hiện/ẩn ngày `dd/MM/yyyy`, đồng bộ theo đầu phút và `visibilitychange`) trong thanh tác vụ desktop |
 | `DesktopIcons.tsx` | Biểu tượng mọi app built-in và ứng dụng đã cài ở bên trái desktop: click chọn, double-click/`Enter`/`Space` mở, phím mũi tên di chuyển theo vị trí gần nhất, `Home`/`End` đầu/cuối, `Delete` gọi `requestUninstallApp` cho app không mặc định, roving `tabIndex`, có menu riêng |
 | `DesktopWindows.tsx` | Vùng hiển thị các cửa sổ trên desktop. Vùng này là một lớp riêng (`z-[2]`), nên `z` của cửa sổ chỉ xếp thứ tự giữa các cửa sổ: cửa sổ "luôn ở trên" không che thanh tác vụ, trình khởi chạy hay hộp thoại hệ thống (`z-[9800]`) |
 | `DesktopWidgets.tsx` | Widget bên phải: lời chào + đồng hồ, thống kê bộ nhớ OS, lối tắt Chẩn đoán. Menu chuột phải có lệnh đồng bộ, luôn báo kết quả hoặc lỗi |
@@ -50,4 +50,6 @@ Menu của thanh tác vụ không lặp tên app khi tiêu đề cửa sổ đã
 
 ## Thông báo trên thiết bị
 
-`MenuBar.tsx` tải hộp thư thông báo của lịch khi mở WebOS và khi quay lại tab. Bấm một thông báo mở app đã gửi nó. `DesktopShell.tsx` xử lý `/?open=<appId>` và tin nhắn từ service worker khi người dùng bấm thông báo của trình duyệt. `LoginScreen.tsx` chỉ giữ lại tham số `open` hợp lệ sau khi đăng nhập. Đăng xuất sẽ hủy đăng ký thông báo của thiết bị đó.
+`NotificationCenter.tsx` (chuông trên thanh tác vụ và ở đầu màn hình chính trên điện thoại) tải hộp thư thông báo của lịch khi mở WebOS và khi quay lại tab. Bấm một thông báo mở app đã gửi nó. `DesktopShell.tsx` xử lý `/?open=<appId>` và tin nhắn từ service worker khi người dùng bấm thông báo của trình duyệt. `LoginScreen.tsx` chỉ giữ lại tham số `open` hợp lệ sau khi đăng nhập. Đăng xuất sẽ hủy đăng ký thông báo của thiết bị đó.
+
+`PushPrompt.tsx` hỏi bật thông báo khi thiết bị chưa đăng ký: trên màn hình chính của điện thoại và trong bảng thông báo trên máy tính. Bật xong thì tự gửi một thông báo thử. Bấm “Để sau” thì không hỏi lại trên trình duyệt đó; vẫn bật được trong Cài đặt → Thông báo.
