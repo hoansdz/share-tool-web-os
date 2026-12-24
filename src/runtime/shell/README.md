@@ -68,3 +68,7 @@ Khi khôi phục cài đặt, shell bỏ qua các app đã đăng ký và chỉ 
 - `centeredRect()` giữ cửa sổ mới trong vùng desktop, phía trên thanh tác vụ, kể cả khi xếp chồng nhiều cửa sổ.
 - Khi viewport thu nhỏ, `shell-store` ghi hình dạng gốc vào `unclampedRect` và khôi phục khi đủ chỗ. Người dùng tự kéo hoặc đổi cỡ thì giá trị này bị bỏ.
 - `unsaved-guard.ts`: trình duyệt hỏi lại khi tải lại hoặc đóng trang mà còn cửa sổ có `dirty` (gồm app gọi `OsWindow.setDirty(true)`). App Studio dùng cùng hàm cho bản nháp chưa lưu.
+
+## `intents.ts` — điều phối `OsIntent`
+
+- Mở một phiên xử lý mới (đánh dấu `intent: true` trên cửa sổ), xác nhận nhận kết quả (`intent.ack`), chọn ứng dụng qua hộp thoại và tạm hoãn tự cập nhật khi ứng dụng đang tham gia yêu cầu mở.

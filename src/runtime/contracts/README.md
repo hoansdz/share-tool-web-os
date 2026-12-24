@@ -7,7 +7,8 @@
 | `ui-design-system.ts` | Định nghĩa kiểu, token màu ngữ nghĩa `THEME_TOKENS` / `resolvePaint()` và schema Zod cho 7 nhóm thành phần WebOS Design System (Navigation, Layout, Actions, Forms, Data Display, Feedback/Overlay, Chart/Graphics) |
 | `icon-names.ts` | `ICON_NAMES`: tên mọi icon mà widget vẽ được. Bộ vẽ (`design-system/icons.tsx`), hằng `Icons.*` của SDK và bước kiểm mã cùng đọc danh sách này |
 | `fs.ts` | `FileHandle`, `HostFileSystem` (ABI sync, string), `FsChange` |
-| `host-api.ts` | Bề mặt năng lực tool thấy được: `notify`, `log`, `ui`, `state`, `fs`, `env`, `net`, `json`, `async` (gọi mạng ở nền, trả lời qua sự kiện `asyncresult`) |
+| `host-api.ts` | Bề mặt năng lực tool thấy được: `notify`, `log`, `ui`, `state`, `fs`, `env`, `net`, `json`, `async` (gọi mạng ở nền, trả lời qua sự kiện `asyncresult`), `intent` (gọi ứng dụng khác xử lý tác vụ) |
+| `intent.ts` | Quy ước hành động và giới hạn cho `OsIntent` (`INTENT_ACTION_RE`, `textEditSchema`, `IntentRequest`) |
 | `engine.ts` | `RuntimeEngine` (`init/run/dispatchEvent/destroy`), `RunResult`, `RuntimeContext` (có `setEvent`) |
 | `messages.ts` | `ShellToWorker` = `boot | run | event | shutdown`; `WorkerToShell` = `ready | ui.render | notify | log | host.wait | save.failed | run.result | fs.sync | shutdown.saving | shutdown.ack`; `isWorkerToShell()` |
 | `index.ts` | Barrel export |

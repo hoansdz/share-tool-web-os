@@ -32,8 +32,10 @@ import { useAuthStore } from "@/store/auth-store";
 import { useSettingsStore } from "@/store/settings-store";
 import { useShellStore } from "@/store/shell-store";
 import { useOpenWithStore } from "@/store/open-with-store";
+import { useHandledIntent } from "@/store/intent-store";
 import styles from "./workspace-tools.module.css";
 import type { NativeAppProps } from "./index";
+import { IntentEditor } from "./intent-editor";
 import { ToolButton, Toolbar } from "./ui";
 
 import {
@@ -170,7 +172,13 @@ const EditorTabsBar = memo(function EditorTabsBar({
   );
 });
 
-export function EditorApp({ instanceId, launchPath }: NativeAppProps) {
+export function EditorApp(props: NativeAppProps) {
+  const intent = useHandledIntent(props.instanceId);
+  if (intent) return <IntentEditor instanceId={props.instanceId} intent={intent} />;
+  return <StandardEditorApp {...props} />;
+}
+
+function StandardEditorApp({ instanceId, launchPath }: NativeAppProps) {
   const initialSession = getSession(instanceId);
   const [tabs, setTabs] = useState<Tab[]>(initialSession.tabs);
   const [active, setActive] = useState(initialSession.active);

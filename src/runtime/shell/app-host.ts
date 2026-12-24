@@ -2,6 +2,7 @@ import type { TerminalLaunch, TerminalOutput } from "@/runtime/contracts/message
 import type { RunResult } from "@/runtime/contracts/engine";
 import type { FsChange } from "@/runtime/contracts/fs";
 import type { HostDialogRequest, NotifyLevel, TaskActionType } from "@/runtime/contracts/host-api";
+import type { IntentRequest } from "@/runtime/contracts/intent";
 import type { ToolManifest } from "@/runtime/contracts/manifest";
 import { isWorkerToShell, NETWORK_WAIT_MAX_MS, type ShellToWorker, type WindowActionPayload } from "@/runtime/contracts/messages";
 import type { PreviewBackendConfig, RuntimeMode } from "@/runtime/contracts/runtime-mode";
@@ -38,6 +39,11 @@ export interface AppHostCallbacks {
   onWindowAction?(payload: WindowActionPayload): void;
   onShortcuts?(shortcuts: Array<{ id: string; shortcut: string }>): void;
   onDialogOpen?(request: HostDialogRequest): void;
+  onIntentStart?(input: { token: string; requestId: string; action: string; data: string; appId?: string }): void;
+  onIntentCancel?(input: { token: string; requestId: string }): void;
+  onIntentFinish?(text: string): void;
+  onIntentAbort?(): void;
+  onIntentAck?(token: string, ok: boolean): void;
 }
 
 const BOOT_TIMEOUT_MS = 20_000;
@@ -88,7 +94,13 @@ export class AppHost {
     private readonly previewConfig?: PreviewBackendConfig,
   ) {}
 
-  start(userId = "local", launchPath?: string, permissions?: Record<string, boolean>, terminal?: TerminalLaunch): void {
+  start(
+    userId = "local",
+    launchPath?: string,
+    permissions?: Record<string, boolean>,
+    terminal?: TerminalLaunch,
+    intentRequest?: IntentRequest,
+  ): void {
     const worker = new Worker(new URL("../worker/tool.worker.ts", import.meta.url), {
       type: "module",
       name: `os:${this.manifest.id}:${this.instanceId}`,
@@ -115,6 +127,7 @@ export class AppHost {
       ...(permissions ? { permissions } : {}),
       ...(this.runtimeMode !== "production" ? { runtimeMode: this.runtimeMode } : {}),
       ...(this.previewConfig ? { previewConfig: this.previewConfig } : {}),
+      ...(intentRequest ? { intentRequest } : {}),
     });
   }
 
@@ -179,6 +192,22 @@ export class AppHost {
   syncSchedules(tasksJson: string): void {
     if (!this.worker || this.closed || !this.ready) return;
     this.post({ kind: "schedule.sync", tasksJson });
+  }
+
+  sendIntentResult(result: {
+    token: string;
+    requestId: string;
+    ok: boolean;
+    text: string;
+    error: string;
+    code: string;
+  }): void {
+    if (!this.worker || this.closed || !this.ready) return;
+    this.post({ kind: "intent.result", ...result });
+  }
+
+  get isTerminal(): boolean {
+    return this.terminal;
   }
 
   get busy(): boolean {
@@ -326,6 +355,27 @@ export class AppHost {
       }
       case "dialog.open":
         this.callbacks.onDialogOpen?.(raw.request);
+        break;
+      case "intent.start":
+        this.callbacks.onIntentStart?.({
+          token: raw.token,
+          requestId: raw.requestId,
+          action: raw.action,
+          data: raw.data,
+          ...(raw.appId ? { appId: raw.appId } : {}),
+        });
+        break;
+      case "intent.cancel":
+        this.callbacks.onIntentCancel?.({ token: raw.token, requestId: raw.requestId });
+        break;
+      case "intent.finish":
+        this.callbacks.onIntentFinish?.(raw.text);
+        break;
+      case "intent.abort":
+        this.callbacks.onIntentAbort?.();
+        break;
+      case "intent.ack":
+        this.callbacks.onIntentAck?.(raw.token, raw.ok);
         break;
       case "shutdown.saving":
         if (this.shutdownTimer === null) break;

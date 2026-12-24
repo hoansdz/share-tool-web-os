@@ -137,6 +137,8 @@
   .os-adaptive-layout { flex-direction: column; gap: 10px; }
   .os-adaptive-layout > .os-adaptive-desktop { display: none; }
   .os-adaptive-layout > .os-adaptive-mobile { display: flex; }
+  /* The body scrolls on its own; otherwise it runs under the bottom navigation, out of reach. */
+  .os-adaptive-layout > .os-adaptive-main { overflow-y: auto; margin: -2px; padding: 2px; }
 }
 
 /* ResponsiveLayout: one element may carry several size classes. */

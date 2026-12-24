@@ -28,6 +28,8 @@ export interface WindowRecord {
   visible: boolean;
   alwaysOnTop: boolean;
   embedded?: boolean;
+  /** Cửa sổ riêng mở để xử lý một intent; không tái sử dụng hay khôi phục phiên. */
+  intent?: boolean;
   rect: WindowRect;
   /** Geometry before the viewport shrank; restored once it fits again. Cleared when the user moves or resizes. */
   unclampedRect?: WindowRect;
@@ -67,6 +69,7 @@ interface OpenWindowInput {
   alwaysOnTop?: boolean;
   visible?: boolean;
   embedded?: boolean;
+  intent?: boolean;
 }
 
 interface OpenSecondaryWindowInput {
@@ -171,6 +174,7 @@ export const useShellStore = create<ShellState>()((set, get) => ({
     alwaysOnTop = false,
     visible = true,
     embedded = false,
+    intent = false,
   }) {
     set((state) => {
       if (state.windows[windowId]) return state;
@@ -191,6 +195,7 @@ export const useShellStore = create<ShellState>()((set, get) => ({
             visible,
             alwaysOnTop,
             ...(embedded ? { embedded: true } : {}),
+            ...(intent ? { intent: true } : {}),
             rect,
             createdAt: Date.now(),
             ...(launchPath ? { launchPath } : {}),

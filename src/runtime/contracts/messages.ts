@@ -1,6 +1,7 @@
 import type { RunResult } from "./engine";
 import type { FsChange } from "./fs";
 import type { EngineId, ToolManifest } from "./manifest";
+import type { IntentRequest } from "./intent";
 import type { NotifyLevel, TaskActionType, HostDialogRequest } from "./host-api";
 import type { PreviewBackendConfig, RuntimeMode } from "./runtime-mode";
 import type { ToolEvent } from "./ui";
@@ -28,7 +29,9 @@ export type ShellToWorker =
       permissions?: Record<string, boolean>;
       runtimeMode?: RuntimeMode;
       previewConfig?: PreviewBackendConfig;
+      intentRequest?: IntentRequest;
     }
+  | { kind: "intent.result"; token: string; requestId: string; ok: boolean; text: string; error: string; code: string }
   | { kind: "event"; event: ToolEvent }
   | { kind: "launch"; filePath: string }
   | { kind: "run" }
@@ -84,6 +87,11 @@ export type WorkerToShell =
   | { kind: "keyboard.shortcuts"; shortcuts: Array<{ id: string; shortcut: string }> }
   | { kind: "state.snapshot.result"; requestId: string; state: Record<string, string>; data?: Record<string, string> }
   | { kind: "dialog.open"; request: HostDialogRequest }
+  | { kind: "intent.start"; token: string; requestId: string; action: string; data: string; appId?: string }
+  | { kind: "intent.cancel"; token: string; requestId: string }
+  | { kind: "intent.finish"; text: string }
+  | { kind: "intent.abort" }
+  | { kind: "intent.ack"; token: string; ok: boolean }
   /** App code has finished; only its files are still being written. */
   | { kind: "shutdown.saving" }
   | { kind: "shutdown.ack" };
@@ -110,6 +118,11 @@ export const WORKER_KINDS: ReadonlyArray<WorkerToShell["kind"]> = [
   "keyboard.shortcuts",
   "state.snapshot.result",
   "dialog.open",
+  "intent.start",
+  "intent.cancel",
+  "intent.finish",
+  "intent.abort",
+  "intent.ack",
   "shutdown.saving",
   "shutdown.ack",
 ];

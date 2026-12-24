@@ -10,6 +10,7 @@ Mục Cài đặt đọc phiên bản WebOS từ trường `version` trong `pack
 - Kiểu xuống dòng của tệp (CRLF hoặc LF) được giữ khi sửa. Đổi tab và Thay tất cả vẫn hoàn tác được. Đổi tên hoặc di chuyển tệp, thư mục trong Tệp tin thì tab đang mở đi theo đường dẫn mới và giữ phần chưa lưu. Sau khi Thay, con trỏ đứng ngay sau chữ vừa thay. Thông báo "Đã lưu", "Đã thay" hiện ở thanh trạng thái dưới cùng.
 - Khi tệp đang sửa bị thay đổi từ nơi khác, Editor hiện thanh cảnh báo với hai lựa chọn Tải lại và Ghi đè. Lưu bị chặn cho tới khi chọn. Quy tắc nằm trong `reconcileTab()` của `editor-model.ts`.
 - Đóng tab còn thay đổi thì Editor tự lưu rồi đóng. Khi không lưu được (tệp đã bị sửa hoặc xoá ở nơi khác, không có quyền ghi, lỗi khi lưu), Editor hỏi: Ghi đè hoặc Tạo lại và đóng, Lưu thành, Đóng và bỏ thay đổi, hoặc Huỷ. Quy tắc nằm trong `closeAction()`.
+- Khi được ứng dụng khác mở để soạn thảo (`IntentEditor`), Editor chuyển sang một khung nhập văn bản duy nhất kèm bộ đếm từ, nút Huỷ và Xong (phím tắt `Ctrl+Enter`). Bản nháp được lưu cục bộ sau 400 ms ngừng gõ, khi rời trang hoặc đóng cửa sổ, và tự xoá khi quá 30 ngày hoặc khi hoàn tất/bỏ bản viết. Nếu đã có bản viết dở khác với văn bản mở vào, Editor hỏi Dùng bản này hoặc Bỏ trước khi cho gõ tiếp. Số từ tối thiểu chỉ để theo dõi, nút Xong luôn bấm được; ứng dụng gọi tự kiểm tra.
 
 ## Tệp tin
 

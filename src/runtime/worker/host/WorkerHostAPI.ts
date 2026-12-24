@@ -1,7 +1,8 @@
 import { normalizeNotifyLevel, sanitizeLogLine, sanitizeToolMessage } from "../../../lib/sanitize";
 import type { HostAPI, HostDialogRequest, HostScheduleOptions } from "../../contracts/host-api";
+import { TEXT_EDIT_ACTION, type IntentRequest } from "../../contracts/intent";
 import type { ToolManifest } from "../../contracts/manifest";
-import type { WorkerToShell } from "../../contracts/messages";
+import type { ShellToWorker, WorkerToShell } from "../../contracts/messages";
 import type { ToolEvent, UISchema } from "../../contracts/ui";
 import { validateUiJson, validateUiSchema } from "../../contracts/ui";
 import { resolveEventTarget } from "../../contracts/event-target";
@@ -25,7 +26,16 @@ interface WorkerHostOptions {
   onTimer?: (id: string) => void;
   /** A background call finished; `deliver` runs the app once with its result, unless it was replaced. */
   onAsyncResult?: (deliver: AsyncDelivery) => void;
+  intentRequest?: IntentRequest;
   post(message: WorkerToShell): void;
+}
+
+let intentTokenSeq = 0;
+function nextIntentToken(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `intent-${Date.now().toString(36)}-${++intentTokenSeq}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 const APP_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
@@ -60,10 +70,12 @@ export class WorkerHostAPI implements HostAPI {
   readonly cloud: NonNullable<HostAPI["cloud"]>;
   readonly ai: NonNullable<HostAPI["ai"]>;
   readonly async: AsyncRequests;
+  readonly intent: NonNullable<HostAPI["intent"]>;
   readonly auth: NonNullable<HostAPI["auth"]>;
 
   private readonly manifest: ToolManifest;
   private readonly instanceId: string;
+  private readonly intentRequest: IntentRequest | null;
   private readonly post: (message: WorkerToShell) => void;
   private readonly providers: Providers;
   private readonly vfs: VirtualFileSystem;
@@ -95,6 +107,7 @@ export class WorkerHostAPI implements HostAPI {
   constructor(options: WorkerHostOptions) {
     this.manifest = options.manifest;
     this.instanceId = options.instanceId;
+    this.intentRequest = options.intentRequest ?? null;
     this.post = options.post;
     this.launchPath = options.launchPath ?? "";
     this.incrementalUi = Boolean(options.incrementalUi);
@@ -123,6 +136,70 @@ export class WorkerHostAPI implements HostAPI {
     });
 
     this.async = new AsyncRequests((deliver) => options.onAsyncResult?.(deliver));
+
+    this.intent = {
+      start: (requestId: string, action: string, dataJson: string, appId = "") => {
+        if (this.terminal) {
+          throw new Error("UNSUPPORTED: Ứng dụng Terminal không hỗ trợ gọi ứng dụng khác.");
+        }
+        const cleanId = String(requestId ?? "").trim();
+        if (!cleanId) {
+          throw new Error("INVALID: Mã yêu cầu không được để trống.");
+        }
+        const cleanAction = String(action ?? "").trim();
+        const cleanData = String(dataJson ?? "");
+        const cleanAppId = String(appId ?? "").trim();
+        const existingToken = this.async.findExternalTokenById(cleanId);
+        if (existingToken) {
+          this.post({
+            kind: "intent.start",
+            token: existingToken,
+            requestId: cleanId,
+            action: cleanAction,
+            data: cleanData,
+            ...(cleanAppId ? { appId: cleanAppId } : {}),
+          });
+          return;
+        }
+        if (this.async.hasOperationId(cleanId)) {
+          throw new Error(`INVALID: Mã yêu cầu "${cleanId}" đang được dùng cho một lệnh mạng.`);
+        }
+        const token = nextIntentToken();
+        this.async.startExternal(cleanId, token, () => {
+          this.post({ kind: "intent.cancel", token, requestId: cleanId });
+        });
+        this.post({
+          kind: "intent.start",
+          token,
+          requestId: cleanId,
+          action: cleanAction,
+          data: cleanData,
+          ...(cleanAppId ? { appId: cleanAppId } : {}),
+        });
+      },
+      editText: (requestId: string, text: string, title = "", minWords = 0) => {
+        this.intent.start(
+          requestId,
+          TEXT_EDIT_ACTION,
+          JSON.stringify({
+            text: String(text ?? ""),
+            title: String(title ?? ""),
+            minWords: Math.trunc(Number(minWords) || 0),
+          }),
+        );
+      },
+      request: () => (this.intentRequest ? { ...this.intentRequest } : null),
+      finish: (text: string) => {
+        if (!this.intentRequest) {
+          throw new Error("INVALID: Ứng dụng không được mở để xử lý yêu cầu.");
+        }
+        this.post({ kind: "intent.finish", text: String(text ?? "") });
+      },
+      cancel: () => {
+        if (!this.intentRequest) return;
+        this.post({ kind: "intent.abort" });
+      },
+    };
 
     this.vfs = new VirtualFileSystem({
       userId: options.userId,
@@ -635,6 +712,21 @@ export class WorkerHostAPI implements HostAPI {
 
   async reloadFs(paths?: string[]): Promise<void> {
     await this.vfs.syncPaths(paths);
+  }
+
+  handleIntentResult(message: Extract<ShellToWorker, { kind: "intent.result" }>): void {
+    this.async.settleExternal(
+      message.token,
+      {
+        ok: message.ok,
+        text: message.text,
+        error: message.error,
+        code: message.code,
+      },
+      (ok) => {
+        this.post({ kind: "intent.ack", token: message.token, ok });
+      },
+    );
   }
 
   canReadPath(path: string): boolean {

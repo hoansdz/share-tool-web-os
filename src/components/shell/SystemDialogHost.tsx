@@ -7,6 +7,7 @@ import { HOME, isInside, normalizeFsPath } from "@/lib/path";
 import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
 import { isPathAllowed, normalizeVirtualPath } from "@/runtime/worker/host/PathSandbox";
 import { useSystemDialogStore } from "@/store/dialog-store";
+import { IntentChooserDialog } from "./IntentChooserDialog";
 
 function toHomeRelative(absPath: string): string {
   if (absPath === HOME) return "";
@@ -44,7 +45,7 @@ export function SystemDialogHost() {
     [active],
   );
 
-  if (!active) return null;
+  if (!active) return <IntentChooserDialog />;
 
   if (active.mode === "confirm") {
     const closeConfirm = (accepted: boolean) => {

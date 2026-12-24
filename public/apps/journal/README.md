@@ -17,6 +17,10 @@
   - Nhận xét AI chạy nền qua `OsAi.askJsonAsync`, cập nhật lượt còn lại bằng `OsAi.remainingAsync`, đánh dấu `reviewStale` nếu nội dung thay đổi trong lúc chờ và chỉ ghi vào đúng ngày được yêu cầu.
   - Dựng lại chỉ mục đọc tối đa 8 tệp cùng lúc và không lưu khi còn tệp lỗi.
 
+## Viết trong Editor
+
+Nút **Viết trong Editor** gọi `OsIntent.editText("write:<ngày>", ...)`; ô viết trong Nhật ký chỉ đọc cho tới khi bấm Xong hoặc Huỷ ở Editor. Bài trả về sau khi ngày đó đã khóa không được ghi vào nhật ký mà nằm trong `late.json` (`OsData`) và hiện thành thẻ chỉ đọc để chép lại.
+
 ## Lưu trữ
 
 - `entries/<YYYY>/<YYYY-MM-DD>.json` (nguồn sự thật trên `OsCloud`).

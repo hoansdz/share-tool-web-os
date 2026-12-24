@@ -10,6 +10,7 @@ import { useAuthStore } from "@/store/auth-store";
 import { hasUnsavedWindow, warnBeforeUnload } from "@/runtime/shell/unsaved-guard";
 import { useShellStore } from "@/store/shell-store";
 import { useSettingsStore, accentHex } from "@/store/settings-store";
+import { useIntentStore } from "@/store/intent-store";
 import { checkMobileSupport } from "@/lib/mobile-support";
 import type { UserRole } from "@/lib/permissions";
 import { takeMobileFile } from "@/runtime/shell/shared-app";
@@ -83,6 +84,15 @@ export function SharedAppShell({ appId: requestedId, initialUser = null }: Share
   const accent = useSettingsStore((state) => state.accent);
   const compact = useSettingsStore((state) => state.compact);
   const reducedEffects = useSettingsStore((state) => state.reducedEffects);
+  const handlerInstanceId = useIntentStore((state) => {
+    if (phase.kind !== "ready") return undefined;
+    for (const intent of Object.values(state.intents)) {
+      if (intent.callerInstanceId === phase.instanceId && intent.handlerInstanceId) {
+        return intent.handlerInstanceId;
+      }
+    }
+    return undefined;
+  });
 
   useEffect(() => {
     if (initialUser) {
@@ -221,7 +231,17 @@ export function SharedAppShell({ appId: requestedId, initialUser = null }: Share
     <main className="relative flex h-dvh w-screen flex-col overflow-hidden bg-[var(--os-surface-strong)] text-[var(--os-fg)]">
       {phase.kind === "ready" ? (
         <ContextMenuProvider>
-          <AppViewport instanceId={phase.instanceId} />
+          <div
+            className="relative flex h-full w-full flex-1 flex-col overflow-hidden"
+            {...(handlerInstanceId ? { inert: true } : {})}
+          >
+            <AppViewport instanceId={phase.instanceId} />
+          </div>
+          {handlerInstanceId ? (
+            <div className="absolute inset-0 z-10 flex flex-col overflow-hidden bg-[var(--os-surface-strong)]">
+              <AppViewport instanceId={handlerInstanceId} />
+            </div>
+          ) : null}
         </ContextMenuProvider>
       ) : phase.kind === "error" ? (
         <ErrorCard title={phase.title} message={phase.message} invalid={!appId} />

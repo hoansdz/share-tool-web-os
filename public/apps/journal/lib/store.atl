@@ -81,6 +81,34 @@ fun readLocalDraft(date: String): DraftRecord? {
     }
 }
 
+/** Bài viết trong Editor nhưng trả về sau khi ngày đó đã khóa. */
+fun writeLateText(date: String, text: String, updatedAt: String): Bool {
+    try {
+        val json: Json = DraftRecord(date, "", text, 0, false, updatedAt)
+        OsData.writeText("late.json", json.toString())
+        return true
+    } catch (e) {
+        return false
+    }
+}
+
+fun readLateText(): DraftRecord? {
+    try {
+        if (!OsData.exists("late.json")) { return null }
+        return Json.decodeFromString<DraftRecord>(OsData.readText("late.json"))
+    } catch (e) {
+        return null
+    }
+}
+
+fun removeLateText(): Void {
+    try {
+        OsData.remove("late.json")
+    } catch (e) {
+        // Tệp không còn thì không cần xóa.
+    }
+}
+
 fun removeLocalDraftIfMatch(date: String, savedTopic: String, savedText: String): Bool {
     val current = readLocalDraft(date)
     if (current == null) { return true }

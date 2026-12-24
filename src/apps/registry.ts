@@ -1,5 +1,5 @@
 import { loadCustomApp } from "@/apps/custom-apps";
-import { parseManifest, type FileAssociation, type ToolManifest } from "@/runtime/contracts/manifest";
+import { parseManifest, type FileAssociation, type ManifestIntent, type ToolManifest } from "@/runtime/contracts/manifest";
 
 export const APP_ICONS = [
   "notebook",
@@ -37,6 +37,7 @@ export interface AppDescriptor {
   /** Ứng dụng hỗ trợ giao diện điện thoại; thiếu = không hỗ trợ. */
   supportsMobile?: boolean;
   fileAssociations?: FileAssociation[];
+  intents?: ManifestIntent[];
   width: number;
   height: number;
 }
@@ -75,6 +76,7 @@ const DESCRIPTORS: readonly AppDescriptor[] = [
         role: "editor",
       },
     ],
+    intents: [{ action: "text.edit", label: "Viết văn bản" }],
     width: 940,
     height: 640,
   },
@@ -168,6 +170,7 @@ export function nativeManifest(descriptor: AppDescriptor): ToolManifest {
     multiInstance: descriptor.multiInstance ?? true,
     supportsMobile: descriptor.supportsMobile === true,
     ...(descriptor.fileAssociations ? { fileAssociations: descriptor.fileAssociations } : {}),
+    ...(descriptor.intents ? { intents: descriptor.intents } : {}),
     permissions: { ui: true, notifications: true },
     limits: { maxMemoryBytes: 16_777_216, maxOpcodeCount: 1_000_000, timeoutMs: 5_000 },
     ui: {

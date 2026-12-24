@@ -9,6 +9,7 @@ import { OS_DIALOG } from "./dialog";
 import { OS_EDITOR } from "./editor";
 import { OS_ENV } from "./env";
 import { OS_FS } from "./filesystem";
+import { OS_INTENT } from "./intent";
 import { OS_KEYBOARD } from "./keyboard";
 import { OS_NET } from "./network";
 import { OS_SCHEDULE } from "./schedule";
@@ -22,6 +23,7 @@ export const SDK_MODULES: readonly AutolangModuleDef[] = [
   OS_CORE,
   OS_ASYNC,
   OS_STORAGE,
+  OS_INTENT,
   OS_TIME,
   OS_THEME,
   OS_SCHEDULER,

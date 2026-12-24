@@ -198,11 +198,16 @@ fun buildTodayView(
     hasConflict: Bool,
     conflictMessage: String,
     pastConflictDates: String[],
+    writingInEditor: Bool,
+    lateDate: String,
+    lateText: String,
     reviewError: String,
     reviewLoading: Bool,
     aiRemaining: Int,
     onTopicChange: (String) -> Void,
     onTextChange: (String) -> Void,
+    onWriteInEditor: () -> Void,
+    onDismissLate: () -> Void,
     onSave: () -> Void,
     onComplete: () -> Void,
     onReopen: () -> Void,
@@ -217,7 +222,7 @@ fun buildTodayView(
     val ratioRaw = words.toDouble() / minWords.toDouble()
     val ratio = if (ratioRaw > 1.0) 1.0 else ratioRaw
     val shortage = minWords - words
-    val canComplete = !isDone && shortage <= 0 && !hasConflict && todayLoaded
+    val canComplete = !isDone && shortage <= 0 && !hasConflict && todayLoaded && !writingInEditor
 
     var topNodes: Widget[] = [
         Row([
@@ -245,6 +250,19 @@ fun buildTodayView(
             tone = Tone.WARN,
             title = "Bản nháp ngày cũ có xung đột",
             message = "Các ngày có bản nháp khác với đám mây: " + joinedDates + ". Mở mục Lịch để chọn bản cần giữ."
+        ))
+    }
+
+    if (lateText != "") {
+        topNodes.add(Card(
+            title = "Bài viết xong sau khi ngày đã khóa",
+            subtitle = "Ngày " + formatDisplayDate(lateDate) + " đã khóa nên bài này không được ghi vào nhật ký. Hãy chép lại nếu bạn cần.",
+            children = [
+                TextArea(id = "journal.late", label = "Nội dung", value = lateText, rows = 6, readOnly = true, onChange = { v -> }),
+                Row([
+                    Button(id = "journal.dismissLate", label = "Bỏ bản này", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = onDismissLate)
+                ], gap = 8)
+            ]
         ))
     }
 
@@ -299,7 +317,7 @@ fun buildTodayView(
             value = entry.text,
             rows = 12,
             placeholder = "Viết suy nghĩ của bạn bằng tiếng Anh hoặc ngôn ngữ bạn muốn luyện...",
-            readOnly = isDone,
+            readOnly = isDone || writingInEditor,
             onChange = onTextChange
         ),
         Column([
@@ -340,6 +358,13 @@ fun buildTodayView(
                 onClick = onSave
             ),
             Button(
+                id = "journal.writeInEditor",
+                label = if (writingInEditor) "Mở lại Editor" else "Viết trong Editor",
+                tone = ButtonTone.SECONDARY,
+                disabled = !todayLoaded || hasConflict,
+                onClick = onWriteInEditor
+            ),
+            Button(
                 id = "journal.complete",
                 label = "Hoàn thành",
                 tone = ButtonTone.PRIMARY,
@@ -347,7 +372,9 @@ fun buildTodayView(
                 onClick = onComplete
             )
         ], gap = 8))
-        if (!todayLoaded && readError == "") {
+        if (writingInEditor) {
+            editorChildren.add(Muted("Bạn đang viết trong Editor. Bấm Xong ở đó để đưa bài về đây."))
+        } else if (!todayLoaded && readError == "") {
             editorChildren.add(Muted("Đang tải bài viết trên đám mây, nội dung bạn gõ được giữ tạm trên thiết bị."))
         } else if (shortage > 0) {
             editorChildren.add(Muted("Nút Hoàn thành đang khóa vì chưa đủ số từ tối thiểu (" + minWords.toString() + " từ)."))

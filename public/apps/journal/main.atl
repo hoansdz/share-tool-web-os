@@ -1,5 +1,6 @@
 @import("os/cloud")
 @import("os/ai")
+@import("os/intent")
 @import("ui/navigation")
 @import("ui/forms")
 @import("ui/data")
@@ -69,6 +70,9 @@ class JournalApp extends Application {
     var reviewErrors: Array<DateNote> = rememberSaveable("reviewErrors", [])
     var aiRemaining: Int = rememberSaveable("aiRemaining", -1)
     var aiRemainingLoaded: Bool = rememberSaveable("aiRemainingLoaded", false)
+
+    var lateDate: String = rememberSaveable("lateDate", "")
+    var lateText: String = rememberSaveable("lateText", "")
 
     var clockSync: ClockSyncState = emptyClockSync()
     var rebuildOp: RebuildOpState = emptyRebuildOp()
@@ -247,6 +251,11 @@ class JournalApp extends Application {
 
     fun bootApp(): Void {
         this.today = computeTodayFromDrift(this.driftMinutes)
+        val late = readLateText()
+        if (late != null) {
+            this.lateDate = late.date
+            this.lateText = late.text
+        }
         if (this.calendarMonth == "") {
             this.calendarMonth = monthOfDate(this.today)
         }
@@ -340,6 +349,8 @@ class JournalApp extends Application {
             this.handlePastUploadReadResult(id.substring(17, id.length()), result)
         } else if (id.startsWith("review:")) {
             this.handleReviewResult(id.substring(7, id.length()), result)
+        } else if (id.startsWith("write:")) {
+            this.handleEditorResult(id.substring(6, id.length()), result)
         } else if (id == "review-remaining") {
             this.handleReviewRemainingResult(result)
         }
@@ -937,6 +948,45 @@ class JournalApp extends Application {
         } else {
             this.saveStateText = "Chưa lưu lên đám mây."
         }
+    }
+
+    fun isWritingInEditor(): Bool {
+        return OsAsync.isPending("write:" + this.today)
+    }
+
+    fun writeInEditor(): Void {
+        if (this.checkRollover()) { return }
+        if (this.currentEntry.status == "done") { return }
+        val name = if (this.currentEntry.topic.trim() != "") this.currentEntry.topic else "Nhật ký " + formatDisplayDate(this.today)
+        OsIntent.editText("write:" + this.today, this.currentEntry.text, name, clampMinWords(this.currentEntry.minWords))
+    }
+
+    fun handleEditorResult(date: String, result: AsyncResult): Void {
+        if (!result.ok) {
+            if (result.code != "CANCELLED") {
+                Os.notify(result.error, Tone.WARN)
+            }
+            return
+        }
+        this.checkRollover()
+        if (date == this.today && this.currentEntry.status != "done") {
+            if (result.text != this.currentEntry.text) {
+                this.updateDraftField(this.currentEntry.topic, result.text)
+            }
+            return
+        }
+        // Bài của ngày đã khóa: không ghi vào nhật ký, nhưng giữ lại để người dùng chép.
+        this.lateText = if (this.lateText == "") result.text else this.lateText + "\n\n" + result.text
+        this.lateDate = date
+        if (!writeLateText(date, this.lateText, this.nowLocalStr())) {
+            Os.notify("Không lưu được bản viết muộn trên thiết bị, hãy chép lại ngay.", Tone.WARN)
+        }
+    }
+
+    fun dismissLateText(): Void {
+        removeLateText()
+        this.lateDate = ""
+        this.lateText = ""
     }
 
     fun handleAutosaveTick(): Void {
@@ -1607,11 +1657,16 @@ class JournalApp extends Application {
                 this.hasConflict,
                 this.conflictMessage,
                 this.pastConflictDates,
+                this.isWritingInEditor(),
+                this.lateDate,
+                this.lateText,
                 todayReviewError,
                 todayReviewLoading,
                 this.aiRemaining,
                 onTopicChange = { v -> self.updateDraftField(v, self.currentEntry.text) },
                 onTextChange = { v -> self.updateDraftField(self.currentEntry.topic, v) },
+                onWriteInEditor = { self.writeInEditor() },
+                onDismissLate = { self.dismissLateText() },
                 onSave = { self.requestManualSave() },
                 onComplete = { self.completeToday() },
                 onReopen = { self.reopenToday() },

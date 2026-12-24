@@ -108,7 +108,21 @@ function createJournalHarness(options: HarnessOptions = {}) {
     }
   };
 
+  const intents: Array<{ id: string; token: string; data: string }> = [];
+  const startIntent = (id: string, data: string) => {
+    const token = `t${intents.length}`;
+    asyncHost.startExternal(id, token);
+    intents.push({ id, token, data });
+  };
+
   const host: HostAPI = {
+    intent: {
+      start: (id, _action, data) => startIntent(id, data),
+      editText: (id, text, title, minWords) => startIntent(id, JSON.stringify({ text, title, minWords })),
+      request: () => null,
+      finish: () => undefined,
+      cancel: () => undefined,
+    },
     notify: (msg) => {
       notices.push(msg);
     },
@@ -402,6 +416,11 @@ function createJournalHarness(options: HarnessOptions = {}) {
     syncCloudCalls,
     syncAiCalls,
     notices,
+    intents,
+    settleIntent: async (result: { ok: boolean; text: string; error: string; code: string }) => {
+      asyncHost.settleExternal(intents[intents.length - 1].token, result);
+      await flushAsync();
+    },
     timerIds,
     readErrorPaths,
     writeErrorPaths,
@@ -812,6 +831,39 @@ describe("Nhật ký (journal) Autolang app", () => {
     expect(h.data.has("draft-2026-12-24.json")).toBe(true);
     expect(JSON.parse(h.data.get("draft-2026-12-24.json")!).text).toBe("Nội dung trước khi đóng");
     await h.asyncHost.shutdown();
+    h.dispose();
+  });
+
+  it("writes today's entry in the Editor, and never applies a result that comes back after midnight", async () => {
+    const h = createJournalHarness();
+    await h.boot();
+    const node = (id: string) => h.findNodes(h.getSchema().root, (item) => (item as { id?: string }).id === id)[0];
+    await h.dispatch("change", "journal.text", "Bản nháp");
+
+    await h.dispatch("click", "journal.writeInEditor");
+    expect(h.intents).toHaveLength(1);
+    expect(JSON.parse(h.intents[0].data)).toMatchObject({ text: "Bản nháp", minWords: 80 });
+    expect(node("journal.text")).toMatchObject({ readOnly: true });
+    await h.settleIntent({ ok: true, text: "Viết từ Editor", error: "", code: "" });
+    expect(node("journal.text")).toMatchObject({ value: "Viết từ Editor" });
+    expect(node("journal.text")).not.toHaveProperty("readOnly", true);
+
+    await h.dispatch("click", "journal.writeInEditor");
+    await h.settleIntent({ ok: false, text: "", error: "Đã huỷ", code: "CANCELLED" });
+    expect(node("journal.text")).toMatchObject({ value: "Viết từ Editor" });
+    expect(node("journal.text")).not.toHaveProperty("readOnly", true);
+
+    await h.dispatch("click", "journal.writeInEditor");
+    h.setServerClockUtc("2026-12-25T00:05:00.000Z");
+    await h.fireTimer("clock_tick");
+    await h.settleIntent({ ok: true, text: "Viết quá giờ", error: "", code: "" });
+    expect(node("journal.text")).toMatchObject({ value: "" });
+    expect(node("journal.late")).toMatchObject({ value: "Viết quá giờ" });
+    expect(JSON.stringify([...h.cloud.values()])).not.toContain("Viết quá giờ");
+    expect(h.data.has("late.json")).toBe(true);
+
+    await h.dispatch("click", "journal.dismissLate");
+    expect(h.data.has("late.json")).toBe(false);
     h.dispose();
   });
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { INTENT_ACTION_RE } from "./intent";
 
 /**
  * The manifest is the only thing the OS trusts about an app.
@@ -70,6 +71,15 @@ export const fileAssociationSchema = z
 
 export type FileAssociation = z.infer<typeof fileAssociationSchema>;
 
+export const manifestIntentSchema = z
+  .object({
+    action: z.string().max(64).regex(INTENT_ACTION_RE, "invalid intent action"),
+    label: z.string().min(1).max(64).optional(),
+  })
+  .strict();
+
+export type ManifestIntent = z.infer<typeof manifestIntentSchema>;
+
 export const toolManifestSchema = z
   .object({
     id: z.string().regex(/^[a-z0-9][a-z0-9-]{1,63}$/, "lowercase slug required"),
@@ -95,6 +105,7 @@ export const toolManifestSchema = z
     /** Khai báo ứng dụng có hỗ trợ giao diện điện thoại hay không; thiếu/false = không hỗ trợ. */
     supportsMobile: z.boolean().optional(),
     fileAssociations: z.array(fileAssociationSchema).max(16).optional(),
+    intents: z.array(manifestIntentSchema).max(8).optional(),
     permissions: permissionsSchema,
     limits: limitsSchema,
     ui: windowDefaultsSchema,

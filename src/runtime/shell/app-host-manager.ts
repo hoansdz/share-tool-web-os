@@ -28,8 +28,21 @@ import { HOME, isInside, joinPath, normalizeFsPath } from "@/lib/path";
 import { validateUiJson, validateUiSchema, type ToolEvent } from "@/runtime/contracts/ui";
 import { describeEventTarget } from "@/runtime/contracts/event-target";
 import { applyUIPatch } from "@/runtime/contracts/ui-patch";
+import type { IntentRequest } from "@/runtime/contracts/intent";
 import type { ToolManifest } from "@/runtime/contracts/manifest";
 import { canAppReadVirtualPath, relativeHomePath, resolveDefaultAppForFile, supportsMultipleInstances } from "@/runtime/shell/file-associations";
+import {
+  acknowledgeIntent,
+  cancelIntent,
+  cancelIntentFromCaller,
+  clearIntents,
+  connectIntents,
+  failIntentHandler,
+  finishIntent,
+  inOpenIntent,
+  intentInstanceClosed,
+  startIntent,
+} from "./intents";
 import { useAuthStore } from "@/store/auth-store";
 import { useSystemDialogStore } from "@/store/dialog-store";
 import { useOpenWithStore } from "@/store/open-with-store";
@@ -303,6 +316,26 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
       });
     },
 
+    onIntentStart(input) {
+      startIntent(instanceId, input);
+    },
+
+    onIntentCancel(input) {
+      cancelIntentFromCaller(instanceId, input.token);
+    },
+
+    onIntentFinish(text) {
+      void finishIntent(instanceId, text);
+    },
+
+    onIntentAbort() {
+      cancelIntent(instanceId);
+    },
+
+    onIntentAck(token, ok) {
+      acknowledgeIntent(instanceId, token, ok);
+    },
+
     onShortcuts(shortcuts) {
       useShellStore.getState().setInstanceShortcuts(instanceId, shortcuts);
     },
@@ -424,6 +457,7 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
       } else {
         notifySystem("error", `${manifest.name}: ${result.error.message}`);
       }
+      failIntentHandler(instanceId, result.error.message);
     },
 
     onScheduleSet(schedule) {
@@ -579,7 +613,7 @@ function findExistingWindows(appId: string) {
   const state = useShellStore.getState();
   return state.order
     .map((id) => state.windows[id])
-    .filter((win): win is NonNullable<typeof win> => Boolean(win && win.appId === appId))
+    .filter((win): win is NonNullable<typeof win> => Boolean(win && win.appId === appId && !win.intent))
     .sort((a, b) => b.z - a.z);
 }
 
@@ -592,6 +626,95 @@ function deliverFileToWindow(appId: string, instanceId: string, virtualPath: str
   }
   useOpenWithStore.getState().requestOpenFile(appId, virtualPath, instanceId);
 }
+
+async function launchIntentHandler(
+  appId: string,
+  request: IntentRequest,
+  onInstance: (instanceId: string) => void,
+): Promise<{ ok: true; instanceId: string } | { ok: false; error: string }> {
+  appId = editorAppId(appId);
+  const descriptor = getDescriptor(appId);
+  const shell = useShellStore.getState();
+  let manifest = shell.apps[appId] ?? (descriptor?.kind === "native" ? nativeManifest(descriptor) : undefined);
+
+  if (!manifest || descriptor?.kind !== "native") {
+    try {
+      manifest = await loadManifest(appId);
+      useShellStore.getState().registerApp(manifest);
+    } catch (cause) {
+      return { ok: false, error: cause instanceof Error ? cause.message : String(cause) };
+    }
+  }
+
+  const auth = useAuthStore.getState();
+  if (manifest.engine !== "native" && !auth.can("apps.runSandbox")) {
+    return { ok: false, error: "Tài khoản hiện tại không có quyền chạy công cụ sandbox." };
+  }
+
+  const mobileError = checkMobileSupport(manifest);
+  if (mobileError) {
+    return { ok: false, error: mobileError };
+  }
+
+  ensureFocusWatch();
+  const instanceId = `${appId}-intent-${++openCounter}`;
+  onInstance(instanceId);
+  useShellStore.getState().openWindow({
+    instanceId,
+    appId,
+    intent: true,
+    rect: centeredRect(descriptor?.width ?? manifest.ui.width ?? 560, descriptor?.height ?? manifest.ui.height ?? 520, openCounter),
+  });
+
+  try {
+    const pkg = await loadApp(appId);
+    const loadedManifest = pkg.manifest;
+    useShellStore.getState().registerApp(loadedManifest);
+    if (!useShellStore.getState().windows[instanceId]) {
+      return { ok: false, error: "Cửa sổ xử lý đã bị đóng." };
+    }
+    if (!descriptor) {
+      useShellStore.getState().setRect(instanceId, centeredRect(loadedManifest.ui.width, loadedManifest.ui.height, openCounter));
+    }
+    if (descriptor?.kind === "native" || loadedManifest.mode === "cli") {
+      useShellStore.getState().setStatus(instanceId, "ready");
+      return { ok: true, instanceId };
+    }
+    ensureFsWatch();
+    startSandbox(instanceId, pkg, undefined, request);
+    return { ok: true, instanceId };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    useShellStore.getState().closeWindow(instanceId);
+    return { ok: false, error: message };
+  }
+}
+
+connectIntents({
+  getUserId: () => sanitizeUserScopeId(useAuthStore.getState().user.id),
+  getApps: () => useShellStore.getState().apps,
+  getWindow: (id) => {
+    const win = useShellStore.getState().windows[id];
+    return win ? { appId: win.appId, title: win.title, intent: win.intent } : undefined;
+  },
+  isTerminal: (id) => Boolean(hosts.get(id)?.isTerminal),
+  launchHandler: launchIntentHandler,
+  closeInstance: (id) => closeApp(id),
+  focusInstance: (id) => useShellStore.getState().focusWindow(id),
+  postResult: (callerInstanceId, result) => {
+    hosts.get(callerInstanceId)?.sendIntentResult(result);
+  },
+  notifyError: (instanceId, message) => {
+    const win = useShellStore.getState().windows[instanceId];
+    const manifest = win ? useShellStore.getState().apps[win.appId] : undefined;
+    if (manifest) notifyFromApp(manifest, "error", message);
+    else notifySystem("error", message);
+  },
+  onSettled: (callerAppId, handlerAppId) => {
+    scheduleRefresh(callerAppId);
+    if (handlerAppId) scheduleRefresh(handlerAppId);
+  },
+});
 
 export async function openApp(appId: string, options: OpenAppOptions = {}): Promise<void> {
   appId = editorAppId(appId);
@@ -760,6 +883,7 @@ export async function refreshRunningApp(appId: string) {
           JSON.stringify(previous.modules) === JSON.stringify(next.modules)) continue;
       editorChanges.flush(id);
       if (useShellStore.getState().windows[id]?.dirty ||
+          inOpenIntent(id) ||
           useSystemDialogStore.getState().queue.some(dialog => dialog.instanceId === id)) {
         if (!deferred.has(host)) {
           deferred.add(host);
@@ -768,6 +892,10 @@ export async function refreshRunningApp(appId: string) {
         continue;
       }
       if (host.busy) {
+        scheduleRefresh(appId);
+        continue;
+      }
+      if (inOpenIntent(id)) {
         scheduleRefresh(appId);
         continue;
       }
@@ -795,7 +923,7 @@ export async function refreshRunningApp(appId: string) {
   }
 }
 
-function startSandbox(instanceId: string, pkg: SandboxPackage, launchPath?: string) {
+function startSandbox(instanceId: string, pkg: SandboxPackage, launchPath?: string, intentRequest?: IntentRequest) {
   const { manifest: loadedManifest, source, modules } = pkg;
   const auth = useAuthStore.getState();
   const userId = sanitizeUserScopeId(useAuthStore.getState().user.id);
@@ -821,7 +949,7 @@ function startSandbox(instanceId: string, pkg: SandboxPackage, launchPath?: stri
   hosts.set(instanceId, host);
   runningPackages.set(host, pkg);
   const permissionMap: Record<string, boolean> = { ...currentPermissions };
-  host.start(userId, launchPath ? relativeHomePath(launchPath) : undefined, permissionMap);
+  host.start(userId, launchPath ? relativeHomePath(launchPath) : undefined, permissionMap, undefined, intentRequest);
 }
 
 export async function openFileWithApp(
@@ -892,6 +1020,7 @@ export async function openFileWithDefault(filePath: string): Promise<boolean> {
 export function closeApp(windowOrInstanceId: string): void {
   const result = useShellStore.getState().closeWindowOnly(windowOrInstanceId);
   if (result.closedInstance && result.instanceId) {
+    intentInstanceClosed(result.instanceId);
     const host = hosts.get(result.instanceId);
     hosts.delete(result.instanceId);
     sequences.delete(result.instanceId);
@@ -1074,6 +1203,7 @@ export function dispatchToolEvent(
 }
 
 export function shutdownAll(): void {
+  clearIntents();
   for (const host of hosts.values()) host.shutdown();
   hosts.clear();
 }

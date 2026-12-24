@@ -44,6 +44,7 @@ async function boot(message: Extract<ShellToWorker, { kind: "boot" }>): Promise<
       incrementalUi: true,
       onTimer: queueTimerEvent,
       onAsyncResult: queueAsyncResult,
+      intentRequest: message.intentRequest,
       post,
     });
     if (message.terminal) {
@@ -139,7 +140,11 @@ function queueAsyncResult(deliver: AsyncDelivery): void {
       await deliver(async (id) => {
         outputBudget = 65536;
         const result = await app.dispatchEvent({ type: "asyncresult", nodeId: id, value: "", seq: 0 });
-        if (!result.ok) post({ kind: "run.result", result, background: true });
+        if (!result.ok) {
+          post({ kind: "run.result", result, background: true });
+          return false;
+        }
+        return true;
       });
     })
     .catch((error) => post({ kind: "run.result", result: internalResult(error), background: true }));
@@ -206,6 +211,9 @@ scope.onmessage = (event: MessageEvent<ShellToWorker>) => {
       break;
     case "schedule.sync":
       host?.setScheduleSnapshot(message.tasksJson);
+      break;
+    case "intent.result":
+      host?.handleIntentResult(message);
       break;
     case "state.snapshot":
       post({

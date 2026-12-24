@@ -1,4 +1,5 @@
 import type { TerminalLaunch, TerminalOutput } from "./messages";
+import type { IntentRequest } from "./intent";
 import type { HostFileSystem } from "./fs";
 import type { ToolEvent, UISchema } from "./ui";
 
@@ -223,6 +224,13 @@ export interface HostAPI {
   };
   /** Host calls that run in the background and report back with an `asyncresult` event. */
   async?: HostAsync;
+  intent?: {
+    start(requestId: string, action: string, dataJson: string, appId?: string): void;
+    editText(requestId: string, text: string, title?: string, minWords?: number): void;
+    request(): IntentRequest | null;
+    finish(text: string): void;
+    cancel(): void;
+  };
   ai?: {
     ask(prompt: string, system: string, maxTokens: number): string;
     askJson(prompt: string, system: string, maxTokens: number): string;

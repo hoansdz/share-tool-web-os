@@ -2,12 +2,19 @@ import type { HostAsync, HostAsyncCall, HostAsyncResult } from "../../contracts/
 import { runDeferred } from "./syncXhr";
 
 /** Calls `run` with the request id while the result is current, or not at all when the call was replaced. */
-export type AsyncDelivery = (run: (id: string) => Promise<void>) => Promise<void>;
+export type AsyncDelivery = (run: (id: string) => Promise<boolean | void>) => Promise<void>;
 
 interface Operation {
   request: HostAsyncCall;
   abort: AbortController;
   /** The app no longer wants the answer. */
+  dropped: boolean;
+}
+
+interface ExternalOperation {
+  id: string;
+  token: string;
+  onCancel?: () => void;
   dropped: boolean;
 }
 
@@ -31,6 +38,7 @@ export class AsyncRequests implements HostAsync {
   // Not a parameter property: the MCP worker runs these files with Node's type stripping.
   private readonly notify: (deliver: AsyncDelivery) => void;
   private readonly operations = new Set<Operation>();
+  private readonly externals = new Map<string, ExternalOperation>();
   /** Last write of each service; later calls to that service start after it. */
   private readonly lastWrite = new Map<string, { operation: Operation; done: Promise<void> }>();
   private result = NO_RESULT;
@@ -43,6 +51,9 @@ export class AsyncRequests implements HostAsync {
   start(request: HostAsyncCall): void {
     if (!request.id || request.id.length > MAX_ID_LENGTH) {
       throw new Error(`INVALID_ARGUMENT: Mã yêu cầu phải dài 1–${MAX_ID_LENGTH} ký tự.`);
+    }
+    if (this.hasExternalId(request.id)) {
+      throw new Error(`INVALID_ARGUMENT: Mã yêu cầu "${request.id}" đang được dùng cho một tác vụ khác.`);
     }
     const last = this.lastWrite.get(request.service)?.operation;
     for (const operation of [...this.operations]) {
@@ -65,14 +76,80 @@ export class AsyncRequests implements HostAsync {
     if (request.write) this.lastWrite.set(request.service, { operation, done });
   }
 
-  isPending(id: string): boolean {
-    for (const operation of this.operations) if (!operation.dropped && operation.request.id === id) return true;
+  startExternal(id: string, token: string, onCancel?: () => void): void {
+    if (!id || id.length > MAX_ID_LENGTH) {
+      throw new Error(`INVALID_ARGUMENT: Mã yêu cầu phải dài 1–${MAX_ID_LENGTH} ký tự.`);
+    }
+    if (this.hasExternalId(id)) {
+      throw new Error(`INVALID_ARGUMENT: Mã yêu cầu "${id}" đang được dùng cho một tác vụ khác.`);
+    }
+    this.externals.set(token, { id, token, onCancel, dropped: false });
+  }
+
+  hasExternalId(id: string): boolean {
+    for (const ext of this.externals.values()) {
+      if (!ext.dropped && ext.id === id) return true;
+    }
     return false;
+  }
+
+  findExternalTokenById(id: string): string | undefined {
+    for (const ext of this.externals.values()) {
+      if (!ext.dropped && ext.id === id) return ext.token;
+    }
+    return undefined;
+  }
+
+  hasOperationId(id: string): boolean {
+    for (const operation of this.operations) {
+      if (!operation.dropped && operation.request.id === id) return true;
+    }
+    return false;
+  }
+
+  /** Settles an external request identified by `token`; ignores unknown tokens. */
+  settleExternal(token: string, result: HostAsyncResult, onAck?: (ok: boolean) => void): void {
+    const ext = this.externals.get(token);
+    if (!ext) return;
+    if (ext.dropped || this.closing) {
+      this.externals.delete(token);
+      onAck?.(false);
+      return;
+    }
+    this.notify(async (run) => {
+      const wanted = !ext.dropped && !this.closing;
+      this.externals.delete(token);
+      if (!wanted) {
+        onAck?.(false);
+        return;
+      }
+      this.result = result;
+      let ok = false;
+      try {
+        const res = await run(ext.id);
+        ok = res !== false;
+      } catch {
+        ok = false;
+      } finally {
+        this.result = NO_RESULT;
+        onAck?.(ok);
+      }
+    });
+  }
+
+  isPending(id: string): boolean {
+    return this.hasOperationId(id) || this.hasExternalId(id);
   }
 
   /** A write that already started still finishes; only its result is dropped. */
   cancel(id: string): void {
     for (const operation of [...this.operations]) if (operation.request.id === id) this.drop(operation);
+    for (const [token, ext] of [...this.externals]) {
+      if (ext.id !== id || ext.dropped) continue;
+      ext.dropped = true;
+      this.externals.delete(token);
+      ext.onCancel?.();
+    }
   }
 
   current(): HostAsyncResult {
@@ -82,6 +159,7 @@ export class AsyncRequests implements HostAsync {
   /** Give up on reads and let writes finish, for as long as the shell allows. */
   async shutdown(): Promise<void> {
     this.closing = true;
+    this.externals.clear();
     for (const operation of this.operations) if (!operation.request.write) this.drop(operation);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const limit = new Promise<void>((resolve) => {

@@ -36,6 +36,7 @@ const CLIENT_ONLY_MODULES = new Set([
   "app/core",
   "app/terminal",
   "os/dialog",
+  "os/intent",
   "os/clipboard",
   "os/keyboard",
   "os/theme",
@@ -51,6 +52,7 @@ const CLIENT_ONLY_TOKEN_SPECS: Array<{ re: RegExp; label: string }> = [
   { re: /\bOsData\s*\./g, label: "OsData" },
   { re: /\bOsWindow\s*\./g, label: "OsWindow" },
   { re: /\bOsDialog\s*\./g, label: "OsDialog" },
+  { re: /\bOsIntent\s*\./g, label: "OsIntent" },
   { re: /\bRender\s*\(/g, label: "Render()" },
   { re: /\bModifier\s*\(/g, label: "Modifier()" },
 ];
