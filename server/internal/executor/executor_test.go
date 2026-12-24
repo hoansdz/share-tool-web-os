@@ -176,7 +176,7 @@ setOutput(getInput())
 		ScriptName:     "spin",
 		TaskName:       "spin1",
 		TimeoutSeconds: 10,
-		MaxOpcodeCount: 100_000_000,
+		MaxOpcodeCount: 4_000_000_000, // must not end the loop before the cancellation does
 		Source: `
 var i: Int = 0
 while (i >= 0) {
