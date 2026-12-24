@@ -96,7 +96,6 @@ export async function compileScheduleEntry(
         file: { enabled: false },
         http: { enabled: false },
       },
-      compatibility: { autoCloseBracketsOnEof: false },
     });
     compiler.setOnError((msg: string) => collected.push({ severity: "error", text: msg }));
     compiler.setOnWarning((msg: string) => collected.push({ severity: "warn", text: msg }));

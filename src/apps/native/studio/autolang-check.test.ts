@@ -194,7 +194,7 @@ class MetricsApp extends Application {
     expect(typeMeta === null || typeof typeMeta.name === "string").toBe(true);
   }, 30_000);
 
-  it("exposes 0.0.38 Language Intelligence capabilities and semantic APIs", async () => {
+  it("exposes 0.0.39 Language Intelligence capabilities and semantic APIs", async () => {
     const src = [
       "fun add(a: Int, b: Int): Int {",
       "    return a + b",

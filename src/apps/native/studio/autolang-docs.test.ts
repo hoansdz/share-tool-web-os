@@ -31,7 +31,7 @@ describe("Autolang docs in App Studio", () => {
   });
 
   it("includes lifecycle, compiler and integration guidance with valid JSON examples", () => {
-    for (const topic of ["onFileChanged", "onAsyncResult", "startAsync", "onOpenFile", "autolang-compiler 0.0.38", "/api/autolang/compile-all", "/api/mcp"]) {
+    for (const topic of ["onFileChanged", "onAsyncResult", "startAsync", "onOpenFile", "autolang-compiler 0.0.39", "/api/autolang/compile-all", "/api/mcp"]) {
       expect(text).toContain(topic);
     }
     for (const section of AUTOLANG_DOC_SECTIONS) {

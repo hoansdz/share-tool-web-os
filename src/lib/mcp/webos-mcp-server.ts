@@ -60,7 +60,7 @@ export const MCP_RESOURCE_DEFS = [
     uri: "webos://docs/autolang-guide",
     name: "WebOS Autolang Agent Guide",
     description:
-      "Hướng dẫn đầy đủ cho Agent viết ứng dụng Autolang: dịch vụ tĩnh Os*, enum, Widget, quy tắc compiler 0.0.38 và quy trình kiểm thử.",
+      "Hướng dẫn đầy đủ cho Agent viết ứng dụng Autolang: dịch vụ tĩnh Os*, enum, Widget, quy tắc compiler 0.0.39 và quy trình kiểm thử.",
     mimeType: "text/markdown",
   },
   {

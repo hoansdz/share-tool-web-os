@@ -35,7 +35,7 @@ export function buildDefaultProjectAgentsMd(engine: "autolang" | "quickjs" = "au
           "- Use `os.*` services declared in `manifest.json` permissions.",
         ]
       : [
-          "- This project uses the Autolang engine (`main.atl`, `autolang-compiler` 0.0.38 / Go `v0.0.5`).",
+          "- This project uses the Autolang engine (`main.atl`, `autolang-compiler` 0.0.39 / Go `v0.0.7`).",
           "- Use static `Os*` services and supported UI enums (`Tone`, `ButtonTone`, `SplitDirection`, etc.).",
           "- Read and write JSON through `@json` classes with `std/json`; never build JSON strings by hand. Fields that may be missing must be nullable.",
           "- In `schedule/`, declare `input`/`output` in the manifest, read `getInput()` fields directly and call `setOutput(...)` with named arguments or one `@json` object.",

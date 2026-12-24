@@ -4,7 +4,7 @@ go 1.23.0
 
 require (
 	github.com/SherClockHolmes/webpush-go v1.4.0
-	github.com/hoansdz/autolang-compiler v0.0.5
+	github.com/hoansdz/autolang-compiler v0.0.7
 	github.com/jackc/pgx/v5 v5.7.6
 )
 

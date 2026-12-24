@@ -780,7 +780,7 @@ https://<host>/?shared=calculator`,
   {
     id: "compiler",
     title: "Quy tắc biên dịch và JSON",
-    summary: "Các lưu ý khi dùng autolang-compiler 0.0.38 (Golang v0.0.5) với JSON, mảng đối tượng, chẩn đoán có cấu trúc và ngoại lệ runtime.",
+    summary: "Các lưu ý khi dùng autolang-compiler 0.0.39 (Golang v0.0.7) với JSON, mảng đối tượng, chẩn đoán có cấu trúc và ngoại lệ runtime.",
     blocks: [
       {
         kind: "bullets",
@@ -796,7 +796,7 @@ https://<host>/?shared=calculator`,
           "Lỗi UNCLOSED_BRACKET chỉ đúng dấu ngoặc chưa được đóng. Sửa lỗi này trước các lỗi khác trong cùng tệp.",
           "Cảnh báo UNDECLARED_ASSIGNMENT nghĩa là mã đang gán cho một tên chưa khai báo, thường do gõ sai. Sửa lại tên, hoặc viết var ten = ... nếu muốn tạo biến mới.",
           "Dùng Icons.CALENDAR, Icons.SAVE, Icons.TRASH... cho tham số icon: Button(\"Lưu\", icon = Icons.SAVE). Gõ sai tên icon, dù là hằng hay chuỗi, đều bị Build báo lỗi; với chuỗi, mã lỗi là UNKNOWN_ICON.",
-          "Compiler 0.0.38 / Go v0.0.5 cung cấp structured diagnostics (file, line, col, endLine, endCol, code, severity) và runtime exception kèm stack trace.",
+          "Compiler 0.0.39 / Go v0.0.7 cung cấp structured diagnostics (file, line, col, endLine, endCol, code, severity) và runtime exception kèm stack trace.",
         ],
       },
       {

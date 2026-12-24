@@ -1,6 +1,6 @@
 # WebOS Autolang Agent & MCP Specification Guide
 
-Tài liệu đặc tả ngữ cảnh chuẩn cho AI Agent, Skill hoặc MCP Server khi tạo mới, nâng cấp hoặc kiểm lỗi ứng dụng **Autolang** (`.atl`) chạy trên nền tảng WebOS. Ngôn ngữ và bề mặt SDK trong tài liệu này khớp 1-1 với bộ kiểm thử và trình biên dịch tích hợp (`autolang-compiler` 0.0.38).
+Tài liệu đặc tả ngữ cảnh chuẩn cho AI Agent, Skill hoặc MCP Server khi tạo mới, nâng cấp hoặc kiểm lỗi ứng dụng **Autolang** (`.atl`) chạy trên nền tảng WebOS. Ngôn ngữ và bề mặt SDK trong tài liệu này khớp 1-1 với bộ kiểm thử và trình biên dịch tích hợp (`autolang-compiler` 0.0.39).
 
 ---
 
@@ -250,9 +250,9 @@ Các hàm và overload dưới đây **sẽ báo lỗi biên dịch**, tuyệt �
 
 ---
 
-## 5. Quy tắc bắt buộc cho `autolang-compiler` 0.0.38
+## 5. Quy tắc bắt buộc cho `autolang-compiler` 0.0.39
 
-Các quy tắc dưới đây đã kiểm chứng trên `autolang-compiler` 0.0.38 (NPM/WASM) và v0.0.5 (Golang).
+Các quy tắc dưới đây đã kiểm chứng trên `autolang-compiler` 0.0.39 (NPM/WASM) và v0.0.7 (Golang).
 
 1. **Dữ liệu JSON luôn đi qua lớp `@json`**, không tự ghép chuỗi JSON và không tự viết hàm escape:
    - Đọc: `Json.decodeFromString<T>(raw)`, `Json.decodeArrayFromString<T>(raw)`, hoặc gán `val item: T = json` khi đã có `Json`.
@@ -307,7 +307,7 @@ Route Handler đặt tại `src/app/api/autolang/compile-all/route.ts` cho phép
 ### 6.3. Quy trình chuẩn dành cho Agent khi sửa hoặc tạo ứng dụng `.atl`
 
 1. Kiểm tra mục tiêu: GUI (`Application`), CLI (`TerminalApplication`), hay Hybrid; xác định quyền cần thiết cho `manifest.json`.
-2. Soạn mã chỉ dùng dịch vụ tĩnh `Os*`, enum chuẩn (`Tone`, `ButtonTone`, `SplitDirection`, `TreeNodeKind`, `ImageFit`, `FilePickerMode`), kiểu `Bool`, và tuân thủ đầy đủ các quy tắc `autolang-compiler` 0.0.38 ở mục 5.
+2. Soạn mã chỉ dùng dịch vụ tĩnh `Os*`, enum chuẩn (`Tone`, `ButtonTone`, `SplitDirection`, `TreeNodeKind`, `ImageFit`, `FilePickerMode`), kiểu `Bool`, và tuân thủ đầy đủ các quy tắc `autolang-compiler` 0.0.39 ở mục 5.
 3. Gửi mã qua `POST /api/autolang/compile-all` (hoặc `GET /api/autolang/compile-all` nếu sửa app có sẵn) để xác nhận `errorCount == 0` và `warningCount == 0`.
 4. Chạy `npm run test:autolang` và `npm run typecheck` để xác nhận không chỉ biên dịch sạch mà còn dựng schema giao diện hợp lệ khi chạy thực tế.
 

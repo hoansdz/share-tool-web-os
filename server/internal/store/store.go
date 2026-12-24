@@ -458,7 +458,7 @@ func ComputeDeploymentSourceHash(in CreateDeploymentInput) string {
 
 	compilerVer := in.CompilerVersion
 	if compilerVer == "" {
-		compilerVer = "0.0.38"
+		compilerVer = "0.0.39"
 	}
 	sdkVer := in.SDKVersion
 	if sdkVer == "" {
@@ -515,7 +515,7 @@ func (s *MemoryStore) CreateDeployment(in CreateDeploymentInput) (*Deployment, [
 	now := time.Now().UTC().Format(time.RFC3339)
 	compilerVer := in.CompilerVersion
 	if compilerVer == "" {
-		compilerVer = "0.0.38"
+		compilerVer = "0.0.39"
 	}
 	sdkVer := in.SDKVersion
 	if sdkVer == "" {
