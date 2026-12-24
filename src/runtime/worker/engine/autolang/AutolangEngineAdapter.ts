@@ -33,6 +33,7 @@ export class AutolangEngineAdapter implements RuntimeEngine {
         limits: {
           maxOpcodeCount: this.ctx.manifest.limits.maxOpcodeCount,
           maxMemoryBytes: this.ctx.manifest.limits.maxMemoryBytes,
+          enableGC: true,
         },
         libraries: {
           file: { enabled: false },

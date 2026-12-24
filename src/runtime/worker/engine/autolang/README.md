@@ -17,7 +17,7 @@ libraries: { file: { enabled: false }, http: { enabled: false } }
 
 Không gọi `loadBuiltInLibraries()`: file/http built-in bị tắt, tool chỉ thấy các module trong `framework/` và `sdk/`. WASM (~6.4 MB base64) nằm trong `dist/index.mjs` của package, nạp bằng `import()` động nên không nằm trên critical path của shell.
 
-Giới hạn: `maxOpcodeCount` + `maxMemoryBytes` từ manifest; exception lấy qua `compiler.hasException()`.
+Giới hạn: `maxOpcodeCount` + `maxMemoryBytes` từ manifest; exception lấy qua `compiler.hasException()`. `enableGC: true` cho phép thu hồi các đối tượng tham chiếu vòng khi sắp chạm giới hạn bộ nhớ (kiểm tra bằng `gc.test.ts`).
 
 ## ABI phải nhớ (0.0.31)
 

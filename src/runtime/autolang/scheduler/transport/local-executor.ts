@@ -96,6 +96,7 @@ export async function executeScheduleLocally(
       limits: {
         maxOpcodeCount: 5_000_000,
         maxMemoryBytes: 32 * 1024 * 1024,
+        enableGC: true,
       },
       libraries: {
         file: { enabled: false },

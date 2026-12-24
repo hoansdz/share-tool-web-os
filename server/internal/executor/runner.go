@@ -242,6 +242,7 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 	}
 	compiler.SetLimitOpcodeCount(maxOpcodes)
 	compiler.SetMaxManagedMemory(maxMem)
+	compiler.SetEnableGC(true)
 	compiler.SetExecutionTimeoutMs(uint32(timeoutSec * 1000))
 
 	var compileErrors []string
