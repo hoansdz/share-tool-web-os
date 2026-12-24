@@ -805,6 +805,7 @@ function NotificationsSettings() {
   const [subscribedHere, setSubscribedHere] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [enabling, setEnabling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -843,6 +844,7 @@ function NotificationsSettings() {
   const handleEnable = async () => {
     if (!config?.publicKey) return;
     setBusy(true);
+    setEnabling(true);
     setError(null);
     setStatusMessage(null);
     try {
@@ -855,6 +857,7 @@ function NotificationsSettings() {
       setError(cause instanceof Error ? cause.message : "Không bật được thông báo.");
     } finally {
       setBusy(false);
+      setEnabling(false);
     }
   };
 
@@ -937,6 +940,12 @@ function NotificationsSettings() {
         </section>
       ) : null}
 
+      {enabling ? (
+        <section role="status" className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-[13px] text-sky-900">
+          Hãy chọn Cho phép nếu trình duyệt hỏi, rồi giữ trang này mở. Lần đầu có thể mất vài phút trên mạng chậm.
+        </section>
+      ) : null}
+
       {statusMessage ? (
         <section role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-[13px] text-emerald-900">
           {statusMessage}
@@ -966,7 +975,7 @@ function NotificationsSettings() {
                 disabled={loading || busy || support !== "supported" || !config?.publicKey || permission === "denied"}
                 onClick={() => void handleEnable()}
               >
-                Bật thông báo
+                {enabling ? "Đang bật…" : "Bật thông báo"}
               </ToolButton>
             )}
             <ToolButton

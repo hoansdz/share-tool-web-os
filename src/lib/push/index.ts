@@ -23,8 +23,8 @@ export interface NotifyInboxItem {
   readAt?: string | null;
 }
 
-/** The production worker precaches the whole app before it becomes active. */
-const SW_READY_TIMEOUT_MS = 60_000;
+/** The production worker precaches the whole app (about 13 MB) before it becomes active; phones need time. */
+const SW_READY_TIMEOUT_MS = 180_000;
 
 export type PushSupportState =
   | "supported"

@@ -34,7 +34,7 @@ Tệp tin: thanh đường dẫn gộp chung với breadcrumb (tên thân thiệ
 
 Kho ứng dụng: ứng dụng đã có trong `shellApps` được tính là đã cài ngay cả khi thiếu bản ghi cài đặt; trước khi lượt kiểm tra đầu tiên hoàn tất, ứng dụng chưa xác định hiển thị nút bị vô hiệu "Đang kiểm tra…".
 
-Cài đặt → Thông báo: bật hoặc tắt thông báo cho thiết bị đang dùng, gửi thử, xem và gỡ các thiết bị đã bật. Trên iPhone và iPad phải thêm WebOS vào Màn hình chính trước.
+Cài đặt → Thông báo: bật hoặc tắt thông báo cho thiết bị đang dùng, gửi thử, xem và gỡ các thiết bị đã bật. Trên iPhone và iPad phải thêm WebOS vào Màn hình chính trước. Lần bật đầu tiên phải tải khoảng 13 MB nên màn hình báo “Đang bật…” và chờ tối đa 3 phút.
 
 ## Nhật ký hệ thống
 
