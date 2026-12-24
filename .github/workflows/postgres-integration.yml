@@ -48,7 +48,9 @@ jobs:
                    migrations/002_scheduler_engine.sql \
                    migrations/003_scheduler_server_modules.sql \
                    migrations/004_scheduler_upgrade.sql \
-                   migrations/005_scheduler_hardening.sql; do
+                   migrations/005_scheduler_hardening.sql \
+                   migrations/006_scheduler_ai_usage.sql \
+                   migrations/007_scheduler_notify.sql; do
             echo "Applying $f"
             psql -h 127.0.0.1 -U webos_test -d webos_scheduler_test -v ON_ERROR_STOP=1 -f "$f"
           done

@@ -53,6 +53,11 @@ type AIBridge interface {
 	Remaining(ctx context.Context, ownerID string) (int, error)
 }
 
+// NotifyBridge exposes host-managed OsNotify calls to enqueue device notifications.
+type NotifyBridge interface {
+	Send(ctx context.Context, ownerID, projectID, scriptName, runID, title, body, key string) (bool, error)
+}
+
 // RuntimeServices holds shared host-side services exposed to executor subprocesses
 // through permission-checked bidirectional JSONL RPC.
 type RuntimeServices struct {
@@ -62,6 +67,7 @@ type RuntimeServices struct {
 	HTTP       *httpguard.Client
 	Tasks      TaskBridge
 	AI         AIBridge
+	Notify     NotifyBridge
 }
 
 func hasPermission(perms []string, required string) bool {
@@ -138,6 +144,8 @@ func (s *RuntimeServices) handleRPC(
 		return s.handleTaskRPC(req, ownerID, rpc)
 	case "ai":
 		return s.handleAIRPC(ctx, req, ownerID, rpc)
+	case "notify":
+		return s.handleNotifyRPC(ctx, req, ownerID, projectID, rpc)
 	default:
 		return rpcErr(rpc.ID, fmt.Sprintf("Dịch vụ RPC không hỗ trợ: %s", rpc.Service))
 	}
@@ -233,6 +241,31 @@ func (s *RuntimeServices) handleAIRPC(ctx context.Context, req ExecutionRequest,
 		return rpcOK(rpc.ID, strconv.Itoa(rem))
 	default:
 		return rpcErr(rpc.ID, "Phương thức OsAi không hợp lệ: "+rpc.Method)
+	}
+}
+
+func (s *RuntimeServices) handleNotifyRPC(ctx context.Context, req ExecutionRequest, ownerID, projectID string, rpc *RPCRequest) RPCResponse {
+	if !hasPermission(req.Permissions, "notify") {
+		return rpcErr(rpc.ID, "PERMISSION_DENIED: Schedule chưa được cấp quyền notify")
+	}
+	if s.Notify == nil {
+		return rpcErr(rpc.ID, "NOTIFY_UNAVAILABLE: Dịch vụ OsNotify chưa sẵn sàng")
+	}
+	arg := func(i int) string {
+		if i < len(rpc.Args) {
+			return rpc.Args[i]
+		}
+		return ""
+	}
+	switch rpc.Method {
+	case "send":
+		queued, err := s.Notify.Send(ctx, ownerID, projectID, req.ScriptName, req.RunID, arg(0), arg(1), arg(2))
+		if err != nil {
+			return rpcErr(rpc.ID, err.Error())
+		}
+		return rpcOK(rpc.ID, strconv.FormatBool(queued))
+	default:
+		return rpcErr(rpc.ID, "Phương thức OsNotify không hợp lệ: "+rpc.Method)
 	}
 }
 

@@ -32,3 +32,5 @@ Mục Cài đặt đọc phiên bản WebOS từ trường `version` trong `pack
 Tệp tin: thanh đường dẫn gộp chung với breadcrumb (tên thân thiện cho các thư mục mặc định, giữ đường dẫn thật ở `title`); bấm vùng trống, nút "Nhập đường dẫn" hoặc `Ctrl+L` để nhập đường dẫn (`~`, tuyệt đối và tương đối). Bộ lọc không phân biệt dấu tiếng Việt. Kết quả đọc chậm của thư mục cũ không thay danh sách của thư mục đang mở.
 
 Kho ứng dụng: ứng dụng đã có trong `shellApps` được tính là đã cài ngay cả khi thiếu bản ghi cài đặt; trước khi lượt kiểm tra đầu tiên hoàn tất, ứng dụng chưa xác định hiển thị nút bị vô hiệu "Đang kiểm tra…".
+
+Cài đặt → Thông báo: bật hoặc tắt thông báo cho thiết bị đang dùng, gửi thử, xem và gỡ các thiết bị đã bật. Trên iPhone và iPad phải thêm WebOS vào Màn hình chính trước.

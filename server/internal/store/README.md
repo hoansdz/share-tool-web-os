@@ -13,3 +13,5 @@ Dùng PostgreSQL riêng cho kiểm thử, chạy `migrations/all_scheduler_migra
 `save_error.go`: đổi lỗi ghi bản triển khai (`SaveDeployment`) thành lời hướng dẫn cho chủ tài khoản.
 
 `EnqueueDueTasks` đọc hết các tác vụ đến hạn rồi mới ghi, vì một giao dịch pgx từ chối lệnh mới khi kết quả truy vấn còn mở. Tác vụ còn lượt đang chờ hoặc đang chạy thì chưa được xếp thêm lượt. Một tác vụ lỗi được ghi log và không làm hỏng các tác vụ khác.
+
+`notify.go`: khóa VAPID, thiết bị, hộp thư và hàng đợi gửi thông báo. `EnsureNotifySchema` tạo bảng khi máy chủ khởi động. `notify_shared_test.go` chạy cùng một bộ kiểm thử trên bộ nhớ và Postgres.

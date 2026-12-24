@@ -47,3 +47,7 @@ WebOS không tự cài template khi khởi động hoặc mở liên kết chia 
 "Đóng tất cả" trên desktop và thanh tác vụ hỏi lại khi còn cửa sổ chưa lưu. "Xóa ứng dụng" luôn hỏi lại.
 
 Menu của thanh tác vụ không lặp tên app khi tiêu đề cửa sổ đã bắt đầu bằng tên đó.
+
+## Thông báo trên thiết bị
+
+`MenuBar.tsx` tải hộp thư thông báo của lịch khi mở WebOS và khi quay lại tab. Bấm một thông báo mở app đã gửi nó. `DesktopShell.tsx` xử lý `/?open=<appId>` và tin nhắn từ service worker khi người dùng bấm thông báo của trình duyệt. `LoginScreen.tsx` chỉ giữ lại tham số `open` hợp lệ sau khi đăng nhập. Đăng xuất sẽ hủy đăng ký thông báo của thiết bị đó.

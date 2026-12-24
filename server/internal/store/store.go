@@ -354,6 +354,8 @@ type MemoryStore struct {
 	limits       SchedulerLimits
 	aiUsageMu    sync.Mutex
 	aiUsage      map[string]aiDayUsage
+	notifyMu     sync.Mutex
+	notify       *notifyMemoryState
 	logSeq       int64
 	runSeq       int64
 }

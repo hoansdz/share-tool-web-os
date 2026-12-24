@@ -29,11 +29,18 @@ if (process.env.NODE_ENV === "production") {
     publicExcludes: ["!noprecache/**/*", "!apps/**/*"],
     extendDefaultRuntimeCaching: true,
     workboxOptions: {
-      runtimeCaching: [{
-        urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname.startsWith("/apps/"),
-        handler: "NetworkFirst",
-        options: { cacheName: "webos-app-packages" },
-      }],
+      importScripts: ["/push-sw.js"],
+      runtimeCaching: [
+        {
+          urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname.startsWith("/api/"),
+          handler: "NetworkOnly",
+        },
+        {
+          urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname.startsWith("/apps/"),
+          handler: "NetworkFirst",
+          options: { cacheName: "webos-app-packages" },
+        },
+      ],
       skipWaiting: true,
       disableDevLogs: true,
       // Autolang WASM is embedded as base64 in one ~6.4MB chunk. It must be

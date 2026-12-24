@@ -531,6 +531,21 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 		}
 	}
 
+	if deps.NotifyExplicit {
+		if err := compiler.RegisterBuiltInLibrary(
+			"os/notify",
+			OsNotifyServerSDKSource,
+			autolang.LibraryConfig{AutoImport: false},
+			buildNotifyNatives(rpcCaller),
+		); err != nil {
+			res.Status = "FAILED"
+			res.Error = "Không thể đăng ký OsNotify SDK: " + err.Error()
+			res.Message = res.Error
+			res.DurationMs = time.Since(started).Milliseconds()
+			return res
+		}
+	}
+
 	serverSDK := strings.TrimSpace(req.ServerSDK)
 	if serverSDK == "" {
 		serverSDK = defaultUntypedServerSDK

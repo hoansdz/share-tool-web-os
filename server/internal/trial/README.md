@@ -11,3 +11,5 @@ Chạy thử mọi lịch của một bản triển khai, mỗi lịch một l�
 `trial_script_test.go` chạy script Autolang thật và cần CGO.
 
 When `Runner.HasAI` is true, trials use `ai.Fake` with each schedule's `manifest.test.ai` JSON fixture for `OsAi.askJson` and make no network or quota calls. When `HasAI` is false, `OsAi` fails with `AI_NOT_CONFIGURED`.
+
+Trials wire `notify.Fake` for `OsNotify`: it validates message rules, sends and stores nothing, and returns `true`.

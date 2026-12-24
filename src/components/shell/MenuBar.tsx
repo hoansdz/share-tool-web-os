@@ -5,6 +5,7 @@ import { Bell, LogOut, Maximize2, Minimize2, Search, Settings2, Trash2, UserRoun
 import { CloudSyncStatusBadge } from "@/components/cloud-sync-status";
 import { createClient } from "@/utils/supabase/client";
 import { ROLE_LABELS } from "@/lib/permissions";
+import { isValidAppId, unsubscribeThisDeviceBestEffort } from "@/lib/push";
 import { openApp } from "@/runtime/shell/app-host-manager";
 import { useAuthStore } from "@/store/auth-store";
 import { useNotificationStore } from "@/store/notification-store";
@@ -28,6 +29,14 @@ const FULL_DATE_FORMATTER = new Intl.DateTimeFormat("vi-VN", {
   day: "2-digit",
   month: "2-digit",
   year: "numeric",
+});
+
+const ITEM_TIME_FORMATTER = new Intl.DateTimeFormat("vi-VN", {
+  day: "2-digit",
+  month: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
 });
 
 const MenuBarClock = memo(function MenuBarClock() {
@@ -104,6 +113,27 @@ export const MenuBar = memo(function MenuBar() {
   }, []);
 
   useEffect(() => {
+    if (!signedIn) return;
+    void useNotificationStore.getState().syncFromServer({ force: true });
+
+    const onFocus = () => {
+      void useNotificationStore.getState().syncFromServer();
+    };
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: unknown } | null;
+      if (data && data.type === "webos:push") {
+        void useNotificationStore.getState().syncFromServer({ force: true });
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    navigator.serviceWorker?.addEventListener("message", onSwMessage);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      navigator.serviceWorker?.removeEventListener("message", onSwMessage);
+    };
+  }, [signedIn]);
+
+  useEffect(() => {
     if (!notifyOpen) return;
     useNotificationStore.getState().markAllRead();
     const onPointerDown = (event: PointerEvent) => {
@@ -142,6 +172,7 @@ export const MenuBar = memo(function MenuBar() {
         icon: LogOut,
         separatorBefore: true,
         async onSelect() {
+          await unsubscribeThisDeviceBestEffort(2000);
           try {
             const client = createClient();
             if (!client) throw new Error();
@@ -218,15 +249,49 @@ export const MenuBar = memo(function MenuBar() {
               <p className="py-9 text-center text-[11px] text-[var(--os-muted)]">Chưa có thông báo nào.</p>
             ) : (
               <ul className="os-scroll max-h-[min(27rem,75dvh)] space-y-1.5 overflow-y-auto">
-                {notifications.map((item) => (
-                  <li
-                    key={item.id}
-                    className="rounded-lg border border-[var(--os-line-soft)] bg-[var(--os-card-bg)] p-2 text-[11px]"
-                  >
-                    <div className="text-[10px] font-medium text-[var(--os-fg)]">{item.source}</div>
-                    <p className="mt-0.5 leading-snug text-[var(--os-fg)]">{item.message}</p>
-                  </li>
-                ))}
+                {notifications.map((item) => {
+                  const canOpen = isValidAppId(item.appId);
+                  const content = (
+                    <>
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="truncate font-semibold text-[var(--os-fg)]">
+                          {item.title || item.source}
+                        </span>
+                        <span className="shrink-0 tabular-nums text-[var(--os-muted)]">
+                          {ITEM_TIME_FORMATTER.format(new Date(item.createdAt))}
+                        </span>
+                      </div>
+                      {item.message ? (
+                        <p className="mt-0.5 leading-snug text-[var(--os-fg)]">{item.message}</p>
+                      ) : null}
+                      {item.title && item.source ? (
+                        <div className="mt-0.5 text-[10px] text-[var(--os-muted)]">{item.source}</div>
+                      ) : null}
+                    </>
+                  );
+                  return (
+                    <li
+                      key={item.id}
+                      className="rounded-lg border border-[var(--os-line-soft)] bg-[var(--os-card-bg)] text-[11px]"
+                    >
+                      {canOpen ? (
+                        <button
+                          type="button"
+                          className="w-full rounded-lg p-2 text-left hover:bg-[var(--os-line-soft)]/50"
+                          onClick={() => {
+                            useNotificationStore.getState().markItemRead(item.id);
+                            setNotifyOpen(false);
+                            if (item.appId) void openApp(item.appId);
+                          }}
+                        >
+                          {content}
+                        </button>
+                      ) : (
+                        <div className="p-2">{content}</div>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

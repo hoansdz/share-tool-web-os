@@ -3,6 +3,7 @@
 import packageInfo from "../../../package.json";
 import { useCallback, useEffect, useState } from "react";
 import {
+  Bell,
   Check,
   Database,
   Download,
@@ -49,17 +50,31 @@ import {
   type CloudStorageStatus,
 } from "@/lib/supabase-storage";
 import { formatBytes } from "@/lib/format";
+import {
+  NotifyApiError,
+  checkPushSupport,
+  getCurrentPushSubscription,
+  getNotifyConfig,
+  removeNotifyDevice,
+  sendTestNotification,
+  subscribeThisDevice,
+  syncPushSubscriptionIfKeyChanged,
+  unsubscribeThisDevice,
+  type NotifyConfig,
+  type PushSupportState,
+} from "@/lib/push";
 import { closeAllAppWindows, openApp, requestUninstallApp } from "@/runtime/shell/app-host-manager";
 import { useAuthStore } from "@/store/auth-store";
 import { ACCENTS, WALLPAPERS, useSettingsStore } from "@/store/settings-store";
 import { cn } from "@/lib/cn";
 import { Dialog, ToolButton } from "./ui";
 
-type Section = "appearance" | "account" | "apps" | "storage" | "about";
+type Section = "appearance" | "account" | "notifications" | "apps" | "storage" | "about";
 
 const SECTIONS: ReadonlyArray<{ id: Section; label: string; icon: typeof Palette }> = [
   { id: "appearance", label: "Giao diện", icon: Palette },
   { id: "account", label: "Tài khoản", icon: UserRound },
+  { id: "notifications", label: "Thông báo", icon: Bell },
   { id: "apps", label: "Ứng dụng", icon: Package },
   { id: "storage", label: "Bộ nhớ", icon: HardDrive },
   { id: "about", label: "Hệ thống", icon: Info },
@@ -451,6 +466,8 @@ export function SettingsApp() {
           </div>
         ) : null}
 
+        {section === "notifications" ? <NotificationsSettings /> : null}
+
         {section === "apps" ? (
           <div className="space-y-3">
             <header>
@@ -775,6 +792,230 @@ export function SettingsApp() {
           </div>
         </Dialog>
       ) : null}
+    </div>
+  );
+}
+
+function NotificationsSettings() {
+  const [support] = useState<PushSupportState>(() => checkPushSupport());
+  const [permission, setPermission] = useState<NotificationPermission | "unknown">(() =>
+    typeof Notification !== "undefined" ? Notification.permission : "unknown",
+  );
+  const [config, setConfig] = useState<NotifyConfig | null>(null);
+  const [subscribedHere, setSubscribedHere] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const loadState = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    if (typeof Notification !== "undefined") {
+      setPermission(Notification.permission);
+    }
+    try {
+      const data = await getNotifyConfig();
+      if (data.publicKey && support === "supported" && Notification.permission === "granted") {
+        await syncPushSubscriptionIfKeyChanged(data.publicKey).catch(() => false);
+      }
+      const sub = await getCurrentPushSubscription().catch(() => null);
+      setConfig(data);
+      setSubscribedHere(Boolean(sub));
+    } catch (cause) {
+      if (cause instanceof NotifyApiError && (cause.status === 401 || cause.status === 403)) {
+        setError("Hãy đăng nhập bằng tài khoản chủ sở hữu để dùng thông báo thiết bị.");
+      } else if (cause instanceof NotifyApiError && (cause.status === 404 || cause.status === 503)) {
+        setError("Máy chủ chưa bật dịch vụ thông báo.");
+      } else {
+        setError(cause instanceof Error ? cause.message : "Không thể kết nối tới máy chủ thông báo.");
+      }
+      setConfig(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [support]);
+
+  useEffect(() => {
+    void loadState();
+  }, [loadState]);
+
+  const handleEnable = async () => {
+    if (!config?.publicKey) return;
+    setBusy(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      await subscribeThisDevice(config.publicKey);
+      if (typeof Notification !== "undefined") setPermission(Notification.permission);
+      setStatusMessage("Đã bật thông báo trên thiết bị này.");
+      await loadState();
+    } catch (cause) {
+      if (typeof Notification !== "undefined") setPermission(Notification.permission);
+      setError(cause instanceof Error ? cause.message : "Không bật được thông báo.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDisable = async () => {
+    setBusy(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      await unsubscribeThisDevice();
+      setSubscribedHere(false);
+      setStatusMessage("Đã tắt thông báo trên thiết bị này.");
+      await loadState();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Không tắt được thông báo.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemoveDevice = async (id: string) => {
+    setBusy(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      await removeNotifyDevice(id);
+      setStatusMessage("Đã xóa thiết bị.");
+      await loadState();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Không xóa được thiết bị.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTest = async () => {
+    setBusy(true);
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const res = await sendTestNotification();
+      setStatusMessage(`Đã xếp hàng gửi thử tới ${res.queued} thiết bị.`);
+      await loadState();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Không gửi được thông báo thử.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <header>
+        <h1 className="text-xl font-semibold tracking-tight text-[var(--os-fg)]">Thông báo</h1>
+        <p className="text-[13px] text-slate-600">
+          Nhận thông báo từ các lịch chạy nền trên thiết bị này, kể cả khi đóng WebOS.
+        </p>
+      </header>
+
+      {support === "ios-needs-install" ? (
+        <section className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[13px] text-amber-900">
+          Trên iPhone/iPad, hãy mở menu Chia sẻ rồi chọn “Thêm vào Màn hình chính” trước khi bật thông báo.
+        </section>
+      ) : null}
+
+      {support === "unsupported" ? (
+        <section className="rounded-xl border border-slate-200 bg-white p-3 text-[13px] text-slate-700">
+          Trình duyệt này không hỗ trợ thông báo đẩy.
+        </section>
+      ) : null}
+
+      {support === "supported" && permission === "denied" ? (
+        <section className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[13px] text-amber-900">
+          Quyền thông báo đang bị trình duyệt chặn. Hãy mở cài đặt trang web trên trình duyệt để cho phép lại.
+        </section>
+      ) : null}
+
+      {error ? (
+        <section role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-[13px] text-rose-900">
+          {error}
+        </section>
+      ) : null}
+
+      {statusMessage ? (
+        <section role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-[13px] text-emerald-900">
+          {statusMessage}
+        </section>
+      ) : null}
+
+      <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[13px] font-semibold text-[var(--os-fg)]">Thiết bị này</h2>
+            <p className="text-xs text-slate-600">
+              {subscribedHere ? "Đang bật thông báo đẩy." : "Chưa bật thông báo đẩy."}
+              {config ? ` · Hôm nay: ${config.usedToday}/${config.dailyLimit}` : ""}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <ToolButton disabled={loading || busy} onClick={() => void loadState()}>
+              <RefreshCw className="size-3" aria-hidden /> Tải lại
+            </ToolButton>
+            {subscribedHere ? (
+              <ToolButton disabled={loading || busy} onClick={() => void handleDisable()}>
+                Tắt trên thiết bị này
+              </ToolButton>
+            ) : (
+              <ToolButton
+                tone="primary"
+                disabled={loading || busy || support !== "supported" || !config?.publicKey || permission === "denied"}
+                onClick={() => void handleEnable()}
+              >
+                Bật thông báo
+              </ToolButton>
+            )}
+            <ToolButton
+              disabled={loading || busy || !config || config.devices.length === 0}
+              onClick={() => void handleTest()}
+            >
+              Gửi thử
+            </ToolButton>
+          </div>
+        </div>
+      </section>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-3">
+        <h2 className="text-[13px] font-semibold text-[var(--os-fg)]">
+          Thiết bị đã đăng ký ({config?.devices.length ?? 0})
+        </h2>
+        {loading ? (
+          <p className="mt-2 text-xs text-slate-600">Đang tải…</p>
+        ) : !config || config.devices.length === 0 ? (
+          <p className="mt-2 text-xs text-slate-600">Chưa có thiết bị nào đăng ký nhận thông báo.</p>
+        ) : (
+          <ul className="mt-2 space-y-2">
+            {config.devices.map((device) => (
+              <li
+                key={device.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/70 p-2 text-[13px]"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium text-[var(--os-fg)]">{device.name || "Thiết bị"}</p>
+                  <p className="text-[11px] text-slate-500">
+                    Thêm lúc {new Date(device.createdAt).toLocaleString("vi-VN")}
+                    {device.lastAcceptedAt
+                      ? ` · Gần nhất ${new Date(device.lastAcceptedAt).toLocaleString("vi-VN")}`
+                      : ""}
+                    {device.lastError ? ` · Lỗi ${device.lastError}` : ""}
+                  </p>
+                </div>
+                <ToolButton
+                  tone="danger"
+                  disabled={busy}
+                  onClick={() => void handleRemoveDevice(device.id)}
+                >
+                  <Trash2 className="size-3" aria-hidden /> Xóa
+                </ToolButton>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

@@ -23,7 +23,8 @@ export type SchedulePermission =
   | "cloud.write"
   | "temp"
   | "cache"
-  | "ai";
+  | "ai"
+  | "notify";
 
 export type CompilerTarget = "client" | "schedule" | "shared" | "server";
 

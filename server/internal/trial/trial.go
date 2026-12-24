@@ -13,6 +13,7 @@ import (
 	"webos-autolang-scheduler/internal/cloud"
 	"webos-autolang-scheduler/internal/executor"
 	"webos-autolang-scheduler/internal/httpguard"
+	"webos-autolang-scheduler/internal/notify"
 	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
 	"webos-autolang-scheduler/internal/tempfs"
@@ -72,6 +73,7 @@ func (r *Runner) Run(ctx context.Context, in store.CreateDeploymentInput) []Fail
 		TempConfig: r.TempConfig,
 		HTTP:       r.HTTP,
 		Tasks:      worker.NewTaskBridge(st),
+		Notify:     fakeNotifyBridge{},
 	}
 	if r.HasCloud {
 		services.Cloud = cloud.NewMemoryBridge()
@@ -167,6 +169,12 @@ func (b fakeAIBridge) Ask(_ context.Context, _, scriptName, prompt, system strin
 
 func (b fakeAIBridge) Remaining(_ context.Context, _ string) (int, error) {
 	return b.fake.Remaining(), nil
+}
+
+type fakeNotifyBridge struct{ fake notify.Fake }
+
+func (b fakeNotifyBridge) Send(_ context.Context, _, _, _, _, title, body, key string) (bool, error) {
+	return b.fake.Send(title, body, key)
 }
 
 func wait(ctx context.Context, st store.Store, ownerID, runID string, limit time.Duration) string {

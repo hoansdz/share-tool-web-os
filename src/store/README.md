@@ -38,3 +38,7 @@ Các action mới: `openSecondaryWindow`, `closeWindowOnly`, `setWindowVisibilit
 ## Khôi phục kích thước cửa sổ
 
 `clampWindowsToViewport()` tính từ `unclampedRect ?? rect`, nên thu nhỏ trình duyệt nhiều lần rồi phóng to lại vẫn trả cửa sổ về kích thước ban đầu. `setRect()` và thao tác ghim cạnh xóa `unclampedRect`.
+
+## Thông báo từ lịch
+
+`notification-store.ts` gộp thông báo tạm của phiên đang mở với hộp thư trên máy chủ Scheduler (`/v1/notify/inbox`). Đánh dấu đã đọc và xóa được gửi lại máy chủ nên các thiết bị thấy cùng một danh sách.

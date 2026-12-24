@@ -607,3 +607,30 @@ func buildAINatives(call RPCCaller) map[string]any {
 		},
 	}
 }
+
+const OsNotifyServerSDKSource = `
+@native("__notify_send")
+fun __notify_send(title: String, body: String, key: String): Bool
+
+@no_constructor
+class OsNotify {
+    static fun send(title: String, body: String = "", key: String = ""): Bool {
+        return __notify_send(title, body, key)
+    }
+}
+`
+
+func buildNotifyNatives(call RPCCaller) map[string]any {
+	return map[string]any{
+		"__notify_send": func(title, body, key string) (bool, error) {
+			if call == nil {
+				return false, errors.New("NOTIFY_UNAVAILABLE: Dịch vụ OsNotify chưa sẵn sàng")
+			}
+			raw, err := call("notify", "send", title, body, key)
+			if err != nil {
+				return false, err
+			}
+			return raw == "true", nil
+		},
+	}
+}

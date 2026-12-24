@@ -31,3 +31,5 @@ services:
         value: "50"
       - key: AI_BASE_URL
         value: https://api.vilao.ai/v1
+      - key: SCHEDULER_NOTIFY_SUBJECT
+        value: https://share-tool-web-os.vercel.app

@@ -20,6 +20,7 @@ import (
 	"webos-autolang-scheduler/internal/executor"
 	"webos-autolang-scheduler/internal/httpguard"
 	"webos-autolang-scheduler/internal/monitor"
+	"webos-autolang-scheduler/internal/notify"
 	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
 	"webos-autolang-scheduler/internal/tempfs"
@@ -234,6 +235,28 @@ func Run() {
 		log.Printf("[scheduler-server] OsAi disabled (%s)", aiSvc.DisabledReason())
 	}
 
+	var notifySvc *notify.Service
+	var notifyBridge executor.NotifyBridge
+	if ns, ok := st.(notify.Store); ok {
+		initCtx, cancelInit := context.WithTimeout(context.Background(), 15*time.Second)
+		if err := ns.EnsureNotifySchema(initCtx); err != nil {
+			log.Printf("[scheduler-server] OsNotify disabled (schema error): %v", err)
+		} else {
+			cand := notify.FromEnv(ns)
+			if err := cand.Init(initCtx); err != nil {
+				log.Printf("[scheduler-server] OsNotify disabled (init error): %v", err)
+			} else {
+				notifySvc = cand
+				notifySvc.Start(acceptCtx)
+				notifyBridge = notifyServiceBridge{svc: notifySvc}
+				log.Printf("[scheduler-server] OsNotify enabled (%d notifications a day)", notifySvc.DailyLimit)
+			}
+		}
+		cancelInit()
+	} else {
+		log.Printf("[scheduler-server] OsNotify disabled (store does not support notifications)")
+	}
+
 	procExec := executor.NewProcessExecutor(executorPath)
 	procExec.Args = executorArgs
 	procExec.Services = &executor.RuntimeServices{
@@ -243,6 +266,7 @@ func Run() {
 		HTTP:       httpguard.NewClient(),
 		Tasks:      worker.NewTaskBridge(st),
 		AI:         aiBridge,
+		Notify:     notifyBridge,
 	}
 
 	pool := worker.NewPool(
@@ -263,6 +287,7 @@ func Run() {
 	apiSrv := api.NewServer(st, tokens)
 	apiSrv.Cache = cacheStore
 	apiSrv.AI = aiSvc
+	apiSrv.Notify = notifySvc
 	apiSrv.Dispatcher = disp
 	apiSrv.Monitor = resMonitor
 	apiSrv.AllowedOrigins = parseCORSOrigins()
@@ -328,4 +353,10 @@ func (b aiServiceBridge) Remaining(ctx context.Context, ownerID string) (int, er
 		return 0, err
 	}
 	return usage.Remaining, nil
+}
+
+type notifyServiceBridge struct{ svc *notify.Service }
+
+func (b notifyServiceBridge) Send(ctx context.Context, ownerID, projectID, scriptName, runID, title, body, key string) (bool, error) {
+	return b.svc.Send(ctx, ownerID, projectID, scriptName, runID, title, body, key)
 }

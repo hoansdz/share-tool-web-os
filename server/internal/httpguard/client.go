@@ -318,6 +318,35 @@ func (c *Client) resolveAndValidateHost(
 	return addrs[0].IP, nil
 }
 
+// NewPublicDialContext returns a DialContext that resolves hosts and refuses
+// loopback, private, link-local, multicast, unspecified, and CGNAT addresses.
+func NewPublicDialContext(timeout time.Duration, resolver *net.Resolver) func(context.Context, string, string) (net.Conn, error) {
+	if resolver == nil {
+		resolver = net.DefaultResolver
+	}
+	dialer := &net.Dialer{
+		Timeout:   timeout,
+		KeepAlive: 0,
+	}
+	client := &Client{Resolver: resolver}
+	return func(dialCtx context.Context, network, addr string) (net.Conn, error) {
+		host, port, splitErr := net.SplitHostPort(addr)
+		if splitErr != nil {
+			return nil, fmt.Errorf("địa chỉ không hợp lệ: %w", splitErr)
+		}
+		targetIP, ipErr := client.resolveAndValidateHost(dialCtx, resolver, host, false)
+		if ipErr != nil {
+			return nil, ipErr
+		}
+		return dialer.DialContext(dialCtx, network, net.JoinHostPort(targetIP.String(), port))
+	}
+}
+
+// IsRestrictedIP reports whether ip belongs to a non-public range blocked by SSRF guards.
+func IsRestrictedIP(ip net.IP) bool {
+	return isRestrictedIP(ip)
+}
+
 func isRestrictedIP(ip net.IP) bool {
 	if ip == nil {
 		return true

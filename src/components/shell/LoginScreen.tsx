@@ -3,6 +3,7 @@
 import { Command, Eye, EyeOff } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { DesktopShell, type InitialUserPayload } from "./DesktopShell";
+import { isValidAppId } from "@/lib/push";
 import { createClient, restoreBrowserUser } from "@/utils/supabase/client";
 
 export function LoginScreen() {
@@ -65,7 +66,9 @@ function LoginForm({ failed }: { failed: boolean }) {
           : register ? "Không thể tạo tài khoản. Hãy kiểm tra email và thử mật khẩu mạnh hơn."
           : "Không thể đăng nhập. Vui lòng thử lại sau.");
       } else if (data.session) {
-        window.location.replace("/");
+        // Keep only the app a notification asked to open; anything else in the address is dropped.
+        const appId = new URLSearchParams(window.location.search).get("open");
+        window.location.replace(isValidAppId(appId) ? `/?open=${encodeURIComponent(appId)}` : "/");
         return;
       } else {
         form.reset();

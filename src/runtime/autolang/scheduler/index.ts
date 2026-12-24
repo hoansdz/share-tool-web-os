@@ -11,6 +11,7 @@ export * from "./sdk/client/os-scheduler";
 export * from "./sdk/server/os-task";
 export * from "./sdk/server/os-http";
 export * from "./sdk/shared/os-ai";
+export * from "./sdk/shared/os-notify";
 export * from "./compiler/target-compiler";
 export * from "./transport/local-executor";
 export * from "./transport/http-transport";

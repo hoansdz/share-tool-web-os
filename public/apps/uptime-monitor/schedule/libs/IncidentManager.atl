@@ -1,5 +1,6 @@
 // Server-only incident lifecycle manager using OsCloud
 @import("std/json")
+@import("os/notify")
 @import("shared/models")
 
 class LoadIncidentsResult(
@@ -25,12 +26,23 @@ fun loadServerIncidents(): LoadIncidentsResult {
     }
 }
 
-fun saveServerIncidents(items: Array<IncidentRecord>): Void {
+fun saveServerIncidents(items: Array<IncidentRecord>): Bool {
     try {
         val payload: String = Json.encodeToString(items)
         OsCloud.writeText("uptime/incidents.json", payload)
+        return true
     } catch (e) {
         OsTask.log("Không thể lưu incident lên OsCloud")
+        return false
+    }
+}
+
+// A failed notification must not fail the check itself.
+fun notifyDevices(title: String, body: String, key: String): Void {
+    try {
+        OsNotify.send(title, body, key)
+    } catch (e) {
+        OsTask.log("Không gửi được thông báo tới thiết bị")
     }
 }
 
@@ -66,13 +78,17 @@ fun updateIncidentForCheck(
                 existing.reason = reason
             }
             incidents[openIndex] = existing
+            saveServerIncidents(incidents)
         } else {
             val suffix = if (runId != "") "-" + runId else ""
             val incId = "inc-" + monitorId + "-" + timestampMs.toString() + suffix
             val incReason = if (reason != "") reason else "DOWN"
             incidents.add(IncidentRecord(incId, monitorId, monitorName, timestampMs, 0, 1, incReason, "OPEN"))
+            // Unsaved incidents get a new id on the next check, so notifying now would repeat every time.
+            if (saveServerIncidents(incidents)) {
+                notifyDevices(monitorName + " ngừng hoạt động", "Lý do: " + incReason, incId + ":open")
+            }
         }
-        saveServerIncidents(incidents)
         return
     }
 
@@ -81,6 +97,10 @@ fun updateIncidentForCheck(
         existing.status = "RESOLVED"
         existing.resolvedAt = timestampMs
         incidents[openIndex] = existing
-        saveServerIncidents(incidents)
+        if (saveServerIncidents(incidents)) {
+            val minutes: Int = (timestampMs - existing.startedAt) / 60000
+            val lasted = if (minutes < 1) "dưới 1 phút" else minutes.toString() + " phút"
+            notifyDevices(monitorName + " đã hoạt động lại", "Gián đoạn " + lasted, existing.id + ":resolved")
+        }
     }
 }

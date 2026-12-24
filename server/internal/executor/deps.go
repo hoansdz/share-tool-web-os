@@ -8,20 +8,22 @@ import (
 // SDKDependencies describes which optional server SDKs are actually used by a
 // deployment (either via explicit `@import("os/...")` or legacy symbol usage).
 type SDKDependencies struct {
-	NeedCache     bool
-	NeedTemp      bool
-	NeedCloud     bool
-	NeedHttp      bool
-	NeedAI        bool
-	CacheExplicit bool
-	TempExplicit  bool
-	CloudExplicit bool
-	HttpExplicit  bool
-	AIExplicit    bool
+	NeedCache      bool
+	NeedTemp       bool
+	NeedCloud      bool
+	NeedHttp       bool
+	NeedAI         bool
+	NeedNotify     bool
+	CacheExplicit  bool
+	TempExplicit   bool
+	CloudExplicit  bool
+	HttpExplicit   bool
+	AIExplicit     bool
+	NotifyExplicit bool
 }
 
 var (
-	sdkImportRe = regexp.MustCompile(`@import\s*\(\s*"(os/(?:cache|temp|cloud|http|ai))"\s*\)`)
+	sdkImportRe = regexp.MustCompile(`@import\s*\(\s*"(os/(?:cache|temp|cloud|http|ai|notify))"\s*\)`)
 	reOsCache   = regexp.MustCompile(`\bOsCache\s*\.`)
 	reOsTemp    = regexp.MustCompile(`\bOsTemp\s*\.`)
 	reOsCloud   = regexp.MustCompile(`\bOsCloud\s*\.`)
@@ -170,6 +172,9 @@ func AnalyzeSDKDependencies(entry string, shared map[string]string, server map[s
 			case "os/ai":
 				deps.NeedAI = true
 				deps.AIExplicit = true
+			case "os/notify":
+				deps.NeedNotify = true
+				deps.NotifyExplicit = true
 			}
 		}
 		// Legacy compatibility fallback: register when symbol is referenced without explicit @import

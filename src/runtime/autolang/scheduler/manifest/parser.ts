@@ -23,6 +23,7 @@ export const ALLOWED_PERMISSIONS = new Set<SchedulePermission>([
   "temp",
   "cache",
   "ai",
+  "notify",
 ]);
 
 export interface ManifestParseResult {

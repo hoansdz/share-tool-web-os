@@ -86,6 +86,10 @@ const OS_AI_COMPLETIONS: SchedulerCompletionItem[] = [
   { label: "remaining", detail: "(): Int", insertText: "remaining()", kind: "method", permission: "ai", documentation: "Trả về số lượt gọi AI còn lại trong ngày." },
 ];
 
+const OS_NOTIFY_COMPLETIONS: SchedulerCompletionItem[] = [
+  { label: "send", detail: "(title: String, body: String = \"\", key: String = \"\"): Bool", insertText: "send(", kind: "method", permission: "notify", documentation: "Đưa thông báo vào hàng đợi gửi tới thiết bị đã đăng ký. Cần quyền notify; trả true nếu đã xếp hàng, false nếu trùng key." },
+];
+
 const OS_SCHEDULER_COMPLETIONS: SchedulerCompletionItem[] = [
   { label: "list", detail: "(script: String = \"\"): String", insertText: "list(", kind: "method" },
   { label: "get", detail: "(script: String, taskName: String): String", insertText: "get(", kind: "method" },
@@ -154,6 +158,7 @@ export function getSchedulerCompletions(
     if (/\bOsCache\.\s*$/.test(prefixBeforeCursor)) return OS_CACHE_COMPLETIONS;
     if (/\bOsCloud\.\s*$/.test(prefixBeforeCursor)) return OS_CLOUD_COMPLETIONS;
     if (/\bOsAi\.\s*$/.test(prefixBeforeCursor)) return OS_AI_COMPLETIONS;
+    if (/\bOsNotify\.\s*$/.test(prefixBeforeCursor)) return OS_NOTIFY_COMPLETIONS;
 
     if (isScheduleEntry) {
       const scriptName = normFile.slice("schedule/".length).replace(/\.atl$/i, "");

@@ -91,6 +91,13 @@ func TestOpenAPIContractMatchesRoutes(t *testing.T) {
 		"/v1/events":             {"get"},
 		"/v1/ai/ask":             {"post"},
 		"/v1/ai/usage":           {"get"},
+		"/v1/notify/config":      {"get"},
+		"/v1/notify/subscribe":   {"post"},
+		"/v1/notify/unsubscribe": {"post"},
+		"/v1/notify/test":        {"post"},
+		"/v1/notify/inbox":       {"get"},
+		"/v1/notify/read":        {"post"},
+		"/v1/notify/clear":       {"post"},
 	}
 
 	if len(doc.Paths) != len(expected) {

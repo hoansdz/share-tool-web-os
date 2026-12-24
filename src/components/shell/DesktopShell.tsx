@@ -4,6 +4,7 @@ import { useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Eye, EyeOff, FolderCode, LayoutGrid, Maximize2, Minimize2, Minus, Settings2, Sparkles, SquareTerminal } from "lucide-react";
 import { Toaster } from "@/components/notifications/Toaster";
 import { isMobileViewport } from "@/lib/mobile-support";
+import { isValidAppId } from "@/lib/push";
 import { useMediaQuery } from "@/lib/use-media-query";
 import type { UserRole } from "@/lib/permissions";
 import { bootstrapShell, minimizeAllWindows, openApp, shutdownAll } from "@/runtime/shell/app-host-manager";
@@ -55,7 +56,37 @@ function Shell({ initialUser }: { initialUser: InitialUserPayload | null }) {
       useAuthStore.getState().setSupabaseUser(initialUser);
     }
 
-    void bootstrapShell({ autoOpen: !isMobileViewport() });
+    const openIfInstalled = (appId: unknown) => {
+      if (!isValidAppId(appId)) return;
+      if (!useShellStore.getState().apps[appId]) return;
+      void openApp(appId);
+    };
+
+    const bootPromise = bootstrapShell({ autoOpen: !isMobileViewport() });
+    let active = true;
+
+    const params = new URLSearchParams(window.location.search);
+    const openParam = params.get("open");
+    if (openParam !== null) {
+      void bootPromise.then(() => {
+        if (!active) return;
+        openIfInstalled(openParam);
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.delete("open");
+        window.history.replaceState(window.history.state, "", `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`);
+      });
+    }
+
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: unknown; appId?: unknown } | null;
+      if (!data || data.type !== "webos:open-app") return;
+      void bootPromise.then(() => {
+        if (!active) return;
+        openIfInstalled(data.appId);
+      });
+    };
+    navigator.serviceWorker?.addEventListener("message", onSwMessage);
+
     const stopCapture = installErrorCapture();
 
     const supabase = createClient();
@@ -132,6 +163,8 @@ function Shell({ initialUser }: { initialUser: InitialUserPayload | null }) {
     window.addEventListener("pagehide", onPageHide);
     const stopUnloadGuard = warnBeforeUnload(() => hasUnsavedWindow(useShellStore.getState().windows));
     return () => {
+      active = false;
+      navigator.serviceWorker?.removeEventListener("message", onSwMessage);
       stopCapture();
       subscription?.unsubscribe();
       window.removeEventListener("keydown", onKeyDown);

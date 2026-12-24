@@ -9,3 +9,5 @@ ProcessExecutor khởi động tiến trình con với môi trường giới h�
 `OsAi` (`@import("os/ai")`) runs over the same host RPC channel with permission `ai`. Native functions return Go errors so Autolang scripts receive catchable exceptions formatted as `CODE: message`. `ProcessExecutor` passes a context bounded by `timeoutSeconds` (without the 5 second grace buffer) to `handleRPC` so waiting AI calls stay cancellable.
 
 Every host RPC needs an `OwnerID`. A run without one is refused instead of falling back to a shared default owner.
+
+`OsNotify` (`@import("os/notify")`, explicit import required) runs over the host RPC channel with permission `notify` and always derives owner, project, script, and run identity from `ExecutionRequest`.

@@ -14,6 +14,7 @@
 - Thống kê uptime 24 giờ, 7 ngày, 30 ngày, độ trễ trung bình, P50, P95 và độ phủ giám sát (monitoring coverage).
 - Quản lý sự cố tự động (mở khi xác nhận ngừng hoạt động, gộp số lần lỗi liên tiếp, đóng khi phục hồi).
 - Biểu đồ phản hồi (`Chart(ChartType.AREA)`) và dải trạng thái uptime (`Sparkline`).
+- Báo tới điện thoại và máy tính đã bật thông báo khi một sự cố mở ra và khi dịch vụ chạy lại, kể cả lúc WebOS đang đóng (`OsNotify`, mỗi sự cố chỉ báo một lần cho mỗi thay đổi).
 - Tích hợp Notification Center của WebOS và lưu lịch sử thông báo cục bộ.
 
 ## Cấu trúc dự án
@@ -45,6 +46,7 @@ public/apps/uptime-monitor/
 - `cloud.read`, `cloud.write`: lưu trạng thái và lịch sử sự cố qua `OsCloud` khi backend cấu hình Supabase.
 - `network` (trong `schedule/checkMonitor.manifest.json`): cho phép Scheduler Server gửi yêu cầu GET/HEAD qua `OsHttp`.
 - `cache` (trong `schedule/checkMonitor.manifest.json`): lưu trạng thái gần nhất vào `OsCache`.
+- `notify` (trong `schedule/checkMonitor.manifest.json`): gửi thông báo tới thiết bị của bạn.
 
 ## Chính sách lưu trữ dữ liệu
 

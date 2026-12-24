@@ -1059,6 +1059,91 @@
           "503": { "description": "Không thể kiểm tra hạn mức AI (AI_UNAVAILABLE)" }
         }
       }
+    },
+    "/v1/notify/config": {
+      "get": {
+        "operationId": "getNotifyConfig",
+        "summary": "Lấy khóa công khai VAPID, danh sách thiết bị và hạn mức thông báo trong ngày",
+        "responses": {
+          "200": { "description": "Cấu hình thông báo của tài khoản" },
+          "401": { "description": "Chưa xác thực hoặc token không hợp lệ" },
+          "503": { "description": "Dịch vụ thông báo chưa sẵn sàng (NOTIFY_UNAVAILABLE)" }
+        }
+      }
+    },
+    "/v1/notify/subscribe": {
+      "post": {
+        "operationId": "subscribeNotifyDevice",
+        "summary": "Đăng ký thiết bị nhận thông báo đẩy Web Push",
+        "responses": {
+          "200": { "description": "Thông tin thiết bị đã đăng ký (không chứa endpoint/keys)" },
+          "400": { "description": "Dữ liệu không hợp lệ (NOTIFY_INVALID)" },
+          "401": { "description": "Chưa xác thực hoặc token không hợp lệ" },
+          "409": { "description": "Vượt giới hạn thiết bị hoặc xung đột tài khoản (NOTIFY_DEVICE_LIMIT / NOTIFY_CONFLICT)" },
+          "503": { "description": "Dịch vụ thông báo chưa sẵn sàng (NOTIFY_UNAVAILABLE)" }
+        }
+      }
+    },
+    "/v1/notify/unsubscribe": {
+      "post": {
+        "operationId": "unsubscribeNotifyDevice",
+        "summary": "Hủy đăng ký thiết bị nhận thông báo đẩy",
+        "responses": {
+          "200": { "description": "Đã hủy đăng ký thiết bị" },
+          "400": { "description": "Thiếu id hoặc endpoint (NOTIFY_INVALID)" },
+          "401": { "description": "Chưa xác thực hoặc token không hợp lệ" },
+          "404": { "description": "Không tìm thấy thiết bị (NOTIFY_NOT_FOUND)" },
+          "503": { "description": "Dịch vụ thông báo chưa sẵn sàng (NOTIFY_UNAVAILABLE)" }
+        }
+      }
+    },
+    "/v1/notify/test": {
+      "post": {
+        "operationId": "sendTestNotification",
+        "summary": "Xếp hàng một thông báo thử nghiệm tới các thiết bị của tài khoản",
+        "responses": {
+          "200": { "description": "Số thiết bị đã xếp hàng" },
+          "400": { "description": "Chưa có thiết bị nào đăng ký (NOTIFY_NO_DEVICE)" },
+          "401": { "description": "Chưa xác thực hoặc token không hợp lệ" },
+          "429": { "description": "Đã đạt giới hạn thông báo trong ngày (NOTIFY_LIMIT)" },
+          "503": { "description": "Dịch vụ thông báo chưa sẵn sàng (NOTIFY_UNAVAILABLE)" }
+        }
+      }
+    },
+    "/v1/notify/inbox": {
+      "get": {
+        "operationId": "listNotifyInbox",
+        "summary": "Lấy danh sách thông báo gần đây chưa bị xóa",
+        "responses": {
+          "200": { "description": "Danh sách thông báo" },
+          "400": { "description": "Tham số limit không hợp lệ (NOTIFY_INVALID)" },
+          "401": { "description": "Chưa xác thực hoặc token không hợp lệ" },
+          "503": { "description": "Dịch vụ thông báo chưa sẵn sàng (NOTIFY_UNAVAILABLE)" }
+        }
+      }
+    },
+    "/v1/notify/read": {
+      "post": {
+        "operationId": "markNotifyRead",
+        "summary": "Đánh dấu thông báo đã đọc",
+        "responses": {
+          "200": { "description": "Đã cập nhật trạng thái đọc" },
+          "400": { "description": "Thiếu danh sách ids hoặc all (NOTIFY_INVALID)" },
+          "401": { "description": "Chưa xác thực hoặc token không hợp lệ" },
+          "503": { "description": "Dịch vụ thông báo chưa sẵn sàng (NOTIFY_UNAVAILABLE)" }
+        }
+      }
+    },
+    "/v1/notify/clear": {
+      "post": {
+        "operationId": "clearNotifyInbox",
+        "summary": "Ẩn toàn bộ thông báo khỏi hộp thư (soft clear)",
+        "responses": {
+          "200": { "description": "Đã dọn hộp thư thông báo" },
+          "401": { "description": "Chưa xác thực hoặc token không hợp lệ" },
+          "503": { "description": "Dịch vụ thông báo chưa sẵn sàng (NOTIFY_UNAVAILABLE)" }
+        }
+      }
     }
   },
   "components": {

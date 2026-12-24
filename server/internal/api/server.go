@@ -14,6 +14,7 @@ import (
 	"webos-autolang-scheduler/internal/cache"
 	"webos-autolang-scheduler/internal/cron"
 	"webos-autolang-scheduler/internal/monitor"
+	"webos-autolang-scheduler/internal/notify"
 	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
 	"webos-autolang-scheduler/internal/tempfs"
@@ -24,6 +25,7 @@ type Server struct {
 	Store          store.Store
 	Cache          cache.Store
 	AI             *ai.Service
+	Notify         *notify.Service
 	AuthTokens     map[string]string // bearer token -> ownerId
 	Dispatcher     *scheduler.Dispatcher
 	Monitor        *monitor.Monitor
@@ -198,6 +200,15 @@ func (s *Server) registerRoutes() {
 	// OsAi gateway
 	s.mux.HandleFunc("POST /v1/ai/ask", s.withAuth(s.handleAIAsk))
 	s.mux.HandleFunc("GET /v1/ai/usage", s.withAuth(s.handleAIUsage))
+
+	// Web Push device notifications
+	s.mux.HandleFunc("GET /v1/notify/config", s.withAuth(s.handleNotifyConfig))
+	s.mux.HandleFunc("POST /v1/notify/subscribe", s.withAuth(s.handleNotifySubscribe))
+	s.mux.HandleFunc("POST /v1/notify/unsubscribe", s.withAuth(s.handleNotifyUnsubscribe))
+	s.mux.HandleFunc("POST /v1/notify/test", s.withAuth(s.handleNotifyTest))
+	s.mux.HandleFunc("GET /v1/notify/inbox", s.withAuth(s.handleNotifyInbox))
+	s.mux.HandleFunc("POST /v1/notify/read", s.withAuth(s.handleNotifyRead))
+	s.mux.HandleFunc("POST /v1/notify/clear", s.withAuth(s.handleNotifyClear))
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, ownerID string) {

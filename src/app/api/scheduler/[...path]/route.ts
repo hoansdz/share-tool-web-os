@@ -8,12 +8,19 @@ const DEFAULT_BASE_URL = "https://share-tool-web-os.onrender.com";
 const REQUEST_TIMEOUT_MS = 25_000;
 const AI_ASK_TIMEOUT_MS = 50_000;
 const AI_ASK_MAX_BYTES = 256 * 1024;
+const NOTIFY_MAX_BYTES = 16 * 1024;
 /** A deployment first runs every schedule once on the server (at most 100 seconds). */
 const DEPLOY_TIMEOUT_MS = 115_000;
 export const maxDuration = 120;
 
+const PRIVATE_NO_STORE = { "Cache-Control": "private, no-store" };
+
 function isAiRoute(segments: string[]): boolean {
   return segments.length >= 2 && segments[0] === "v1" && segments[1] === "ai";
+}
+
+function isNotifyRoute(segments: string[]): boolean {
+  return segments.length >= 2 && segments[0] === "v1" && segments[1] === "notify";
 }
 
 function isAllowedPath(segments: string[], method: string): boolean {
@@ -28,6 +35,21 @@ function isAllowedPath(segments: string[], method: string): boolean {
       ((method === "POST" && segments[2] === "ask") ||
         (method === "GET" && segments[2] === "usage"))
     );
+  }
+  if (section === "notify") {
+    if (segments.length !== 3) return false;
+    const action = segments[2];
+    if (method === "GET") return action === "config" || action === "inbox";
+    if (method === "POST") {
+      return (
+        action === "subscribe" ||
+        action === "unsubscribe" ||
+        action === "test" ||
+        action === "read" ||
+        action === "clear"
+      );
+    }
+    return false;
   }
   return (
     section === "execute" ||
@@ -48,6 +70,10 @@ function getServerConfig() {
   return { baseUrl, token };
 }
 
+function jsonNoStore(body: unknown, status: number): NextResponse {
+  return NextResponse.json(body, { status, headers: PRIVATE_NO_STORE });
+}
+
 async function proxyRequest(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> },
@@ -55,7 +81,7 @@ async function proxyRequest(
   const { path } = await context.params;
   const method = req.method.toUpperCase();
   if (!isAllowedPath(path, method)) {
-    return NextResponse.json({ error: "Đường dẫn Scheduler API không hợp lệ" }, { status: 400 });
+    return jsonNoStore({ error: "Đường dẫn Scheduler API không hợp lệ" }, 400);
   }
 
   const { baseUrl, token } = getServerConfig();
@@ -63,14 +89,15 @@ async function proxyRequest(
   const isEvents = path.length === 2 && path[0] === "v1" && path[1] === "events";
   const isAi = isAiRoute(path);
   const isAiAsk = isAi && method === "POST" && path[2] === "ask";
+  const isNotify = isNotifyRoute(path);
 
   const routeLabel = `${method} /${path.join("/")}`;
 
   if (!isHealth && !token) {
     console.warn(`[scheduler-proxy] 503 ${routeLabel}: missing SCHEDULER_API_TOKEN`);
-    return NextResponse.json(
+    return jsonNoStore(
       { error: "Chưa cấu hình SCHEDULER_API_TOKEN trên server WebOS" },
-      { status: 503 },
+      503,
     );
   }
 
@@ -79,16 +106,16 @@ async function proxyRequest(
     const client = await createClient();
     if (!owner || !client) {
       console.warn(`[scheduler-proxy] 503 ${routeLabel}: missing SCHEDULER_OWNER_ID or auth client`);
-      return NextResponse.json({ error: "Scheduler owner not configured" }, { status: 503 });
+      return jsonNoStore({ error: "Scheduler owner not configured" }, 503);
     }
     const { data, error } = await client.auth.getUser();
     if (error || !data.user) {
       console.warn(`[scheduler-proxy] 401 ${routeLabel}: sign in required`);
-      return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+      return jsonNoStore({ error: "Sign in required" }, 401);
     }
     if (data.user.id !== owner) {
       console.warn(`[scheduler-proxy] 403 ${routeLabel}: user does not match SCHEDULER_OWNER_ID`);
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+      return jsonNoStore({ error: "Forbidden" }, 403);
     }
   }
 
@@ -104,23 +131,32 @@ async function proxyRequest(
 
   let body: string | undefined;
   if (method !== "GET" && method !== "HEAD" && method !== "DELETE") {
-    if (isAiAsk) {
+    const maxBytes = isAiAsk ? AI_ASK_MAX_BYTES : isNotify ? NOTIFY_MAX_BYTES : 0;
+    if (maxBytes > 0) {
       const contentLength = Number(req.headers.get("content-length") ?? 0);
-      if (Number.isFinite(contentLength) && contentLength > AI_ASK_MAX_BYTES) {
+      if (Number.isFinite(contentLength) && contentLength > maxBytes) {
         console.warn(`[scheduler-proxy] 413 ${routeLabel}`);
-        return NextResponse.json(
-          { error: "AI_INPUT_TOO_LARGE: Nội dung yêu cầu AI vượt quá 256 KB." },
-          { status: 413 },
+        return jsonNoStore(
+          {
+            error: isNotify
+              ? "NOTIFY_INVALID: Dữ liệu gửi lên vượt quá 16 KB."
+              : "AI_INPUT_TOO_LARGE: Nội dung yêu cầu AI vượt quá 256 KB.",
+          },
+          413,
         );
       }
     }
     headers["Content-Type"] = "application/json";
     body = await req.text();
-    if (isAiAsk && Buffer.byteLength(body, "utf8") > AI_ASK_MAX_BYTES) {
+    if (maxBytes > 0 && Buffer.byteLength(body, "utf8") > maxBytes) {
       console.warn(`[scheduler-proxy] 413 ${routeLabel}`);
-      return NextResponse.json(
-        { error: "AI_INPUT_TOO_LARGE: Nội dung yêu cầu AI vượt quá 256 KB." },
-        { status: 413 },
+      return jsonNoStore(
+        {
+          error: isNotify
+            ? "NOTIFY_INVALID: Dữ liệu gửi lên vượt quá 16 KB."
+            : "AI_INPUT_TOO_LARGE: Nội dung yêu cầu AI vượt quá 256 KB.",
+        },
+        413,
       );
     }
   }
@@ -164,7 +200,7 @@ async function proxyRequest(
 
     const text = await upstream.text();
     if (upstream.status >= 400) {
-      if (isAi) {
+      if (isAi || isNotify) {
         console.warn(`[scheduler-proxy] ${upstream.status} ${routeLabel}`);
       } else {
         console.warn(
@@ -175,39 +211,56 @@ async function proxyRequest(
     const contentType = upstream.headers.get("content-type") || "application/json; charset=utf-8";
     return new Response(text, {
       status: upstream.status,
-      headers: { "Content-Type": contentType },
+      headers: {
+        "Content-Type": contentType,
+        ...PRIVATE_NO_STORE,
+      },
     });
   } catch (err) {
     const isAbort = err instanceof Error && err.name === "AbortError";
     if (isAi) {
       if (isAbort && !timedOut && req.signal.aborted) {
         console.warn(`[scheduler-proxy] 499 ${routeLabel}`);
-        return new Response(null, { status: 499 });
+        return new Response(null, { status: 499, headers: PRIVATE_NO_STORE });
       }
       if (isAbort) {
         console.error(`[scheduler-proxy] 504 ${routeLabel}`);
-        return NextResponse.json(
+        return jsonNoStore(
           { error: "AI_TIMEOUT: Dịch vụ AI phản hồi quá chậm." },
-          { status: 504 },
+          504,
         );
       }
       console.error(`[scheduler-proxy] 502 ${routeLabel}`);
-      return NextResponse.json(
+      return jsonNoStore(
         { error: "AI_UNAVAILABLE: Không thể kết nối tới dịch vụ AI." },
-        { status: 502 },
+        502,
+      );
+    }
+    if (isNotify) {
+      if (isAbort) {
+        console.error(`[scheduler-proxy] 504 ${routeLabel}`);
+        return jsonNoStore(
+          { error: "NOTIFY_UNAVAILABLE: Dịch vụ thông báo phản hồi quá chậm." },
+          504,
+        );
+      }
+      console.error(`[scheduler-proxy] 502 ${routeLabel}`);
+      return jsonNoStore(
+        { error: "NOTIFY_UNAVAILABLE: Không thể kết nối tới dịch vụ thông báo." },
+        502,
       );
     }
     if (isAbort) {
       console.error(`[scheduler-proxy] 504 ${routeLabel}: upstream timeout after ${timeoutMs}ms`);
-      return NextResponse.json(
+      return jsonNoStore(
         { error: "Dịch vụ Scheduler phản hồi quá chậm hoặc đang khởi động lại" },
-        { status: 504 },
+        504,
       );
     }
     console.error(`[scheduler-proxy] 502 ${routeLabel}:`, err instanceof Error ? err.message : String(err));
-    return NextResponse.json(
+    return jsonNoStore(
       { error: "Không thể kết nối tới dịch vụ Scheduler" },
-      { status: 502 },
+      502,
     );
   } finally {
     if (timer) clearTimeout(timer);

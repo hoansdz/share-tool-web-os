@@ -1,0 +1,146 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+
+const mockGetUser = vi.fn();
+vi.mock("@/utils/supabase/server", () => ({
+  createClient: async () => ({
+    auth: {
+      getUser: mockGetUser,
+    },
+  }),
+}));
+
+import { DELETE, GET, POST } from "./route";
+
+function makeReq(path: string, init: { method?: string; body?: string; headers?: Record<string, string> } = {}) {
+  const url = `http://localhost:3000/api/scheduler/${path}`;
+  return new NextRequest(url, {
+    method: init.method ?? "GET",
+    body: init.body,
+    headers: init.headers,
+  });
+}
+
+function makeCtx(path: string) {
+  return {
+    params: Promise.resolve({ path: path.split("?")[0].split("/").filter(Boolean) }),
+  };
+}
+
+describe("/api/scheduler/[...path] notify proxy", () => {
+  const ownerId = "a41439fe-3096-402b-873b-6c577daf454c";
+
+  beforeEach(() => {
+    vi.stubEnv("SCHEDULER_BASE_URL", "https://scheduler.example");
+    vi.stubEnv("SCHEDULER_API_TOKEN", "secret-token");
+    vi.stubEnv("SCHEDULER_OWNER_ID", ownerId);
+    mockGetUser.mockResolvedValue({ data: { user: { id: ownerId } }, error: null });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    mockGetUser.mockReset();
+  });
+
+  it("allows only listed method/path pairs under v1/notify", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+
+    for (const path of ["v1/notify/config", "v1/notify/inbox?limit=20"]) {
+      const res = await GET(makeReq(path), makeCtx(path));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+    }
+
+    for (const path of [
+      "v1/notify/subscribe",
+      "v1/notify/unsubscribe",
+      "v1/notify/test",
+      "v1/notify/read",
+      "v1/notify/clear",
+    ]) {
+      const res = await POST(makeReq(path, { method: "POST", body: "{}" }), makeCtx(path));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+    }
+
+    const wrongMethodGet = await GET(makeReq("v1/notify/subscribe"), makeCtx("v1/notify/subscribe"));
+    expect(wrongMethodGet.status).toBe(400);
+    expect(wrongMethodGet.headers.get("cache-control")).toBe("private, no-store");
+
+    const wrongMethodPost = await POST(makeReq("v1/notify/config", { method: "POST", body: "{}" }), makeCtx("v1/notify/config"));
+    expect(wrongMethodPost.status).toBe(400);
+
+    const wrongMethodDelete = await DELETE(makeReq("v1/notify/clear", { method: "DELETE" }), makeCtx("v1/notify/clear"));
+    expect(wrongMethodDelete.status).toBe(400);
+
+    const unknownPath = await POST(makeReq("v1/notify/send", { method: "POST", body: "{}" }), makeCtx("v1/notify/send"));
+    expect(unknownPath.status).toBe(400);
+
+    const nestedPath = await GET(makeReq("v1/notify/config/extra"), makeCtx("v1/notify/config/extra"));
+    expect(nestedPath.status).toBe(400);
+
+    expect(fetchMock).toHaveBeenCalledTimes(7);
+  });
+
+  it("enforces 16 KB body limit on POST v1/notify/* routes", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    const bigBody = JSON.stringify({ endpoint: "https://fcm.googleapis.com/" + "a".repeat(17 * 1024) });
+    const res = await POST(
+      makeReq("v1/notify/subscribe", { method: "POST", body: bigBody }),
+      makeCtx("v1/notify/subscribe"),
+    );
+    expect(res.status).toBe(413);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const headerBig = await POST(
+      makeReq("v1/notify/subscribe", {
+        method: "POST",
+        body: "{}",
+        headers: { "content-length": String(17 * 1024) },
+      }),
+      makeCtx("v1/notify/subscribe"),
+    );
+    expect(headerBig.status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not log upstream response text for notify errors", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ error: "SENSITIVE_SECRET_TOKEN_XYZ" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const res = await POST(
+      makeReq("v1/notify/subscribe", { method: "POST", body: "{}" }),
+      makeCtx("v1/notify/subscribe"),
+    );
+    expect(res.status).toBe(400);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(String(warnSpy.mock.calls[0]?.[0])).toBe("[scheduler-proxy] 400 POST /v1/notify/subscribe");
+    expect(JSON.stringify(warnSpy.mock.calls)).not.toContain("SENSITIVE_SECRET_TOKEN_XYZ");
+  });
+
+  it("returns private, no-store on auth and upstream errors", async () => {
+    mockGetUser.mockResolvedValue({ data: { user: null }, error: null });
+    const unauth = await GET(makeReq("v1/notify/config"), makeCtx("v1/notify/config"));
+    expect(unauth.status).toBe(401);
+    expect(unauth.headers.get("cache-control")).toBe("private, no-store");
+
+    mockGetUser.mockResolvedValue({ data: { user: { id: "other-user" } }, error: null });
+    const forbidden = await GET(makeReq("v1/notify/config"), makeCtx("v1/notify/config"));
+    expect(forbidden.status).toBe(403);
+    expect(forbidden.headers.get("cache-control")).toBe("private, no-store");
+  });
+});
