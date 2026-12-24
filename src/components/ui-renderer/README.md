@@ -7,6 +7,7 @@
 Bộ kết xuất mở rộng được tách mô-đun dưới `src/components/ui-renderer/design-system/` và định kiểu qua `src/app/design-system.css` (token sáng/tối + container queries):
 
 - `icons.tsx` / `types.ts`: danh sách biểu tượng an toàn (bổ sung nhóm biểu tượng ghi chú/soạn thảo/tác vụ như `pin`, `pin-off`, `bold`, `italic`, `heading`, `quote`, `table`, `list-checks`, `list-ordered`, `webhook`, `wifi`, `sun`, `moon`, ...), ánh xạ kiểu và kích thước cho `ButtonTone` (7 giá trị) và `ButtonSize`.
+  Thêm icon mới: thêm tên vào `src/runtime/contracts/icon-names.ts` rồi khai báo hình trong `ICON_MAP`; thiếu một trong hai thì TypeScript báo lỗi.
 - `child-key.ts` (thư mục cha): key React cho danh sách con; id trùng được thêm hậu tố thay vì làm React lẫn các dòng.
 - `NavigationWidgets.tsx`: `sidebar`, `navigationrail`, `bottomnavigation`, `drawer`, `appbar`, `menubar`, `segmentedcontrol`, `breadcrumb`, `pagination`, `stepper`.
 - `LayoutWidgets.tsx`: `stack`, `wrap`, `center`, `align`, `box`, `aspectratio`, `responsivelayout`, `adaptivescaffold` (hỗ trợ `sidebarFooter`, `activeBar`, ghim `bottomBar` toàn chiều ngang; `body` chỉ gắn một lần, CSS chọn thanh điều hướng theo cỡ khung nên đổi cỡ không mất nội dung đang nhập), `resizablesplit` (hỗ trợ `minFirstWidth`/`maxFirstWidth`), `section`, `stickyheader`.

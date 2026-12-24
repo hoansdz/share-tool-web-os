@@ -101,6 +101,7 @@ Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studi
 - Thư viện SDK được nạp với `checkOnly: true`, nên việc kiểm mã không cần hàm native giả.
 - `autolang-brackets.ts` báo ngoặc chưa đóng ngay tại dấu mở, mã lỗi `UNCLOSED_BRACKET`. Compiler báo thiếu `}` ở dòng 1 hoặc cuối tệp, và báo thiếu `)` ở các dấu `}` phía sau.
 - `autolang-undeclared.ts` cảnh báo `UNDECLARED_ASSIGNMENT` khi mã gán cho một tên chưa khai báo, kèm tên gần giống nếu có. Compiler lặng lẽ tạo biến mới trong trường hợp này, nên `cuont = 2` biên dịch được mà `count` không đổi. Bộ quét bỏ qua lớp có lớp cha không tìm thấy và dự án có tệp chưa đóng ngoặc.
+- `autolang-icons.ts` báo lỗi `UNKNOWN_ICON` khi một widget nhận tên icon không tồn tại, kèm tên gần giống nếu có. Danh sách widget có icon được đọc từ chính mã SDK; tên tính lúc chạy không kiểm được.
 - Khi kiểm mã app và lịch, `autoCloseBracketsOnEof` được tắt. Compiler mặc định bật tùy chọn này để tự đóng khối còn mở ở cuối tệp; tệp bị cắt cụt khi đó biên dịch được nhưng app mở lên trống.
 - `checkAutolangPartial()` kiểm mã đang viết dở bằng `checkPartialScript`: chỉ báo lỗi chắc chắn sai và trả về các khối còn mở. Không dùng cho tệp trong `schedule/`.
 - `autolang-check.worker.ts` và `autolang-check-client.ts` chuyển toàn bộ các truy vấn ngữ nghĩa sang Web Worker.

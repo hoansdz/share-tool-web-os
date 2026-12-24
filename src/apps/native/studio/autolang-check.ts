@@ -28,6 +28,7 @@ import {
 import { buildAnalysisShadow, matchingClose } from "./autolang-analysis-shadow";
 import { locateUnclosedBrackets } from "./autolang-brackets";
 import { maskAutolangSource } from "./autolang-source-mask";
+import { findUnknownIcons } from "./autolang-icons";
 import { findUndeclaredAssignments } from "./autolang-undeclared";
 import { autolangRangeToUtf16Range, utf16OffsetToAutolangPosition } from "./source-range";
 import type { ProjectDiagnostic } from "./templates";
@@ -1086,6 +1087,7 @@ async function executeCheck(
     const diagnostics = [
       ...locateUnclosedBrackets([...extraDiagnostics, ...compilerDiagnostics], files),
       ...findUndeclaredAssignments(files, SDK_SOURCES),
+      ...findUnknownIcons(files, SDK_SOURCES),
     ];
 
     return {

@@ -1,3 +1,4 @@
+import { ICON_NAMES, iconConstant } from "@/runtime/contracts/icon-names";
 import { defineAutolangModule, joinParts, specNatives } from "../define";
 
 export const UI_BASIC = defineAutolangModule({
@@ -90,6 +91,10 @@ class Theme {
     static val SUCCESS: String = "theme:success"
     static val WARNING: String = "theme:warning"
     static val ACCENT: String = "theme:accent"
+}`,
+    `@no_constructor
+class Icons {
+${ICON_NAMES.map((name) => `    static val ${iconConstant(name)}: String = "${name}"`).join("\n")}
 }`,
     specNatives("__ui_title", "__ui_heading"),
     `fun Title(value: String, modifier: String = "", level: Int = 1): Widget {

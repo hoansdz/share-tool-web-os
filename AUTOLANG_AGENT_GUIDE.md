@@ -144,6 +144,7 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 - `Cursor`: `Cursor.DEFAULT`, `Cursor.POINTER`, `Cursor.TEXT`, `Cursor.MOVE`, `Cursor.NOT_ALLOWED`
 - `ChartType`: `ChartType.LINE`, `ChartType.BAR`, `ChartType.PIE`, `ChartType.DONUT`, `ChartType.AREA`, `ChartType.SPARKLINE`, `ChartType.GAUGE`
 - Màu ngữ nghĩa `Theme`: `Theme.SURFACE`, `Theme.BACKGROUND`, `Theme.PRIMARY`, `Theme.SECONDARY`, `Theme.TEXT`, `Theme.TEXT_MUTED`, `Theme.BORDER`, `Theme.DANGER`, `Theme.SUCCESS`, `Theme.WARNING`, `Theme.ACCENT` (tự động thích ứng giao diện sáng/tối).
+- Icon `Icons`: dùng `Icons.CALENDAR`, `Icons.SAVE`, `Icons.ALERT_TRIANGLE`... thay cho chuỗi, ví dụ `Button("Lưu", icon = Icons.SAVE)`. Chuỗi như `"save"` vẫn dùng được, nhưng tên không tồn tại viết thẳng trong lời gọi widget sẽ bị Build báo lỗi `UNKNOWN_ICON`. Tên ghép lúc chạy không kiểm được. Danh sách nằm ở `src/runtime/contracts/icon-names.ts`.
 
 ### 4.2. Các Widget chuẩn hóa chính
 

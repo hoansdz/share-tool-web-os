@@ -94,8 +94,9 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
+import { isIconName, type IconName } from "@/runtime/contracts/icon-names";
 
-const ICON_MAP: Record<string, LucideIcon> = {
+const ICON_MAP: Record<IconName, LucideIcon> = {
   activity: Activity,
   alert: AlertCircle,
   "alert-triangle": AlertTriangle,
@@ -191,7 +192,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
 export function lookupIcon(name?: string): LucideIcon | null {
   if (!name) return null;
   const key = name.trim().toLowerCase();
-  return ICON_MAP[key] ?? null;
+  return isIconName(key) ? ICON_MAP[key] : null;
 }
 
 export function RenderIcon({

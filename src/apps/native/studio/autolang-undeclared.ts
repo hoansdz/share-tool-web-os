@@ -113,7 +113,7 @@ function distance(a: string, b: string): number {
   return row[b.length];
 }
 
-function closestName(name: string, visible: Iterable<string>): string | undefined {
+export function closestName(name: string, visible: Iterable<string>): string | undefined {
   let best: string | undefined;
   let bestDistance = name.length > 4 ? 3 : 2;
   for (const candidate of visible) {
