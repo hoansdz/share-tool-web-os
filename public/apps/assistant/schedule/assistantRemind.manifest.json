@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "description": "Gửi thông báo nhắc nhở theo lịch đã tạo trong ứng dụng Trợ lý.",
+  "input": {
+    "type": "object",
+    "required": ["version", "title", "detail", "time", "days", "date"],
+    "properties": {
+      "version": { "type": "integer", "description": "Phiên bản cấu trúc đầu vào" },
+      "title": { "type": "string", "description": "Tiêu đề nhắc nhở" },
+      "detail": { "type": "string", "description": "Nội dung chi tiết" },
+      "time": { "type": "string", "description": "Giờ nhắc theo định dạng HH:mm (giờ Việt Nam)" },
+      "days": {
+        "type": "array",
+        "items": { "type": "integer" },
+        "description": "Danh sách thứ lặp lại (0 = Chủ nhật .. 6 = Thứ Bảy)"
+      },
+      "date": { "type": "string", "description": "Ngày chạy một lần (YYYY-MM-DD) hoặc chuỗi rỗng" }
+    }
+  },
+  "output": {
+    "type": "object",
+    "required": ["date", "status", "notified"],
+    "properties": {
+      "date": { "type": "string" },
+      "status": { "type": "string" },
+      "notified": { "type": "boolean" }
+    }
+  },
+  "execution": {
+    "maxTasks": 20,
+    "maxConcurrent": 4,
+    "timeoutSeconds": 30,
+    "onDuplicate": "returnExisting",
+    "onBusy": "queue",
+    "retry": 2
+  },
+  "permissions": ["notify"],
+  "test": {
+    "input": {
+      "version": 1,
+      "title": "Uống nước",
+      "detail": "Nhớ uống một cốc nước.",
+      "time": "08:00",
+      "days": [0, 1, 2, 3, 4, 5, 6],
+      "date": ""
+    }
+  }
+}

@@ -1,0 +1,90 @@
+@import("shared/models")
+
+// Chuyển đổi UTC ISO sang giờ Việt Nam (UTC+7) độc lập với múi giờ thiết bị.
+fun utcIsoToVnDateTime(iso: String): String {
+    val s = iso.trim()
+    if (s.length() < 16) { return "" }
+    val datePart = s.substring(0, 10)
+    if (!isValidDateStr(datePart)) { return "" }
+    val sep = s[10]
+    if ((sep != 'T' && sep != ' ') || s[13] != ':') { return "" }
+    val baseMinutes = parseTimeMinutes(s.substring(11, 16))
+    if (baseMinutes < 0) { return "" }
+
+    var offsetMinutes: Int = 0
+    val tzStart = s.length() - 6
+    if (tzStart >= 16) {
+        val sign = s[tzStart]
+        if ((sign == '+' || sign == '-') && s[tzStart + 3] == ':') {
+            val tzAbs = parseTimeMinutes(s.substring(tzStart + 1, s.length()))
+            if (tzAbs >= 0) {
+                offsetMinutes = if (sign == '+') tzAbs else -tzAbs
+            }
+        }
+    }
+
+    val utcMinutes = baseMinutes - offsetMinutes
+    val vnTotal = utcMinutes + 420
+    var dayShift: Int = 0
+    var remMinutes: Int = vnTotal
+    while (remMinutes >= 1440) {
+        remMinutes = remMinutes - 1440
+        dayShift = dayShift + 1
+    }
+    while (remMinutes < 0) {
+        remMinutes = remMinutes + 1440
+        dayShift = dayShift - 1
+    }
+
+    val vnDate = epochDayToDateStr(dateToEpochDay(datePart) + dayShift)
+    val hh = remMinutes / 60
+    val mm = remMinutes - hh * 60
+    return vnDate + "T" + padTwo(hh) + ":" + padTwo(mm)
+}
+
+fun vnNowLocal(): String {
+    val vn = utcIsoToVnDateTime(OsTime.iso())
+    if (vn != "") { return vn }
+    return "2026-01-01T00:00"
+}
+
+fun vnToday(): String {
+    val vn = vnNowLocal()
+    if (vn.length() >= 10) { return vn.substring(0, 10) }
+    return "2026-01-01"
+}
+
+fun nextDate(date: String): String {
+    if (!isValidDateStr(date)) { return date }
+    return epochDayToDateStr(dateToEpochDay(date) + 1)
+}
+
+fun vnTomorrow(): String {
+    return nextDate(vnToday())
+}
+
+fun weekdayNameVi(dayIndex: Int): String {
+    return when (dayIndex) {
+        0 -> "Chủ nhật"
+        1 -> "Thứ Hai"
+        2 -> "Thứ Ba"
+        3 -> "Thứ Tư"
+        4 -> "Thứ Năm"
+        5 -> "Thứ Sáu"
+        6 -> "Thứ Bảy"
+        else -> ""
+    }
+}
+
+fun vnWeekdayText(date: String): String {
+    if (!isValidDateStr(date)) { return "" }
+    return weekdayNameVi(weekdayOf(date))
+}
+
+fun vnDisplayFromUtcIso(iso: String): String {
+    val vn = utcIsoToVnDateTime(iso)
+    if (vn.length() < 16) { return "" }
+    val d = vn.substring(0, 10)
+    val t = vn.substring(11, 16)
+    return t + " " + formatDisplayDate(d)
+}

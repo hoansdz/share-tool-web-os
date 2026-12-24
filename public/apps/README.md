@@ -43,6 +43,15 @@ App chỉ hiển thị/mở được trên điện thoại khi manifest khai bá
 - Khóa bài theo ngày (chỉ sửa được hôm nay theo giờ máy chủ, chuyển ngày hai chiều không trộn bài cũ sang ngày mới), giữ độ lệch giờ gần nhất khi mất kết nối, xử lý xung đột phiên bản cả ngày hiện tại lẫn bản nháp ngày cũ mà không ghi đè cưỡng bức, và gọi đám mây lẫn AI ở nền (`*Async` + `onAsyncResult`), có gói `journal.webos-project.json`.
 - Bật `keepAlive`: app giữ nguyên chương trình giữa các sự kiện và gọi thẳng callback.
 
+## App 5 — `assistant` (Trợ lý đặt lịch)
+
+- Quyền: `ui`, `notifications`, `cloud: { read: true, write: true }`, `ai: true`; không mở `net`.
+- Luồng: người dùng gõ yêu cầu → `OsAi.askJsonAsync` trả về **một** đề xuất → app kiểm tra lại từng trường rồi điền vào form → người dùng sửa và bấm **Đồng ý** thì lịch mới được tạo. Nút **Tự đặt lịch** mở cùng form đó, không cần AI.
+- AI chỉ chọn trong hai loại việc có sẵn, không viết code chạy trên máy chủ: `schedule/assistantRemind.atl` (gửi thông báo nhắc, tối đa 20 lịch) và `schedule/assistantTopic.atl` (nhờ AI tìm chủ đề, lưu `topics/<ngày>/<taskName>.json` rồi báo, tối đa 3 lịch).
+- Câu lệnh hệ thống nằm ở `proposalSystemPrompt` trong `lib/ai.atl`; đổi quy tắc ở đây thì sửa cả `validateJob` trong `shared/models.atl` và `src/apps/assistant-app.test.ts`.
+- `taskName` được chốt lúc mở form và giữ nguyên khi thử lại, nên bấm lại sau lỗi mạng không tạo lịch trùng. Danh sách lịch luôn đọc từ máy chủ.
+- Hai schedule phải được triển khai từ App Studio một lần; loại `topic` và nút **Đề xuất lịch** cần máy chủ có `AI_API_KEY`.
+
 ## Viết app mới — checklist
 
 1. `manifest.json`: `id` slug, `engine` (`"autolang"` hoặc `"quickjs"`), `entry` (`main.atl` / `main.js`), `supportsMobile` (đặt `true` nếu giao diện dùng được trên điện thoại), `limits` (RAM 16–32 MB, opcode 2 M, timeout 3000–4000 ms là mặc định hợp lý), `ui` (width/height/minWidth/minHeight), chỉ khai báo quyền thật sự dùng.

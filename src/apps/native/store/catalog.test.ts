@@ -48,6 +48,17 @@ describe("App Store catalog", () => {
     expect(app.available).toBe(true);
   });
 
+  it("lists assistant as an installable Autolang utility app with calendar icon", () => {
+    const app = STORE_APPS.find((item) => item.id === "assistant");
+    if (!app) throw new Error("missing assistant");
+    expect(app.builtIn).toBe(false);
+    expect(app.category).toBe("utility");
+    expect(app.icon).toBe("calendar");
+    expect(app.supportsMobile).toBe(true);
+    expect(app.badge).toBe("Autolang");
+    expect(app.available).toBe(true);
+  });
+
   it("no longer ships calculator, markdown-preview or focus-clock as public folders", async () => {
     const { existsSync } = await import("node:fs");
     for (const appId of ["calculator", "markdown-preview", "focus-clock"]) {

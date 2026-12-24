@@ -1,0 +1,713 @@
+@import("ui/navigation")
+@import("ui/forms")
+@import("ui/data")
+@import("ui/overlay")
+@import("std/json")
+@import("shared/models")
+@import("lib/clock")
+
+@json
+class CloudDirEntry(
+    val name: String? = null,
+    val path: String? = null,
+    val isDir: Bool? = null
+)
+
+@json
+class TriggerConfigRaw(
+    val type: String? = null,
+    val cron: String? = null,
+    val expression: String? = null,
+    val timezone: String? = null,
+    val at: String? = null
+)
+
+@json
+class RawTaskInput(
+    val version: Int? = null,
+    val title: String? = null,
+    val detail: String? = null,
+    val time: String? = null,
+    val days: Int[]? = null,
+    val date: String? = null
+)
+
+@json
+class RawSchedulerTask(
+    val taskName: String? = null,
+    val enabled: Bool? = null,
+    val nextRunAt: String? = null,
+    val triggerType: String? = null,
+    val triggerConfig: Json? = null,
+    val input: Json? = null,
+    val runId: String? = null,
+    val status: String? = null,
+    val error: String? = null,
+    val output: Json? = null
+)
+
+@json
+class AssistantTaskView(
+    val script: String,
+    val kind: String,
+    val taskName: String,
+    val enabled: Bool,
+    val nextRunAt: String,
+    val triggerLabel: String,
+    val isOneTime: Bool,
+    val hasInput: Bool,
+    val unreadable: Bool,
+    val title: String,
+    val detail: String,
+    val time: String,
+    val days: Int[],
+    val date: String,
+    val runId: String,
+    val status: String,
+    val error: String
+)
+
+fun taskActionKey(script: String, taskName: String): String {
+    return script + ":" + taskName
+}
+
+fun sameScheduleSpec(a: AssistantTaskView, kind: String, job: JobInput): Bool {
+    if (a.unreadable || !a.hasInput) { return false }
+    if (a.kind != kind) { return false }
+    if (a.time != job.time) { return false }
+    if (a.date != job.date) { return false }
+    val normA = normalizeDays(a.days)
+    val normB = normalizeDays(job.days)
+    if (normA.size() != normB.size()) { return false }
+    var i: Int = 0
+    while (i < normA.size()) {
+        if (normA[i] != normB[i]) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fun hasDuplicateSchedule(tasks: Array<AssistantTaskView>, kind: String, job: JobInput): Bool {
+    if (kind == "" || job.time == "") { return false }
+    var i: Int = 0
+    while (i < tasks.size()) {
+        if (sameScheduleSpec(tasks[i], kind, job)) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fun dayLabelShort(day: Int): String {
+    return when (day) {
+        1 -> "T2"
+        2 -> "T3"
+        3 -> "T4"
+        4 -> "T5"
+        5 -> "T6"
+        6 -> "T7"
+        0 -> "CN"
+        else -> ""
+    }
+}
+
+fun kindDisplayName(kind: String): String {
+    if (kind == "remind") { return "Nhắc việc" }
+    if (kind == "topic") { return "Tìm chủ đề" }
+    return ""
+}
+
+fun kindFromDisplayName(label: String): String {
+    if (label == "Nhắc việc") { return "remind" }
+    if (label == "Tìm chủ đề") { return "topic" }
+    return ""
+}
+
+fun buildAssignView(
+    requestText: String,
+    aiPending: Bool,
+    aiNotice: String,
+    aiNoticeIsError: Bool,
+    createSuccessNotice: String,
+    formOpen: Bool,
+    formKind: String,
+    formTitle: String,
+    formDetail: String,
+    formTime: String,
+    formRepeat: Bool,
+    formDays: Int[],
+    formDate: String,
+    formMessage: String,
+    formError: String,
+    formSaving: Bool,
+    nowLocal: String,
+    existingTasks: Array<AssistantTaskView>,
+    onRequestChange: (String) -> Void,
+    onPropose: () -> Void,
+    onOpenManual: () -> Void,
+    onFillExample: (String) -> Void,
+    onKindChange: (String) -> Void,
+    onTitleChange: (String) -> Void,
+    onDetailChange: (String) -> Void,
+    onTimeChange: (String) -> Void,
+    onRepeatModeChange: (String) -> Void,
+    onToggleDay: (Int) -> Void,
+    onDateChange: (String) -> Void,
+    onConfirmCreate: () -> Void,
+    onCancelForm: () -> Void
+): Widget {
+    var nodes: Widget[] = [
+        Title("Giao việc", level = 1),
+        Muted("Mô tả việc bạn muốn làm, trợ lý sẽ đề xuất lịch để bạn duyệt trước khi tạo.")
+    ]
+
+    if (createSuccessNotice != "") {
+        nodes.add(Alert(
+            tone = Tone.INFO,
+            title = "Hoàn tất",
+            message = createSuccessNotice
+        ))
+    }
+
+    if (aiNotice != "") {
+        if (aiNoticeIsError) {
+            nodes.add(Alert(
+                tone = Tone.ERROR,
+                title = "Chưa đề xuất được lịch",
+                message = aiNotice
+            ))
+        } else {
+            nodes.add(Panel(
+                children = [Text(aiNotice)],
+                modifier = Modifier(padding = 10)
+            ))
+        }
+    }
+
+    val ex1 = "Mỗi sáng 7 giờ tìm cho tôi một chủ đề về công nghệ để đọc"
+    val ex2 = "9 giờ tối thứ Hai, Tư, Sáu nhắc tôi học tiếng Anh"
+    val ex3 = "Ngày mai 8 rưỡi sáng nhắc tôi gọi cho mẹ"
+
+    val canPropose = requestText.trim() != "" && !aiPending && !formSaving
+
+    nodes.add(Card(
+        title = "Mô tả công việc",
+        children = [
+            TextArea(
+                id = "assistant.request",
+                label = "Bạn muốn trợ lý làm gì?",
+                value = requestText,
+                rows = 4,
+                placeholder = "Ví dụ: Mỗi sáng 7 giờ tìm cho tôi một chủ đề về công nghệ để đọc",
+                helperText = requestText.length().toString() + "/500 ký tự",
+                disabled = aiPending,
+                onChange = onRequestChange
+            ),
+            Row([
+                Button(
+                    id = "assistant.propose",
+                    label = if (aiPending) "Đang đề xuất..." else "Đề xuất lịch",
+                    tone = ButtonTone.PRIMARY,
+                    disabled = !canPropose,
+                    loading = aiPending,
+                    onClick = onPropose
+                ),
+                Button(
+                    id = "assistant.manual",
+                    label = "Tự đặt lịch",
+                    tone = ButtonTone.SECONDARY,
+                    disabled = aiPending || formSaving,
+                    onClick = onOpenManual
+                )
+            ], gap = 8),
+            Column([
+                Muted("Gợi ý mẫu (bấm để điền vào ô):"),
+                Wrap([
+                    Button(
+                        id = "assistant.ex1",
+                        label = "Tìm chủ đề công nghệ",
+                        tone = ButtonTone.OUTLINE,
+                        size = ButtonSize.SM,
+                        disabled = aiPending,
+                        onClick = { onFillExample(ex1) }
+                    ),
+                    Button(
+                        id = "assistant.ex2",
+                        label = "Nhắc học tiếng Anh",
+                        tone = ButtonTone.OUTLINE,
+                        size = ButtonSize.SM,
+                        disabled = aiPending,
+                        onClick = { onFillExample(ex2) }
+                    ),
+                    Button(
+                        id = "assistant.ex3",
+                        label = "Nhắc gọi cho mẹ",
+                        tone = ButtonTone.OUTLINE,
+                        size = ButtonSize.SM,
+                        disabled = aiPending,
+                        onClick = { onFillExample(ex3) }
+                    )
+                ], gap = 6)
+            ], gap = 6)
+        ]
+    ))
+
+    if (formOpen) {
+        val job = JobInput(
+            1,
+            formTitle,
+            formDetail,
+            formTime,
+            if (formRepeat) normalizeDays(formDays) else [],
+            if (formRepeat) "" else formDate
+        )
+        val validationError = validateJob(formKind, job, nowLocal)
+        val isDuplicate = validationError == "" && hasDuplicateSchedule(existingTasks, formKind, job)
+        val detailLabel = if (formKind == "topic") "Bạn muốn đọc về gì" else "Nội dung nhắc"
+        val kindLabel = kindDisplayName(formKind)
+        val repeatModeLabel = if (formRepeat) "Lặp lại theo ngày" else "Một lần"
+
+        var formChildren: Widget[] = []
+
+        if (formMessage != "") {
+            formChildren.add(Text(formMessage))
+        }
+
+        if (formError != "") {
+            formChildren.add(Alert(
+                tone = Tone.ERROR,
+                title = "Chưa tạo được lịch",
+                message = formError
+            ))
+        }
+
+        formChildren.add(Select(
+            id = "assistant.form.kind",
+            label = "Loại việc",
+            value = kindLabel,
+            options = ["Nhắc việc", "Tìm chủ đề"],
+            onChange = onKindChange
+        ))
+
+        formChildren.add(Input(
+            id = "assistant.form.title",
+            label = "Tên lịch",
+            value = formTitle,
+            placeholder = "Ví dụ: Học tiếng Anh",
+            maxLength = 80,
+            disabled = formSaving,
+            onChange = onTitleChange
+        ))
+
+        formChildren.add(TextArea(
+            id = "assistant.form.detail",
+            label = detailLabel,
+            value = formDetail,
+            rows = 3,
+            placeholder = if (formKind == "topic") "Ví dụ: Công nghệ, khoa học" else "Ví dụ: Đến giờ học tiếng Anh rồi",
+            disabled = formSaving,
+            onChange = onDetailChange
+        ))
+
+        formChildren.add(TimePicker(
+            id = "assistant.form.time",
+            label = "Giờ (giờ Việt Nam)",
+            value = formTime,
+            onChange = onTimeChange
+        ))
+
+        formChildren.add(RadioGroup(
+            id = "assistant.form.repeatMode",
+            label = "Tần suất",
+            value = repeatModeLabel,
+            options = ["Lặp lại theo ngày", "Một lần"],
+            onChange = onRepeatModeChange
+        ))
+
+        if (formRepeat) {
+            val dayOrder: Int[] = [1, 2, 3, 4, 5, 6, 0]
+            var dayButtons: Widget[] = []
+            var dIdx: Int = 0
+            while (dIdx < dayOrder.size()) {
+                val dayVal = dayOrder[dIdx]
+                var isSelected = false
+                var k: Int = 0
+                while (k < formDays.size()) {
+                    if (formDays[k] == dayVal) {
+                        isSelected = true
+                        break
+                    }
+                    k = k + 1
+                }
+                dayButtons.add(Button(
+                    id = "assistant.form.day." + dayVal.toString(),
+                    label = dayLabelShort(dayVal),
+                    tone = if (isSelected) ButtonTone.PRIMARY else ButtonTone.OUTLINE,
+                    size = ButtonSize.SM,
+                    disabled = formSaving,
+                    onClick = { onToggleDay(dayVal) }
+                ))
+                dIdx = dIdx + 1
+            }
+            formChildren.add(Column([
+                Muted("Chọn các thứ trong tuần:"),
+                Wrap(dayButtons, gap = 6)
+            ], gap = 6))
+        } else {
+            formChildren.add(DatePicker(
+                id = "assistant.form.date",
+                label = "Ngày thực hiện",
+                value = formDate,
+                onChange = onDateChange
+            ))
+        }
+
+        if (validationError == "") {
+            val verb = if (formKind == "topic") "tìm chủ đề" else "nhắc"
+            formChildren.add(Text("Sẽ " + verb + " lúc " + describeWhen(job) + " (giờ Việt Nam)"))
+            if (isDuplicate) {
+                formChildren.add(Alert(
+                    tone = Tone.WARN,
+                    title = "Lưu ý trùng lịch",
+                    message = "Đã có lịch cùng loại và thời gian chạy. Bạn vẫn có thể bấm Đồng ý nếu muốn tạo thêm."
+                ))
+            }
+        } else {
+            formChildren.add(Muted("Chưa hợp lệ: " + validationError))
+        }
+
+        formChildren.add(Row([
+            Button(
+                id = "assistant.form.confirm",
+                label = if (formSaving) "Đang tạo..." else "Đồng ý",
+                tone = ButtonTone.PRIMARY,
+                disabled = validationError != "" || formSaving,
+                loading = formSaving,
+                onClick = onConfirmCreate
+            ),
+            Button(
+                id = "assistant.form.cancel",
+                label = "Bỏ",
+                tone = ButtonTone.SECONDARY,
+                disabled = formSaving,
+                onClick = onCancelForm
+            )
+        ], gap = 8))
+
+        nodes.add(Card(
+            title = "Thông tin lịch",
+            children = formChildren
+        ))
+    }
+
+    return Column(nodes, gap = 12)
+}
+
+fun buildTaskStatusText(task: AssistantTaskView): String {
+    if (task.runId == "") {
+        return "Chưa chạy lần nào"
+    }
+    val st = task.status.trim().toUpperCase()
+    if (st == "COMPLETED") {
+        return "Lần gần nhất: xong"
+    }
+    if (st == "FAILED" || st == "TIMEOUT") {
+        if (task.error != "") {
+            return "Lần gần nhất: lỗi - " + task.error
+        }
+        return "Lần gần nhất: lỗi"
+    }
+    if (st == "RUNNING" || st == "QUEUED") {
+        return "Đang chạy"
+    }
+    if (st == "CANCELLED") {
+        return "Lần gần nhất: đã hủy"
+    }
+    if (st != "") {
+        return "Lần gần nhất: " + task.status
+    }
+    return "Đã có lần chạy"
+}
+
+fun buildListView(
+    tasks: Array<AssistantTaskView>,
+    loading: Bool,
+    remindError: String,
+    topicError: String,
+    actionError: String,
+    pendingActionKey: String,
+    confirmDeleteOpen: Bool,
+    confirmDeleteLabel: String,
+    onRefresh: () -> Void,
+    onToggleTask: (AssistantTaskView) -> Void,
+    onRequestDelete: (AssistantTaskView) -> Void,
+    onConfirmDelete: () -> Void,
+    onCancelDelete: () -> Void
+): Widget {
+    var nodes: Widget[] = [
+        Row([
+            Column([
+                Title("Lịch của tôi", level = 1),
+                Muted("Danh sách được đọc trực tiếp từ máy chủ.")
+            ], gap = 2, modifier = Modifier(fill = 1)),
+            Button(
+                id = "assistant.list.refresh",
+                label = "Làm mới",
+                tone = ButtonTone.SECONDARY,
+                size = ButtonSize.SM,
+                disabled = loading,
+                loading = loading,
+                onClick = onRefresh
+            )
+        ], gap = 8)
+    ]
+
+    if (remindError != "") {
+        nodes.add(Alert(
+            tone = Tone.ERROR,
+            title = "Không tải được lịch nhắc việc",
+            message = remindError
+        ))
+    }
+
+    if (topicError != "") {
+        nodes.add(Alert(
+            tone = Tone.ERROR,
+            title = "Không tải được lịch tìm chủ đề",
+            message = topicError
+        ))
+    }
+
+    if (actionError != "") {
+        nodes.add(Alert(
+            tone = Tone.ERROR,
+            title = "Thao tác chưa thành công",
+            message = actionError
+        ))
+    }
+
+    if (loading && tasks.size() == 0) {
+        nodes.add(Card(
+            title = "Đang tải lịch",
+            children = [Skeleton(variant = "text", lines = 4)]
+        ))
+    } else if (tasks.size() == 0 && remindError == "" && topicError == "") {
+        nodes.add(EmptyState(
+            title = "Chưa có lịch nào",
+            description = "Hãy sang mục Giao việc để nhờ trợ lý đề xuất hoặc tự đặt lịch mới."
+        ))
+    } else {
+        var i: Int = 0
+        while (i < tasks.size()) {
+            val task = tasks[i]
+            val key = taskActionKey(task.script, task.taskName)
+            val isPending = pendingActionKey != "" && pendingActionKey == key
+
+            if (task.unreadable) {
+                var badChildren: Widget[] = [
+                    Muted("Dữ liệu lịch này không đọc được.")
+                ]
+                if (task.taskName != "") {
+                    badChildren.add(Muted("Mã lịch: " + task.taskName))
+                    badChildren.add(Row([
+                        Button(
+                            id = "assistant.task.delete." + key,
+                            label = "Xóa",
+                            tone = ButtonTone.DANGER,
+                            size = ButtonSize.SM,
+                            disabled = isPending,
+                            loading = isPending,
+                            onClick = { onRequestDelete(task) }
+                        )
+                    ], gap = 8))
+                }
+                nodes.add(Card(
+                    title = "Lịch không đọc được",
+                    children = badChildren
+                ))
+            } else {
+                val badgeText = kindDisplayName(task.kind)
+                var cardChildren: Widget[] = [
+                    Row([
+                        Badge(badgeText, tone = if (task.kind == "topic") Tone.INFO else Tone.WARN),
+                        Muted(if (task.enabled) "Đang bật" else "Đang tạm dừng")
+                    ], gap = 8)
+                ]
+
+                if (task.hasInput) {
+                    val job = JobInput(1, task.title, task.detail, task.time, task.days, task.date)
+                    cardChildren.add(Text(describeWhen(job)))
+                    if (task.detail != "") {
+                        cardChildren.add(Muted(task.detail))
+                    }
+                } else {
+                    cardChildren.add(Text("Mã lịch: " + task.taskName))
+                    if (task.triggerLabel != "") {
+                        cardChildren.add(Muted("Kiểu lịch: " + task.triggerLabel))
+                    }
+                }
+
+                if (task.isOneTime && task.runId != "" && task.nextRunAt == "") {
+                    cardChildren.add(Text("Đã chạy"))
+                } else if (task.nextRunAt != "") {
+                    val vnNext = vnDisplayFromUtcIso(task.nextRunAt)
+                    if (vnNext != "") {
+                        cardChildren.add(Text("Lần tới: " + vnNext))
+                    }
+                }
+
+                cardChildren.add(Muted(buildTaskStatusText(task)))
+
+                cardChildren.add(Row([
+                    Button(
+                        id = "assistant.task.toggle." + key,
+                        label = if (task.enabled) "Tạm dừng" else "Bật lại",
+                        tone = ButtonTone.SECONDARY,
+                        size = ButtonSize.SM,
+                        disabled = isPending,
+                        loading = isPending,
+                        onClick = { onToggleTask(task) }
+                    ),
+                    Button(
+                        id = "assistant.task.delete." + key,
+                        label = "Xóa",
+                        tone = ButtonTone.DANGER,
+                        size = ButtonSize.SM,
+                        disabled = isPending,
+                        onClick = { onRequestDelete(task) }
+                    )
+                ], gap = 8))
+
+                val cardTitle = if (task.hasInput && task.title != "") task.title else task.taskName
+                nodes.add(Card(
+                    title = cardTitle,
+                    children = cardChildren
+                ))
+            }
+            i = i + 1
+        }
+    }
+
+    nodes.add(ConfirmDialog(
+        title = "Xóa lịch này?",
+        message = if (confirmDeleteLabel != "") "Bạn chắc chắn muốn xóa lịch \"" + confirmDeleteLabel + "\"?" else "Bạn chắc chắn muốn xóa lịch đã chọn?",
+        confirmLabel = "Xóa",
+        cancelLabel = "Hủy",
+        danger = true,
+        open = confirmDeleteOpen,
+        onConfirm = onConfirmDelete,
+        onCancel = onCancelDelete
+    ))
+
+    return Column(nodes, gap = 12)
+}
+
+fun buildTopicsView(
+    dates: String[],
+    selectedDate: String,
+    items: Array<TopicResult>,
+    datesLoading: Bool,
+    itemsLoading: Bool,
+    error: String,
+    onRefresh: () -> Void,
+    onSelectDate: (String) -> Void
+): Widget {
+    var nodes: Widget[] = [
+        Row([
+            Column([
+                Title("Chủ đề", level = 1),
+                Muted("Các chủ đề trợ lý đã tìm, lưu theo ngày.")
+            ], gap = 2, modifier = Modifier(fill = 1)),
+            Button(
+                id = "assistant.topics.refresh",
+                label = "Làm mới",
+                tone = ButtonTone.SECONDARY,
+                size = ButtonSize.SM,
+                disabled = datesLoading || itemsLoading,
+                loading = datesLoading || itemsLoading,
+                onClick = onRefresh
+            )
+        ], gap = 8)
+    ]
+
+    if (error != "") {
+        nodes.add(Alert(
+            tone = Tone.ERROR,
+            title = "Không tải được chủ đề",
+            message = error
+        ))
+    }
+
+    if (datesLoading && dates.size() == 0) {
+        nodes.add(Card(
+            title = "Đang tải danh sách ngày",
+            children = [Skeleton(variant = "text", lines = 3)]
+        ))
+        return Column(nodes, gap = 12)
+    }
+
+    if (dates.size() == 0) {
+        nodes.add(EmptyState(
+            title = "Chưa có chủ đề nào",
+            description = "Hãy tạo một lịch \"Tìm chủ đề\" trong mục Giao việc để trợ lý tìm chủ đề mỗi ngày."
+        ))
+        return Column(nodes, gap = 12)
+    }
+
+    var dateButtons: Widget[] = []
+    var i: Int = 0
+    while (i < dates.size()) {
+        val d = dates[i]
+        dateButtons.add(Button(
+            id = "assistant.topics.date." + d,
+            label = formatDisplayDate(d),
+            tone = if (d == selectedDate) ButtonTone.PRIMARY else ButtonTone.OUTLINE,
+            size = ButtonSize.SM,
+            onClick = { onSelectDate(d) }
+        ))
+        i = i + 1
+    }
+
+    nodes.add(Card(
+        title = "Chọn ngày",
+        children = [Wrap(dateButtons, gap = 6)]
+    ))
+
+    if (itemsLoading && items.size() == 0) {
+        nodes.add(Card(
+            title = "Đang tải chủ đề",
+            children = [Skeleton(variant = "text", lines = 4)]
+        ))
+    } else if (items.size() == 0) {
+        nodes.add(EmptyState(
+            title = "Chưa có chủ đề cho ngày này",
+            description = "Không có tệp chủ đề nào được lưu vào ngày " + formatDisplayDate(selectedDate) + "."
+        ))
+    } else {
+        var j: Int = 0
+        while (j < items.size()) {
+            val topic = items[j]
+            var children: Widget[] = [
+                Text(topic.summary)
+            ]
+            if (topic.questions.size() > 0) {
+                children.add(Divider())
+                children.add(Muted("Câu hỏi gợi ý suy ngẫm:"))
+                var qIdx: Int = 0
+                while (qIdx < topic.questions.size()) {
+                    children.add(Text((qIdx + 1).toString() + ". " + topic.questions[qIdx]))
+                    qIdx = qIdx + 1
+                }
+            }
+            nodes.add(Card(
+                title = topic.title,
+                subtitle = formatDisplayDate(topic.date),
+                children = children
+            ))
+            j = j + 1
+        }
+    }
+
+    return Column(nodes, gap = 12)
+}

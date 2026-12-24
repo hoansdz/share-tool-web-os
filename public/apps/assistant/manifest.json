@@ -1,0 +1,37 @@
+{
+  "id": "assistant",
+  "name": "Trợ lý",
+  "version": "1.0.0",
+  "author": { "name": "WebOS Admin", "id": "a41439fe-3096-402b-873b-6c577daf454c" },
+  "engine": "autolang",
+  "entry": "main.atl",
+  "modules": [
+    "shared/models.atl",
+    "lib/clock.atl",
+    "lib/ai.atl",
+    "lib/views.atl"
+  ],
+  "description": "Giao việc bằng ngôn ngữ tự nhiên để đặt lịch nhắc việc và tìm chủ đề đọc mỗi ngày.",
+  "icon": "calendar",
+  "multiInstance": false,
+  "keepAlive": true,
+  "supportsMobile": true,
+  "permissions": {
+    "ui": true,
+    "notifications": true,
+    "cloud": { "read": true, "write": true },
+    "ai": true,
+    "net": { "allowedOrigins": [] }
+  },
+  "limits": {
+    "maxMemoryBytes": 33554432,
+    "maxOpcodeCount": 5000000,
+    "timeoutMs": 5000
+  },
+  "ui": {
+    "width": 960,
+    "height": 680,
+    "minWidth": 360,
+    "minHeight": 420
+  }
+}

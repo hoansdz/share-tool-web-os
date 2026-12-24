@@ -1,0 +1,33 @@
+@import("std/json")
+@import("os/notify")
+@import("shared/models")
+
+val input = getInput()
+val job = JobInput(input.version, input.title, input.detail, input.time, input.days, input.date)
+val validationError = validateJob("remind", job, "")
+
+if (validationError != "") {
+    OsTask.fail(validationError)
+} else {
+    val vnOffsetMs: Int = 25200000
+    val dayMs: Int = 86400000
+    val localMs: Int = OsTask.now() + vnOffsetMs
+    val nowMinutes: Int = if (localMs >= 0) localMs / 60000 else (localMs - 59999) / 60000
+    val todayDay: Int = if (localMs >= 0) localMs / dayMs else (localMs - dayMs + 1) / dayMs
+    val taskName: String = OsTask.getName()
+
+    // Tên "trial" dùng khi chạy thử lúc xuất bản để đi qua nhánh gửi thật ở mọi giờ.
+    val date: String = if (taskName == "trial") {
+        epochDayToDateStr(todayDay)
+    } else {
+        occurrenceDate(job, nowMinutes)
+    }
+
+    if (date == "") {
+        setOutput(date = "", status = "skipped", notified = false)
+    } else {
+        val key: String = "assistantRemind-" + taskName + "-" + date
+        val notified: Bool = OsNotify.send(job.title.trim(), job.detail.trim(), key)
+        setOutput(date = date, status = "sent", notified = notified)
+    }
+}

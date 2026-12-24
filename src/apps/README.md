@@ -5,7 +5,7 @@ Bộ kiểm thử lấy snapshot của dự án chỉ khi phiên Supabase hiện
 `registry.ts` là **điểm duy nhất** shell dùng để tìm và tải app. Có hai loại app:
 
 - **Native** (`kind: "native"`): app hệ thống tin cậy nằm trong `src/apps/native/` (Files, Editor, Terminal, Store, Settings, Nhật ký hệ thống), manifest sinh từ descriptor, `supportsMobile: true`, không cần tải file.
-- **Sandbox** (`kind: "sandbox"`, có `engine`: `"autolang"` | `"quickjs"`): gói app chạy trong Worker. App do App Studio tạo nằm ở `~/Apps/<id>`; chỉ `public/apps/note|data-explorer|mock-api-tester|quickjs-lab|journal` còn là gói mẫu public (note là fallback). `calculator`, `focus-clock` đã chuyển thành project template trong `src/apps/native/studio/templates.ts`.
+- **Sandbox** (`kind: "sandbox"`, có `engine`: `"autolang"` | `"quickjs"`): gói app chạy trong Worker. App do App Studio tạo nằm ở `~/Apps/<id>`; chỉ `public/apps/note|data-explorer|mock-api-tester|quickjs-lab|journal|assistant` còn là gói mẫu public (note là fallback). `calculator`, `focus-clock` đã chuyển thành project template trong `src/apps/native/studio/templates.ts`.
 
 ```
 /apps/<id>/manifest.json   → parseManifest() (zod), supportsMobile là tuỳ chọn nhưng bắt buộc phải true để mở trên điện thoại

@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "description": "Tìm một chủ đề đọc hằng ngày bằng AI, lưu vào kho đám mây và gửi thông báo.",
+  "input": {
+    "type": "object",
+    "required": ["version", "title", "detail", "time", "days", "date"],
+    "properties": {
+      "version": { "type": "integer", "description": "Phiên bản cấu trúc đầu vào" },
+      "title": { "type": "string", "description": "Tên lịch chủ đề" },
+      "detail": { "type": "string", "description": "Mô tả sở thích để chọn chủ đề" },
+      "time": { "type": "string", "description": "Giờ chạy theo định dạng HH:mm (giờ Việt Nam)" },
+      "days": {
+        "type": "array",
+        "items": { "type": "integer" },
+        "description": "Danh sách thứ lặp lại (0 = Chủ nhật .. 6 = Thứ Bảy)"
+      },
+      "date": { "type": "string", "description": "Ngày chạy một lần (YYYY-MM-DD) hoặc chuỗi rỗng" }
+    }
+  },
+  "output": {
+    "type": "object",
+    "required": ["date", "status", "notified"],
+    "properties": {
+      "date": { "type": "string" },
+      "status": { "type": "string" },
+      "notified": { "type": "boolean" }
+    }
+  },
+  "execution": {
+    "maxTasks": 3,
+    "maxConcurrent": 2,
+    "timeoutSeconds": 90,
+    "onDuplicate": "returnExisting",
+    "onBusy": "queue",
+    "retry": 1
+  },
+  "permissions": ["ai", "notify", "cloud.read", "cloud.write"],
+  "test": {
+    "input": {
+      "version": 1,
+      "title": "Đọc lịch sử",
+      "detail": "Lịch sử khoa học và các phát minh cổ đại",
+      "time": "08:00",
+      "days": [0, 1, 2, 3, 4, 5, 6],
+      "date": ""
+    },
+    "ai": {
+      "title": "Đồng hồ nước cổ đại",
+      "summary": "Đồng hồ nước là một trong những công cụ đo thời gian lâu đời nhất. Người Ai Cập và Hy Lạp cổ đại dùng tốc độ chảy đều của nước để ước lượng khoảng thời gian ban đêm. Thiết bị này giúp điều phối nghi lễ và các buổi họp công cộng khi không có mặt trời.",
+      "questions": [
+        "Vì sao đồng hồ nước hữu ích hơn đồng hồ mặt trời vào ban đêm?",
+        "Những yếu tố vật lý nào ảnh hưởng tới độ chính xác của đồng hồ nước?",
+        "Nếu không có điện, bạn sẽ thiết kế cách đo thời gian đơn giản nào?"
+      ]
+    }
+  }
+}

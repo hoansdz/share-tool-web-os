@@ -180,4 +180,18 @@ export const STORE_APPS: readonly StoreApp[] = [
     supportsMobile: true,
     badge: "Autolang",
   },
+  {
+    id: "assistant",
+    name: "Trợ lý",
+    author: "WebOS Admin",
+    version: "1.0.0",
+    tagline: "Giao việc bằng lời, duyệt lịch được đề xuất rồi để máy chủ nhắc việc và tìm chủ đề đọc mỗi ngày",
+    category: "utility",
+    icon: "calendar",
+    accent: "blue",
+    available: true,
+    builtIn: false,
+    supportsMobile: true,
+    badge: "Autolang",
+  },
 ];

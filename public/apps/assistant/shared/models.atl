@@ -1,0 +1,450 @@
+@import("std/json")
+
+@json
+class TopicResult(
+    val version: Int,
+    val taskName: String,
+    val date: String,
+    val generatedAt: String,
+    val title: String,
+    val summary: String,
+    val questions: String[]
+)
+
+@json
+class RawTopic(
+    val title: String? = null,
+    val summary: String? = null,
+    val questions: String[]? = null
+)
+
+@json
+class RawProposal(
+    val status: String? = null,
+    val message: String? = null,
+    val kind: String? = null,
+    val title: String? = null,
+    val detail: String? = null,
+    val time: String? = null,
+    val days: Int[]? = null,
+    val date: String? = null
+)
+
+@json
+class JobInput(
+    val version: Int,
+    val title: String,
+    val detail: String,
+    val time: String,
+    val days: Int[],
+    val date: String
+)
+
+fun isTopicKind(kind: String): Bool {
+    return kind == "topic"
+}
+
+fun scriptForKind(kind: String): String {
+    if (kind == "remind") { return "assistantRemind" }
+    if (kind == "topic") { return "assistantTopic" }
+    return ""
+}
+
+fun truncateText(raw: String, maxLen: Int): String {
+    val s = raw.trim()
+    if (maxLen <= 0) { return "" }
+    if (s.length() <= maxLen) { return s }
+    return s.substring(0, maxLen)
+}
+
+fun parseIntSafe(raw: String, fallback: Int): Int {
+    val trimmed = raw.trim()
+    if (trimmed == "") { return fallback }
+    var i: Int = 0
+    var sign: Int = 1
+    if (trimmed[0] == '-') {
+        sign = -1
+        i = 1
+    }
+    if (i >= trimmed.length()) { return fallback }
+    var acc: Int = 0
+    while (i < trimmed.length()) {
+        val ch = trimmed[i]
+        if (ch < '0' || ch > '9') {
+            return fallback
+        }
+        acc = acc * 10 + (ch - '0')
+        i = i + 1
+    }
+    return acc * sign
+}
+
+fun padTwo(value: Int): String {
+    if (value < 10) { return "0" + value.toString() }
+    return value.toString()
+}
+
+fun padFour(value: Int): String {
+    if (value < 10) { return "000" + value.toString() }
+    if (value < 100) { return "00" + value.toString() }
+    if (value < 1000) { return "0" + value.toString() }
+    return value.toString()
+}
+
+fun isLeapYear(year: Int): Bool {
+    return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+fun daysInMonth(year: Int, month: Int): Int {
+    return when (month) {
+        1, 3, 5, 7, 8, 10, 12 -> 31
+        4, 6, 9, 11 -> 30
+        2 -> if (isLeapYear(year)) 29 else 28
+        else -> 0
+    }
+}
+
+fun isValidDateStr(value: String): Bool {
+    if (value.length() != 10) { return false }
+    if (value[4] != '-' || value[7] != '-') { return false }
+    var i: Int = 0
+    while (i < 10) {
+        if (i != 4 && i != 7) {
+            val ch = value[i]
+            if (ch < '0' || ch > '9') { return false }
+        }
+        i = i + 1
+    }
+    val year = parseIntSafe(value.substring(0, 4), 0)
+    val month = parseIntSafe(value.substring(5, 7), 0)
+    val day = parseIntSafe(value.substring(8, 10), 0)
+    if (year < 1 || month < 1 || month > 12 || day < 1) { return false }
+    return day <= daysInMonth(year, month)
+}
+
+fun dateToEpochDay(value: String): Int {
+    val y = parseIntSafe(value.substring(0, 4), 1970)
+    val m = parseIntSafe(value.substring(5, 7), 1)
+    val d = parseIntSafe(value.substring(8, 10), 1)
+    val yAdj = if (m <= 2) y - 1 else y
+    val era = if (yAdj >= 0) yAdj / 400 else (yAdj - 399) / 400
+    val yoe = yAdj - era * 400
+    val mAdj = if (m > 2) m - 3 else m + 9
+    val doy = (153 * mAdj + 2) / 5 + d - 1
+    val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+fun epochDayToDateStr(z: Int): String {
+    val z1 = z + 719468
+    val era = if (z1 >= 0) z1 / 146097 else (z1 - 146096) / 146097
+    val doe = z1 - era * 146097
+    val yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    val y = yoe + era * 400
+    val doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    val mp = (5 * doy + 2) / 153
+    val d = doy - (153 * mp + 2) / 5 + 1
+    val m = if (mp < 10) mp + 3 else mp - 9
+    val year = if (m <= 2) y + 1 else y
+    return padFour(year) + "-" + padTwo(m) + "-" + padTwo(d)
+}
+
+fun compareDates(a: String, b: String): Int {
+    val len = if (a.length() < b.length()) a.length() else b.length()
+    var i: Int = 0
+    while (i < len) {
+        val ca = a[i]
+        val cb = b[i]
+        if (ca < cb) { return -1 }
+        if (ca > cb) { return 1 }
+        i = i + 1
+    }
+    if (a.length() < b.length()) { return -1 }
+    if (a.length() > b.length()) { return 1 }
+    return 0
+}
+
+fun parseTimeMinutes(raw: String): Int {
+    val s = raw.trim()
+    if (s.length() != 5 || s[2] != ':') { return -1 }
+    val h1 = s[0]
+    val h2 = s[1]
+    val m1 = s[3]
+    val m2 = s[4]
+    if (h1 < '0' || h1 > '9' || h2 < '0' || h2 > '9' || m1 < '0' || m1 > '9' || m2 < '0' || m2 > '9') {
+        return -1
+    }
+    val hour = (h1 - '0') * 10 + (h2 - '0')
+    val minute = (m1 - '0') * 10 + (m2 - '0')
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+        return -1
+    }
+    return hour * 60 + minute
+}
+
+fun formatMinutesAsTime(totalMinutes: Int): String {
+    var m = totalMinutes % 1440
+    if (m < 0) { m = m + 1440 }
+    val hh = m / 60
+    val mm = m - hh * 60
+    return padTwo(hh) + ":" + padTwo(mm)
+}
+
+fun utcIsoToVnTime(iso: String): String {
+    val s = iso.trim()
+    if (s.length() < 16) { return "" }
+    val sep = s[10]
+    if ((sep != 'T' && sep != ' ') || s[13] != ':') { return "" }
+    val hhmm = s.substring(11, 16)
+    val baseMinutes = parseTimeMinutes(hhmm)
+    if (baseMinutes < 0) { return "" }
+
+    var offsetMinutes: Int = 0
+    val tzStart = s.length() - 6
+    if (tzStart >= 16) {
+        val sign = s[tzStart]
+        if ((sign == '+' || sign == '-') && s[tzStart + 3] == ':') {
+            val tzPart = s.substring(tzStart + 1, s.length())
+            val tzAbs = parseTimeMinutes(tzPart)
+            if (tzAbs >= 0) {
+                offsetMinutes = if (sign == '+') tzAbs else -tzAbs
+            }
+        }
+    }
+    val utcMinutes = baseMinutes - offsetMinutes
+    return formatMinutesAsTime(utcMinutes + 420)
+}
+
+fun formatDisplayDate(date: String): String {
+    if (!isValidDateStr(date)) { return date }
+    return date.substring(8, 10) + "/" + date.substring(5, 7) + "/" + date.substring(0, 4)
+}
+
+// 1970-01-01 là Thứ Năm (4), quy ước 0 = Chủ nhật .. 6 = Thứ Bảy.
+fun weekdayOf(date: String): Int {
+    var w = (dateToEpochDay(date) + 4) % 7
+    if (w < 0) { w = w + 7 }
+    return w
+}
+
+fun normalizeDays(days: Int[]): Int[] {
+    val out: Int[] = []
+    var d: Int = 0
+    while (d <= 6) {
+        var found: Bool = false
+        for (item in days) {
+            if (item == d) {
+                found = true
+            }
+        }
+        if (found) {
+            out.push(d)
+        }
+        d = d + 1
+    }
+    return out
+}
+
+fun containsInt(items: Int[], target: Int): Bool {
+    for (x in items) {
+        if (x == target) { return true }
+    }
+    return false
+}
+
+fun validateJob(kind: String, job: JobInput, nowLocal: String): String {
+    if (scriptForKind(kind) == "") {
+        return "Loại việc chưa được hỗ trợ."
+    }
+    val title = job.title.trim()
+    if (title == "") {
+        return "Vui lòng nhập tên việc."
+    }
+    if (title.length() > 80) {
+        return "Tên việc tối đa 80 ký tự."
+    }
+    val detail = job.detail.trim()
+    if (detail.length() > 500) {
+        return "Mô tả chi tiết tối đa 500 ký tự."
+    }
+    if (isTopicKind(kind) && detail == "") {
+        return "Vui lòng nhập sở thích hoặc chủ đề muốn đọc."
+    }
+    val targetMin = parseTimeMinutes(job.time)
+    if (targetMin < 0) {
+        return "Giờ chạy không hợp lệ (cần định dạng HH:mm)."
+    }
+
+    val cleanDays = normalizeDays(job.days)
+    val hasDays = cleanDays.length() > 0
+    val dateStr = job.date.trim()
+    val hasDate = dateStr != ""
+
+    if (hasDays && hasDate) {
+        return "Chỉ chọn lặp theo thứ hoặc chạy một lần theo ngày."
+    }
+    if (!hasDays && !hasDate) {
+        return "Vui lòng chọn ngày lặp lại hoặc một ngày cụ thể."
+    }
+
+    if (hasDate) {
+        if (!isValidDateStr(dateStr)) {
+            return "Ngày chạy không hợp lệ (cần định dạng YYYY-MM-DD)."
+        }
+        if (nowLocal.trim() != "") {
+            val nl = nowLocal.trim()
+            if (nl.length() < 16) {
+                return "Giờ hiện tại không hợp lệ."
+            }
+            val nowDate = nl.substring(0, 10)
+            val nowTime = nl.substring(11, 16)
+            if (!isValidDateStr(nowDate)) {
+                return "Giờ hiện tại không hợp lệ."
+            }
+            val nowMin = parseTimeMinutes(nowTime)
+            if (nowMin < 0) {
+                return "Giờ hiện tại không hợp lệ."
+            }
+            val jobDay = dateToEpochDay(dateStr)
+            val nowDay = dateToEpochDay(nowDate)
+            val diffDays = jobDay - nowDay
+            if (diffDays < 0 || (diffDays == 0 && targetMin <= nowMin)) {
+                return "Thời điểm chạy phải sau thời điểm hiện tại."
+            }
+            if (diffDays > 366) {
+                return "Ngày chạy không được vượt quá 366 ngày tới."
+            }
+        }
+    }
+    return ""
+}
+
+fun cronFor(job: JobInput): String {
+    val totalMin = parseTimeMinutes(job.time)
+    if (totalMin < 0) { return "" }
+    val hh = totalMin / 60
+    val mm = totalMin - hh * 60
+    val cleanDays = normalizeDays(job.days)
+    if (cleanDays.length() == 0) { return "" }
+    if (cleanDays.length() == 7) {
+        return mm.toString() + " " + hh.toString() + " * * *"
+    }
+    var dayExpr = ""
+    var i: Int = 0
+    while (i < cleanDays.length()) {
+        if (i > 0) { dayExpr = dayExpr + "," }
+        dayExpr = dayExpr + cleanDays[i].toString()
+        i = i + 1
+    }
+    return mm.toString() + " " + hh.toString() + " * * " + dayExpr
+}
+
+fun runAtFor(job: JobInput): String {
+    val dateStr = job.date.trim()
+    val timeStr = job.time.trim()
+    return dateStr + "T" + timeStr + ":00+07:00"
+}
+
+fun weekdayName(d: Int): String {
+    return when (d) {
+        0 -> "Chủ nhật"
+        1 -> "Thứ Hai"
+        2 -> "Thứ Ba"
+        3 -> "Thứ Tư"
+        4 -> "Thứ Năm"
+        5 -> "Thứ Sáu"
+        6 -> "Thứ Bảy"
+        else -> ""
+    }
+}
+
+fun daysText(days: Int[]): String {
+    val clean = normalizeDays(days)
+    if (clean.length() == 0) { return "" }
+    if (clean.length() == 7) { return "mỗi ngày" }
+    if (clean.length() == 5 && !containsInt(clean, 0) && !containsInt(clean, 6)) {
+        return "Thứ Hai đến Thứ Sáu"
+    }
+    if (clean.length() == 2 && containsInt(clean, 0) && containsInt(clean, 6)) {
+        return "Thứ Bảy, Chủ nhật"
+    }
+    val order: Int[] = [1, 2, 3, 4, 5, 6, 0]
+    var out = ""
+    for (d in order) {
+        if (containsInt(clean, d)) {
+            if (out != "") { out = out + ", " }
+            out = out + weekdayName(d)
+        }
+    }
+    return out
+}
+
+fun describeWhen(job: JobInput): String {
+    val timeStr = job.time.trim()
+    val dateStr = job.date.trim()
+    if (dateStr != "") {
+        return timeStr + " ngày " + formatDisplayDate(dateStr)
+    }
+    return timeStr + " " + daysText(job.days)
+}
+
+fun matchesOccurrenceDate(job: JobInput, dateStr: String, cleanDays: Int[]): Bool {
+    val targetDate = job.date.trim()
+    if (targetDate != "") {
+        return targetDate == dateStr
+    }
+    if (cleanDays.length() == 0) { return false }
+    return containsInt(cleanDays, weekdayOf(dateStr))
+}
+
+// Kiểm tra ngày hôm nay và hôm qua (cho lịch gần nửa đêm) trong cửa sổ [giờ hẹn, giờ hẹn + 180 phút].
+fun occurrenceDate(job: JobInput, nowMinutesUtcPlus7: Int): String {
+    val targetMin = parseTimeMinutes(job.time)
+    if (targetMin < 0) { return "" }
+    val cleanDays = normalizeDays(job.days)
+    val todayDay = if (nowMinutesUtcPlus7 >= 0) nowMinutesUtcPlus7 / 1440 else (nowMinutesUtcPlus7 - 1439) / 1440
+
+    val todayDate = epochDayToDateStr(todayDay)
+    val todayScheduled = todayDay * 1440 + targetMin
+    if (nowMinutesUtcPlus7 >= todayScheduled && nowMinutesUtcPlus7 <= todayScheduled + 180) {
+        if (matchesOccurrenceDate(job, todayDate, cleanDays)) {
+            return todayDate
+        }
+    }
+
+    val prevDay = todayDay - 1
+    val prevDate = epochDayToDateStr(prevDay)
+    val prevScheduled = prevDay * 1440 + targetMin
+    if (nowMinutesUtcPlus7 >= prevScheduled && nowMinutesUtcPlus7 <= prevScheduled + 180) {
+        if (matchesOccurrenceDate(job, prevDate, cleanDays)) {
+            return prevDate
+        }
+    }
+
+    return ""
+}
+
+fun topicPath(date: String, taskName: String): String {
+    return "topics/" + date + "/" + taskName + ".json"
+}
+
+fun buildTopic(raw: RawTopic, taskName: String, date: String, generatedAt: String): TopicResult? {
+    val titleRaw = raw.title
+    val summaryRaw = raw.summary
+    if (titleRaw == null || summaryRaw == null) { return null }
+    val title = truncateText(titleRaw, 120)
+    val summary = truncateText(summaryRaw, 1500)
+    if (title == "" || summary == "") { return null }
+
+    val questions: String[] = []
+    val rawQuestions = raw.questions
+    if (rawQuestions != null) {
+        for (q in rawQuestions) {
+            val cleaned = truncateText(q, 300)
+            if (cleaned != "" && questions.length() < 5) {
+                questions.push(cleaned)
+            }
+        }
+    }
+    return TopicResult(1, taskName, date, generatedAt, title, summary, questions)
+}
