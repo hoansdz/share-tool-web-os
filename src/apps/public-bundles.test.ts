@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { compareFilesMaps, computeFilesBytes } from "@/apps/app-registry";
+import { compareFilesMaps, computeFilesBytes, computeFilesHash } from "@/apps/app-registry";
 
 const appsRoot = path.resolve(process.cwd(), "public/apps");
 
@@ -50,6 +50,17 @@ describe("public/apps bundle sync", () => {
       outOfSync,
       `Out-of-sync public app bundle(s) found. Run \`npm run sync:bundles\`:\n${outOfSync.join("\n")}`,
     ).toEqual([]);
+  });
+
+  it("records every released bundle so installed copies can update themselves", () => {
+    const history = JSON.parse(fs.readFileSync(path.join(appsRoot, "bundle-history.json"), "utf8")) as Record<string, string[]>;
+    const missing = fs.readdirSync(appsRoot).filter((id) => {
+      const file = path.join(appsRoot, id, `${id}.webos-project.json`);
+      if (!fs.existsSync(file)) return false;
+      const { files } = JSON.parse(fs.readFileSync(file, "utf8")) as { files: Record<string, string> };
+      return !history[id]?.includes(computeFilesHash(files));
+    });
+    expect(missing, "Run `npm run sync:bundles`").toEqual([]);
   });
 
   it("measures normalized byte differences and detects changed files accurately", () => {

@@ -364,6 +364,8 @@ export interface PublicBundleDiff {
   byteDiff: number;
   changedFiles: string[];
   bundleUrl: string;
+  /** `computeFilesHash` of the installed files. */
+  localHash: string;
 }
 
 const UTF8_ENCODER = new TextEncoder();
@@ -465,6 +467,7 @@ export async function detectPublicBundleUpdates(appIds?: string[]): Promise<Publ
           byteDiff: diff.byteDiff,
           changedFiles: diff.changedFiles,
           bundleUrl,
+          localHash: computeFilesHash(localFiles),
         });
       }
     } catch {
@@ -512,6 +515,65 @@ export async function updateAppFromPublicBundle(
     source: "public-bundle",
   });
   return { ok: true, manifest, snapshot };
+}
+
+/** Hashes of every bundle version released so far, written by `npm run sync:bundles`. */
+async function loadBundleHistory(): Promise<Record<string, string[]>> {
+  const response = await fetch("/apps/bundle-history.json", { cache: "no-store" });
+  if (!response.ok) throw new Error(`Không đọc được lịch sử gói (${response.status}).`);
+  return (await response.json()) as Record<string, string[]>;
+}
+
+export interface AutoUpdateResult {
+  /** Names of the apps that now run the latest code. */
+  updated: string[];
+  /** Bundle apps left alone because their code was edited or rolled back on this account. */
+  skipped: PublicBundleDiff[];
+  failed: Array<{ name: string; error: string }>;
+}
+
+/**
+ * Brings installed apps to the latest released code without asking. Only a copy whose
+ * code is exactly an earlier release is replaced, so edits made in App Studio are never
+ * lost and a page or server older than the installed copy cannot downgrade it.
+ */
+export async function autoUpdateApps(): Promise<AutoUpdateResult> {
+  const result: AutoUpdateResult = { updated: [], skipped: [], failed: [] };
+  const attempt = async (name: string, update: () => Promise<{ ok: boolean; error?: string }>) => {
+    try {
+      const { ok, error } = await update();
+      if (ok) result.updated.push(name);
+      else result.failed.push({ name, error: error ?? "không rõ lý do" });
+    } catch (cause) {
+      result.failed.push({ name, error: cause instanceof Error ? cause.message : String(cause) });
+    }
+  };
+  const installById = new Map((await listInstalls()).map((record) => [record.appId, record]));
+
+  for (const tpl of PROJECT_TEMPLATES) {
+    const record = installById.get(tpl.id);
+    if (record?.source === "rollback" || record?.source === "public-bundle") continue;
+    const pkg = await loadCustomApp(tpl.id).catch(() => null);
+    if (!pkg) continue;
+    const status = detectTemplateStatus(pkg, tpl, record);
+    if (status.modified || !status.updateAvailable) continue;
+    const newer = compareVersions(status.latestVersion, pkg.manifest.version);
+    const released = RELEASED_STARTER_HASHES[tpl.id]?.includes(computeFilesHash(packageFilesMap(pkg)));
+    if (newer > 0 || (newer === 0 && released)) await attempt(tpl.name, () => updateAppFromTemplate(tpl.id));
+  }
+
+  const templateIds = new Set(PROJECT_TEMPLATES.map((tpl) => tpl.id));
+  const diffs = (await detectPublicBundleUpdates()).filter(
+    ({ appId }) => !templateIds.has(appId) || installById.get(appId)?.source === "public-bundle",
+  );
+  if (diffs.length === 0) return result;
+  const history = await loadBundleHistory();
+  for (const diff of diffs) {
+    const rolledBack = installById.get(diff.appId)?.source === "rollback";
+    if (rolledBack || !history[diff.appId]?.includes(diff.localHash)) result.skipped.push(diff);
+    else await attempt(diff.name, () => updateAppFromPublicBundle(diff.appId));
+  }
+  return result;
 }
 
 export async function rollbackLocalApp(

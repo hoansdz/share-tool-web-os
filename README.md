@@ -29,7 +29,7 @@ Quy ước khi làm việc:
 - Giữ thay đổi tương thích với cả Autolang và QuickJS khi đụng SDK dùng chung. Kiểm tra khai báo trong `src/runtime/api/` và contract trước khi thêm API.
 - App sandbox không được truy cập DOM, network thật hoặc `localStorage`. Dùng API OS được cấp quyền và storage theo app.
 - Giữ `supportsMobile` trong manifest đồng bộ với trải nghiệm thực tế trên màn hình nhỏ. Link chia sẻ mở một app độc lập.
-- Không sửa hoặc ghi đè dữ liệu app người dùng khi cập nhật template. Template mới không tự áp dụng lên project đã cài.
+- Không sửa hoặc ghi đè dữ liệu app người dùng khi cập nhật template. Khi mở WebOS, app đã cài mà người dùng chưa sửa mã sẽ tự lên bản mới; project đã sửa được giữ nguyên.
 - Theo dõi các giới hạn và hợp đồng trong README từng module. Nếu tài liệu mâu thuẫn với code, xác minh hành vi trong code và cập nhật README cùng thay đổi.
 - Dự án dùng Next.js 16 với thay đổi riêng của phiên bản này. Trước khi sửa Next API, đọc hướng dẫn liên quan ở `node_modules/next/dist/docs/` và làm theo `AGENTS.md`.
 
