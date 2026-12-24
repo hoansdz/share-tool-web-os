@@ -9,7 +9,7 @@ Một `AppHost` = một instance app = **một** `Worker` (`new Worker(new URL("
 Vòng đời:
 
 1. `start(userId)` → gửi `boot`, bật `bootTimer` 20 s (đủ cho lần compile WASM đầu tiên). Compile lỗi → worker gửi thẳng `run.result`, shell **không** gửi `run` và terminate.
-2. Worker báo `ready` (đã compile xong) → shell gửi `run`, đánh dấu `inFlight`, bật watchdog `timeoutMs + 300`.
+2. Worker báo `ready` (đã compile xong) → shell gửi `run`, đánh dấu `inFlight`, bật watchdog `timeoutMs + 300`. Khi Worker báo `host.wait` (đang chờ `OsCloud`/`Scheduler` trả lời), đồng hồ này dừng và một đồng hồ khác tính thời gian chờ mạng, tối đa 60 giây cho mỗi lượt.
 3. `run.result` → clear watchdog, đẩy metrics vào store, rồi mới gửi event tiếp theo trong hàng đợi (mỗi event có watchdog riêng). `launch` (mở tệp trong app đang chạy) cũng đi qua hàng đợi này. Kết quả có `background: true` chỉ báo metrics/lỗi, không đụng tới watchdog hay hàng đợi.
 4. `sendEvent()` trong lúc có run/event trước đó → xếp hàng (tối đa 64; các `change` liên tiếp của cùng một ô chỉ giữ giá trị mới nhất, trừ app Terminal) thay vì gửi ngay; điều này chặn lỗ hổng chạy event không có watchdog.
 5. `reloadFs()` → gửi `fs.reload`: worker bỏ snapshot RAM và đọc lại OPFS sau khi native app ghi/xoá/clear hoặc app sandbox khác sync.

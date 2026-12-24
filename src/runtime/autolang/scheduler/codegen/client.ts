@@ -192,7 +192,7 @@ class ${builderClassName}(
         return this
     }
     fun __run(operation: String, onResult: ${callbackType}): ${taskClassName} {
-        val __resolvedId = __sched_execute(
+        val __startedName = __sched_execute(
             ${JSON.stringify(entry.name)},
             operation,
             this.__taskName,
@@ -201,10 +201,10 @@ class ${builderClassName}(
             this.__autoDeleteMode,
             this.__maxAgeSeconds
         )
-        val __resolvedTaskName = if (__resolvedId != "") __resolvedId else this.__taskName
+        val __resolvedTaskName = if (__startedName != "") __startedName else this.__taskName
         val __status = if (operation == "last") "COMPLETED" else "QUEUED"
 ${dispatchCallbackBlock}
-        return ${taskClassName}(__resolvedId, __resolvedTaskName, __status, 0, "")
+        return ${taskClassName}(__resolvedTaskName, __resolvedTaskName, __status, 0, "")
     }
     fun start(onResult: ${callbackType}): ${taskClassName} {
         return this.__run("start", onResult)

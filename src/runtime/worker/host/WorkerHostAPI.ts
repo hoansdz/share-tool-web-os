@@ -98,14 +98,17 @@ export class WorkerHostAPI implements HostAPI {
     const canRead = (path: string) => Boolean(fsPermission?.read) && isPathAllowed(path, fsPermission?.paths ?? []);
     const canWrite = (path: string) => Boolean(fsPermission?.write) && isPathAllowed(path, fsPermission?.paths ?? []);
 
+    const onWait = (waiting: boolean) => this.post({ kind: "host.wait", waiting });
     this.scheduler = createSchedulerHostBridge({
       projectId: options.manifest.id,
+      onWait,
     });
     const cloudPermission = options.manifest.permissions.cloud;
     this.cloud = createCloudHostBridge({
       appId: options.manifest.id,
       canRead: Boolean(cloudPermission?.read),
       canWrite: Boolean(cloudPermission?.write),
+      onWait,
     });
 
     this.vfs = new VirtualFileSystem({

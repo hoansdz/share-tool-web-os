@@ -128,3 +128,48 @@ it("stops a hung app after one second but lets a slow save finish", () => {
   vi.advanceTimersByTime(60_000);
   expect(saving.worker.terminate).toHaveBeenCalledOnce();
 });
+
+it("does not count waiting for the network as the app hanging", () => {
+  const onResult = vi.fn();
+  const { worker } = start(undefined, onResult);
+  for (let i = 0; i < 4; i += 1) {
+    vi.advanceTimersByTime(500);
+    worker.reply({ kind: "host.wait", waiting: true });
+    vi.advanceTimersByTime(4_000);
+    worker.reply({ kind: "host.wait", waiting: false });
+  }
+  expect(worker.terminate).not.toHaveBeenCalled();
+  // 2000 of the 3300 ms are used, so a loop after the requests is still stopped.
+  vi.advanceTimersByTime(1_299);
+  expect(worker.terminate).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(onResult.mock.lastCall?.[0].error.message).toContain("3000ms");
+});
+
+it("stops a run that waits for the network too long in total", () => {
+  const onResult = vi.fn();
+  const { worker } = start(undefined, onResult);
+  worker.reply({ kind: "host.wait", waiting: true });
+  vi.advanceTimersByTime(40_000);
+  worker.reply({ kind: "host.wait", waiting: false });
+  worker.reply({ kind: "host.wait", waiting: true });
+  vi.advanceTimersByTime(19_999);
+  expect(worker.terminate).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(onResult.mock.lastCall?.[0].error.message).toContain("Chờ mạng");
+});
+
+it("gives a click its own time when background work is waiting for the network", () => {
+  const { worker, send } = start();
+  const result = { ok: true, durationMs: 1, memoryBytes: 0 };
+  worker.reply({ kind: "run.result", result });
+  worker.reply({ kind: "host.wait", waiting: true });
+  send("click", "x");
+  vi.advanceTimersByTime(10_000);
+  worker.reply({ kind: "host.wait", waiting: false });
+  expect(worker.terminate).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(3_300);
+  expect(worker.terminate).toHaveBeenCalledOnce();
+});

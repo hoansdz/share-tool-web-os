@@ -1,59 +1,27 @@
 import type { HostSchedulerBridge } from "../../autolang/scheduler/transport/native-bindings";
+import { syncRequest, type OnNetworkWait, type SyncResponse } from "./syncXhr";
 
 export interface SchedulerHostBridgeOptions {
   projectId: string;
   gatewayBaseUrl?: string;
   timeoutMs?: number;
+  onWait?: OnNetworkWait;
 }
 
-function syncRequest(
-  method: "GET" | "POST" | "DELETE",
-  url: string,
-  body?: unknown,
-  timeoutMs = 15_000,
-): { ok: boolean; status: number; text: string; data: unknown } {
-  if (typeof XMLHttpRequest === "undefined") {
-    throw new Error("STORAGE_UNAVAILABLE: Môi trường thực thi không hỗ trợ XMLHttpRequest đồng bộ.");
-  }
-  const xhr = new XMLHttpRequest();
-  xhr.open(method, url, false);
-  xhr.setRequestHeader("Accept", "application/json");
-  if (body !== undefined) {
-    xhr.setRequestHeader("Content-Type", "application/json");
-  }
-  try {
-    xhr.send(body !== undefined ? JSON.stringify(body) : null);
-  } catch (err) {
-    throw new Error(
-      `STORAGE_UNAVAILABLE: Không thể kết nối tới Scheduler Gateway (${err instanceof Error ? err.message : String(err)}).`,
-    );
-  }
+/** Long enough for one refresh of an app to reuse its task list, short enough to notice a new run. */
+const TASK_REF_TTL_MS = 10_000;
 
-  const text = xhr.responseText ?? "";
-  let data: unknown = null;
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = null;
-    }
-  }
-  // Timeout note: sync XHR in browsers ignores xhr.timeout, so gateway enforces server-side timeout.
-  void timeoutMs;
-  if (xhr.status === 0) {
-    throw new Error("STORAGE_UNAVAILABLE: Mất kết nối tới Scheduler Gateway.");
-  }
-  if (xhr.status === 504) {
-    throw new Error("REQUEST_TIMEOUT: Dịch vụ Scheduler phản hồi quá chậm.");
-  }
-  return { ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, text, data };
+interface TaskRef {
+  taskId: string;
+  /** Latest run, when the server named it. */
+  runId?: string;
+  at: number;
 }
 
-function extractError(data: unknown, status: number): string {
-  if (data && typeof data === "object" && "error" in data && typeof (data as { error: unknown }).error === "string") {
-    return (data as { error: string }).error;
-  }
-  return `HTTP ${status}`;
+function assertOk(res: SyncResponse): SyncResponse {
+  if (res.ok) return res;
+  const error = (res.data as { error?: unknown } | null)?.error;
+  throw new Error(typeof error === "string" ? error : `HTTP ${res.status}`);
 }
 
 /**
@@ -63,27 +31,66 @@ function extractError(data: unknown, status: number): string {
  */
 export function createSchedulerHostBridge(options: SchedulerHostBridgeOptions): HostSchedulerBridge {
   const baseUrl = (options.gatewayBaseUrl ?? "/api/scheduler").replace(/\/+$/, "");
-  const projectId = options.projectId;
-  const timeoutMs = options.timeoutMs ?? 20_000;
+  const { projectId, timeoutMs, onWait } = options;
+  const refs = new Map<string, TaskRef>();
+  const refKey = (script: string, taskName: string) => `${script}\n${taskName}`;
 
-  const resolveTaskId = (script: string, taskName: string): string => {
+  const request = (method: "GET" | "POST" | "DELETE", path: string, body?: unknown) =>
+    syncRequest(method, `${baseUrl}/v1${path}`, { service: "Scheduler", body, timeoutMs, onWait });
+
+  const remember = (script: unknown, taskName: unknown, taskId: unknown, runId: unknown) => {
+    if (typeof taskId !== "string" || !taskId) return;
+    refs.set(refKey(String(script ?? ""), String(taskName ?? "")), {
+      taskId,
+      ...(typeof runId === "string" && runId ? { runId } : {}),
+      at: Date.now(),
+    });
+  };
+
+  const listTasks = (script: string): SyncResponse => {
     const qs = new URLSearchParams({ projectId });
     if (script) qs.set("script", script);
-    const res = syncRequest("GET", `${baseUrl}/v1/tasks?${qs.toString()}`, undefined, timeoutMs);
-    if (!res.ok) {
-      throw new Error(extractError(res.data, res.status));
+    const res = assertOk(request("GET", `/tasks?${qs.toString()}`));
+    for (const item of Array.isArray(res.data) ? (res.data as Array<Record<string, unknown> | null>) : []) {
+      if (item) remember(item.scriptName, item.taskName, item.id, item.runId);
     }
-    const items = Array.isArray(res.data) ? res.data : [];
-    const found = items.find(
-      (item: Record<string, unknown>) =>
-        item &&
-        String(item.taskName ?? "") === taskName &&
-        (!script || String(item.scriptName ?? "") === script),
-    ) as Record<string, unknown> | undefined;
-    if (!found || typeof found.id !== "string") {
+    return res;
+  };
+
+  const findRef = (script: string, taskName: string): TaskRef | undefined => {
+    if (script) return refs.get(refKey(script, taskName));
+    for (const [key, ref] of refs) if (key.endsWith(`\n${taskName}`)) return ref;
+    return undefined;
+  };
+
+  const resolveTask = (script: string, taskName: string): TaskRef => {
+    const known = findRef(script, taskName);
+    if (known && Date.now() - known.at < TASK_REF_TTL_MS) return known;
+    refs.clear();
+    listTasks(script);
+    const found = findRef(script, taskName);
+    if (!found) {
       throw new Error(`FILE_NOT_FOUND: Không tìm thấy tác vụ "${taskName}"${script ? ` của "${script}"` : ""}.`);
     }
-    return found.id;
+    return found;
+  };
+
+  const taskPath = (ref: TaskRef) => `/tasks/${encodeURIComponent(ref.taskId)}`;
+
+  /** Every change may start, stop or remove a run, so what was known about the tasks is dropped. */
+  const change = (method: "POST" | "DELETE", script: string, taskName: string, action = ""): boolean => {
+    const ref = resolveTask(script, taskName);
+    refs.clear();
+    assertOk(request(method, `${taskPath(ref)}${action}`, method === "POST" ? {} : undefined));
+    return true;
+  };
+
+  const latestRunId = (script: string, taskName: string): string => {
+    const ref = resolveTask(script, taskName);
+    if (ref.runId) return ref.runId;
+    const { data } = assertOk(request("GET", `${taskPath(ref)}/runs`));
+    const id = Array.isArray(data) ? (data[0] as { id?: unknown } | undefined)?.id : undefined;
+    return typeof id === "string" ? id : "";
   };
 
   return {
@@ -91,140 +98,60 @@ export function createSchedulerHostBridge(options: SchedulerHostBridgeOptions): 
       return this.execute(script, "start", taskName, inputJson, triggerJson, "", 0);
     },
 
+    /** Returns the task name, which the server picks when the app gave none. */
     execute(script, operation, taskName, inputJson, triggerJson, autoDeleteMode, maxAgeSeconds) {
-      let input: Record<string, unknown> = {};
-      if (inputJson && inputJson.trim()) {
-        input = JSON.parse(inputJson) as Record<string, unknown>;
-      }
-      let trigger: Record<string, unknown> | undefined;
-      if (triggerJson && triggerJson.trim()) {
-        trigger = JSON.parse(triggerJson) as Record<string, unknown>;
-      }
       const payload: Record<string, unknown> = {
         projectId,
         script,
         operation: operation || "start",
-        input,
+        input: inputJson?.trim() ? JSON.parse(inputJson) : {},
       };
       if (taskName && taskName !== "none") payload.taskName = taskName;
-      if (trigger) payload.trigger = trigger;
+      if (triggerJson?.trim()) payload.trigger = JSON.parse(triggerJson);
       if (autoDeleteMode === "true") payload.autoDelete = true;
       else if (autoDeleteMode === "false") payload.autoDelete = false;
       if (maxAgeSeconds > 0) payload.maxAgeSeconds = maxAgeSeconds;
 
-      const res = syncRequest("POST", `${baseUrl}/v1/execute`, payload, timeoutMs);
-      if (!res.ok) {
-        throw new Error(extractError(res.data, res.status));
-      }
-      return res.text || "{}";
+      const { data } = assertOk(request("POST", "/execute", payload));
+      const started = (data ?? {}) as { taskId?: unknown; taskName?: unknown; runId?: unknown };
+      const name = typeof started.taskName === "string" && started.taskName ? started.taskName : taskName;
+      remember(script, name, started.taskId, started.runId);
+      return name;
     },
 
     list(script) {
-      const qs = new URLSearchParams({ projectId });
-      if (script) qs.set("script", script);
-      const res = syncRequest("GET", `${baseUrl}/v1/tasks?${qs.toString()}`, undefined, timeoutMs);
-      if (!res.ok) {
-        throw new Error(extractError(res.data, res.status));
-      }
-      return res.text || "[]";
+      return listTasks(script).text || "[]";
     },
 
     get(script, taskName) {
-      const taskId = resolveTaskId(script, taskName);
-      const res = syncRequest("GET", `${baseUrl}/v1/tasks/${encodeURIComponent(taskId)}`, undefined, timeoutMs);
-      if (!res.ok) {
-        throw new Error(extractError(res.data, res.status));
-      }
-      return res.text || "{}";
+      return assertOk(request("GET", taskPath(resolveTask(script, taskName)))).text || "{}";
     },
 
-    cancel(script, taskName) {
-      const taskId = resolveTaskId(script, taskName);
-      const res = syncRequest("POST", `${baseUrl}/v1/tasks/${encodeURIComponent(taskId)}/cancel`, {}, timeoutMs);
-      if (!res.ok) throw new Error(extractError(res.data, res.status));
-      return true;
-    },
-
-    restart(script, taskName) {
-      const taskId = resolveTaskId(script, taskName);
-      const res = syncRequest("POST", `${baseUrl}/v1/tasks/${encodeURIComponent(taskId)}/restart`, {}, timeoutMs);
-      if (!res.ok) throw new Error(extractError(res.data, res.status));
-      return true;
-    },
-
-    delete(script, taskName) {
-      const taskId = resolveTaskId(script, taskName);
-      const res = syncRequest("DELETE", `${baseUrl}/v1/tasks/${encodeURIComponent(taskId)}`, undefined, timeoutMs);
-      if (!res.ok) throw new Error(extractError(res.data, res.status));
-      return true;
-    },
-
-    enable(script, taskName) {
-      const taskId = resolveTaskId(script, taskName);
-      const res = syncRequest("POST", `${baseUrl}/v1/tasks/${encodeURIComponent(taskId)}/enable`, {}, timeoutMs);
-      if (!res.ok) throw new Error(extractError(res.data, res.status));
-      return true;
-    },
-
-    disable(script, taskName) {
-      const taskId = resolveTaskId(script, taskName);
-      const res = syncRequest("POST", `${baseUrl}/v1/tasks/${encodeURIComponent(taskId)}/disable`, {}, timeoutMs);
-      if (!res.ok) throw new Error(extractError(res.data, res.status));
-      return true;
-    },
+    cancel: (script, taskName) => change("POST", script, taskName, "/cancel"),
+    restart: (script, taskName) => change("POST", script, taskName, "/restart"),
+    delete: (script, taskName) => change("DELETE", script, taskName),
+    enable: (script, taskName) => change("POST", script, taskName, "/enable"),
+    disable: (script, taskName) => change("POST", script, taskName, "/disable"),
 
     getLogs(script, taskName) {
-      const taskId = resolveTaskId(script, taskName);
-      const runsRes = syncRequest(
-        "GET",
-        `${baseUrl}/v1/tasks/${encodeURIComponent(taskId)}/runs`,
-        undefined,
-        timeoutMs,
-      );
-      if (!runsRes.ok) throw new Error(extractError(runsRes.data, runsRes.status));
-      const runs = Array.isArray(runsRes.data) ? (runsRes.data as Array<{ id?: string }>) : [];
-      if (runs.length === 0 || !runs[0].id) return "[]";
-      const logsRes = syncRequest(
-        "GET",
-        `${baseUrl}/v1/runs/${encodeURIComponent(runs[0].id)}/logs`,
-        undefined,
-        timeoutMs,
-      );
-      if (!logsRes.ok) throw new Error(extractError(logsRes.data, logsRes.status));
-      return logsRes.text || "[]";
+      const runId = latestRunId(script, taskName);
+      if (!runId) return "[]";
+      return assertOk(request("GET", `/runs/${encodeURIComponent(runId)}/logs`)).text || "[]";
     },
 
     getHistory(script, taskName) {
-      const taskId = resolveTaskId(script, taskName);
-      const res = syncRequest(
-        "GET",
-        `${baseUrl}/v1/tasks/${encodeURIComponent(taskId)}/runs`,
-        undefined,
-        timeoutMs,
-      );
-      if (!res.ok) throw new Error(extractError(res.data, res.status));
-      return res.text || "[]";
+      return assertOk(request("GET", `${taskPath(resolveTask(script, taskName))}/runs`)).text || "[]";
     },
 
+    /** The value passed to `setOutput()`, or "" while the latest run has none (unfinished, failed or expired). */
     getOutput(script, taskName) {
-      const taskId = resolveTaskId(script, taskName);
-      const runsRes = syncRequest(
-        "GET",
-        `${baseUrl}/v1/tasks/${encodeURIComponent(taskId)}/runs`,
-        undefined,
-        timeoutMs,
-      );
-      if (!runsRes.ok) throw new Error(extractError(runsRes.data, runsRes.status));
-      const runs = Array.isArray(runsRes.data) ? (runsRes.data as Array<{ id?: string }>) : [];
-      if (runs.length === 0 || !runs[0].id) return "";
-      const outRes = syncRequest(
-        "GET",
-        `${baseUrl}/v1/runs/${encodeURIComponent(runs[0].id)}/output`,
-        undefined,
-        timeoutMs,
-      );
-      if (!outRes.ok) throw new Error(extractError(outRes.data, outRes.status));
-      return outRes.text || "";
+      const runId = latestRunId(script, taskName);
+      if (!runId) return "";
+      const res = request("GET", `/runs/${encodeURIComponent(runId)}/output`);
+      if (res.status === 404) return "";
+      const output = (assertOk(res).data as { output?: unknown } | null)?.output;
+      if (output === null || output === undefined) return "";
+      return typeof output === "string" ? output : JSON.stringify(output);
     },
   };
 }

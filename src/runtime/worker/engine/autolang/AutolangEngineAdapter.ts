@@ -1,6 +1,7 @@
 import type { ACompiler } from "autolang-compiler";
 import type { RunResult, RuntimeContext, RuntimeEngine } from "../../../contracts/engine";
 import type { ToolEvent } from "../../../contracts/ui";
+import { NETWORK_WAIT_MAX_MS } from "../../../contracts/messages";
 import { createOsSdkMethods } from "../../../api/os-sdk";
 import { WidgetHandlePool } from "../../../api/widget-handles";
 import { registerAutolangModules, validateModuleImports } from "./framework/resolver";
@@ -75,6 +76,10 @@ export class AutolangEngineAdapter implements RuntimeEngine {
       };
       const scheduleDiscovery = discoverScheduleProject(projectFiles);
       const hasSchedules = scheduleDiscovery.schedules.length > 0;
+      if (hasSchedules || this.ctx.manifest.permissions.cloud) {
+        // The VM clock also runs while a request blocks. The shell watchdog tells the two apart.
+        compiler.setExecutionTimeoutMs(this.ctx.manifest.limits.timeoutMs + NETWORK_WAIT_MAX_MS);
+      }
 
       if (hasSchedules) {
         const clientSchedulerSdk = generateClientSdk(scheduleDiscovery.schedules);

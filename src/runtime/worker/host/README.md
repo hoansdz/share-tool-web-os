@@ -5,6 +5,9 @@
 | `WorkerHostAPI.ts` | Hiện thực `HostAPI`: quyền, state, ui, net, env, json, fs; giới hạn kích thước + rate limit |
 | `VirtualFileSystem.ts` | FS đệm: fd, buffer RAM, `dirty`, auto-flush, ghi OPFS, phát `fs.sync` |
 | `PathSandbox.ts` | Chuẩn hóa/chặn path, `isPathAllowed()` theo pattern manifest |
+| `syncXhr.ts` | Yêu cầu HTTP đồng bộ dùng chung cho hai cầu nối dưới: hạn 30 giây, báo `onWait` trước và sau khi chờ |
+| `CloudHostBridge.ts` | `OsCloud` của app → `/api/cloud` |
+| `SchedulerHostBridge.ts` | `Scheduler`/`OsScheduler` của app → `/api/scheduler/v1` |
 | `providers/` | net/env ảo (mock fixtures) |
 
 ## `WorkerHostAPI`
@@ -13,6 +16,14 @@
 - **State**: map trong worker (sống qua các lần `run`), key `[A-Za-z0-9_.:-]{1,64}`, tối đa 256 key, value ≤ 64 KB.
 - **Giới hạn**: `notify` 10/5 s, `log` 200/5 s; schema ≤ 512 KB; chuỗi escape ≤ 100 KB.
 - **net**: parse JSON request, chỉ `GET`/`POST`/`PUT`/`PATCH`/`DELETE`, chỉ `http(s)`, rồi hỏi provider ảo. Kết quả trả về là JSON đã format — tool chỉ thấy dữ liệu, không thấy socket.
+
+## Chờ mạng của `OsCloud` và `Scheduler`
+
+- Autolang gọi host đồng bộ nên Worker đứng yên khi chờ máy chủ. `WorkerHostAPI` gửi `host.wait` quanh mỗi yêu cầu để shell không tính thời gian đó là app bị treo (tối đa `NETWORK_WAIT_MAX_MS` cho mỗi lượt chạy).
+- `SchedulerHostBridge` giữ mã tác vụ và lượt chạy gần nhất trong 10 giây, nên `list` rồi `getOutput` từng tác vụ chỉ tốn một yêu cầu cho mỗi kết quả. Lệnh thay đổi tác vụ xóa bản giữ này.
+- `execute` trả về **tên** tác vụ, kể cả tên máy chủ tự cấp. `getOutput` trả đúng JSON mà script đã `setOutput`, hoặc chuỗi rỗng khi chưa có kết quả hay kết quả đã hết hạn.
+
+Test: `SchedulerHostBridge.test.ts`.
 
 ## `VirtualFileSystem`
 

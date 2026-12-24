@@ -1,47 +1,12 @@
 import type { HostAPI } from "../../contracts/host-api";
+import { syncRequest, type OnNetworkWait } from "./syncXhr";
 
 export interface CloudHostBridgeOptions {
   appId: string;
   canRead: boolean;
   canWrite: boolean;
   gatewayBaseUrl?: string;
-}
-
-function callCloudApi(
-  baseUrl: string,
-  method: "GET" | "POST" | "DELETE",
-  path: string,
-  body?: unknown,
-): { ok: boolean; status: number; text: string; data: unknown } {
-  if (typeof XMLHttpRequest === "undefined") {
-    throw new Error("STORAGE_UNAVAILABLE: Môi trường thực thi không hỗ trợ XMLHttpRequest đồng bộ.");
-  }
-  const xhr = new XMLHttpRequest();
-  xhr.open(method, `${baseUrl}${path}`, false);
-  xhr.setRequestHeader("Accept", "application/json");
-  if (body !== undefined) {
-    xhr.setRequestHeader("Content-Type", "application/json");
-  }
-  try {
-    xhr.send(body !== undefined ? JSON.stringify(body) : null);
-  } catch (err) {
-    throw new Error(
-      `STORAGE_UNAVAILABLE: Không thể kết nối Cloud Storage (${err instanceof Error ? err.message : String(err)}).`,
-    );
-  }
-  const text = xhr.responseText ?? "";
-  let data: unknown = null;
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = null;
-    }
-  }
-  if (xhr.status === 0) {
-    throw new Error("STORAGE_UNAVAILABLE: Mất kết nối tới Cloud Storage.");
-  }
-  return { ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, text, data };
+  onWait?: OnNetworkWait;
 }
 
 function assertOk(res: { ok: boolean; status: number; data: unknown }): void {
@@ -63,6 +28,9 @@ export function createCloudHostBridge(options: CloudHostBridgeOptions): NonNulla
   const baseUrl = (options.gatewayBaseUrl ?? "/api/cloud").replace(/\/+$/, "");
   const appId = encodeURIComponent(options.appId);
 
+  const callCloudApi = (method: "GET" | "POST" | "DELETE", path: string, body?: unknown) =>
+    syncRequest(method, `${baseUrl}${path}`, { service: "Cloud Storage", body, onWait: options.onWait });
+
   const requireRead = () => {
     if (!options.canRead) {
       throw new Error("PERMISSION_DENIED: Ứng dụng chưa được cấp quyền cloud.read.");
@@ -77,33 +45,33 @@ export function createCloudHostBridge(options: CloudHostBridgeOptions): NonNulla
   return {
     writeText(path, content) {
       requireWrite();
-      const res = callCloudApi(baseUrl, "POST", `/files`, { appId: options.appId, path, content, encoding: "utf8" });
+      const res = callCloudApi("POST", `/files`, { appId: options.appId, path, content, encoding: "utf8" });
       assertOk(res);
       return true;
     },
     readText(path) {
       requireRead();
-      const res = callCloudApi(baseUrl, "GET", `/files?appId=${appId}&path=${encodeURIComponent(path)}&encoding=utf8`);
+      const res = callCloudApi("GET", `/files?appId=${appId}&path=${encodeURIComponent(path)}&encoding=utf8`);
       assertOk(res);
       const data = res.data as { content?: string } | null;
       return String(data?.content ?? "");
     },
     writeBase64(path, content) {
       requireWrite();
-      const res = callCloudApi(baseUrl, "POST", `/files`, { appId: options.appId, path, content, encoding: "base64" });
+      const res = callCloudApi("POST", `/files`, { appId: options.appId, path, content, encoding: "base64" });
       assertOk(res);
       return true;
     },
     readBase64(path) {
       requireRead();
-      const res = callCloudApi(baseUrl, "GET", `/files?appId=${appId}&path=${encodeURIComponent(path)}&encoding=base64`);
+      const res = callCloudApi("GET", `/files?appId=${appId}&path=${encodeURIComponent(path)}&encoding=base64`);
       assertOk(res);
       const data = res.data as { content?: string } | null;
       return String(data?.content ?? "");
     },
     exists(path) {
       requireRead();
-      const res = callCloudApi(baseUrl, "GET", `/files/meta?appId=${appId}&path=${encodeURIComponent(path)}`);
+      const res = callCloudApi("GET", `/files/meta?appId=${appId}&path=${encodeURIComponent(path)}`);
       if (res.status === 404) return false;
       assertOk(res);
       const data = res.data as { exists?: boolean } | null;
@@ -111,19 +79,19 @@ export function createCloudHostBridge(options: CloudHostBridgeOptions): NonNulla
     },
     delete(path) {
       requireWrite();
-      const res = callCloudApi(baseUrl, "DELETE", `/files?appId=${appId}&path=${encodeURIComponent(path)}`);
+      const res = callCloudApi("DELETE", `/files?appId=${appId}&path=${encodeURIComponent(path)}`);
       assertOk(res);
       return true;
     },
     list(path) {
       requireRead();
-      const res = callCloudApi(baseUrl, "GET", `/files/list?appId=${appId}&path=${encodeURIComponent(path)}`);
+      const res = callCloudApi("GET", `/files/list?appId=${appId}&path=${encodeURIComponent(path)}`);
       assertOk(res);
       return res.text || "[]";
     },
     size(path) {
       requireRead();
-      const res = callCloudApi(baseUrl, "GET", `/files/meta?appId=${appId}&path=${encodeURIComponent(path)}`);
+      const res = callCloudApi("GET", `/files/meta?appId=${appId}&path=${encodeURIComponent(path)}`);
       if (res.status === 404) return 0;
       assertOk(res);
       const data = res.data as { size?: number } | null;
@@ -132,40 +100,40 @@ export function createCloudHostBridge(options: CloudHostBridgeOptions): NonNulla
     copy(source, destination) {
       requireRead();
       requireWrite();
-      const res = callCloudApi(baseUrl, "POST", `/files/copy`, { appId: options.appId, source, destination });
+      const res = callCloudApi("POST", `/files/copy`, { appId: options.appId, source, destination });
       assertOk(res);
       return true;
     },
     move(source, destination) {
       requireRead();
       requireWrite();
-      const res = callCloudApi(baseUrl, "POST", `/files/move`, { appId: options.appId, source, destination });
+      const res = callCloudApi("POST", `/files/move`, { appId: options.appId, source, destination });
       assertOk(res);
       return true;
     },
     getUsage() {
       requireRead();
-      const res = callCloudApi(baseUrl, "GET", `/usage?appId=${appId}`);
+      const res = callCloudApi("GET", `/usage?appId=${appId}`);
       assertOk(res);
       const data = res.data as { usedBytes?: number } | null;
       return Number(data?.usedBytes ?? 0);
     },
     getQuota() {
       requireRead();
-      const res = callCloudApi(baseUrl, "GET", `/usage?appId=${appId}`);
+      const res = callCloudApi("GET", `/usage?appId=${appId}`);
       assertOk(res);
       const data = res.data as { quotaBytes?: number } | null;
       return Number(data?.quotaBytes ?? 100 * 1024 * 1024);
     },
     set(key, value) {
       requireWrite();
-      const res = callCloudApi(baseUrl, "POST", `/kv`, { appId: options.appId, key, value, valueType: "string" });
+      const res = callCloudApi("POST", `/kv`, { appId: options.appId, key, value, valueType: "string" });
       assertOk(res);
       return true;
     },
     get(key, defaultValue) {
       requireRead();
-      const res = callCloudApi(baseUrl, "GET", `/kv?appId=${appId}&key=${encodeURIComponent(key)}`);
+      const res = callCloudApi("GET", `/kv?appId=${appId}&key=${encodeURIComponent(key)}`);
       if (res.status === 404) return defaultValue;
       assertOk(res);
       const data = res.data as { exists?: boolean; value?: string } | null;
@@ -173,7 +141,7 @@ export function createCloudHostBridge(options: CloudHostBridgeOptions): NonNulla
     },
     setInt(key, value) {
       requireWrite();
-      const res = callCloudApi(baseUrl, "POST", `/kv`, {
+      const res = callCloudApi("POST", `/kv`, {
         appId: options.appId,
         key,
         value: String(Math.trunc(value)),
@@ -190,7 +158,7 @@ export function createCloudHostBridge(options: CloudHostBridgeOptions): NonNulla
     },
     setDouble(key, value) {
       requireWrite();
-      const res = callCloudApi(baseUrl, "POST", `/kv`, {
+      const res = callCloudApi("POST", `/kv`, {
         appId: options.appId,
         key,
         value: String(value),
@@ -207,7 +175,7 @@ export function createCloudHostBridge(options: CloudHostBridgeOptions): NonNulla
     },
     setBool(key, value) {
       requireWrite();
-      const res = callCloudApi(baseUrl, "POST", `/kv`, {
+      const res = callCloudApi("POST", `/kv`, {
         appId: options.appId,
         key,
         value: value ? "true" : "false",
@@ -224,7 +192,7 @@ export function createCloudHostBridge(options: CloudHostBridgeOptions): NonNulla
     },
     has(key) {
       requireRead();
-      const res = callCloudApi(baseUrl, "GET", `/kv?appId=${appId}&key=${encodeURIComponent(key)}`);
+      const res = callCloudApi("GET", `/kv?appId=${appId}&key=${encodeURIComponent(key)}`);
       if (res.status === 404) return false;
       assertOk(res);
       const data = res.data as { exists?: boolean } | null;
@@ -232,13 +200,13 @@ export function createCloudHostBridge(options: CloudHostBridgeOptions): NonNulla
     },
     remove(key) {
       requireWrite();
-      const res = callCloudApi(baseUrl, "DELETE", `/kv?appId=${appId}&key=${encodeURIComponent(key)}`);
+      const res = callCloudApi("DELETE", `/kv?appId=${appId}&key=${encodeURIComponent(key)}`);
       assertOk(res);
       return true;
     },
     keys() {
       requireRead();
-      const res = callCloudApi(baseUrl, "GET", `/kv/keys?appId=${appId}`);
+      const res = callCloudApi("GET", `/kv/keys?appId=${appId}`);
       assertOk(res);
       return res.text || "[]";
     },

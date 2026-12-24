@@ -6,6 +6,9 @@ import type { PreviewBackendConfig, RuntimeMode } from "./runtime-mode";
 import type { ToolEvent } from "./ui";
 import type { UIPatch } from "./ui-patch";
 
+/** Longest one run may spend waiting for the network in total, on top of `limits.timeoutMs`. */
+export const NETWORK_WAIT_MAX_MS = 60_000;
+
 export interface TerminalLaunch { command: string; args: string[] }
 export type TerminalOutput =
   | { op: "print" | "println" | "prompt" | "password" | "color"; text: string }
@@ -55,6 +58,8 @@ export type WorkerToShell =
   | { kind: "notify"; level: NotifyLevel; message: string }
   | { kind: "log"; line: string }
   | { kind: "save.failed"; message: string }
+  /** The worker is blocked on a network answer; the shell does not count that as app code running. */
+  | { kind: "host.wait"; waiting: boolean }
   /** `background`: work the shell did not ask for (timer, changed file); it must not settle the current run. */
   | { kind: "run.result"; result: RunResult; background?: true }
   | { kind: "fs.sync"; changes: FsChange[] }
@@ -91,6 +96,7 @@ export const WORKER_KINDS: ReadonlyArray<WorkerToShell["kind"]> = [
   "notify",
   "log",
   "save.failed",
+  "host.wait",
   "run.result",
   "fs.sync",
   "schedule.set",

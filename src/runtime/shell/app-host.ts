@@ -3,7 +3,7 @@ import type { RunResult } from "@/runtime/contracts/engine";
 import type { FsChange } from "@/runtime/contracts/fs";
 import type { HostDialogRequest, NotifyLevel, TaskActionType } from "@/runtime/contracts/host-api";
 import type { ToolManifest } from "@/runtime/contracts/manifest";
-import { isWorkerToShell, type ShellToWorker, type WindowActionPayload } from "@/runtime/contracts/messages";
+import { isWorkerToShell, NETWORK_WAIT_MAX_MS, type ShellToWorker, type WindowActionPayload } from "@/runtime/contracts/messages";
 import type { PreviewBackendConfig, RuntimeMode } from "@/runtime/contracts/runtime-mode";
 import type { ToolEvent } from "@/runtime/contracts/ui";
 import type { UIPatch } from "@/runtime/contracts/ui-patch";
@@ -64,6 +64,10 @@ export class AppHost {
   private worker: Worker | null = null;
   private bootTimer: ReturnType<typeof setTimeout> | null = null;
   private runTimer: ReturnType<typeof setTimeout> | null = null;
+  /** What the current run may still use. Time waiting for the network is counted apart from app code. */
+  private budget = { compute: 0, network: 0 };
+  private budgetSince = 0;
+  private networkWait = false;
   private shutdownTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private finishShutdown?: () => void;
@@ -242,6 +246,9 @@ export class AppHost {
       case "save.failed":
         this.callbacks.onSaveFailed(raw.message);
         break;
+      case "host.wait":
+        this.setNetworkWait(raw.waiting);
+        break;
       case "log":
         this.callbacks.onLog(raw.line);
         break;
@@ -333,18 +340,42 @@ export class AppHost {
 
   private armWatchdog(): void {
     if (this.runTimer !== null) return;
-    this.runTimer = setTimeout(
-      () => {
-        this.callbacks.onResult({
-          ok: false,
-          error: { kind: "limit", message: `Vượt quá ${this.manifest.limits.timeoutMs}ms — đã ngắt tiến trình` },
-          durationMs: this.manifest.limits.timeoutMs,
-          memoryBytes: 0,
-        });
-        this.terminate();
+    this.budget = { compute: this.manifest.limits.timeoutMs + 300, network: NETWORK_WAIT_MAX_MS };
+    this.startWatchdogTimer();
+  }
+
+  private startWatchdogTimer(): void {
+    this.budgetSince = performance.now();
+    this.runTimer = setTimeout(() => this.stopHungRun(), this.networkWait ? this.budget.network : this.budget.compute);
+  }
+
+  private setNetworkWait(waiting: boolean): void {
+    if (waiting === this.networkWait) return;
+    if (this.runTimer === null) {
+      this.networkWait = waiting;
+      return;
+    }
+    clearTimeout(this.runTimer);
+    const used = this.networkWait ? "network" : "compute";
+    this.budget[used] = Math.max(0, this.budget[used] - (performance.now() - this.budgetSince));
+    this.networkWait = waiting;
+    this.startWatchdogTimer();
+  }
+
+  private stopHungRun(): void {
+    const { timeoutMs } = this.manifest.limits;
+    this.callbacks.onResult({
+      ok: false,
+      error: {
+        kind: "limit",
+        message: this.networkWait
+          ? `Chờ mạng quá ${NETWORK_WAIT_MAX_MS / 1000} giây — đã ngắt tiến trình`
+          : `Vượt quá ${timeoutMs}ms — đã ngắt tiến trình`,
       },
-      this.manifest.limits.timeoutMs + 300,
-    );
+      durationMs: this.networkWait ? NETWORK_WAIT_MAX_MS : timeoutMs,
+      memoryBytes: 0,
+    });
+    this.terminate();
   }
 
   private fail(message: string): void {
