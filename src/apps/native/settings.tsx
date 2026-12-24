@@ -669,7 +669,7 @@ export function SettingsApp() {
                             notifySystem("error", res.error ?? "Khôi phục thất bại.");
                             return;
                           }
-                          notifySystem("info", `Đã khôi phục ${historyApp.name} về v${snap.version}`);
+                          notifySystem("info", `Đã khôi phục ${historyApp.name} về v${snap.version}. App mẫu và app từ Kho ứng dụng sẽ tự lên bản mới nhất khi mở lại WebOS.`);
                           setSnapshots(await listLocalAppSnapshots(historyApp.id));
                           await refresh();
                         }).catch(notifyFailure("Không khôi phục được"));

@@ -42,5 +42,5 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 ## Public App Bundle Sync (Mandatory)
 
-- Whenever editing any file inside `public/apps/<appId>/`, ALWAYS run `npm run sync:bundles` so `<appId>.webos-project.json` stays in sync with the source files and `manifest.json`. It also records the released version in `public/apps/bundle-history.json`, which lets unedited installs update themselves; commit that file too and never remove hashes from it.
+- Whenever editing any file inside `public/apps/<appId>/`, ALWAYS run `npm run sync:bundles` so `<appId>.webos-project.json` stays in sync with the source files and `manifest.json`. It also records the released version in `public/apps/bundle-history.json`, which tells released copies from edited ones when installed apps update themselves; commit that file too and never remove hashes from it.
 - Verify with `npm run check:bundles` (also enforced automatically by `src/apps/public-bundles.test.ts` inside `npm run test:autolang`).

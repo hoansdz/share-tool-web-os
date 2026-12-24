@@ -76,11 +76,11 @@ Kiểm thử ứng dụng đã lưu đọc cả `schedule/*.manifest.json` để
 
 Bản cài từ mẫu lưu `templateHash`. `detectTemplateStatus()` so tệp trên máy với mẫu hiện tại, và `updateAppFromTemplate()` thay bằng mẫu mới. Mỗi khi sửa một app mẫu đã phát hành, thêm hash cũ vào `RELEASED_STARTER_HASHES` (`src/apps/native/studio/templates.ts`) để bản cài cũ được nhận là chưa chỉnh sửa.
 
-Khi mở WebOS, sau bước đồng bộ đám mây, `autoUpdateApps()` tự cập nhật app mẫu và app cài từ gói public, không hỏi người dùng:
+Khi mở WebOS, sau bước đồng bộ đám mây, `autoUpdateApps()` ép mọi app mẫu và app có gói public lên bản mới nhất, không hỏi người dùng:
 
-- Chỉ thay khi mã trên máy đúng là một bản đã phát hành. App mẫu dựa vào `templateHash` và `RELEASED_STARTER_HASHES`; gói public dựa vào `public/apps/bundle-history.json`, do `npm run sync:bundles` ghi thêm.
-- App đã sửa trong App Studio hoặc đã khôi phục bản cũ được giữ nguyên. Với gói public, shell thông báo để người dùng tự bấm trong Kho ứng dụng.
-- Trang hoặc máy chủ cũ hơn không hạ cấp bản đã cài. Bản trước khi cập nhật vẫn nằm trong lịch sử phiên bản.
+- App đã sửa trong App Studio hoặc đã khôi phục bản cũ cũng bị thay. Shell thông báo tên các app này (`overwritten`). Muốn giữ bản riêng thì dùng mã app khác.
+- `templateHash`, `RELEASED_STARTER_HASHES` và `public/apps/bundle-history.json` (do `npm run sync:bundles` ghi) cho biết bản trên máy là bản phát hành hay bản đã sửa.
+- Trang hoặc máy chủ cũ hơn không hạ cấp bản phát hành mới hơn: bỏ qua khi số phiên bản trên máy cao hơn, hoặc khi bản chưa sửa không có trong danh sách đã phát hành. Bản trước khi cập nhật vẫn nằm trong lịch sử phiên bản.
 
 Test: `auto-update.test.ts`.
 

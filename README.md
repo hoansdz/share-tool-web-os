@@ -29,7 +29,7 @@ Quy ước khi làm việc:
 - Giữ thay đổi tương thích với cả Autolang và QuickJS khi đụng SDK dùng chung. Kiểm tra khai báo trong `src/runtime/api/` và contract trước khi thêm API.
 - App sandbox không được truy cập DOM, network thật hoặc `localStorage`. Dùng API OS được cấp quyền và storage theo app.
 - Giữ `supportsMobile` trong manifest đồng bộ với trải nghiệm thực tế trên màn hình nhỏ. Link chia sẻ mở một app độc lập.
-- Không sửa hoặc ghi đè dữ liệu app người dùng khi cập nhật template. Khi mở WebOS, app đã cài mà người dùng chưa sửa mã sẽ tự lên bản mới; project đã sửa được giữ nguyên.
+- Cập nhật app không đụng tới dữ liệu app của người dùng. Khi mở WebOS, mọi app mẫu và app từ Kho ứng dụng tự lên bản mới nhất, kể cả khi mã đã được sửa; bản trước đó nằm trong lịch sử phiên bản. Project có mã app riêng không bị ảnh hưởng.
 - Theo dõi các giới hạn và hợp đồng trong README từng module. Nếu tài liệu mâu thuẫn với code, xác minh hành vi trong code và cập nhật README cùng thay đổi.
 - Dự án dùng Next.js 16 với thay đổi riêng của phiên bản này. Trước khi sửa Next API, đọc hướng dẫn liên quan ở `node_modules/next/dist/docs/` và làm theo `AGENTS.md`.
 
@@ -144,7 +144,7 @@ WebOS không tự cài template khi khởi động hoặc mở liên kết chia 
 
 ### Tự tải lại ứng dụng
 
-Khi cập nhật bằng AI, sửa đúng dự án đang chạy. `~/Apps/<id>` được ưu tiên trước `public/apps/<id>`. Bản public cùng tên không ghi đè bản cá nhân. Nếu dự án cá nhân hỏng, kiểm tra manifest và entry trong App Studio.
+Khi cập nhật bằng AI, sửa đúng dự án đang chạy. `~/Apps/<id>` được ưu tiên trước `public/apps/<id>`. Khi mở WebOS, app mẫu và app có gói public được ép lên bản mới nhất, kể cả khi đã sửa. Muốn giữ bản riêng thì dùng mã app khác. Nếu dự án cá nhân hỏng, kiểm tra manifest và entry trong App Studio.
 
 Shell kiểm tra lại app GUI sandbox sau khi ghi file (gom thay đổi trong 500 ms), khi mở lại hoặc quay về tab, và mỗi 10 giây khi tab hiển thị. Khi manifest, mã chính hoặc module thay đổi, shell chờ Worker rảnh, cửa sổ đã lưu và hộp thoại đã đóng rồi thay Worker, giữ cửa sổ và file đang mở. App có bản nháp cần báo `OsWindow.setDirty(true)` và đặt lại `false` khi đã lưu. Dữ liệu đã lưu vẫn còn. Trạng thái chỉ giữ trong RAM sẽ khởi tạo lại. Lệnh CLI đọc bản mới ở lần chạy tiếp theo.
 

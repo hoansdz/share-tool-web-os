@@ -527,23 +527,25 @@ async function loadBundleHistory(): Promise<Record<string, string[]>> {
 export interface AutoUpdateResult {
   /** Names of the apps that now run the latest code. */
   updated: string[];
-  /** Bundle apps left alone because their code was edited or rolled back on this account. */
-  skipped: PublicBundleDiff[];
+  /** The part of `updated` whose code was edited or rolled back; the old code is in the version history. */
+  overwritten: string[];
   failed: Array<{ name: string; error: string }>;
 }
 
 /**
- * Brings installed apps to the latest released code without asking. Only a copy whose
- * code is exactly an earlier release is replaced, so edits made in App Studio are never
- * lost and a page or server older than the installed copy cannot downgrade it.
+ * Brings every installed starter and public bundle app to the latest released code without
+ * asking, including copies that were edited or rolled back. The one exception is a copy
+ * released after this page or server, which an old tab must not downgrade.
  */
 export async function autoUpdateApps(): Promise<AutoUpdateResult> {
-  const result: AutoUpdateResult = { updated: [], skipped: [], failed: [] };
-  const attempt = async (name: string, update: () => Promise<{ ok: boolean; error?: string }>) => {
+  const result: AutoUpdateResult = { updated: [], overwritten: [], failed: [] };
+  const attempt = async (name: string, edited: boolean, update: () => Promise<{ ok: boolean; error?: string }>) => {
     try {
       const { ok, error } = await update();
-      if (ok) result.updated.push(name);
-      else result.failed.push({ name, error: error ?? "không rõ lý do" });
+      if (ok) {
+        result.updated.push(name);
+        if (edited) result.overwritten.push(name);
+      } else result.failed.push({ name, error: error ?? "không rõ lý do" });
     } catch (cause) {
       result.failed.push({ name, error: cause instanceof Error ? cause.message : String(cause) });
     }
@@ -552,14 +554,19 @@ export async function autoUpdateApps(): Promise<AutoUpdateResult> {
 
   for (const tpl of PROJECT_TEMPLATES) {
     const record = installById.get(tpl.id);
-    if (record?.source === "rollback" || record?.source === "public-bundle") continue;
+    if (record?.source === "public-bundle") continue;
     const pkg = await loadCustomApp(tpl.id).catch(() => null);
     if (!pkg) continue;
-    const status = detectTemplateStatus(pkg, tpl, record);
-    if (status.modified || !status.updateAvailable) continue;
-    const newer = compareVersions(status.latestVersion, pkg.manifest.version);
-    const released = RELEASED_STARTER_HASHES[tpl.id]?.includes(computeFilesHash(packageFilesMap(pkg)));
-    if (newer > 0 || (newer === 0 && released)) await attempt(tpl.name, () => updateAppFromTemplate(tpl.id));
+    const latestVersion = buildTemplateManifest(tpl).version;
+    const localHash = computeFilesHash(packageFilesMap(pkg));
+    const newer = compareVersions(latestVersion, pkg.manifest.version);
+    if (newer < 0 || (newer === 0 && localHash === computeFilesHash(tpl.files))) continue;
+    const released = Boolean(RELEASED_STARTER_HASHES[tpl.id]?.includes(localHash));
+    const untouched = released || record?.templateHash === localHash;
+    // Installed as is, yet unknown here: a release newer than this page.
+    if (newer === 0 && untouched && !released) continue;
+    const edited = !untouched && localHash !== computeFilesHash(tpl.files);
+    await attempt(tpl.name, edited, () => updateAppFromTemplate(tpl.id, { overwriteModified: true }));
   }
 
   const templateIds = new Set(PROJECT_TEMPLATES.map((tpl) => tpl.id));
@@ -569,9 +576,11 @@ export async function autoUpdateApps(): Promise<AutoUpdateResult> {
   if (diffs.length === 0) return result;
   const history = await loadBundleHistory();
   for (const diff of diffs) {
-    const rolledBack = installById.get(diff.appId)?.source === "rollback";
-    if (rolledBack || !history[diff.appId]?.includes(diff.localHash)) result.skipped.push(diff);
-    else await attempt(diff.name, () => updateAppFromPublicBundle(diff.appId));
+    const newer = compareVersions(diff.remoteVersion, diff.localVersion);
+    const released = Boolean(history[diff.appId]?.includes(diff.localHash));
+    const untouched = released || installById.get(diff.appId)?.templateHash === diff.localHash;
+    if (newer < 0 || (newer === 0 && untouched && !released)) continue;
+    await attempt(diff.name, !untouched, () => updateAppFromPublicBundle(diff.appId));
   }
   return result;
 }

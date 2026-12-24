@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { autoUpdateApps, computeFilesHash, packageFilesMap } from "@/apps/app-registry";
+import { autoUpdateApps, computeFilesHash, listLocalAppSnapshots, packageFilesMap } from "@/apps/app-registry";
 import { loadCustomApp, removeCustomApp, saveCustomApp } from "@/apps/custom-apps";
 import { buildProjectManifest, PROJECT_TEMPLATES, RELEASED_STARTER_HASHES } from "@/apps/native/studio/templates";
 
@@ -12,13 +12,14 @@ const bundle = JSON.parse(
 const latestHash = computeFilesHash(bundle.files);
 
 /** Installs the bundle app the way the store does, with a changed entry file. */
-async function installBundle(suffix: string, options: { source?: string; version?: string } = {}) {
+async function installBundle(suffix: string, options: { source?: string; version?: string; pristine?: boolean } = {}) {
   const entry = bundle.manifest.entry;
   const files: Record<string, string> = { ...bundle.files, [entry]: bundle.files[entry] + suffix };
   const { [entry]: source, ...rest } = files;
   await saveCustomApp({ ...bundle.manifest, version: options.version ?? bundle.manifest.version }, source, rest, {
     replace: true,
     source: options.source ?? "store-bundle",
+    ...(options.pristine ? { templateHash: computeFilesHash(files) } : {}),
   });
   return computeFilesHash(files);
 }
@@ -45,20 +46,29 @@ afterEach(async () => {
 
 it("updates an unedited store app once, even at the same version", async () => {
   history.unshift(await installBundle("\n// bản cũ"));
-  expect(await autoUpdateApps()).toMatchObject({ updated: ["Uptime Monitor"], skipped: [], failed: [] });
+  expect(await autoUpdateApps()).toMatchObject({ updated: ["Uptime Monitor"], overwritten: [], failed: [] });
   expect(await hashOf(BUNDLE_APP)).toBe(latestHash);
-  expect(await autoUpdateApps()).toEqual({ updated: [], skipped: [], failed: [] });
+  expect(await autoUpdateApps()).toEqual({ updated: [], overwritten: [], failed: [] });
 });
 
-it("keeps a store app that was edited, rolled back or is newer than this server", async () => {
-  const edited = await installBundle("\n// người dùng sửa");
-  expect(await autoUpdateApps()).toMatchObject({ updated: [], skipped: [{ appId: BUNDLE_APP }] });
-  expect(await hashOf(BUNDLE_APP)).toBe(edited);
+it("replaces an edited or rolled back store app and keeps the old code in the history", async () => {
+  for (const source of ["store-bundle", "rollback"]) {
+    const edited = await installBundle(`\n// người dùng sửa ${source}`, { source });
+    expect(await autoUpdateApps()).toEqual({ updated: ["Uptime Monitor"], overwritten: ["Uptime Monitor"], failed: [] });
+    expect(await hashOf(BUNDLE_APP)).toBe(latestHash);
+    const [saved] = await listLocalAppSnapshots(BUNDLE_APP);
+    expect(computeFilesHash({ [saved.manifest.entry]: saved.source, ...saved.modules })).toBe(edited);
+  }
+});
 
-  const old = await installBundle("\n// bản cũ", { source: "rollback" });
-  history.unshift(old);
-  expect(await autoUpdateApps()).toMatchObject({ updated: [], skipped: [{ appId: BUNDLE_APP }] });
-  expect(await hashOf(BUNDLE_APP)).toBe(old);
+it("does not downgrade a store app released after this server", async () => {
+  const higher = await installBundle("\n// bản sau", { version: "99.0.0" });
+  expect((await autoUpdateApps()).updated).toEqual([]);
+  expect(await hashOf(BUNDLE_APP)).toBe(higher);
+
+  const sameVersion = await installBundle("\n// bản sau", { pristine: true });
+  expect((await autoUpdateApps()).updated).toEqual([]);
+  expect(await hashOf(BUNDLE_APP)).toBe(sameVersion);
 });
 
 it("reports an update that fails without stopping startup", async () => {
@@ -72,26 +82,28 @@ it("reports an update that fails without stopping startup", async () => {
   expect(await hashOf(BUNDLE_APP)).toBe(old);
 });
 
-it("updates unedited starter apps but never edited or newer ones", async () => {
+it("updates starter apps, edited ones included, but never newer ones", async () => {
   const tpl = PROJECT_TEMPLATES.find((item) => item.id === "calculator")!;
   const source = "class App extends Application {}";
   const hash = computeFilesHash({ [tpl.entry]: source });
   const install = (version: string, options: { templateHash?: string; source?: string } = {}) =>
     saveCustomApp(buildProjectManifest({ ...tpl, version, authorName: tpl.author }), source, {}, { replace: true, ...options });
 
-  await install("0.9.0"); // unknown code: may be the user's
-  expect((await autoUpdateApps()).updated).toEqual([]);
   await install("99.0.0", { templateHash: hash }); // installed by a newer page
   expect((await autoUpdateApps()).updated).toEqual([]);
   await install(tpl.version ?? "1.0.0", { templateHash: hash }); // same version, not a known release
-  expect((await autoUpdateApps()).updated).toEqual([]);
-  await install("0.9.0", { templateHash: hash, source: "rollback" });
   expect((await autoUpdateApps()).updated).toEqual([]);
   expect(await hashOf("calculator")).toBe(hash);
 
   await install("0.9.0", { templateHash: hash });
   expect((await autoUpdateApps()).updated).toEqual([tpl.name]);
   expect(await hashOf("calculator")).toBe(computeFilesHash(tpl.files));
+
+  await install(tpl.version ?? "1.0.0"); // edited, same version
+  expect(await autoUpdateApps()).toMatchObject({ updated: [tpl.name], overwritten: [tpl.name] });
+  await install("0.9.0", { source: "rollback" });
+  expect((await autoUpdateApps()).updated).toEqual([tpl.name]);
+  expect((await autoUpdateApps()).updated).toEqual([]);
 
   const released = RELEASED_STARTER_HASHES.calculator;
   vi.spyOn(released, "includes").mockImplementation((value) => value === hash);

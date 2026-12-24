@@ -1235,12 +1235,12 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
 
     const updateInstalledApps = async () => {
       if (!useAuthStore.getState().can("fs.write")) return;
-      const { updated, skipped, failed } = await autoUpdateApps();
+      const { updated, overwritten, failed } = await autoUpdateApps();
       if (updated.length > 0) notifySystem("info", `Đã tự cập nhật ${updated.join(", ")} lên bản mới nhất.`);
-      for (const { name } of skipped) {
+      if (overwritten.length > 0) {
         notifySystem(
           "info",
-          `${name} khác bản trên Kho ứng dụng. Bản của bạn đã được sửa hoặc khôi phục nên không tự cập nhật. Mở Kho ứng dụng nếu muốn thay bằng bản mới.`,
+          `Mã đã sửa của ${overwritten.join(", ")} được thay bằng bản mới nhất. Bản trước đó vẫn còn trong lịch sử phiên bản ở Kho ứng dụng.`,
         );
       }
       for (const { name, error } of failed) notifySystem("error", `Không tự cập nhật được ${name}: ${error}`);
