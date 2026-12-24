@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { relative, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseManifest } from "@/runtime/contracts/manifest";
 import type { HostAPI } from "@/runtime/contracts/host-api";
@@ -14,9 +14,20 @@ function loadJournalPackage() {
   const manifest = parseManifest(rawManifest);
   const source = readFileSync(resolve(APP_DIR, manifest.entry), "utf8");
   const modules: Record<string, string> = {};
-  for (const mod of manifest.modules ?? []) {
-    modules[mod] = readFileSync(resolve(APP_DIR, mod), "utf8");
-  }
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const full = resolve(dir, name);
+      if (statSync(full).isDirectory()) {
+        walk(full);
+      } else if (name.endsWith(".atl") || name.endsWith(".json")) {
+        if (name.endsWith(".webos-project.json")) continue;
+        const rel = relative(APP_DIR, full).replace(/\\/g, "/");
+        if (rel === "manifest.json" || rel === manifest.entry) continue;
+        modules[rel] = readFileSync(full, "utf8");
+      }
+    }
+  };
+  walk(APP_DIR);
   return { manifest, source, modules };
 }
 
@@ -37,6 +48,10 @@ interface HarnessOptions {
   cloudExistsErrorPaths?: Set<string>;
   dataWriteErrorPaths?: Set<string>;
   clockUnavailable?: boolean;
+  schedulerListHandler?: (script: string) => string;
+  schedulerExecuteHandler?: (script: string, operation: string, taskName: string, inputJson: string, triggerJson: string, autoDeleteMode: string, maxAgeSeconds: number) => string;
+  schedulerDeleteHandler?: (script: string, taskName: string) => boolean;
+  schedulerEnableHandler?: (script: string, taskName: string) => boolean;
 }
 
 function createJournalHarness(options: HarnessOptions = {}) {
@@ -49,6 +64,7 @@ function createJournalHarness(options: HarnessOptions = {}) {
   const cloudCalls: string[] = [];
   const syncCloudCalls: string[] = [];
   const syncAiCalls: number[] = [];
+  const schedulerCalls: Array<{ op: string; script?: string; taskName?: string; inputJson?: string; triggerJson?: string; autoDeleteMode?: string }> = [];
   const aiCalls: Array<{ prompt: string; system: string; maxTokens: number; cloudSnapshot: Map<string, CloudRecord> }> = [];
   const readErrorPaths = options.cloudReadErrorPaths ?? new Set<string>();
   const writeErrorPaths = options.cloudWriteErrorPaths ?? new Set<string>();
@@ -307,6 +323,41 @@ function createJournalHarness(options: HarnessOptions = {}) {
         return aiRemaining;
       },
     },
+    scheduler: {
+      invoke: () => "stub-id",
+      execute: (script, operation, taskName, inputJson, triggerJson, autoDeleteMode, maxAgeSeconds) => {
+        schedulerCalls.push({ op: `execute:${operation}`, script, taskName, inputJson, triggerJson, autoDeleteMode });
+        if (options.schedulerExecuteHandler) {
+          return options.schedulerExecuteHandler(script, operation, taskName, inputJson, triggerJson, autoDeleteMode, maxAgeSeconds);
+        }
+        return taskName || "daily";
+      },
+      list: (script) => {
+        schedulerCalls.push({ op: "list", script });
+        if (options.schedulerListHandler) return options.schedulerListHandler(script);
+        return "[]";
+      },
+      get: () => "",
+      cancel: () => true,
+      restart: () => true,
+      delete: (script, taskName) => {
+        schedulerCalls.push({ op: "delete", script, taskName });
+        if (options.schedulerDeleteHandler) return options.schedulerDeleteHandler(script, taskName);
+        return true;
+      },
+      enable: (script, taskName) => {
+        schedulerCalls.push({ op: "enable", script, taskName });
+        if (options.schedulerEnableHandler) return options.schedulerEnableHandler(script, taskName);
+        return true;
+      },
+      disable: (script, taskName) => {
+        schedulerCalls.push({ op: "disable", script, taskName });
+        return true;
+      },
+      getLogs: () => "[]",
+      getHistory: () => "[]",
+      getOutput: () => "",
+    },
   };
 
   // Mark calls invoked through asyncHost.start so we can distinguish sync vs async calls.
@@ -415,6 +466,7 @@ function createJournalHarness(options: HarnessOptions = {}) {
     cloudCalls,
     syncCloudCalls,
     syncAiCalls,
+    schedulerCalls,
     notices,
     intents,
     settleIntent: async (result: { ok: boolean; text: string; error: string; code: string }) => {
@@ -1355,6 +1407,137 @@ describe("Nhật ký (journal) Autolang app", () => {
     expect(h.aiCalls.length).toBe(1);
     const saved = JSON.parse(h.cloud.get("entries/2026/2026-12-24.json")!.content);
     expect(saved.review.summary).toBe("Nhận xét đã giữ");
+    h.dispose();
+  });
+
+  it("loads reminder off/on with Vietnam time from nextRunAt when opening settings", async () => {
+    const hOff = createJournalHarness({
+      schedulerListHandler: () => "[]",
+    });
+    await hOff.boot();
+    await hOff.dispatch("click", "journal.nav", "settings");
+    expect(hOff.schedulerCalls.some((c) => c.op === "list" && c.script === "remindJournal")).toBe(true);
+    const swOff = hOff.findNodes(hOff.getSchema().root, (n) => n.id === "journal.remind.enabled")[0] as { checked?: boolean };
+    expect(swOff.checked).toBe(false);
+    hOff.dispose();
+
+    const hOn = createJournalHarness({
+      // 2026-12-24T13:30:00Z = 20:30 Vietnam time (UTC+7)
+      schedulerListHandler: () => JSON.stringify([
+        { taskName: "daily", enabled: true, nextRunAt: "2026-12-24T13:30:00Z" },
+      ]),
+    });
+    await hOn.boot();
+    await hOn.dispatch("click", "journal.nav", "settings");
+    const swOn = hOn.findNodes(hOn.getSchema().root, (n) => n.id === "journal.remind.enabled")[0] as { checked?: boolean };
+    const tpOn = hOn.findNodes(hOn.getSchema().root, (n) => n.id === "journal.remind.time")[0] as { value?: string };
+    expect(swOn.checked).toBe(true);
+    expect(tpOn.value).toBe("20:30");
+    hOn.dispose();
+  });
+
+  it("saves reminder on with cron, Asia/Ho_Chi_Minh timezone, autoDelete=false, and re-enables disabled task", async () => {
+    const h = createJournalHarness({
+      schedulerListHandler: () => JSON.stringify([
+        { taskName: "daily", enabled: false, nextRunAt: "2026-12-24T13:00:00Z" },
+      ]),
+    });
+    await h.boot();
+    await h.dispatch("click", "journal.nav", "settings");
+
+    await h.dispatch("change", "journal.remind.enabled", "1");
+    await h.dispatch("change", "journal.remind.time", "21:15");
+    await h.clickButtonByLabel("Lưu lịch nhắc");
+
+    const execCall = h.schedulerCalls.find((c) => c.op === "execute:start");
+    expect(execCall).toBeDefined();
+    expect(execCall?.script).toBe("remindJournal");
+    expect(execCall?.taskName).toBe("daily");
+    expect(JSON.parse(execCall?.inputJson ?? "{}")).toEqual({ time: "21:15" });
+    expect(JSON.parse(execCall?.triggerJson ?? "{}")).toEqual({
+      type: "cron",
+      cron: "15 21 * * *",
+      timezone: "Asia/Ho_Chi_Minh",
+    });
+    expect(execCall?.autoDeleteMode).toBe("false");
+    expect(h.schedulerCalls.some((c) => c.op === "enable" && c.script === "remindJournal" && c.taskName === "daily")).toBe(true);
+    expect(JSON.stringify(h.getSchema())).toContain("Đã bật nhắc lúc 21:15 mỗi ngày.");
+    h.dispose();
+  });
+
+  it("deletes reminder when turned off and treats FILE_NOT_FOUND as already off", async () => {
+    const h = createJournalHarness({
+      schedulerListHandler: () => JSON.stringify([
+        { taskName: "daily", enabled: true, nextRunAt: "2026-12-24T13:00:00Z" },
+      ]),
+      schedulerDeleteHandler: () => {
+        throw new Error("FILE_NOT_FOUND: daily");
+      },
+    });
+    await h.boot();
+    await h.dispatch("click", "journal.nav", "settings");
+
+    await h.dispatch("change", "journal.remind.enabled", "0");
+    await h.clickButtonByLabel("Lưu lịch nhắc");
+    expect(h.schedulerCalls.some((c) => c.op === "delete" && c.script === "remindJournal" && c.taskName === "daily")).toBe(true);
+    expect(JSON.stringify(h.getSchema())).toContain("Đã tắt nhắc.");
+    h.dispose();
+  });
+
+  it("shows deploy guidance when server reports Schedule not found", async () => {
+    const h = createJournalHarness({
+      schedulerListHandler: () => "[]",
+      schedulerExecuteHandler: () => {
+        throw new Error("Không tìm thấy Schedule remindJournal");
+      },
+    });
+    await h.boot();
+    await h.dispatch("click", "journal.nav", "settings");
+
+    await h.dispatch("change", "journal.remind.enabled", "1");
+    await h.dispatch("change", "journal.remind.time", "20:00");
+    await h.clickButtonByLabel("Lưu lịch nhắc");
+    const json = JSON.stringify(h.getSchema());
+    expect(json).toContain("Lịch nhắc chưa được triển khai");
+    expect(json).toContain("Triển khai Schedule lên máy chủ");
+    const sw = h.findNodes(h.getSchema().root, (n) => n.id === "journal.remind.enabled")[0] as { checked?: boolean };
+    expect(sw.checked).toBe(false);
+    h.dispose();
+  });
+
+  it("shows error with retry button when list fails and does not claim on or off", async () => {
+    const h = createJournalHarness({
+      schedulerListHandler: () => {
+        throw new Error("NETWORK_ERROR: timeout");
+      },
+    });
+    await h.boot();
+    await h.dispatch("click", "journal.nav", "settings");
+    const json = JSON.stringify(h.getSchema());
+    expect(json).toContain("Chưa đọc được lịch nhắc:");
+    expect(json).toContain("Thử lại");
+    expect(h.findNodes(h.getSchema().root, (n) => n.id === "journal.remind.enabled")).toHaveLength(0);
+    h.dispose();
+  });
+
+  it("keeps unsaved edits made while reminder list is loading", async () => {
+    const h = createJournalHarness({
+      schedulerListHandler: () => JSON.stringify([
+        { taskName: "daily", enabled: false, nextRunAt: "2026-12-24T13:00:00Z" },
+      ]),
+    });
+    await h.boot();
+    // Open settings without flushing remind-list yet
+    await h.dispatch("click", "journal.nav", "settings", false);
+    await h.dispatch("change", "journal.remind.enabled", "1", false);
+    await h.dispatch("change", "journal.remind.time", "22:45", false);
+
+    // Now flush remind-list response
+    await h.flushAsync();
+    const sw = h.findNodes(h.getSchema().root, (n) => n.id === "journal.remind.enabled")[0] as { checked?: boolean };
+    const tp = h.findNodes(h.getSchema().root, (n) => n.id === "journal.remind.time")[0] as { value?: string };
+    expect(sw.checked).toBe(true);
+    expect(tp.value).toBe("22:45");
     h.dispose();
   });
 });

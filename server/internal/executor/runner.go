@@ -467,7 +467,7 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 			"os_cloud_sdk",
 			OsCloudServerSDKSource,
 			autolang.LibraryConfig{AutoImport: !deps.CloudExplicit},
-			buildCloudNatives(rpcCaller, onSDKFail),
+			buildCloudNatives(rpcCaller),
 		); err != nil {
 			res.Status = "FAILED"
 			res.Error = "Không thể đăng ký OsCloud SDK: " + err.Error()
@@ -480,7 +480,7 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 				"os/cloud",
 				OsCloudServerSDKSource,
 				autolang.LibraryConfig{AutoImport: false},
-				buildCloudNatives(rpcCaller, onSDKFail),
+				buildCloudNatives(rpcCaller),
 			)
 		}
 	}

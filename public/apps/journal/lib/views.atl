@@ -6,6 +6,7 @@
 @import("ui/chart")
 @import("std/json")
 @import("shared/models")
+@import("lib/clock")
 @import("lib/store")
 
 fun buildReviewSection(
@@ -766,11 +767,76 @@ fun buildSettingsView(
     settingsSaving: Bool,
     rebuildActive: Bool,
     rebuildPendingCount: Int,
+    remindLoading: Bool,
+    remindSaving: Bool,
+    remindLoadError: String,
+    remindEnabled: Bool,
+    remindTime: String,
+    remindNotice: String,
+    remindNoticeIsError: Bool,
     onMinWordsChange: (String) -> Void,
     onLanguageChange: (String) -> Void,
     onSaveSettings: () -> Void,
-    onRebuildIndex: () -> Void
+    onRebuildIndex: () -> Void,
+    onRemindEnabledChange: (Bool) -> Void,
+    onRemindTimeChange: (String) -> Void,
+    onSaveReminder: () -> Void,
+    onRetryLoadReminder: () -> Void
 ): Widget {
+    var remindChildren: Widget[] = []
+    if (remindLoadError != "") {
+        remindChildren.add(Alert(
+            tone = Tone.ERROR,
+            title = "Lỗi tải lịch nhắc",
+            message = remindLoadError
+        ))
+        remindChildren.add(Row([
+            Button(
+                id = "journal.remind.retry",
+                label = "Thử lại",
+                tone = ButtonTone.SECONDARY,
+                size = ButtonSize.SM,
+                loading = remindLoading,
+                disabled = remindLoading,
+                onClick = onRetryLoadReminder
+            )
+        ], gap = 8))
+    } else {
+        if (remindLoading) {
+            remindChildren.add(Muted("Đang đọc lịch nhắc từ máy chủ..."))
+        }
+        remindChildren.add(Switch(
+            id = "journal.remind.enabled",
+            label = "Nhắc tôi khi chưa viết xong",
+            checked = remindEnabled,
+            onChange = onRemindEnabledChange
+        ))
+        remindChildren.add(TimePicker(
+            id = "journal.remind.time",
+            label = "Giờ nhắc (giờ Việt Nam)",
+            value = remindTime,
+            onChange = onRemindTimeChange
+        ))
+        remindChildren.add(Row([
+            Button(
+                id = "journal.remind.save",
+                label = "Lưu lịch nhắc",
+                tone = ButtonTone.PRIMARY,
+                loading = remindSaving,
+                disabled = remindSaving || remindLoading,
+                onClick = onSaveReminder
+            )
+        ], gap = 8))
+    }
+    if (remindNotice != "") {
+        remindChildren.add(Alert(
+            tone = if (remindNoticeIsError) Tone.ERROR else Tone.INFO,
+            title = if (remindNoticeIsError) "Chưa lưu được lịch nhắc" else "Lịch nhắc",
+            message = remindNotice
+        ))
+    }
+    remindChildren.add(Muted("Thông báo chỉ tới máy đã bật thông báo WebOS."))
+
     var nodes: Widget[] = [
         Title("Cài đặt", level = 1),
         Card(
@@ -802,6 +868,10 @@ fun buildSettingsView(
                     )
                 ], gap = 8)
             ]
+        ),
+        Card(
+            title = "Nhắc viết mỗi ngày",
+            children = remindChildren
         ),
         Card(
             title = "Chỉ mục lịch và tiến bộ",

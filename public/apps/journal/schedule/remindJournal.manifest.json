@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "description": "Gửi thông báo nhắc viết nhật ký mỗi ngày nếu chưa hoàn thành bài hôm nay.",
+  "input": {
+    "type": "object",
+    "required": ["time"],
+    "properties": {
+      "time": { "type": "string", "description": "Giờ nhắc theo định dạng HH:mm (giờ Việt Nam)" }
+    }
+  },
+  "output": {
+    "type": "object",
+    "required": ["date", "status", "notified"],
+    "properties": {
+      "date": { "type": "string" },
+      "status": { "type": "string" },
+      "notified": { "type": "boolean" }
+    }
+  },
+  "execution": {
+    "maxTasks": 1,
+    "maxConcurrent": 1,
+    "timeoutSeconds": 30,
+    "onDuplicate": "returnExisting",
+    "onBusy": "queue",
+    "retry": 2
+  },
+  "permissions": ["cloud.read", "notify"],
+  "test": { "input": { "time": "00:00" } }
+}

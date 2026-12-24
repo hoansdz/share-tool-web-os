@@ -102,6 +102,13 @@ fun resolveClockSnapshotFromList(rawList: String, lastDriftMinutes: Int): ClockS
     return ClockSnapshot(today, nowLocal, drift, false, "")
 }
 
+fun prevDateStr(date: String): String {
+    if (!isValidDateStr(date)) { return date }
+    val shifted = OsTime.addDays(date + " 12:00", -1)
+    if (shifted.length() >= 10) { return shifted.substring(0, 10) }
+    return date
+}
+
 fun offlineClockSnapshot(lastDriftMinutes: Int): ClockSnapshot {
     return ClockSnapshot(
         computeTodayFromDrift(lastDriftMinutes),

@@ -189,6 +189,13 @@ class DateNote(
     val message: String
 )
 
+@json
+class SchedulerTaskItem(
+    val taskName: String? = null,
+    val enabled: Bool? = null,
+    val nextRunAt: String? = null
+)
+
 fun emptyReviewOp(): ReviewOpState {
     return ReviewOpState(false, "", "", "", 0, 80, "done", 0, null)
 }
@@ -331,18 +338,81 @@ fun compareDates(a: String, b: String): Int {
     return 0
 }
 
-fun prevDateStr(date: String): String {
-    if (!isValidDateStr(date)) { return date }
-    val shifted = OsTime.addDays(date + " 12:00", -1)
-    if (shifted.length() >= 10) { return shifted.substring(0, 10) }
-    return date
+fun padTwo(value: Int): String {
+    if (value < 10) { return "0" + value.toString() }
+    return value.toString()
 }
 
-fun nextDateStr(date: String): String {
-    if (!isValidDateStr(date)) { return date }
-    val shifted = OsTime.addDays(date + " 12:00", 1)
-    if (shifted.length() >= 10) { return shifted.substring(0, 10) }
-    return date
+fun padFour(value: Int): String {
+    if (value < 10) { return "000" + value.toString() }
+    if (value < 100) { return "00" + value.toString() }
+    if (value < 1000) { return "0" + value.toString() }
+    return value.toString()
+}
+
+fun epochDayToDateStr(z: Int): String {
+    val z1 = z + 719468
+    val era = if (z1 >= 0) z1 / 146097 else (z1 - 146096) / 146097
+    val doe = z1 - era * 146097
+    val yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    val y = yoe + era * 400
+    val doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    val mp = (5 * doy + 2) / 153
+    val d = doy - (153 * mp + 2) / 5 + 1
+    val m = if (mp < 10) mp + 3 else mp - 9
+    val year = if (m <= 2) y + 1 else y
+    return padFour(year) + "-" + padTwo(m) + "-" + padTwo(d)
+}
+
+fun parseTimeMinutes(raw: String): Int {
+    val s = raw.trim()
+    if (s.length() != 5 || s[2] != ':') { return -1 }
+    val h1 = s[0]
+    val h2 = s[1]
+    val m1 = s[3]
+    val m2 = s[4]
+    if (h1 < '0' || h1 > '9' || h2 < '0' || h2 > '9' || m1 < '0' || m1 > '9' || m2 < '0' || m2 > '9') {
+        return -1
+    }
+    val hour = (h1 - '0') * 10 + (h2 - '0')
+    val minute = (m1 - '0') * 10 + (m2 - '0')
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+        return -1
+    }
+    return hour * 60 + minute
+}
+
+fun formatMinutesAsTime(totalMinutes: Int): String {
+    var m = totalMinutes % 1440
+    if (m < 0) { m = m + 1440 }
+    val hh = m / 60
+    val mm = m - hh * 60
+    return padTwo(hh) + ":" + padTwo(mm)
+}
+
+fun utcIsoToVnTime(iso: String): String {
+    val s = iso.trim()
+    if (s.length() < 16) { return "" }
+    val sep = s[10]
+    if ((sep != 'T' && sep != ' ') || s[13] != ':') { return "" }
+    val hhmm = s.substring(11, 16)
+    val baseMinutes = parseTimeMinutes(hhmm)
+    if (baseMinutes < 0) { return "" }
+
+    var offsetMinutes: Int = 0
+    val tzStart = s.length() - 6
+    if (tzStart >= 16) {
+        val sign = s[tzStart]
+        if ((sign == '+' || sign == '-') && s[tzStart + 3] == ':') {
+            val tzPart = s.substring(tzStart + 1, s.length())
+            val tzAbs = parseTimeMinutes(tzPart)
+            if (tzAbs >= 0) {
+                offsetMinutes = if (sign == '+') tzAbs else -tzAbs
+            }
+        }
+    }
+    val utcMinutes = baseMinutes - offsetMinutes
+    return formatMinutesAsTime(utcMinutes + 420)
 }
 
 fun monthOfDate(date: String): String {

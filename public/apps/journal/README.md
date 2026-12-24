@@ -5,8 +5,9 @@
 ## Cấu trúc
 
 - `manifest.json` — quyền `ui`, `notifications`, `cloud` (đọc/ghi), `ai`; không dùng `fs`, không mở `net`.
-- `shared/models.atl` — các lớp `@json` cho bài viết, nhận xét, tóm tắt ngày, cài đặt, bản nháp cục bộ, các đối tượng trạng thái tác vụ (`SaveOpState`, `ReviewOpState`, `ClockSyncState`, `RebuildOpState`, `DateNote`) và các hàm tiện ích ngày/từ.
-- `lib/clock.atl` — phân tích độ lệch giờ máy chủ từ kết quả `OsCloud.listAsync("")` sau khi ghi `clock.txt`; giữ độ lệch giờ gần nhất nếu mất kết nối.
+- `schedule/remindJournal.atl` và `schedule/remindJournal.manifest.json` — tác vụ lịch nhắc viết mỗi ngày (quyền `cloud.read`, `notify`, không bao giờ ghi vào `OsCloud`).
+- `shared/models.atl` — các lớp `@json` cho bài viết, nhận xét, tóm tắt ngày, cài đặt, bản nháp cục bộ, các đối tượng trạng thái tác vụ (`SaveOpState`, `ReviewOpState`, `ClockSyncState`, `RebuildOpState`, `DateNote`, `SchedulerTaskItem`) và các hàm tiện ích ngày/giờ/từ.
+- `lib/clock.atl` — phân tích độ lệch giờ máy chủ từ kết quả `OsCloud.listAsync("")` sau khi ghi `clock.txt`; giữ độ lệch giờ gần nhất nếu mất kết nối; hàm `prevDateStr`.
 - `lib/store.atl` — đọc/ghi bản nháp cục bộ `OsData`, phân tích kết quả `readTextAsync` trực tiếp (không gọi `exists` trước), phân biệt tệp chưa có với lỗi đọc, bộ đệm bài viết gần đây và các hàm tính chuỗi ngày/thống kê.
 - `lib/review.atl` — tạo lời nhắc AI tách dữ liệu khỏi hướng dẫn, ánh xạ lỗi theo `result.code`, chuẩn hóa trường thiếu và kẹp điểm 0..9 theo bước 0.5.
 - `lib/views.atl` — 4 màn hình: **Hôm nay**, **Lịch** (gồm giải quyết xung đột bản nháp ngày cũ), **Tiến bộ**, **Cài đặt**; hiển thị khung chờ (`Skeleton`) khi chưa có dữ liệu và trạng thái đang xử lý trên nút/vùng kết quả.
@@ -20,6 +21,16 @@
 ## Viết trong Editor
 
 Nút **Viết trong Editor** gọi `OsIntent.editText("write:<ngày>", ...)`; ô viết trong Nhật ký chỉ đọc cho tới khi bấm Xong hoặc Huỷ ở Editor. Bài trả về sau khi ngày đó đã khóa không được ghi vào nhật ký mà nằm trong `late.json` (`OsData`) và hiện thành thẻ chỉ đọc để chép lại.
+
+## Nhắc viết mỗi ngày
+
+Trong mục **Cài đặt**, thẻ **Nhắc viết mỗi ngày** đọc và lưu trạng thái trực tiếp trên máy chủ Scheduler (không lưu trong `settings.json`):
+
+- Lịch chạy `schedule/remindJournal.atl` chỉ đọc `OsCloud` và gửi thông báo qua `OsNotify` với khóa `journal-<YYYY-MM-DD>`.
+- Thời gian được tính theo giờ Việt Nam (`UTC+7`, không đổi giờ mùa hè). Nếu lượt chạy bị trễ qua nửa đêm (`localMinutes < input.time`), tác vụ trả về trạng thái `late` và không gửi thông báo để tránh dùng mất lượt nhắc của ngày mới.
+- Nếu bài hôm nay chưa có hoặc nội dung rỗng: gửi nhắc chưa viết. Nếu đã hoàn thành (`done`): không gửi. Nếu là bản nháp: gửi số từ còn thiếu hoặc nhắc bấm **Hoàn thành**.
+- Lỗi đọc hoặc giải mã bài viết không được coi là thiếu bài; tác vụ thất bại để máy chủ thử lại (tối đa 2 lần).
+- Thông báo chỉ gửi tới thiết bị đã bật thông báo WebOS. Lịch nhắc cần được triển khai một lần từ App Studio (**Triển khai Schedule lên máy chủ**).
 
 ## Lưu trữ
 

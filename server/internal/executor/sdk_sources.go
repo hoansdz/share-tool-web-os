@@ -422,87 +422,79 @@ func buildTempNatives(call RPCCaller, onFail func(string)) map[string]any {
 	}
 }
 
-func buildCloudNatives(call RPCCaller, onFail func(string)) map[string]any {
-	invoke := func(method string, args ...string) string {
+// buildCloudNatives reports every storage error as an Autolang exception. A failed read must stop the
+// script (or reach its try/catch): carrying on with "" or false would look like a missing file.
+func buildCloudNatives(call RPCCaller) map[string]any {
+	invoke := func(method string, args ...string) (string, error) {
 		if call == nil {
-			onFail("STORAGE_UNAVAILABLE: Dịch vụ OsCloud chưa được kết nối")
-			return ""
+			return "", errors.New("STORAGE_UNAVAILABLE: Dịch vụ OsCloud chưa được kết nối")
 		}
-		val, err := call("cloud", method, args...)
+		return call("cloud", method, args...)
+	}
+	isTrue := func(method string, args ...string) (bool, error) {
+		val, err := invoke(method, args...)
+		return err == nil && val == "true", err
+	}
+	jsonList := func(method string, args ...string) (string, error) {
+		val, err := invoke(method, args...)
+		if err == nil && val == "" {
+			val = "[]"
+		}
+		return val, err
+	}
+	integer := func(def int64, method string, args ...string) (int64, error) {
+		val, err := invoke(method, args...)
 		if err != nil {
-			onFail(err.Error())
-			return ""
+			return def, err
 		}
-		return val
+		if v, parseErr := strconv.ParseInt(val, 10, 64); parseErr == nil {
+			return v, nil
+		}
+		return def, nil
 	}
 	return map[string]any{
-		"__cloud_write_text":   func(p, c string) bool { return invoke("writeText", p, c) == "true" },
-		"__cloud_read_text":    func(p string) string { return invoke("readText", p) },
-		"__cloud_write_base64": func(p, c string) bool { return invoke("writeBase64", p, c) == "true" },
-		"__cloud_read_base64":  func(p string) string { return invoke("readBase64", p) },
-		"__cloud_exists":       func(p string) bool { return invoke("exists", p) == "true" },
-		"__cloud_delete":       func(p string) bool { return invoke("delete", p) == "true" },
-		"__cloud_list": func(p string) string {
-			val := invoke("list", p)
-			if val == "" {
-				return "[]"
-			}
-			return val
+		"__cloud_write_text":   func(p, c string) (bool, error) { return isTrue("writeText", p, c) },
+		"__cloud_read_text":    func(p string) (string, error) { return invoke("readText", p) },
+		"__cloud_write_base64": func(p, c string) (bool, error) { return isTrue("writeBase64", p, c) },
+		"__cloud_read_base64":  func(p string) (string, error) { return invoke("readBase64", p) },
+		"__cloud_exists":       func(p string) (bool, error) { return isTrue("exists", p) },
+		"__cloud_delete":       func(p string) (bool, error) { return isTrue("delete", p) },
+		"__cloud_list":         func(p string) (string, error) { return jsonList("list", p) },
+		"__cloud_size":         func(p string) (int64, error) { return integer(0, "size", p) },
+		"__cloud_copy":         func(src, dst string) (bool, error) { return isTrue("copy", src, dst) },
+		"__cloud_move":         func(src, dst string) (bool, error) { return isTrue("move", src, dst) },
+		"__cloud_get_usage":    func() (int64, error) { return integer(0, "getUsage") },
+		"__cloud_get_quota":    func() (int64, error) { return integer(0, "getQuota") },
+		"__cloud_set":          func(k, v string) (bool, error) { return isTrue("set", k, v, "string") },
+		"__cloud_get":          func(k, def string) (string, error) { return invoke("get", k, def) },
+		"__cloud_set_int": func(k string, v int64) (bool, error) {
+			return isTrue("set", k, strconv.FormatInt(v, 10), "int")
 		},
-		"__cloud_size": func(p string) int64 {
-			v, _ := strconv.ParseInt(invoke("size", p), 10, 64)
-			return v
+		"__cloud_get_int": func(k string, def int64) (int64, error) {
+			return integer(def, "get", k, strconv.FormatInt(def, 10))
 		},
-		"__cloud_copy": func(src, dst string) bool { return invoke("copy", src, dst) == "true" },
-		"__cloud_move": func(src, dst string) bool { return invoke("move", src, dst) == "true" },
-		"__cloud_get_usage": func() int64 {
-			v, _ := strconv.ParseInt(invoke("getUsage"), 10, 64)
-			return v
+		"__cloud_set_double": func(k string, v float64) (bool, error) {
+			return isTrue("set", k, fmt.Sprintf("%g", v), "double")
 		},
-		"__cloud_get_quota": func() int64 {
-			v, _ := strconv.ParseInt(invoke("getQuota"), 10, 64)
-			return v
-		},
-		"__cloud_set": func(k, v string) bool { return invoke("set", k, v, "string") == "true" },
-		"__cloud_get": func(k, def string) string { return invoke("get", k, def) },
-		"__cloud_set_int": func(k string, v int64) bool {
-			return invoke("set", k, strconv.FormatInt(v, 10), "int") == "true"
-		},
-		"__cloud_get_int": func(k string, def int64) int64 {
-			raw := invoke("get", k, strconv.FormatInt(def, 10))
-			v, err := strconv.ParseInt(raw, 10, 64)
+		"__cloud_get_double": func(k string, def float64) (float64, error) {
+			raw, err := invoke("get", k, fmt.Sprintf("%g", def))
 			if err != nil {
-				return def
+				return def, err
 			}
-			return v
-		},
-		"__cloud_set_double": func(k string, v float64) bool {
-			return invoke("set", k, fmt.Sprintf("%g", v), "double") == "true"
-		},
-		"__cloud_get_double": func(k string, def float64) float64 {
-			raw := invoke("get", k, fmt.Sprintf("%g", def))
-			v, err := strconv.ParseFloat(raw, 64)
-			if err != nil {
-				return def
+			if v, parseErr := strconv.ParseFloat(raw, 64); parseErr == nil {
+				return v, nil
 			}
-			return v
+			return def, nil
 		},
-		"__cloud_set_bool": func(k string, v bool) bool {
-			return invoke("set", k, strconv.FormatBool(v), "bool") == "true"
+		"__cloud_set_bool": func(k string, v bool) (bool, error) {
+			return isTrue("set", k, strconv.FormatBool(v), "bool")
 		},
-		"__cloud_get_bool": func(k string, def bool) bool {
-			raw := invoke("get", k, strconv.FormatBool(def))
-			return raw == "true"
+		"__cloud_get_bool": func(k string, def bool) (bool, error) {
+			return isTrue("get", k, strconv.FormatBool(def))
 		},
-		"__cloud_has":    func(k string) bool { return invoke("has", k) == "true" },
-		"__cloud_remove": func(k string) bool { return invoke("remove", k) == "true" },
-		"__cloud_keys": func() string {
-			val := invoke("keys")
-			if val == "" {
-				return "[]"
-			}
-			return val
-		},
+		"__cloud_has":    func(k string) (bool, error) { return isTrue("has", k) },
+		"__cloud_remove": func(k string) (bool, error) { return isTrue("remove", k) },
+		"__cloud_keys":   func() (string, error) { return jsonList("keys") },
 	}
 }
 

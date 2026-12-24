@@ -1,0 +1,52 @@
+@import("std/json")
+@import("os/notify")
+@import("shared/models")
+
+val input = getInput()
+val targetMinutes: Int = parseTimeMinutes(input.time)
+
+if (targetMinutes < 0) {
+    OsTask.fail("Giờ nhắc không hợp lệ (cần định dạng HH:mm): " + input.time)
+} else {
+    val vnOffsetMs: Int = 25200000
+    val dayMs: Int = 86400000
+    val localMs: Int = OsTask.now() + vnOffsetMs
+    val epochDay: Int = if (localMs >= 0) localMs / dayMs else (localMs - dayMs + 1) / dayMs
+    val date: String = epochDayToDateStr(epochDay)
+    val msInDay: Int = localMs - epochDay * dayMs
+    val localMinutes: Int = msInDay / 60000
+
+    if (localMinutes < targetMinutes) {
+        setOutput(date = date, status = "late", notified = false)
+    } else {
+        val path: String = entryPathForDate(date)
+        val key: String = "journal-" + date
+        val missingTitle: String = "Hôm nay bạn chưa viết nhật ký"
+        val missingBody: String = "Viết trước 0:00 nhé, qua ngày mới bài sẽ khóa."
+
+        if (!OsCloud.exists(path)) {
+            val notified: Bool = OsNotify.send(missingTitle, missingBody, key)
+            setOutput(date = date, status = "missing", notified = notified)
+        } else {
+            // Không bọc try/catch để lỗi đọc hoặc giải mã làm tác vụ thất bại và được thử lại.
+            val raw: String = OsCloud.readText(path)
+            val entry: JournalEntry = Json.decodeFromString<JournalEntry>(raw)
+
+            if (entry.status == "done") {
+                setOutput(date = date, status = "done", notified = false)
+            } else if (entry.text.trim() == "") {
+                val notified: Bool = OsNotify.send(missingTitle, missingBody, key)
+                setOutput(date = date, status = "missing", notified = notified)
+            } else {
+                val remaining: Int = clampMinWords(entry.minWords) - countWords(entry.text)
+                val body: String = if (remaining > 0) {
+                    "Còn thiếu " + remaining.toString() + " từ. Viết nốt trước 0:00 nhé."
+                } else {
+                    "Bài đã đủ số từ, mở Nhật ký và bấm Hoàn thành trước 0:00 nhé."
+                }
+                val notified: Bool = OsNotify.send("Nhật ký hôm nay chưa xong", body, key)
+                setOutput(date = date, status = "draft", notified = notified)
+            }
+        }
+    }
+}

@@ -30,6 +30,22 @@ class JournalApp extends Application {
     var settingsNotice: String = rememberSaveable("settingsNotice", "")
     var settingsSaving: Bool = rememberSaveable("settingsSaving", false)
 
+    var remindLoaded: Bool = rememberSaveable("remindLoaded", false)
+    var remindLoading: Bool = rememberSaveable("remindLoading", false)
+    var remindSaving: Bool = rememberSaveable("remindSaving", false)
+    var remindLoadError: String = rememberSaveable("remindLoadError", "")
+    var remindNotice: String = rememberSaveable("remindNotice", "")
+    var remindNoticeIsError: Bool = rememberSaveable("remindNoticeIsError", false)
+    var remindEnabled: Bool = rememberSaveable("remindEnabled", false)
+    var remindTime: String = rememberSaveable("remindTime", "20:00")
+    var remindDirty: Bool = rememberSaveable("remindDirty", false)
+    var remindTaskExists: Bool = rememberSaveable("remindTaskExists", false)
+    var remindTaskDisabled: Bool = rememberSaveable("remindTaskDisabled", false)
+    var remindKnownEnabled: Bool = rememberSaveable("remindKnownEnabled", false)
+    var remindKnownTime: String = rememberSaveable("remindKnownTime", "20:00")
+    var remindPendingEnable: Bool = rememberSaveable("remindPendingEnable", false)
+    var remindPendingTime: String = rememberSaveable("remindPendingTime", "")
+
     var currentEntryJson: String = rememberSaveable("currentEntryJson", "")
     var baseRevision: Int = rememberSaveable("baseRevision", 0)
     var todayLoading: Bool = rememberSaveable("todayLoading", true)
@@ -296,7 +312,22 @@ class JournalApp extends Application {
         this.indexLoading = true
         OsCloud.readTextAsync("index", "index.json")
         this.startLoadToday(this.today)
+        this.resetReminder()
         this.persistOpStates()
+    }
+
+    /** Yêu cầu còn dở của lần mở trước không bao giờ trả lời nữa, nên đọc lại từ máy chủ. */
+    fun resetReminder(): Void {
+        this.remindLoaded = false
+        this.remindLoading = false
+        this.remindSaving = false
+        this.remindDirty = false
+        this.remindPendingEnable = false
+        this.remindLoadError = ""
+        this.remindNotice = ""
+        if (this.activeView == "settings") {
+            this.loadReminder()
+        }
     }
 
     @override
@@ -353,6 +384,14 @@ class JournalApp extends Application {
             this.handleEditorResult(id.substring(6, id.length()), result)
         } else if (id == "review-remaining") {
             this.handleReviewRemainingResult(result)
+        } else if (id == "remind-list") {
+            this.handleRemindListResult(result)
+        } else if (id == "remind-save") {
+            this.handleRemindSaveResult(result)
+        } else if (id == "remind-enable") {
+            this.handleRemindEnableResult(result)
+        } else if (id == "remind-delete") {
+            this.handleRemindDeleteResult(result)
         }
         this.persistSettings()
         this.persistCurrentEntry()
@@ -1566,6 +1605,182 @@ class JournalApp extends Application {
         OsCloud.writeTextAsync("settings-save", "settings.json", json.toString())
     }
 
+    fun formatReminderError(rawError: String): String {
+        val trimmed = rawError.trim()
+        if (trimmed.toLowerCase().contains("không tìm thấy schedule")) {
+            return "Lịch nhắc chưa được triển khai. Mở Nhật ký trong App Studio và bấm Triển khai Schedule lên máy chủ một lần."
+        }
+        if (trimmed != "") { return trimmed }
+        return "Không lưu được lịch nhắc."
+    }
+
+    fun loadReminder(): Void {
+        this.remindLoading = true
+        this.remindLoadError = ""
+        OsScheduler.listAsync("remind-list", "remindJournal")
+    }
+
+    fun handleRemindListResult(result: AsyncResult): Void {
+        this.remindLoading = false
+        if (!result.ok) {
+            this.remindLoadError = "Chưa đọc được lịch nhắc: " + this.formatReminderError(result.error)
+            return
+        }
+        this.remindLoadError = ""
+        var tasks: Array<SchedulerTaskItem> = []
+        try {
+            val trimmed = result.text.trim()
+            if (trimmed != "") {
+                tasks = Json.decodeArrayFromString<SchedulerTaskItem>(trimmed)
+            }
+        } catch (e) {
+            this.remindLoadError = "Chưa đọc được lịch nhắc: dữ liệu lịch không hợp lệ."
+            return
+        }
+
+        var found: SchedulerTaskItem? = null
+        var i: Int = 0
+        while (i < tasks.size()) {
+            val item = tasks[i]
+            val name = item.taskName
+            if (name != null && name == "daily") {
+                found = item
+                break
+            }
+            i = i + 1
+        }
+
+        if (found != null) {
+            this.remindTaskExists = true
+            val isEnabled = found.enabled != null && found.enabled
+            this.remindTaskDisabled = !isEnabled
+            val nextRun = found.nextRunAt
+            val vnTime = if (nextRun != null) utcIsoToVnTime(nextRun) else ""
+            this.remindKnownEnabled = isEnabled
+            if (vnTime != "") {
+                this.remindKnownTime = vnTime
+            }
+            if (!this.remindDirty) {
+                this.remindEnabled = isEnabled
+                if (vnTime != "") {
+                    this.remindTime = vnTime
+                }
+            }
+        } else {
+            this.remindTaskExists = false
+            this.remindTaskDisabled = false
+            this.remindKnownEnabled = false
+            if (!this.remindDirty) {
+                this.remindEnabled = false
+            }
+        }
+        this.remindLoaded = true
+    }
+
+    fun saveReminder(): Void {
+        if (this.remindSaving) { return }
+        if (this.remindEnabled) {
+            val mins = parseTimeMinutes(this.remindTime)
+            if (mins < 0) {
+                this.remindNotice = "Giờ nhắc không hợp lệ. Vui lòng chọn theo định dạng HH:mm."
+                this.remindNoticeIsError = true
+                return
+            }
+            val hh = mins / 60
+            val mm = mins - hh * 60
+            val cleanTime = padTwo(hh) + ":" + padTwo(mm)
+            this.remindTime = cleanTime
+            this.remindPendingTime = cleanTime
+            this.remindSaving = true
+            this.remindNotice = ""
+            this.remindNoticeIsError = false
+            this.remindPendingEnable = this.remindTaskExists && this.remindTaskDisabled
+            val cronExpr = mm.toString() + " " + hh.toString() + " * * *"
+            Scheduler.remindJournal(time = cleanTime, taskName = "daily")
+                .cron(cronExpr, "Asia/Ho_Chi_Minh")
+                .autoDelete(false)
+                .startAsync("remind-save")
+        } else {
+            if (!this.remindTaskExists) {
+                this.remindDirty = false
+                this.remindKnownEnabled = false
+                this.remindNotice = "Đã tắt nhắc."
+                this.remindNoticeIsError = false
+                return
+            }
+            this.remindSaving = true
+            this.remindNotice = ""
+            this.remindNoticeIsError = false
+            OsScheduler.deleteAsync("remind-delete", "remindJournal", "daily")
+        }
+    }
+
+    fun handleRemindSaveResult(result: AsyncResult): Void {
+        if (!result.ok) {
+            this.remindSaving = false
+            this.remindPendingEnable = false
+            this.remindEnabled = this.remindKnownEnabled
+            this.remindTime = this.remindKnownTime
+            this.remindDirty = false
+            this.remindNotice = this.formatReminderError(result.error)
+            this.remindNoticeIsError = true
+            return
+        }
+        if (this.remindPendingEnable) {
+            this.remindPendingEnable = false
+            OsScheduler.enableAsync("remind-enable", "remindJournal", "daily")
+            return
+        }
+        this.remindSaving = false
+        this.markReminderOn()
+    }
+
+    fun handleRemindEnableResult(result: AsyncResult): Void {
+        this.remindSaving = false
+        if (!result.ok) {
+            this.remindTaskExists = true
+            this.remindTaskDisabled = true
+            this.remindEnabled = this.remindKnownEnabled
+            this.remindTime = this.remindKnownTime
+            this.remindDirty = false
+            this.remindNotice = this.formatReminderError(result.error)
+            this.remindNoticeIsError = true
+            return
+        }
+        this.markReminderOn()
+    }
+
+    /** Giờ hoặc công tắc có thể đã bị đổi tiếp trong lúc chờ, nên chỉ xác nhận giờ đã gửi đi. */
+    fun markReminderOn(): Void {
+        this.remindTaskExists = true
+        this.remindTaskDisabled = false
+        this.remindKnownEnabled = true
+        this.remindKnownTime = this.remindPendingTime
+        this.remindDirty = !this.remindEnabled || this.remindTime != this.remindPendingTime
+        this.remindNotice = "Đã bật nhắc lúc " + this.remindPendingTime + " mỗi ngày."
+        this.remindNoticeIsError = false
+    }
+
+    fun handleRemindDeleteResult(result: AsyncResult): Void {
+        this.remindSaving = false
+        val upperCode = result.code.trim().toUpperCase()
+        val missing = upperCode == "FILE_NOT_FOUND" || isMissingErrorMessage(result.error)
+        if (!result.ok && !missing) {
+            this.remindEnabled = this.remindKnownEnabled
+            this.remindTime = this.remindKnownTime
+            this.remindDirty = false
+            this.remindNotice = this.formatReminderError(result.error)
+            this.remindNoticeIsError = true
+            return
+        }
+        this.remindTaskExists = false
+        this.remindTaskDisabled = false
+        this.remindKnownEnabled = false
+        this.remindDirty = false
+        this.remindNotice = "Đã tắt nhắc."
+        this.remindNoticeIsError = false
+    }
+
     @override
     fun onBuild(): Widget {
         this.hydrateJsonFields()
@@ -1636,13 +1851,30 @@ class JournalApp extends Application {
                 this.settingsSaving,
                 this.rebuildOp.active,
                 this.rebuildOp.pendingPaths.size(),
+                this.remindLoading,
+                this.remindSaving,
+                this.remindLoadError,
+                this.remindEnabled,
+                this.remindTime,
+                this.remindNotice,
+                this.remindNoticeIsError,
                 onMinWordsChange = { v -> self.minWordsInput = v },
                 onLanguageChange = { v ->
                     self.settings.reviewLanguage = normalizeReviewLanguage(v)
                     self.persistSettings()
                 },
                 onSaveSettings = { self.saveSettingsFromUi() },
-                onRebuildIndex = { self.startIndexRebuild() }
+                onRebuildIndex = { self.startIndexRebuild() },
+                onRemindEnabledChange = { checked ->
+                    self.remindEnabled = checked
+                    self.remindDirty = true
+                },
+                onRemindTimeChange = { v ->
+                    self.remindTime = v
+                    self.remindDirty = true
+                },
+                onSaveReminder = { self.saveReminder() },
+                onRetryLoadReminder = { self.loadReminder() }
             )
             else -> buildTodayView(
                 this.today,
@@ -1687,7 +1919,12 @@ class JournalApp extends Application {
             navigation = navItems,
             selected = this.activeView,
             body = body,
-            onSelect = { id -> self.activeView = id }
+            onSelect = { id ->
+                self.activeView = id
+                if (id == "settings" && !self.remindLoaded && !self.remindLoading) {
+                    self.loadReminder()
+                }
+            }
         )
         this.persistOpStates()
         return widget
