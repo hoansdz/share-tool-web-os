@@ -1,6 +1,13 @@
 package store
 
-import "errors"
+import (
+	"errors"
+	"regexp"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+var missingName = regexp.MustCompile(`^(?:column|relation) [\w".]+(?: of relation "\w+")? does not exist$`)
 
 // ExplainSaveError tells the owner why a deployment was not saved, without connection details or SQL.
 func ExplainSaveError(err error) string {
@@ -12,7 +19,13 @@ func ExplainSaveError(err error) string {
 	code := db.SQLState()
 	switch code {
 	case "42P01", "42703", "23514":
-		return kept + "Cơ sở dữ liệu Scheduler thiếu bảng hoặc cột (mã " + code + "). Hãy chạy server/migrations/all_scheduler_migrations.sql rồi thử lại."
+		detail := code
+		// Only the schema name PostgreSQL could not find; any other text stays in the server log.
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && missingName.MatchString(pg.Message) {
+			detail += ": " + pg.Message
+		}
+		return kept + "Cơ sở dữ liệu Scheduler thiếu bảng hoặc cột (mã " + detail + "). Hãy chạy server/migrations/all_scheduler_migrations.sql trên đúng cơ sở dữ liệu trong DATABASE_URL rồi thử lại."
 	case "42501":
 		return kept + "Tài khoản trong DATABASE_URL không có quyền ghi vào các bảng scheduler_* (mã 42501)."
 	}
