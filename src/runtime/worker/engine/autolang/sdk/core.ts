@@ -77,6 +77,9 @@ class OsUi {
     @native("__ui_skip_alloc")
     static fun __setSkipAlloc(enabled: Int): Void
 
+    @native("__os_oop_ui_reset_widgets")
+    static fun __resetWidgets(): Void
+
     @native("__os_oop_ui_event")
     static fun __eventRaw(): EventInfo
 
@@ -236,6 +239,9 @@ fun __os_oop_save_json(key: String, valueJson: String): Void`,
         return;
       }
       api.ui.render(pool ? pool.resolveSchemaJson(raw) : raw);
+    },
+    __os_oop_ui_reset_widgets: () => {
+      pool?.reset();
     },
     __os_oop_ui_event: () => api.ui.event(),
     __os_oop_ui_clicked: (id) => api.ui.clicked(asString(id)),

@@ -228,10 +228,8 @@ class OsSearch {
     modifier: String = "",
     onChange: (String) -> Void = __os_noop_str
 ): Widget {
-    if (__os_dispatch_active == 1 && OsUi.changed(id)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", id, { -> onChange(OsUi.value()) })
     }
     return __ui_file_picker(id, label, value, __filePickerModeStr(mode), startDir, placeholder, height, emptyText, modifier)
 }`,

@@ -65,10 +65,8 @@ fun DatePicker(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     return __ui_input_typed(wid, label, value, "date", "", 0.0, 0.0, 1.0, modifier)
 }
@@ -81,10 +79,8 @@ fun TimePicker(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     return __ui_input_typed(wid, label, value, "time", "", 0.0, 0.0, 1.0, modifier)
 }
@@ -98,10 +94,8 @@ fun PasswordInput(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     return __ui_input_typed(wid, label, value, "password", placeholder, 0.0, 0.0, 1.0, modifier)
 }
@@ -118,12 +112,12 @@ fun NumberInput(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        // The browser sends "" while the text is not a number yet.
-        val raw = OsUi.value()
-        if (raw != "") { onChange(raw.toDouble()) }
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { ->
+            // The browser sends "" while the text is not a number yet.
+            val raw = OsUi.value()
+            if (raw != "") { onChange(raw.toDouble()) }
+        })
     }
     if (value == null) {
         return __ui_input_typed(wid, label, "", "number", placeholder, min, max, step, modifier)
@@ -140,10 +134,8 @@ fun RadioGroup(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     return __ui_radio_group(wid, label, value, options, modifier)
 }
@@ -159,10 +151,8 @@ fun Slider(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value().toDouble())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value().toDouble()) })
     }
     return __ui_slider(wid, label, value, min, max, step, modifier)
 }
@@ -195,16 +185,9 @@ fun SearchBar(
     onShortcut: () -> Void = __os_noop
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1) {
-        if (OsUi.changed(wid)) {
-            __os_event_handled = 1
-            onChange(OsUi.value())
-            OsUi.__setSkipAlloc(1)
-        } else if (shortcut != "" && OsUi.clicked(wid + ":shortcut")) {
-            __os_event_handled = 1
-            onShortcut()
-            OsUi.__setSkipAlloc(1)
-        }
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
+        if (shortcut != "") { __os_on("click", wid + ":shortcut", { -> onShortcut() }) }
     }
     val clrFlag = if (clearable) 1 else 0
     return __ui_search_bar(wid, value, placeholder, debounceMs, clrFlag, shortcut, modifier)
@@ -222,10 +205,8 @@ fun Autocomplete(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     return __ui_autocomplete(wid, label, value, options, placeholder, error, helperText, modifier)
 }
@@ -242,10 +223,8 @@ fun ComboBox(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     return __ui_combobox(wid, label, value, options, placeholder, error, helperText, modifier)
 }
@@ -260,10 +239,8 @@ fun MultiSelect(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     return __ui_multi_select(wid, label, values, options, placeholder, modifier)
 }
@@ -278,10 +255,8 @@ fun TagInput(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     return __ui_tag_input(wid, label, tags, placeholder, maxTags, modifier)
 }
@@ -295,10 +270,8 @@ fun ColorPicker(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     return __ui_color_picker(wid, label, value, presets, modifier)
 }
@@ -312,10 +285,8 @@ fun DateRangePicker(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     return __ui_date_range_picker(wid, label, start, end, modifier)
 }
@@ -330,10 +301,8 @@ fun Rating(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value().toDouble())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value().toDouble()) })
     }
     val roFlag = if (readOnly) 1 else 0
     return __ui_rating(wid, label, value, max, roFlag, modifier)
@@ -349,10 +318,8 @@ fun FileDropZone(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onDrop(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onDrop(OsUi.value()) })
     }
     val mulFlag = if (multiple) 1 else 0
     return __ui_file_dropzone(wid, label, hint, accept, mulFlag, modifier)
@@ -379,10 +346,8 @@ fun RichTextEditor(
     trailingActions: String[] = []
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     return __ui_rich_text_editor(wid, label, value, placeholder, height, extraActions, trailingActions, modifier)
 }`,

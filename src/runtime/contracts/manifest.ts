@@ -102,6 +102,8 @@ export const toolManifestSchema = z
     description: z.string().max(280).optional(),
     icon: z.string().max(32).optional(),
     multiInstance: z.boolean().optional(),
+    /** Autolang windows only: keep the program between events and call its callbacks directly. */
+    keepAlive: z.boolean().optional(),
     /** Khai báo ứng dụng có hỗ trợ giao diện điện thoại hay không; thiếu/false = không hỗ trợ. */
     supportsMobile: z.boolean().optional(),
     fileAssociations: z.array(fileAssociationSchema).max(16).optional(),

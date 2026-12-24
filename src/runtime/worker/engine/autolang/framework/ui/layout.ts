@@ -106,10 +106,8 @@ fun Row(
     if (onClick != null) {
         clickFlag = 1
         wid = __os_next_id(id)
-        if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-            __os_event_handled = 1
-            onClick()
-            OsUi.__setSkipAlloc(1)
+        if (__os_dispatch_active != 0) {
+            __os_on("click", wid, { -> onClick() })
         }
     }
     val nwFlag = if (noWrap) 1 else 0
@@ -128,10 +126,8 @@ fun Column(
     if (onClick != null) {
         clickFlag = 1
         wid = __os_next_id(id)
-        if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-            __os_event_handled = 1
-            onClick()
-            OsUi.__setSkipAlloc(1)
+        if (__os_dispatch_active != 0) {
+            __os_on("click", wid, { -> onClick() })
         }
     }
     return __ui_column_ext(wid, gap, clickFlag, children, modifier)
@@ -150,10 +146,8 @@ fun Card(
     if (onClick != null) {
         clickFlag = 1
         wid = __os_next_id(id)
-        if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-            __os_event_handled = 1
-            onClick()
-            OsUi.__setSkipAlloc(1)
+        if (__os_dispatch_active != 0) {
+            __os_on("click", wid, { -> onClick() })
         }
     }
     return __ui_card_ext(wid, title, subtitle, clickFlag, children, modifier)
@@ -257,10 +251,8 @@ fun AdaptiveScaffold(
     activeBar: Bool = false
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onSelect(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onSelect(OsUi.value()) })
     }
     val barFlag = if (activeBar) 1 else 0
     return __ui_adaptive_scaffold(wid, title, subtitle, navigation, selected, body, topBar, bottomBar, actions, sidebarFooter, barFlag, modifier)

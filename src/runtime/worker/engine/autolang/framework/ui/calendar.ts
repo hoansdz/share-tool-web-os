@@ -47,16 +47,9 @@ fun Calendar(
     showNavigation: Bool = true
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1) {
-        if (OsUi.clicked(wid)) {
-            __os_event_handled = 1
-            onSelectDate(OsUi.value())
-            OsUi.__setSkipAlloc(1)
-        } else if (OsUi.changed(wid + ":month")) {
-            __os_event_handled = 1
-            onMonthChange(OsUi.value())
-            OsUi.__setSkipAlloc(1)
-        }
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onSelectDate(OsUi.value()) })
+        __os_on("change", wid + ":month", { -> onMonthChange(OsUi.value()) })
     }
     val navFlag = if (showNavigation) 1 else 0
     return __ui_calendar(wid, month, selectedDate, events, navFlag, modifier)
@@ -71,10 +64,8 @@ fun WeekCalendar(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onSelectDate(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onSelectDate(OsUi.value()) })
     }
     return __ui_week_calendar(wid, weekStart, selectedDate, events, modifier)
 }
@@ -87,10 +78,8 @@ fun Agenda(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onSelect(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onSelect(OsUi.value()) })
     }
     return __ui_agenda(wid, items, emptyText, modifier)
 }

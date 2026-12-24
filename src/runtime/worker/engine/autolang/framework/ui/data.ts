@@ -42,16 +42,9 @@ fun Tree(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1) {
-        if (OsUi.clicked(wid)) {
-            __os_event_handled = 1
-            onSelect(OsUi.value())
-            OsUi.__setSkipAlloc(1)
-        } else if (OsUi.rightClicked(wid)) {
-            __os_event_handled = 1
-            onRightClick(OsUi.value())
-            OsUi.__setSkipAlloc(1)
-        }
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onSelect(OsUi.value()) })
+        __os_on("contextmenu", wid, { -> onRightClick(OsUi.value()) })
     }
     return __ui_tree(wid, nodes, selected, height, emptyText, modifier)
 }
@@ -79,16 +72,9 @@ fun LazyList(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1) {
-        if (OsUi.clicked(wid)) {
-            __os_event_handled = 1
-            onSelect(OsUi.value())
-            OsUi.__setSkipAlloc(1)
-        } else if (OsUi.rightClicked(wid)) {
-            __os_event_handled = 1
-            onRightClick(OsUi.value())
-            OsUi.__setSkipAlloc(1)
-        }
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onSelect(OsUi.value()) })
+        __os_on("contextmenu", wid, { -> onRightClick(OsUi.value()) })
     }
     val searchFlag = if (searchable) 1 else 0
     return __ui_lazy_list(wid, items, pageSize, height, searchFlag, modifier)
@@ -116,20 +102,10 @@ fun DataGrid(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1) {
-        if (OsUi.clicked(wid)) {
-            __os_event_handled = 1
-            onRowClick(OsUi.value())
-            OsUi.__setSkipAlloc(1)
-        } else if (OsUi.changed(wid)) {
-            __os_event_handled = 1
-            onCellEdit(OsUi.value())
-            OsUi.__setSkipAlloc(1)
-        } else if (onRightClick != null && OsUi.rightClicked(wid)) {
-            __os_event_handled = 1
-            onRightClick(OsUi.value())
-            OsUi.__setSkipAlloc(1)
-        }
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onRowClick(OsUi.value()) })
+        __os_on("change", wid, { -> onCellEdit(OsUi.value()) })
+        if (onRightClick != null) { __os_on("contextmenu", wid, { -> onRightClick(OsUi.value()) }) }
     }
     val sFlag = if (sortable) 1 else 0
     val fFlag = if (filterable) 1 else 0
@@ -145,10 +121,8 @@ fun Kanban(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onCardClick(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onCardClick(OsUi.value()) })
     }
     return __ui_kanban(wid, columnsJson, modifier)
 }
@@ -163,10 +137,8 @@ fun VirtualList(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onSelect(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onSelect(OsUi.value()) })
     }
     return __ui_virtual_list(wid, items, itemHeight, height, emptyText, modifier)
 }`,

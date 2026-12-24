@@ -96,6 +96,7 @@ export const AUTOLANG_DOC_SECTIONS: readonly AutolangDocSection[] = [
           ["supportsMobile: true", "App hiển thị trong Launcher/App Store trên điện thoại và được phép mở."],
           ["supportsMobile: false hoặc thiếu", "Trên màn hình ≤ 767px app bị ẩn khỏi danh sách và nếu cố mở sẽ báo: “Ứng dụng <tên> không hỗ trợ điện thoại.”"],
           ["multiInstance", "Cho phép mở nhiều cửa sổ cho cùng app; mặc định true."],
+          ["keepAlive: true", "Giữ chương trình sống giữa các sự kiện: gọi thẳng callback, mỗi sự kiện dựng giao diện một lần. Trường var giữ giá trị, nhưng dữ liệu cần giữ vẫn phải dùng rememberSaveable vì app chạy lại từ giá trị đã lưu sau lỗi hoặc khi gần đầy bộ nhớ. Không cất Widget vào trường của app."],
           ["fileAssociations", "Khai báo phần mở rộng và vai trò editor/viewer để mở tệp từ Files hoặc Open With."],
           ["permissions", "ui, notifications, fs { read, write, paths }, net { allowedOrigins }, cloud { read, write }, ai — quyền được kiểm tra trong Worker."],
           ["limits", "RAM tối đa, số opcode và timeout (ms) cho mỗi lần chạy; watchdog ở main thread sẽ dừng Worker khi vượt."],
@@ -443,7 +444,7 @@ if (OsUi.clicked("save")) {
       },
       {
         kind: "paragraph",
-        text: "Trường var thường trở về giá trị khởi tạo ở mỗi sự kiện. Để tự lưu sau mỗi lượt chạy thành công, khai báo rememberSaveable trên một dòng ở cấp trường của lớp Application tự khởi chạy trong main.atl. Hỗ trợ Int, String, Boolean, Double, String[], Int[], lớp dữ liệu và Array<Lớp>. Nếu một sự kiện bị lỗi giữa chừng, giá trị đã lưu trước đó được giữ nguyên. Chỉ dùng OsState khi tên khóa được tạo lúc chạy hoặc khi cần ghi ngay. Mỗi khóa dùng 1–59 ký tự chữ ASCII, số hoặc . _ : -. Dữ liệu thuộc AppData của tài khoản trên trình duyệt hiện tại. Trong QuickJS, dùng const count = rememberSaveable('count', 0) và gán count.value để lưu.",
+        text: "Trường var thường trở về giá trị khởi tạo ở mỗi sự kiện (trừ khi manifest bật keepAlive). Để tự lưu sau mỗi lượt chạy thành công, khai báo rememberSaveable trên một dòng ở cấp trường của lớp Application tự khởi chạy trong main.atl. Hỗ trợ Int, String, Boolean, Double, String[], Int[], lớp dữ liệu và Array<Lớp>. Nếu một sự kiện bị lỗi giữa chừng, giá trị đã lưu trước đó được giữ nguyên. Chỉ dùng OsState khi tên khóa được tạo lúc chạy hoặc khi cần ghi ngay. Mỗi khóa dùng 1–59 ký tự chữ ASCII, số hoặc . _ : -. Dữ liệu thuộc AppData của tài khoản trên trình duyệt hiện tại. Trong QuickJS, dùng const count = rememberSaveable('count', 0) và gán count.value để lưu.",
       },
       {
         kind: "code",

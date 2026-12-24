@@ -33,10 +33,8 @@ fun Input(
     suffixIcon: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     if (!required && !disabled && error == "" && helperText == "" && maxLength == 0 && prefixIcon == "" && suffixIcon == "") {
         return __ui_input(wid, label, value, placeholder, modifier)
@@ -62,10 +60,8 @@ fun TextArea(
     dark: Bool = false
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     if (error == "" && helperText == "" && !disabled && !readOnly && !monospace && !dark) {
         return __ui_textarea(wid, label, value, rows, placeholder, modifier)
@@ -86,10 +82,8 @@ fun Select(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     return __ui_select(wid, label, value, options, modifier)
 }
@@ -102,10 +96,8 @@ fun Checkbox(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value() == "1")
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value() == "1") })
     }
     val checkedFlag = if (checked) 1 else 0
     return __ui_checkbox(wid, label, checkedFlag, modifier)
@@ -119,10 +111,8 @@ fun Switch(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value() == "1")
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value() == "1") })
     }
     val checkedFlag = if (checked) 1 else 0
     return __ui_switch(wid, label, checkedFlag, modifier)

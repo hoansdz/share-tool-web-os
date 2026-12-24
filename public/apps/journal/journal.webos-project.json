@@ -5,7 +5,7 @@
   "manifest": {
     "id": "journal",
     "name": "Nhật ký",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "author": {
       "name": "WebOS Admin",
       "id": "a41439fe-3096-402b-873b-6c577daf454c"
@@ -22,6 +22,7 @@
     "description": "Viết nhật ký mỗi ngày theo số từ tối thiểu, nhận xét, chấm điểm tham khảo và gợi ý viết lại.",
     "icon": "notebook",
     "multiInstance": false,
+    "keepAlive": true,
     "supportsMobile": true,
     "permissions": {
       "ui": true,

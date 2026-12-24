@@ -1,4 +1,4 @@
-import type { ACompiler } from "autolang-compiler";
+import type { ACompiler, AException } from "autolang-compiler";
 import type { RunResult, RuntimeContext, RuntimeEngine } from "../../../contracts/engine";
 import type { ToolEvent } from "../../../contracts/ui";
 import { NETWORK_WAIT_MAX_MS } from "../../../contracts/messages";
@@ -20,6 +20,8 @@ export class AutolangEngineAdapter implements RuntimeEngine {
   private readonly diagnostics: string[] = [];
   private readonly ctx: RuntimeContext;
   private readonly widgetPool = new WidgetHandlePool();
+  /** The entry has `__os_handle()`, so events go to the kept program instead of a new run. */
+  private keepAlive = false;
 
   constructor(ctx: RuntimeContext) {
     this.ctx = ctx;
@@ -93,7 +95,13 @@ export class AutolangEngineAdapter implements RuntimeEngine {
         compiler.registerBuiltInLibrary(name, source, { autoImport: false });
       }
 
-      const entrySource = prepareAutolangEntrySource(this.ctx.source, !!this.ctx.host.terminal);
+      const entrySource = prepareAutolangEntrySource(
+        this.ctx.source,
+        !!this.ctx.host.terminal,
+        !!this.ctx.manifest.keepAlive,
+      );
+      this.keepAlive = entrySource.includes(`fun ${HANDLE_EVENT}()`);
+      compiler.setKeepAliveAfterRun(this.keepAlive);
       const compiled = await compiler.compile(this.ctx.manifest.entry, entrySource);
       if (!compiled || compiler.hasCompilerError()) {
         const structuredErrors = (typeof compiler.getErrors === "function" ? compiler.getErrors() : [])
@@ -142,6 +150,10 @@ export class AutolangEngineAdapter implements RuntimeEngine {
   }
 
   async run(): Promise<RunResult> {
+    return this.execute((compiler) => compiler.run());
+  }
+
+  private async execute(start: (compiler: ACompiler) => Promise<boolean>): Promise<RunResult> {
     const compiler = this.compiler;
     if (!compiler) {
       return {
@@ -153,10 +165,17 @@ export class AutolangEngineAdapter implements RuntimeEngine {
     }
 
     const started = performance.now();
-    this.widgetPool.reset();
+    // Kept callbacks may still read the widgets of the last drawing; __os_bind_start() resets them.
+    if (!this.keepAlive) this.widgetPool.reset();
+    let failed = true;
     try {
       compiler.clearOutput();
-      const ok = await compiler.run();
+      let thrown: AException | null = null;
+      const ok = await start(compiler).catch((error: unknown) => {
+        thrown = programException(error);
+        if (!thrown) throw error;
+        return false;
+      });
       const output = compiler.getOutput();
       if (typeof output === "string" && output.length > 0) {
         this.ctx.host.log(output.slice(0, 4000));
@@ -164,7 +183,7 @@ export class AutolangEngineAdapter implements RuntimeEngine {
 
       let error: RunResult["error"];
       if (!ok || compiler.hasException()) {
-        const exc = compiler.getException();
+        const exc = thrown ?? compiler.getException();
         // The runner appended to the entry file is not code the author can open.
         const entryLines = this.ctx.source.split("\n").length;
         const stackTrace = (Array.isArray(exc?.stackTrace) ? exc.stackTrace : []).filter(
@@ -204,8 +223,9 @@ export class AutolangEngineAdapter implements RuntimeEngine {
         };
       }
 
+      failed = !ok || !!error;
       return {
-        ok: ok && !error,
+        ok: !failed,
         error,
         durationMs: performance.now() - started,
         memoryBytes: compiler.getCurrentManagedMemory(),
@@ -218,13 +238,33 @@ export class AutolangEngineAdapter implements RuntimeEngine {
         memoryBytes: compiler.getCurrentManagedMemory(),
       };
     } finally {
-      this.widgetPool.reset();
+      if (!this.keepAlive) this.widgetPool.reset();
+      // A callback that stopped halfway may leave fields half changed. The next event starts a new
+      // run from the last saved `rememberSaveable` values, as in an app without keepAlive.
+      else if (compiler.isProgramAlive() && (failed || this.isMemoryHigh(compiler))) compiler.releaseProgram();
     }
+  }
+
+  /**
+   * The memory limit covers everything since the program started, and compiler 0.0.39 never frees
+   * the old value when an object field is assigned again. Start over before that ends in an error.
+   */
+  private isMemoryHigh(compiler: ACompiler): boolean {
+    const high = this.ctx.manifest.limits.maxMemoryBytes / 2;
+    if (compiler.getCurrentManagedMemory() <= high) return false;
+    compiler.collectGarbage();
+    return compiler.getCurrentManagedMemory() > high;
   }
 
   async dispatchEvent(event: ToolEvent): Promise<RunResult> {
     this.ctx.setEvent(event);
     try {
+      if (this.keepAlive && this.compiler?.isProgramAlive()) {
+        return await this.execute(async (compiler) => {
+          await compiler.callFunction(HANDLE_EVENT);
+          return true;
+        });
+      }
       return await this.run();
     } finally {
       this.ctx.setEvent(null);
@@ -236,6 +276,15 @@ export class AutolangEngineAdapter implements RuntimeEngine {
     this.compiler?.dispose();
     this.compiler = null;
   }
+}
+
+const HANDLE_EVENT = "__os_handle";
+
+/** The exception a script threw during `callFunction`; null for any other error. */
+function programException(error: unknown): AException | null {
+  return error instanceof Error && error.name === "AutolangProgramError" && "info" in error
+    ? (error.info as AException)
+    : null;
 }
 
 const APP_SUBCLASS_RE = /\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s+extends\s+Application\b/g;
@@ -361,8 +410,11 @@ function saveableFields(source: string, className: string, base = "Application",
  * top-level bootstrapping, append the hidden Application lifecycle runner
  * (`onCreate`, `onOpenFile`, `onFocus`, `onBlur`, `onFileChanged`, `onClose`,
  * `onResize`, `onEvent`, `onBuild(): Widget` + two-pass widget callback dispatch).
+ *
+ * With `keepAlive` the same steps live in `__os_handle()`, which the adapter calls for every event
+ * after the first run; the callback comes from the last drawing, so `onBuild` runs once per event.
  */
-export function prepareAutolangEntrySource(source: string, terminal = false): string {
+export function prepareAutolangEntrySource(source: string, terminal = false, keepAlive = false): string {
   const cli = /\bclass\s+([A-Za-z_]\w*)\s+extends\s+TerminalApplication\b/.exec(source);
   if (terminal || (cli && !detectAutolangAppClass(source))) {
     if (!cli) throw new Error("Missing TerminalApplication");
@@ -394,17 +446,13 @@ ${saves}`;
 
   const { body, helpers, restores, saves } = source.includes("rememberSaveable")
     ? saveableFields(cli ? saveableFields(source, cli[1], "TerminalApplication", false).body : source, className) : { body: source, helpers: "", restores: "", saves: "" };
-  return `${body}
+  const start = `${body}
 ${helpers}
 val __os_app = ${className}()
-${restores}
-val __ev = OsUi.event()
-if (__ev.hasEvent) {
-    val __evtType = __ev.type + ""
-    if (__evtType == "close") {
-        __os_app.onClose()
-    } else if (__evtType == "focus" || __evtType == "blur" || __evtType == "openfile" || __evtType == "filechanged" || __evtType == "timer" || __evtType == "shortcut" || __evtType == "themechanged" || __evtType == "appresult" || __evtType == "dialogresult" || __evtType == "asyncresult") {
-        if (__evtType == "focus") {
+${restores}`;
+  // Events that call a method of the app; everything else goes to `onEvent` and the widgets.
+  const isAppEvent = `__evtType == "focus" || __evtType == "blur" || __evtType == "openfile" || __evtType == "filechanged" || __evtType == "timer" || __evtType == "shortcut" || __evtType == "themechanged" || __evtType == "appresult" || __evtType == "dialogresult" || __evtType == "asyncresult"`;
+  const appEvent = `if (__evtType == "focus") {
             __os_app.onFocus()
         } else if (__evtType == "blur") {
             __os_app.onBlur()
@@ -424,7 +472,56 @@ if (__ev.hasEvent) {
             __os_app.onAsyncResult(__ev.nodeId + "", OsAsync.__current())
         } else {
             __os_app.onDialogResult(__ev.nodeId + "", __ev.value + "")
+        }`;
+  if (keepAlive) {
+    return `${start}
+fun __os_draw() {
+    __os_bind_start()
+    val __root = __os_app.onBuild()
+    __os_dispatch_active = 0
+    Render(__root)
+}
+fun ${HANDLE_EVENT}() {
+    val __ev = OsUi.event()
+    val __evtType = __ev.type + ""
+    if (__evtType == "close") {
+        __os_app.onClose()
+    } else {
+        if (${isAppEvent}) {
+        ${appEvent}
+        } else {
+            if (__evtType == "resize") {
+                val __vp = OsUi.viewport()
+                __os_app.onResize(__vp.width, __vp.height)
+            }
+            __os_app.onEvent(__evtType, __ev.nodeId + "", __ev.value + "")
+            if (!__os_bound) {
+                // First event of a new run: draw once only to collect the callbacks.
+                __os_bind_start()
+                __os_app.onBuild()
+            }
+            __os_fire(__evtType, __ev.nodeId)
         }
+        __os_draw()
+    }
+    ${saves}
+}
+fun __os_open() {
+    __os_app.onCreate()
+    __os_draw()
+    ${saves}
+}
+if (OsUi.event().hasEvent) { ${HANDLE_EVENT}() } else { __os_open() }
+`;
+  }
+  return `${start}
+val __ev = OsUi.event()
+if (__ev.hasEvent) {
+    val __evtType = __ev.type + ""
+    if (__evtType == "close") {
+        __os_app.onClose()
+    } else if (${isAppEvent}) {
+        ${appEvent}
         __os_widget_seq = 0
         __os_dispatch_active = 0
         Render(__os_app.onBuild())

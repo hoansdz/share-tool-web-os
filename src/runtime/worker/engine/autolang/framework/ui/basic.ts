@@ -183,10 +183,8 @@ fun Button(
     size: ButtonSize = ButtonSize.MD
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onClick()
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onClick() })
     }
     if (!disabled && !loading && icon == "" && size == ButtonSize.MD) {
         return __ui_button(wid, label, __btnToneStr(tone), modifier)
@@ -221,10 +219,8 @@ fun ListItem(
         return __ui_list_item(title, subtitle, meta, badge, __toneStr(tone), id, "")
     }
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onClick()
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onClick() })
     }
     return __ui_list_item(title, subtitle, meta, badge, __toneStr(tone), id, wid)
 }
@@ -245,10 +241,8 @@ fun IconButton(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onClick()
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onClick() })
     }
     val disFlag = if (disabled) 1 else 0
     val loadFlag = if (loading) 1 else 0
@@ -271,10 +265,8 @@ fun DropdownButton(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onSelect(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onSelect(OsUi.value()) })
     }
     val disFlag = if (disabled) 1 else 0
     return __ui_dropdown_button(wid, label, items, __btnToneStr(tone), icon, disFlag, modifier)
@@ -291,11 +283,11 @@ fun SplitButton(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        val v = OsUi.value()
-        if (v == "") { onClick() } else { onSelect(v) }
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { ->
+            val v = OsUi.value()
+            if (v == "") { onClick() } else { onSelect(v) }
+        })
     }
     val disFlag = if (disabled) 1 else 0
     return __ui_split_button(wid, label, items, __btnToneStr(tone), disFlag, modifier)
@@ -311,10 +303,8 @@ fun FloatingActionButton(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onClick()
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onClick() })
     }
     return __ui_fab(wid, icon, label, position, __btnToneStr(tone), modifier)
 }
@@ -329,10 +319,8 @@ fun ToggleButton(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value() == "1")
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value() == "1") })
     }
     val pFlag = if (pressed) 1 else 0
     val dFlag = if (disabled) 1 else 0
@@ -349,10 +337,8 @@ fun Link(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onClick()
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onClick() })
     }
     val extFlag = if (external) 1 else 0
     val disFlag = if (disabled) 1 else 0
@@ -371,16 +357,9 @@ fun Chip(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1) {
-        if (OsUi.clicked(wid)) {
-            __os_event_handled = 1
-            onClick()
-            OsUi.__setSkipAlloc(1)
-        } else if (OsUi.clicked(wid + ":remove")) {
-            __os_event_handled = 1
-            onRemove()
-            OsUi.__setSkipAlloc(1)
-        }
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onClick() })
+        __os_on("click", wid + ":remove", { -> onRemove() })
     }
     val selFlag = if (selected) 1 else 0
     val remFlag = if (removable) 1 else 0
@@ -395,10 +374,8 @@ fun ActionMenu(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onSelect(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onSelect(OsUi.value()) })
     }
     return __ui_action_menu(wid, items, label, modifier)
 }
@@ -413,10 +390,8 @@ fun Avatar(name: String, src: String = "", size: String = "md", status: String =
 
 fun Tag(label: String, tone: Tone = Tone.INFO, removable: Bool = false, onRemove: () -> Void = __os_noop, modifier: String = "", id: String = ""): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onRemove()
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onRemove() })
     }
     val remFlag = if (removable) 1 else 0
     return __ui_tag(wid, label, __toneStr(tone), remFlag, modifier)
@@ -446,10 +421,8 @@ fun EmptyState(
     actionId: String = ""
 ): Widget {
     val aid = if (actionLabel != "") __os_next_id(actionId) else ""
-    if (aid != "" && __os_dispatch_active == 1 && OsUi.clicked(aid)) {
-        __os_event_handled = 1
-        onAction()
-        OsUi.__setSkipAlloc(1)
+    if (aid != "" && __os_dispatch_active != 0) {
+        __os_on("click", aid, { -> onAction() })
     }
     return __ui_empty_state(title, description, actionLabel, aid, modifier)
 }
@@ -479,16 +452,12 @@ fun Banner(
     modifier: String = ""
 ): Widget {
     val did = if (onDismiss != null || dismissId != "") __os_next_id(dismissId) else ""
-    if (did != "" && __os_dispatch_active == 1 && OsUi.clicked(did)) {
-        __os_event_handled = 1
-        if (onDismiss != null) { onDismiss() }
-        OsUi.__setSkipAlloc(1)
+    if (did != "" && __os_dispatch_active != 0) {
+        __os_on("click", did, { -> if (onDismiss != null) { onDismiss() } })
     }
     val aid = if (actionLabel != "") __os_next_id(actionId) else ""
-    if (aid != "" && __os_dispatch_active == 1 && OsUi.clicked(aid)) {
-        __os_event_handled = 1
-        onAction()
-        OsUi.__setSkipAlloc(1)
+    if (aid != "" && __os_dispatch_active != 0) {
+        __os_on("click", aid, { -> onAction() })
     }
     return __ui_banner(__toneStr(tone), title, message, did, actionLabel, aid, modifier)
 }

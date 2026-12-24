@@ -45,10 +45,8 @@ fun Modal(
     scrollable: Bool = true
 ): Widget {
     val cid = __os_next_id(closeId)
-    if (__os_dispatch_active == 1 && OsUi.clicked(cid)) {
-        __os_event_handled = 1
-        onClose()
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", cid, { -> onClose() })
     }
     val openFlag = if (open) 1 else 0
     if (footer.size() == 0 && maxWidth == 0 && maxHeight == "" && scrollable) {
@@ -65,10 +63,12 @@ fun MenuItem(
     id: String = ""
 ): Widget {
     val mid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && (OsUi.rightClicked(mid) || __ui_menu_picked(mid))) {
-        __os_event_handled = 1
-        onSelect(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on_match({ ->
+            val picked = OsUi.rightClicked(mid) || __ui_menu_picked(mid)
+            if (picked) { onSelect(OsUi.value()) }
+            return picked
+        })
     }
     val dangerFlag = if (danger) 1 else 0
     return __ui_menu_item(mid, label, dangerFlag)
@@ -84,10 +84,8 @@ fun Drawer(
     closeId: String = ""
 ): Widget {
     val cid = __os_next_id(closeId)
-    if (__os_dispatch_active == 1 && OsUi.clicked(cid)) {
-        __os_event_handled = 1
-        onClose()
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", cid, { -> onClose() })
     }
     val openFlag = if (open) 1 else 0
     return __ui_drawer(title, cid, openFlag, side, children, modifier)
@@ -102,10 +100,8 @@ fun Popover(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (onOpenChange != null && __os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onOpenChange(OsUi.value() == "1")
-        OsUi.__setSkipAlloc(1)
+    if (onOpenChange != null && __os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onOpenChange(OsUi.value() == "1") })
     }
     val openFlag = if (open) 1 else 0
     val notifyFlag = if (onOpenChange != null) 1 else 0
@@ -121,10 +117,8 @@ fun BottomSheet(
     closeId: String = ""
 ): Widget {
     val cid = __os_next_id(closeId)
-    if (__os_dispatch_active == 1 && OsUi.clicked(cid)) {
-        __os_event_handled = 1
-        onClose()
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", cid, { -> onClose() })
     }
     val openFlag = if (open) 1 else 0
     return __ui_bottom_sheet(title, cid, openFlag, children, modifier)
@@ -141,10 +135,8 @@ fun SideSheet(
     closeId: String = ""
 ): Widget {
     val cid = __os_next_id(closeId)
-    if (__os_dispatch_active == 1 && OsUi.clicked(cid)) {
-        __os_event_handled = 1
-        onClose()
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", cid, { -> onClose() })
     }
     val openFlag = if (open) 1 else 0
     return __ui_side_sheet(title, cid, openFlag, side, width, children, modifier)
@@ -161,10 +153,8 @@ fun Snackbar(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        if (OsUi.value() == "action") { onAction() } else { onDismiss() }
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> if (OsUi.value() == "action") { onAction() } else { onDismiss() } })
     }
     val openFlag = if (open) 1 else 0
     return __ui_snackbar(wid, openFlag, message, actionLabel, __toneStr(tone), modifier)
@@ -185,16 +175,9 @@ fun ConfirmDialog(
 ): Widget {
     val cid = __os_next_id(confirmId)
     val xid = __os_next_id(cancelId)
-    if (__os_dispatch_active == 1) {
-        if (OsUi.clicked(cid)) {
-            __os_event_handled = 1
-            onConfirm()
-            OsUi.__setSkipAlloc(1)
-        } else if (OsUi.clicked(xid)) {
-            __os_event_handled = 1
-            onCancel()
-            OsUi.__setSkipAlloc(1)
-        }
+    if (__os_dispatch_active != 0) {
+        __os_on("click", cid, { -> onConfirm() })
+        __os_on("click", xid, { -> onCancel() })
     }
     val openFlag = if (open) 1 else 0
     val dangerFlag = if (danger) 1 else 0

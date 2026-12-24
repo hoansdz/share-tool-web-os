@@ -21,10 +21,8 @@ export const UI_EDITOR = defineAutolangModule({
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     val wrapFlag = if (wrap) 1 else 0
     val readOnlyFlag = if (readOnly) 1 else 0

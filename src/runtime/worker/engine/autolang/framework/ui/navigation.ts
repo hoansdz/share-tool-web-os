@@ -58,22 +58,14 @@ fun Tabs(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1) {
-        val ev = OsUi.event()
-        if (ev.type == "click") {
-            if (ev.nodeId == wid + ":close") {
-                __os_event_handled = 1
-                onClose(ev.value + "")
-                OsUi.__setSkipAlloc(1)
-            } else {
-                val matchedTab = __ui_tab_matched(tabs, ev.nodeId + "")
-                if (matchedTab != "") {
-                    __os_event_handled = 1
-                    onSelect(matchedTab)
-                    OsUi.__setSkipAlloc(1)
-                }
-            }
-        }
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid + ":close", { -> onClose(OsUi.value()) })
+        __os_on_match({ ->
+            val ev = OsUi.event()
+            val matchedTab = if (ev.type == "click" && ev.nodeId != wid + ":close") __ui_tab_matched(tabs, ev.nodeId) else ""
+            if (matchedTab != "") { onSelect(matchedTab) }
+            return matchedTab != ""
+        })
     }
     val closeFlag = if (closable) 1 else 0
     return __ui_tabs(wid, tabs, active, content, modifier, closeFlag)
@@ -103,10 +95,8 @@ fun Sidebar(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onSelect(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onSelect(OsUi.value()) })
     }
     val colFlag = if (collapsed) 1 else 0
     return __ui_sidebar(wid, title, subtitle, selected, items, colFlag, footer, modifier)
@@ -120,10 +110,8 @@ fun NavigationRail(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onSelect(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onSelect(OsUi.value()) })
     }
     return __ui_nav_rail(wid, selected, items, modifier)
 }
@@ -136,10 +124,8 @@ fun BottomNavigation(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onSelect(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onSelect(OsUi.value()) })
     }
     return __ui_bottom_nav(wid, selected, items, modifier)
 }
@@ -155,16 +141,12 @@ fun AppBar(
     modifier: String = ""
 ): Widget {
     val bid = if (onBack != null || backId != "") __os_next_id(backId) else ""
-    if (bid != "" && __os_dispatch_active == 1 && OsUi.clicked(bid)) {
-        __os_event_handled = 1
-        if (onBack != null) { onBack() }
-        OsUi.__setSkipAlloc(1)
+    if (bid != "" && __os_dispatch_active != 0) {
+        __os_on("click", bid, { -> if (onBack != null) { onBack() } })
     }
     val mid = if (onMenu != null || menuId != "") __os_next_id(menuId) else ""
-    if (mid != "" && __os_dispatch_active == 1 && OsUi.clicked(mid)) {
-        __os_event_handled = 1
-        if (onMenu != null) { onMenu() }
-        OsUi.__setSkipAlloc(1)
+    if (mid != "" && __os_dispatch_active != 0) {
+        __os_on("click", mid, { -> if (onMenu != null) { onMenu() } })
     }
     return __ui_appbar(title, subtitle, bid, mid, actions, modifier)
 }
@@ -180,10 +162,8 @@ fun MenuBar(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onSelect(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onSelect(OsUi.value()) })
     }
     return __ui_menubar(wid, menus, modifier)
 }
@@ -196,10 +176,8 @@ fun SegmentedControl(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     return __ui_segmented(wid, options, value, modifier)
 }
@@ -215,10 +193,8 @@ fun Breadcrumb(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onSelect(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onSelect(OsUi.value()) })
     }
     return __ui_breadcrumb(wid, items, modifier)
 }
@@ -233,10 +209,8 @@ fun Pagination(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.changed(wid)) {
-        __os_event_handled = 1
-        onChange(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("change", wid, { -> onChange(OsUi.value()) })
     }
     return __ui_pagination(wid, page, totalPages, pageSize, totalItems, modifier)
 }
@@ -253,10 +227,8 @@ fun Stepper(
     id: String = ""
 ): Widget {
     val wid = __os_next_id(id)
-    if (__os_dispatch_active == 1 && OsUi.clicked(wid)) {
-        __os_event_handled = 1
-        onSelect(OsUi.value())
-        OsUi.__setSkipAlloc(1)
+    if (__os_dispatch_active != 0) {
+        __os_on("click", wid, { -> onSelect(OsUi.value()) })
     }
     return __ui_stepper(wid, steps, activeStep, modifier)
 }`,
