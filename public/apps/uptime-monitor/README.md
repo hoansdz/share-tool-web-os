@@ -63,11 +63,10 @@ Tác vụ `schedule/cleanupHistory.atl` hỗ trợ dọn dẹp dữ liệu đị
 - `PAUSED` và `UNKNOWN` không bị tính sai thành thành công hoặc thất bại.
 - Độ phủ giám sát (coverage) phản ánh tỷ lệ mẫu thực tế so với số lần kiểm tra kỳ vọng trong 24 giờ.
 
-## Giám sát bên ngoài và giới hạn hosting miễn phí
+## Giám sát bên ngoài
 
 - Endpoint công khai: `GET /health` (mặc định cấu hình trong project: `https://share-tool-web-os.onrender.com/health`).
-- Trên gói **Render Free**, dịch vụ có thể ngủ sau 15 phút không có lưu lượng HTTP. Trong thời gian ngủ, lịch nền không chạy; khoảng trống đó không được tính thành uptime thành công.
-- Khuyến nghị cấu hình một dịch vụ cron bên ngoài kiểm tra định kỳ `GET /health` để giữ dịch vụ hoạt động và cảnh báo khi bản thân Scheduler ngừng phản hồi.
+- Có thể dùng một dịch vụ bên ngoài kiểm tra `GET /health` để nhận cảnh báo khi bản thân Scheduler ngừng phản hồi.
 - Thông tin vận hành chi tiết (worker, pending task, uptime server) nằm tại endpoint có xác thực `GET /v1/metrics`.
 
 ## Cách mở trong App Studio
