@@ -4,7 +4,8 @@ import { normalizeScopeSegment, normalizeVirtualPath } from "./PathSandbox";
 const STATE_KEY = /^[A-Za-z0-9_.:-]{1,64}$/;
 const MAX_STATE_KEYS = 256;
 const MAX_STATE_VALUE = 64_000;
-const MAX_DATA_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_DATA_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_APP_DATA_BYTES = 200 * 1024 * 1024;
 const STATE_FLUSH_MS = 150;
 /** An app that changes state all the time is still saved this often. */
 const STATE_MAX_WAIT_MS = 2_000;
@@ -198,9 +199,7 @@ export class AppDataStorage {
     if (typeof data !== "string") throw new Error("data must be a string");
     const path = normalizeVirtualPath(rawPath);
     const bytes = TEXT_ENCODER.encode(data);
-    if (bytes.byteLength > MAX_DATA_FILE_BYTES) {
-      throw new Error(`app data file exceeds ${MAX_DATA_FILE_BYTES} bytes`);
-    }
+    this.assertFits(path, bytes.byteLength);
     this.ensureParentDirs(path);
     const snapshot = new Uint8Array(bytes);
     this.files.set(path, {
@@ -222,9 +221,7 @@ export class AppDataStorage {
   writeBytes(rawPath: string, bytes: Uint8Array): void {
     if (!(bytes instanceof Uint8Array)) throw new Error("bytes must be a Uint8Array");
     const path = normalizeVirtualPath(rawPath);
-    if (bytes.byteLength > MAX_DATA_FILE_BYTES) {
-      throw new Error(`app data file exceeds ${MAX_DATA_FILE_BYTES} bytes`);
-    }
+    this.assertFits(path, bytes.byteLength);
     this.ensureParentDirs(path);
     const snapshot = bytes.slice();
     this.files.set(path, {
@@ -444,7 +441,11 @@ export class AppDataStorage {
       // One bad file must not switch the whole app to temporary memory.
       try {
         const file = await (handle as FileSystemFileHandle).getFile();
-        if (file.size > MAX_DATA_FILE_BYTES) continue;
+        if (file.size > MAX_DATA_FILE_BYTES) {
+          this.unreadable.add(path);
+          this.onLog?.(`Tệp dữ liệu ${path} lớn hơn ${MAX_DATA_FILE_BYTES / 1024 / 1024} MB nên không được nạp`);
+          continue;
+        }
         const buffer = new Uint8Array(await file.arrayBuffer());
         this.files.set(path, {
           path,
@@ -497,6 +498,17 @@ export class AppDataStorage {
         this.stateFailing = true;
       }
     });
+  }
+
+  private assertFits(path: string, size: number): void {
+    if (size > MAX_DATA_FILE_BYTES) {
+      throw new Error(`QUOTA_EXCEEDED: tệp dữ liệu vượt quá ${MAX_DATA_FILE_BYTES / 1024 / 1024} MB`);
+    }
+    // Shrinking a file is always allowed, or a full app could never free space.
+    const replaced = this.files.get(path)?.buffer.byteLength ?? 0;
+    if (size > replaced && this.usage() - replaced + size > MAX_APP_DATA_BYTES) {
+      throw new Error(`QUOTA_EXCEEDED: ứng dụng đã dùng hết ${MAX_APP_DATA_BYTES / 1024 / 1024} MB dữ liệu`);
+    }
   }
 
   private ensureParentDirs(path: string): void {

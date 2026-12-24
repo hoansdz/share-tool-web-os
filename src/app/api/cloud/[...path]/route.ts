@@ -7,7 +7,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const DEFAULT_BUCKET = "webos-app-storage";
-const DEFAULT_QUOTA_MB = 100;
+const DEFAULT_QUOTA_MB = 200;
 const DEFAULT_MAX_FILE_MB = 20;
 const PG_PERMISSION_DENIED = "42501";
 const APP_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;

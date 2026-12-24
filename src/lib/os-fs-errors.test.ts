@@ -12,7 +12,7 @@ describe("describeOpfsError", () => {
   });
 
   it("keeps errors that are already ours", () => {
-    const own = new Error("Tệp lớn hơn 4 MB");
+    const own = new Error("Tệp lớn hơn 10 MB");
     expect(describeOpfsError(own, "/home/a")).toBe(own);
   });
 });

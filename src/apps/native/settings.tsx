@@ -581,10 +581,10 @@ export function SettingsApp() {
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--os-line)]">
                 <span
                   className="block h-full rounded-full bg-[var(--os-accent)]"
-                  style={{ width: `${Math.min(100, ((stats?.bytes ?? 0) / (8 * 1024 * 1024)) * 100)}%` }}
+                  style={{ width: `${Math.min(100, ((stats?.bytes ?? 0) / (200 * 1024 * 1024)) * 100)}%` }}
                 />
               </div>
-              <p className="mt-1 text-[11px] text-slate-600">Giới hạn mềm demo: 8 MB · mỗi tệp tối đa 4 MB</p>
+              <p className="mt-1 text-[11px] text-slate-600">Giới hạn mềm: 200 MB · mỗi tệp tối đa 10 MB</p>
             </section>
 
             <div className="flex flex-wrap gap-1.5">

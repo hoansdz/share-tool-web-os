@@ -107,10 +107,10 @@ describe("VirtualFileSystem", () => {
     expect(fs.remove("note.txt")).toBe(false);
   });
 
-  it("caps a single file at 4MB", async () => {
+  it("caps a single file at 10MB", async () => {
     const { fs } = await createFs();
     const fd = fs.open("big.txt", "rw");
-    expect(() => fs.write(fd, "a".repeat(4 * 1024 * 1024 + 1))).toThrow(/4MB/);
+    expect(() => fs.write(fd, "a".repeat(10 * 1024 * 1024 + 1))).toThrow(/10MB/);
   });
 
   it("supports one-shot read/write, mkdir and stat", async () => {
@@ -195,14 +195,14 @@ describe("VirtualFileSystem on OPFS", () => {
   const text = (data?: Uint8Array) => new TextDecoder().decode(data);
 
   it("reads back a 3 MB file and never truncates a larger one when appending", async () => {
-    const disk = new Map([["log.txt", bytes("a".repeat(3 << 20))], ["huge.txt", bytes("b".repeat(5 << 20))]]);
+    const disk = new Map([["log.txt", bytes("a".repeat(3 << 20))], ["huge.txt", bytes("b".repeat(11 << 20))]]);
     stubHome(disk, new Set());
     const { fs } = await createFs();
     fs.appendText("log.txt", "end");
     expect(() => fs.appendText("huge.txt", "end")).toThrow(/too large/);
     await fs.drain();
     expect(disk.get("log.txt")!.byteLength).toBe((3 << 20) + 3);
-    expect(disk.get("huge.txt")!.byteLength).toBe(5 << 20);
+    expect(disk.get("huge.txt")!.byteLength).toBe(11 << 20);
 
     fs.writeText("huge.txt", "short");
     expect(fs.readText("huge.txt")).toBe("short");

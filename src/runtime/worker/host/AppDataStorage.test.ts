@@ -187,4 +187,15 @@ describe("AppDataStorage", () => {
     expect(reloaded.getState("count")).toBe("1");
     expect(reloaded.readText("a.txt")).toBe("two");
   });
+
+  it("limits one file to 10 MB and one app to 200 MB", () => {
+    const data = new AppDataStorage({ userId: "alice", appId: "big" });
+    const file = new Uint8Array(10 * 1024 * 1024);
+    expect(() => data.writeBytes("over.bin", new Uint8Array(file.byteLength + 1))).toThrow(/QUOTA_EXCEEDED/);
+    for (let i = 0; i < 20; i += 1) data.writeBytes(`${i}.bin`, file);
+    expect(() => data.writeText("more.txt", "x")).toThrow(/QUOTA_EXCEEDED/);
+    data.writeText("0.bin", "smaller");
+    data.writeText("more.txt", "x");
+    expect(data.readText("more.txt")).toBe("x");
+  });
 });

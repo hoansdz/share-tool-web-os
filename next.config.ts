@@ -5,6 +5,11 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   devIndicators: false,
+  experimental: {
+    // Next cuts longer bodies short without an error. A 20 MB OsCloud file is
+    // about 27 MB as base64, and escaped JSON text can be larger still.
+    proxyClientMaxBodySize: "48mb",
+  },
 };
 
 /**

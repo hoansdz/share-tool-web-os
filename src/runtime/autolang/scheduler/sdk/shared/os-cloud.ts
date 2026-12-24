@@ -162,7 +162,7 @@ function createCloudStubs(): Record<string, AutolangNativeFunc> {
     __cloud_copy: () => true,
     __cloud_move: () => true,
     __cloud_get_usage: () => 0,
-    __cloud_get_quota: () => 100 * 1024 * 1024,
+    __cloud_get_quota: () => 200 * 1024 * 1024,
     __cloud_set: () => true,
     __cloud_get: (_k, def) => String(def ?? ""),
     __cloud_set_int: () => true,

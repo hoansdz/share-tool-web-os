@@ -4,10 +4,10 @@ import { normalizeScopeSegment, normalizeVirtualPath } from "./PathSandbox";
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
 
-const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
 // Same as the write limit, so an app can always read back what it saved.
 const MAX_PRELOAD_BYTES = MAX_FILE_BYTES;
-const MAX_TOTAL_PRELOAD_BYTES = 16 * 1024 * 1024;
+const MAX_TOTAL_PRELOAD_BYTES = 40 * 1024 * 1024;
 const AUTO_FLUSH_MS = 2_000;
 const RETRY_FLUSH_MS = 15_000;
 const AUTO_FLUSH_BYTES = 2 * 1024 * 1024;
@@ -344,7 +344,7 @@ export class VirtualFileSystem {
     if (typeof data !== "string") throw new Error("data must be a string");
 
     const encoded = TEXT_ENCODER.encode(data);
-    if (encoded.byteLength > MAX_FILE_BYTES) throw new Error("file exceeds 4MB limit");
+    if (encoded.byteLength > MAX_FILE_BYTES) throw new Error("file exceeds 10MB limit");
 
     entry.buffer = encoded;
     entry.decodedText = data;
@@ -416,7 +416,7 @@ export class VirtualFileSystem {
     const path = normalizeVirtualPath(rawPath);
     if (!this.policy.canWrite(path)) throw new Error(`write denied: ${path}`);
     if (!(bytes instanceof Uint8Array)) throw new Error("bytes must be a Uint8Array");
-    if (bytes.byteLength > MAX_FILE_BYTES) throw new Error("file exceeds 4MB limit");
+    if (bytes.byteLength > MAX_FILE_BYTES) throw new Error("file exceeds 10MB limit");
     const copy = bytes.slice();
     const existing = this.files.get(path);
     if (existing?.unreadable) assertLoaded(existing);
@@ -483,7 +483,7 @@ export class VirtualFileSystem {
       const path = normalizeVirtualPath(rawPath);
       const encoded = TEXT_ENCODER.encode(data);
       if (encoded.byteLength > MAX_FILE_BYTES) {
-        return { ok: false, path, bytes: 0, error: "file exceeds 4MB limit" };
+        return { ok: false, path, bytes: 0, error: "file exceeds 10MB limit" };
       }
       this.writeText(path, data);
       return { ok: true, path, bytes: encoded.byteLength };

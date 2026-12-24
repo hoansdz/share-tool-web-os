@@ -38,7 +38,7 @@ export interface FsChangeEvent {
 
 export type FsListener = (change: FsChangeEvent) => void;
 
-const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
 
@@ -470,7 +470,7 @@ class OpfsBackend implements Backend {
     const handle = await resolveDir(this.handle(), dirname(normalized).slice(HOME.length + 1), false);
     const name = normalized.slice(normalized.lastIndexOf("/") + 1);
     const file = await (await handle.getFileHandle(name)).getFile();
-    if (file.size > MAX_FILE_BYTES) throw new Error("Tệp lớn hơn 4 MB");
+    if (file.size > MAX_FILE_BYTES) throw new Error("Tệp lớn hơn 10 MB");
     return file.text();
   }
 
@@ -672,7 +672,7 @@ export class OsFileSystem {
     await this.init();
     const normalized = this.resolve(path);
     if (normalized === HOME) throw new Error("Không thể ghi đè thư mục gốc");
-    if (ENCODER.encode(text).byteLength > MAX_FILE_BYTES) throw new Error("Tệp lớn hơn 4 MB");
+    if (ENCODER.encode(text).byteLength > MAX_FILE_BYTES) throw new Error("Tệp lớn hơn 10 MB");
     const parent = await this.backend.stat(dirname(normalized));
     if (parent && parent.kind === "file") throw new Error("Thư mục cha là một tệp");
     if (!parent) await this.backend.mkdir(dirname(normalized));

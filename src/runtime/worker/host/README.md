@@ -27,12 +27,12 @@ Test: `SchedulerHostBridge.test.ts`.
 
 ## `VirtualFileSystem`
 
-- Gốc OPFS: `storage/<userId>/<appId>`; preload file nhỏ (≤ 4 MB/file, ≤ 16 MB tổng) vào RAM.
+- Gốc OPFS: `storage/<userId>/<appId>`; preload file nhỏ (≤ 10 MB/file, ≤ 40 MB tổng) vào RAM.
 - `open(path, mode)`: kiểm tra path + quyền, cấp fd tăng dần, một fd cho mỗi path.
 - `write()`: chỉ đổi buffer RAM, set `dirty`; file ≥ 2 MB flush ngay, còn lại auto-flush sau 2 s kể từ lần ghi đầu chưa lưu (ghi liên tục không làm lùi giờ). Trạng thái app (`rememberSaveable`) chờ 150 ms yên lặng nhưng không trễ quá 2 s.
 - `flush()` / `close()` / `flushAll()`: đẩy snapshot vào hàng đợi ghi OPFS (fire-and-forget, tuần tự), sau khi ghi xong phát `onSync` → `fs.sync`.
 - `drain()`: chờ hàng đợi — gọi trong `shutdown` để không mất dữ liệu.
-- File > 4 MB bị từ chối (MVP dùng buffer RAM); file > 4 MB hoặc vượt tổng 16 MB lúc preload chỉ giữ metadata (`oversize`): đọc và `appendText` báo lỗi, ghi đè toàn bộ vẫn được.
+- File > 10 MB bị từ chối (MVP dùng buffer RAM); file > 10 MB hoặc vượt tổng 40 MB lúc preload chỉ giữ metadata (`oversize`): đọc và `appendText` báo lỗi, ghi đè toàn bộ vẫn được.
 - Một tệp không đọc được chỉ làm hỏng chính tệp đó, không chuyển cả `~` sang RAM. Tệp vẫn có trong `exists()`/`list()`, còn đọc và ghi đều báo lỗi để không đè mất nội dung.
 - `reload()` / `syncPaths()` đọc lại `~` từ đĩa (đám mây tải về, app khác ghi) nhưng giữ nội dung app chưa ghi xong và fd của tệp còn tồn tại.
 - Ghi đĩa thất bại (đầy bộ nhớ, tệp bận): entry thành `dirty` lại, thử lại sau 15 s hoặc khi đóng app, và gọi `onWriteError` một lần cho mỗi tệp. `WorkerHostAPI` gửi `save.failed` để shell báo người dùng, không phụ thuộc quyền thông báo của app.
@@ -40,4 +40,4 @@ Test: `SchedulerHostBridge.test.ts`.
 
 Test: `VirtualFileSystem.test.ts`, `PathSandbox.test.ts`.
 
-`AppDataStorage`: một tệp không đọc được không làm cả app chuyển sang bộ nhớ tạm. Tệp đó vẫn có trong `exists()`/`list()`, `readText()` báo lỗi, và bản cũ được cố giữ ở `<tên>.bak` trước khi app ghi đè. `state.json` hỏng cũng được giữ ở `state.json.bak`. Ghi thất bại cũng được thử lại và báo như `VirtualFileSystem`.
+`AppDataStorage`: tối đa 10 MB mỗi tệp và 200 MB mỗi app, vượt thì lệnh ghi ném `QUOTA_EXCEEDED`. Một tệp không đọc được không làm cả app chuyển sang bộ nhớ tạm. Tệp đó vẫn có trong `exists()`/`list()`, `readText()` báo lỗi, và bản cũ được cố giữ ở `<tên>.bak` trước khi app ghi đè. `state.json` hỏng cũng được giữ ở `state.json.bak`. Ghi thất bại cũng được thử lại và báo như `VirtualFileSystem`.

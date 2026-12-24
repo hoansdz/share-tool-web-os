@@ -18,7 +18,7 @@ import (
 
 const (
 	DefaultBucket    = "webos-app-storage"
-	DefaultQuotaMB   = 100
+	DefaultQuotaMB   = 200
 	DefaultMaxFileMB = 20
 )
 
