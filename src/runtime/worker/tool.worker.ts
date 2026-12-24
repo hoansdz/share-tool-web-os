@@ -4,6 +4,7 @@ import type { RunResult, RuntimeEngine } from "../contracts/engine";
 import type { ShellToWorker, WorkerToShell } from "../contracts/messages";
 import { createEngine } from "./engine/factory";
 import { createRuntimeBackend, type RuntimeBackendHandle } from "./host/runtime-backend";
+import type { AsyncDelivery } from "./host/async-requests";
 import { WorkerHostAPI } from "./host/WorkerHostAPI";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -42,6 +43,7 @@ async function boot(message: Extract<ShellToWorker, { kind: "boot" }>): Promise<
       permissions: message.permissions,
       incrementalUi: true,
       onTimer: queueTimerEvent,
+      onAsyncResult: queueAsyncResult,
       post,
     });
     if (message.terminal) {
@@ -95,8 +97,13 @@ async function handleEvent(event: Extract<ShellToWorker, { kind: "event" }>["eve
     post({ kind: "run.result", result: internalResult(new Error("engine is not initialised")) });
     return;
   }
+  const located = host ? host.locateEvent(event) : event;
+  if (!located) {
+    post({ kind: "run.result", result: { ok: true, durationMs: 0, memoryBytes: 0 }, ...(background ? { background: true as const } : {}) });
+    return;
+  }
   outputBudget = 65536;
-  const result = await engine.dispatchEvent(event);
+  const result = await engine.dispatchEvent(located);
   post({ kind: "run.result", result, ...(background ? { background: true as const } : {}) });
 }
 
@@ -118,6 +125,22 @@ function queueTimerEvent(id: string): void {
       // Stop the timer too, or a broken onTimer would report the same error on every tick.
       host?.timer.cancel(id);
       post({ kind: "run.result", result, background: true });
+    })
+    .catch((error) => post({ kind: "run.result", result: internalResult(error), background: true }));
+}
+
+/** Run the app with the result of a background call, in turn with every other event. */
+function queueAsyncResult(deliver: AsyncDelivery): void {
+  if (shuttingDown || host?.terminal) return;
+  runChain = runChain
+    .then(async () => {
+      const app = engine;
+      if (shuttingDown || !app) return;
+      await deliver(async (id) => {
+        outputBudget = 65536;
+        const result = await app.dispatchEvent({ type: "asyncresult", nodeId: id, value: "", seq: 0 });
+        if (!result.ok) post({ kind: "run.result", result, background: true });
+      });
     })
     .catch((error) => post({ kind: "run.result", result: internalResult(error), background: true }));
 }

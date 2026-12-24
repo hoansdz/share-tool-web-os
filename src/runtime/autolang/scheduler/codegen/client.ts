@@ -209,6 +209,18 @@ ${dispatchCallbackBlock}
     fun start(onResult: ${callbackType}): ${taskClassName} {
         return this.__run("start", onResult)
     }
+    fun startAsync(requestId: String): Void {
+        __sched_execute_async(
+            requestId,
+            ${JSON.stringify(entry.name)},
+            "start",
+            this.__taskName,
+            this.__inputJson,
+            this.__triggerJson,
+            this.__autoDeleteMode,
+            this.__maxAgeSeconds
+        )
+    }
     fun last(onResult: ${callbackType}): ${taskClassName} {
         return this.__run("last", onResult)
     }

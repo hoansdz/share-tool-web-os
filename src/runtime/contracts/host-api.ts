@@ -44,6 +44,33 @@ export interface HostAuth {
   can(key: string): boolean;
 }
 
+/** What a finished background call returned. `error` is the full message, `code` its `CODE:` prefix. */
+export interface HostAsyncResult {
+  ok: boolean;
+  text: string;
+  error: string;
+  code: string;
+}
+
+export interface HostAsyncCall {
+  id: string;
+  /** Calls to one service keep their order around writes; `ai` calls do not wait for each other. */
+  service: "cloud" | "scheduler" | "ai";
+  /** Changes data: it is always finished and always reports, even when `id` is used again. */
+  write: boolean;
+  /** Same call with the same arguments; a repeat while the first is running is ignored. */
+  key: string;
+  call: () => unknown;
+}
+
+export interface HostAsync {
+  start(request: HostAsyncCall): void;
+  isPending(id: string): boolean;
+  cancel(id: string): void;
+  /** Result being delivered by the current `asyncresult` event. */
+  current(): HostAsyncResult;
+}
+
 /**
  * What a tool can see. Deliberately free of fetch/localStorage/DOM: every
  * capability is a host function that the worker implements and the shell
@@ -194,6 +221,8 @@ export interface HostAPI {
     remove(key: string): boolean;
     keys(): string;
   };
+  /** Host calls that run in the background and report back with an `asyncresult` event. */
+  async?: HostAsync;
   ai?: {
     ask(prompt: string, system: string, maxTokens: number): string;
     askJson(prompt: string, system: string, maxTokens: number): string;

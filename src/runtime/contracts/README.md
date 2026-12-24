@@ -7,7 +7,7 @@
 | `ui-design-system.ts` | Định nghĩa kiểu, token màu ngữ nghĩa `THEME_TOKENS` / `resolvePaint()` và schema Zod cho 7 nhóm thành phần WebOS Design System (Navigation, Layout, Actions, Forms, Data Display, Feedback/Overlay, Chart/Graphics) |
 | `icon-names.ts` | `ICON_NAMES`: tên mọi icon mà widget vẽ được. Bộ vẽ (`design-system/icons.tsx`), hằng `Icons.*` của SDK và bước kiểm mã cùng đọc danh sách này |
 | `fs.ts` | `FileHandle`, `HostFileSystem` (ABI sync, string), `FsChange` |
-| `host-api.ts` | Bề mặt năng lực tool thấy được: `notify`, `log`, `ui`, `state`, `fs`, `env`, `net`, `json` |
+| `host-api.ts` | Bề mặt năng lực tool thấy được: `notify`, `log`, `ui`, `state`, `fs`, `env`, `net`, `json`, `async` (gọi mạng ở nền, trả lời qua sự kiện `asyncresult`) |
 | `engine.ts` | `RuntimeEngine` (`init/run/dispatchEvent/destroy`), `RunResult`, `RuntimeContext` (có `setEvent`) |
 | `messages.ts` | `ShellToWorker` = `boot | run | event | shutdown`; `WorkerToShell` = `ready | ui.render | notify | log | host.wait | save.failed | run.result | fs.sync | shutdown.saving | shutdown.ack`; `isWorkerToShell()` |
 | `index.ts` | Barrel export |
@@ -32,5 +32,6 @@ Host API có trường `scheduler` tùy chọn để quản lý lịch và lấy
 - `runtime-mode.ts`: định nghĩa `RuntimeMode` (`production` | `preview` | `test` | `mock`), `PreviewBackendConfig` và `RuntimeStateSnapshot` (phiên bản `1`).
 - `messages.ts`: bổ sung `windowId` tùy chọn trên `ui.render`/`ui.patch`/`window.meta`, lệnh `window.action` cho các thao tác cửa sổ (`create`, `show`, `hide`, `close`, `focus`, `minimize`, `maximize`, `restore`, `setTitle`, `setSize`, `setAlwaysOnTop`), `keyboard.shortcuts` để đồng bộ danh sách phím tắt của ứng dụng lên shell, và `state.snapshot`/`state.snapshot.result` cho cơ chế khôi phục trạng thái Preview.
 - `ui.ts`: `ToolEvent` bổ sung `windowId?` để định tuyến sự kiện chính xác theo từng cửa sổ.
+- `event-target.ts`: widget không có `id` được đánh số theo thứ tự dựng, nên số đổi khi màn hình đổi. Shell gửi kèm `ToolEvent.target` (nhãn, vị trí của widget lúc người dùng bấm); worker dùng nó để tìm đúng widget trên màn hình hiện tại, hoặc bỏ lượt bấm nếu widget đã biến mất, thay vì bấm nhầm nút khác.
 
 `ui.ts`: dòng của `list`/`virtuallist` nhận `clickId` (callback riêng của `ListItem`), `popover` nhận `notify` (gửi `change` khi mở hoặc đóng).

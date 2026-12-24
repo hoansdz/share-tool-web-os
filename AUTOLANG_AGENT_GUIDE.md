@@ -54,9 +54,9 @@ Valid `icon` values: `notebook`, `plug`, `folder`, `editor`, `terminal`, `store`
 
 ### 2.2. Vòng đời GUI (`class ... extends Application`)
 
-- Bắt buộc khai báo `constructor() { super() }` và khôi phục state trong `constructor()` hoặc `onCreate()`.
+- Bắt buộc khai báo `constructor() { super() }`. WebOS chạy lại toàn bộ chương trình ở mỗi lần bấm hoặc gõ phím, nên `constructor()` chạy lại mỗi lần: chỉ đọc dữ liệu trên máy (`OsData`, `OsState`) ở đó. `onCreate()` chỉ chạy một lần khi mở app: bắt đầu tải mạng ở đây. Build cảnh báo khi `constructor()` gọi `OsCloud`, `OsScheduler`, `Scheduler` hoặc `OsAi`.
 - Trả cây giao diện trong `fun onBuild(): Widget`. Hệ điều hành tự khởi chạy và thực hiện cơ chế hai lượt để xử lý callback trực tiếp trên widget (`onClick`, `onChange`, `onSelect`, `onClose`, `onRightClick`).
-- Các hàm vòng đời có thể `@override`: `fun onCreate()`, `fun onOpenFile(path: String)`, `fun onFocus()`, `fun onBlur()`, `fun onFileChanged(path: String)`, `fun onClose()`, `fun onEvent(eventType: String, nodeId: String, value: String)`, `fun onResize(width: Int, height: Int)`, `fun onTimer(id: String)`, `fun onShortcut(id: String)`, `fun onThemeChanged()`, `fun onBuild(): Widget`.
+- Các hàm vòng đời có thể `@override`: `fun onCreate()`, `fun onOpenFile(path: String)`, `fun onFocus()`, `fun onBlur()`, `fun onFileChanged(path: String)`, `fun onClose()`, `fun onEvent(eventType: String, nodeId: String, value: String)`, `fun onResize(width: Int, height: Int)`, `fun onTimer(id: String)`, `fun onAsyncResult(id: String, result: AsyncResult)`, `fun onShortcut(id: String)`, `fun onThemeChanged()`, `fun onBuild(): Widget`.
 - Khi cửa sổ bật `OsWindow.setDirty(true)`, shell sẽ tự hiển thị hộp thoại xác nhận trước khi đóng.
 - Hỗ trợ tự động lưu trường ở cấp top-level của lớp `Application` qua `rememberSaveable("key", defaultValue)` cho các kiểu `Int`, `String`, `Bool`/`Boolean`, `Double`, `String[]`, `Int[]`, lớp dữ liệu JSON và `Array<Class>`.
 - Trường `var` thường trở về giá trị khởi tạo ở mỗi sự kiện. Dữ liệu cần giữ giữa hai lần bấm nên dùng `rememberSaveable`. Khai báo trên một dòng, mỗi khóa một lần; viết sai chỗ hoặc sai dạng sẽ bị báo lỗi biên dịch. Giá trị được lưu sau mỗi lượt chạy thành công; nếu sự kiện bị lỗi giữa chừng, giá trị đã lưu trước đó được giữ nguyên. Chỉ dùng `OsState` khi tên khóa được tạo lúc chạy hoặc khi cần ghi ngay, và `OsPreferences` cho cài đặt của người dùng.
@@ -66,6 +66,44 @@ Valid `icon` values: `notebook`, `plug`, `folder`, `editor`, `terminal`, `store`
 - `OsFs` nhận tối đa 10 MB mỗi tệp. `readText` và `appendText` báo lỗi với tệp lớn hơn hoặc không đọc được, nên hãy bọc trong `try/catch`.
 - `OsData.readText` có thể báo lỗi dù `OsData.exists` trả về `true` (tệp tạm thời không đọc được). Bọc trong `try/catch` và đừng ghi dữ liệu mẫu đè lên trong trường hợp này.
 
+### 2.2.1. Gọi mạng không làm đứng app (`*Async`)
+
+`OsCloud`, `OsScheduler`, `OsAi` và `Scheduler.<lịch>(...).start(...)` dừng cả app cho tới khi có trả lời. Trong app có giao diện, dùng bản `*Async`: cùng tên, cùng tham số, thêm `requestId` ở đầu. Lệnh trả về ngay, giao diện vẽ ngay, và kết quả đến ở `onAsyncResult`.
+
+```autolang
+var loading: Bool = rememberSaveable("loading", false)
+var text: String = rememberSaveable("text", "")
+var error: String = rememberSaveable("error", "")
+
+@override
+fun onCreate() {
+    this.loading = true
+    OsCloud.readTextAsync("load", "notes.txt")
+}
+
+@override
+fun onAsyncResult(id: String, result: AsyncResult) {
+    if (id == "load") {
+        this.loading = false
+        if (result.ok) { this.text = result.text } else { this.error = result.error }
+    }
+}
+```
+
+- Có sẵn: mọi hàm mạng của `OsCloud`, `OsAi`, `OsScheduler` (ví dụ `OsAi.askJsonAsync("review", prompt, system)`, `OsScheduler.listAsync("list", "sync")`, `OsScheduler.disableAsync("pause", "sync", taskName)`), và `Scheduler.sync(...).every(600).startAsync("start")` cho lịch của app. Không dùng được trong file lịch: lịch không có giao diện nên gọi bản thường.
+- `AsyncResult`: `ok`, `text` (giá trị trả về ở dạng chuỗi: `"true"`, `"12"`, JSON…; với `startAsync` là tên tác vụ), `error` (cả câu lỗi, giống `e.message`), `code` (mã đứng đầu câu lỗi, ví dụ `AI_TIMEOUT`).
+- Hàm callback không giữ được tới lúc có trả lời, nên nhận kết quả theo `requestId`. Đưa ngữ cảnh vào mã, ví dụ `"day:2026-05-01"`, và so với ngày đang mở khi kết quả đến.
+- Gọi lại cùng mã: lệnh giống hệt đang chạy thì bỏ qua; lệnh đọc hoặc AI khác thì thay lệnh cũ, câu trả lời cũ không đến nữa. Lệnh ghi luôn chạy xong và luôn báo kết quả.
+- Lệnh ghi chạy lần lượt; lệnh đọc cùng dịch vụ đợi các lệnh ghi trước nó. AI chạy riêng. Đừng trộn bản thường và bản `*Async` trên cùng một tệp.
+- `OsAsync.isPending(id)` cho biết lệnh còn chạy. `OsAsync.cancel(id)` bỏ kết quả; lệnh ghi đã gửi vẫn hoàn tất.
+- Tối đa 32 lệnh cùng lúc; lệnh thừa nhận lỗi `TOO_MANY_REQUESTS`. Khi đóng app, lệnh đọc và AI bị hủy, lệnh ghi được chờ tối đa 10 giây.
+
+**Trạng thái tải:**
+
+- Chưa có dữ liệu nào: vẽ `Skeleton(...)` đúng chỗ nội dung sẽ hiện.
+- Đã có dữ liệu lần trước: hiện ngay dữ liệu đó (lưu bằng `OsData` hoặc `rememberSaveable`) và tải lại ở nền. Đừng thay nó bằng `Skeleton`.
+- Khi lưu hoặc hỏi AI: chỉ báo đang chạy ở nút (`loading = true`) hoặc vùng kết quả; phần còn lại vẫn dùng được.
+
 ### 2.3. Vòng đời Terminal (`class ... extends TerminalApplication`)
 
 - Định nghĩa các hàm: `fun onStart()`, `fun onInput(value: String)`, `fun onInterrupt()`.
@@ -73,7 +111,7 @@ Valid `icon` values: `notebook`, `plug`, `folder`, `editor`, `terminal`, `store`
 
 ### 2.4. Kiến trúc mô-đun & `@import`
 
-- **9 module mặc định (`autoImport: true`, không cần import)**: `app/core`, `ui/basic`, `ui/layout`, `ui/input`, `os/core`, `os/storage`, `os/time`, `os/theme`, `os/scheduler`.
+- **10 module mặc định (`autoImport: true`, không cần import)**: `app/core`, `ui/basic`, `ui/layout`, `ui/input`, `os/core`, `os/storage`, `os/time`, `os/theme`, `os/async`, `os/scheduler`.
 - **Module giao diện chuyên dụng (bắt buộc `@import`)**: `ui/navigation`, `ui/forms`, `ui/data`, `ui/overlay`, `ui/editor`, `ui/calendar`, `ui/chart`, `ui/canvas`, `ui/media`.
 - **Module hệ thống & CLI chuyên dụng (bắt buộc `@import`)**: `os/fs` (gồm `OsFs`, `OsPath`, `OsSearch`, `FilePicker`), `os/db`, `os/net`, `os/schedule`, `os/dialog`, `os/editor` (`OsEditor`, `OsFormat`, `OsText`), `os/clipboard`, `os/keyboard`, `os/env` (`OsEnv`, `OsAuth`), `os/cloud` (`OsCloud`), `os/ai` (`OsAi`), `app/terminal`.
 - **Không hỗ trợ** `@import("app/all")`, không còn chế độ legacy hay gộp toàn bộ SDK vào một không gian tên duy nhất.
@@ -125,7 +163,7 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 | `OsTheme` | `isDark(): Bool`, `mode(): String`, `primary(): String`, `background(): String`, `foreground(): String`, `accent(): String` | Đọc chủ đề giao diện (WebOS hiện luôn báo `light`); cập nhật qua `@override fun onThemeChanged()` |
 | `OsScheduler` | `list(script: String = ""): String`, `get(script: String, taskName: String): String`, `cancel(script: String, taskName: String): Bool`, `restart(script: String, taskName: String): Bool`, `delete(script: String, taskName: String): Bool`, `enable(script: String, taskName: String): Bool`, `disable(script: String, taskName: String): Bool`, `getLogs(script: String, taskName: String): String`, `getHistory(script: String, taskName: String): String`, `getOutput(script: String, taskName: String): String` | Quản lý tác vụ trên máy chủ Scheduler (tự nạp) |
 | `OsCloud` | `writeText(path: String, content: String): Bool`, `readText(path: String): String`, `writeBase64(path: String, content: String): Bool`, `readBase64(path: String): String`, `exists(path: String): Bool`, `delete(path: String): Bool`, `list(path: String = ""): String`, `size(path: String): Int`, `copy(source: String, destination: String): Bool`, `move(source: String, destination: String): Bool`, `getUsage(): Int`, `getQuota(): Int`, `set(key: String, value: String): Bool`, `get(key: String, defaultValue: String = ""): String`, `setInt(key: String, value: Int): Bool`, `getInt(key: String, defaultValue: Int = 0): Int`, `setDouble(key: String, value: Double): Bool`, `getDouble(key: String, defaultValue: Double = 0.0): Double`, `setBool(key: String, value: Bool): Bool`, `getBool(key: String, defaultValue: Bool = false): Bool`, `has(key: String): Bool`, `remove(key: String): Bool`, `keys(): String` | Kho đám mây riêng của ứng dụng, dùng chung với script lịch, tối đa 200 MB mỗi app và 20 MB mỗi tệp. Cần `@import("os/cloud")` |
-| `OsAi` | `ask(prompt: String, system: String = "", maxTokens: Int = 0): String`, `askJson(prompt: String, system: String = "", maxTokens: Int = 0): String`, `remaining(): Int` | Gọi AI qua máy chủ. Cần `@import("os/ai")` và quyền `ai` (`permissions.ai: true` ở app, `"ai"` ở lịch). Mặc định 50 lượt/ngày (tính trước khi gửi, gồm cả retry), tối đa 24000 ký tự `prompt + system`. Trong app, lời gọi chặn tạm thời và tổng thời gian chờ mạng một lượt chạy tối đa 60 giây (vượt quá sẽ dừng app, không bắt được bằng `try/catch`). Lịch dùng AI nên đặt `timeoutSeconds >= 60`. Lúc chạy thử dùng câu trả lời giả và `test.ai` cho `askJson`. Nội dung được gửi tới nhà cung cấp AI đã cấu hình. Mọi lỗi ném ngoại lệ bắt đầu bằng mã (`AI_NOT_CONFIGURED`, `PERMISSION_DENIED`, `AI_BAD_REQUEST`, `AI_INPUT_TOO_LARGE`, `AI_QUOTA_EXCEEDED`, `AI_TIMEOUT`, `AI_UNAVAILABLE`, `AI_BAD_RESPONSE`, `AI_TRUNCATED`). |
+| `OsAi` | `ask(prompt: String, system: String = "", maxTokens: Int = 0): String`, `askJson(prompt: String, system: String = "", maxTokens: Int = 0): String`, `remaining(): Int` | Gọi AI qua máy chủ. Cần `@import("os/ai")` và quyền `ai` (`permissions.ai: true` ở app, `"ai"` ở lịch). Mặc định 50 lượt/ngày (tính trước khi gửi, gồm cả retry), tối đa 24000 ký tự `prompt + system`. Trong app, dùng `askAsync`/`askJsonAsync` (mục 2.2.1); bản thường dừng cả app cho tới khi có trả lời, tối đa 60 giây mỗi lượt chạy (vượt quá sẽ dừng app, không bắt được bằng `try/catch`). Lịch dùng AI nên đặt `timeoutSeconds >= 60`. Lúc chạy thử dùng câu trả lời giả và `test.ai` cho `askJson`. Nội dung được gửi tới nhà cung cấp AI đã cấu hình. Mọi lỗi ném ngoại lệ bắt đầu bằng mã (`AI_NOT_CONFIGURED`, `PERMISSION_DENIED`, `AI_BAD_REQUEST`, `AI_INPUT_TOO_LARGE`, `AI_QUOTA_EXCEEDED`, `AI_TIMEOUT`, `AI_UNAVAILABLE`, `AI_BAD_RESPONSE`, `AI_TRUNCATED`). |
 
 ---
 
@@ -149,7 +187,7 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 
 ### 4.2. Các Widget chuẩn hóa chính
 
-- **Khung & Bố cục**: `Render(widget)`, `Page(children, modifier)`, `Scaffold(body, topBar, bottomBar, gap, modifier)`, `Toolbar(children, gap = 6, modifier, noWrap)`, `StatusBar(items, modifier, right, dotColor)`, `Spacer(modifier)`, `Row(children, gap = 8, modifier, noWrap, onClick, id)`, `Column(children, gap = 10, modifier, onClick, id)`, `Grid(columns, children, gap = 10, modifier)`, `Scroll(height, children, modifier)`, `Card(title, children, modifier, subtitle, onClick, id)`, `Panel(children, modifier)`, `Divider(modifier)`.
+- **Khung & Bố cục**: `Render(widget)`, `Page(children, modifier)`, `Scaffold(body, topBar, bottomBar, gap, modifier)`, `Toolbar(children, gap = 6, modifier, noWrap)`, `StatusBar(items, modifier, right, dotColor)`, `Spacer(modifier)`, `Row(children, gap = 8, modifier, noWrap, onClick, id)`, `Column(children, gap = 10, modifier, onClick, id)`, `Grid(columns, children, gap = 10, modifier)`, `Scroll(height, children, modifier)` (giới hạn 100–900 px, `height = 0` thành 100 px; không bọc cả màn hình vì khung app đã tự cuộn), `Card(title, children, modifier, subtitle, onClick, id)`, `Panel(children, modifier)`, `Divider(modifier)`.
 - **Văn bản & Hiển thị**: `Title(value, modifier, level = 1)` (`level = 2` cho tiêu đề nhỏ), `Text(value, modifier)`, `Muted(value, modifier)`, `Code(value, modifier)`, `Markdown(value, modifier)`, `Items(items, modifier)`, `Progress(value: Double, modifier)`, `ProgressPercent(percent: Int, modifier)`, `Table(caption, columns, rows, modifier)`, `Cells(values)`, `WebView(url, title, height = 360, modifier)`, `ContextMenu(node, items)`, `OnRightClick(node)`, `Tab(id, label)`.
 - **Widget dùng Enum / `Bool` / Callback trực tiếp**:
   - `Button(label, onClick = ..., tone: ButtonTone = ButtonTone.PRIMARY, modifier = "", id = "", disabled: Bool = false, loading: Bool = false, icon = "", size: ButtonSize = ButtonSize.MD)`

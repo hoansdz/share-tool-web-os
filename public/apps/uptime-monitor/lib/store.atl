@@ -89,81 +89,44 @@ fun saveSettings(s: UptimeSettings): Void {
     OsData.writeJson(SETTINGS_FILE, s)
 }
 
-fun checkSchedulerConnection(): String {
-    try {
-        val raw = OsScheduler.list("checkMonitor")
-        if (raw == "") {
-            return "Disconnected"
-        }
-        return "Connected"
-    } catch (e) {
-        return "Disconnected"
-    }
+fun scheduleMonitorTaskAsync(requestId: String, m: MonitorConfig): Void {
+    Scheduler.checkMonitor(
+        monitorId = m.id,
+        url = m.url,
+        method = m.method,
+        timeoutSeconds = m.timeoutSeconds,
+        retryCount = m.retryCount,
+        expectedStatusMin = m.expectedStatusMin,
+        expectedStatusMax = m.expectedStatusMax,
+        slowThresholdMs = m.slowThresholdMs,
+        monitorName = m.name,
+        testOnly = false,
+        taskName = m.taskName
+    )
+        .every(m.intervalSeconds)
+        .autoDelete(false)
+        .startAsync(requestId)
 }
 
-fun scheduleMonitorTask(m: MonitorConfig): Bool {
-    try {
-        Scheduler.checkMonitor(
-            monitorId = m.id,
-            url = m.url,
-            method = m.method,
-            timeoutSeconds = m.timeoutSeconds,
-            retryCount = m.retryCount,
-            expectedStatusMin = m.expectedStatusMin,
-            expectedStatusMax = m.expectedStatusMax,
-            slowThresholdMs = m.slowThresholdMs,
-            monitorName = m.name,
-            testOnly = false,
-            taskName = m.taskName
-        )
-            .every(m.intervalSeconds)
-            .autoDelete(false)
-            .start(null)
-        if (!m.enabled) {
-            OsScheduler.disable("checkMonitor", m.taskName)
-        }
-        return true
-    } catch (e) {
-        return false
-    }
+fun removeMonitorTaskAsync(requestId: String, taskName: String): Void {
+    OsScheduler.deleteAsync(requestId, "checkMonitor", taskName)
 }
 
-fun removeMonitorTask(taskName: String): Bool {
-    try {
-        return OsScheduler.delete("checkMonitor", taskName)
-    } catch (e) {
-        return false
-    }
+fun pauseMonitorTaskAsync(requestId: String, taskName: String): Void {
+    OsScheduler.disableAsync(requestId, "checkMonitor", taskName)
 }
 
-fun pauseMonitorTask(taskName: String): Bool {
-    try {
-        return OsScheduler.disable("checkMonitor", taskName)
-    } catch (e) {
-        return false
-    }
+fun resumeMonitorTaskAsync(requestId: String, taskName: String): Void {
+    OsScheduler.enableAsync(requestId, "checkMonitor", taskName)
 }
 
-fun resumeMonitorTask(taskName: String): Bool {
-    try {
-        return OsScheduler.enable("checkMonitor", taskName)
-    } catch (e) {
-        return false
-    }
-}
-
-fun runCleanupSchedule(retentionDays: Int, incidentRetentionDays: Int): Bool {
-    try {
-        Scheduler.cleanupHistory(
-            retentionDays = retentionDays,
-            incidentRetentionDays = incidentRetentionDays,
-            taskName = "uptime-cleanup-daily"
-        )
-            .every(86400)
-            .autoDelete(false)
-            .start(null)
-        return true
-    } catch (e) {
-        return false
-    }
+fun runCleanupScheduleAsync(requestId: String, retentionDays: Int, incidentRetentionDays: Int): Void {
+    Scheduler.cleanupHistory(
+        retentionDays = retentionDays,
+        incidentRetentionDays = incidentRetentionDays,
+        taskName = "uptime-cleanup-daily"
+    )
+        .every(86400)
+        .autoDelete(false)
+        .startAsync(requestId)
 }

@@ -1,0 +1,1640 @@
+@import("os/cloud")
+@import("os/ai")
+@import("ui/navigation")
+@import("ui/forms")
+@import("ui/data")
+@import("ui/overlay")
+@import("ui/calendar")
+@import("ui/chart")
+@import("std/json")
+@import("shared/models")
+@import("lib/clock")
+@import("lib/store")
+@import("lib/review")
+@import("lib/views")
+
+class JournalApp extends Application {
+    var activeView: String = rememberSaveable("activeView", "today")
+    var selectedDate: String = rememberSaveable("selectedDate", "")
+    var calendarMonth: String = rememberSaveable("calendarMonth", "")
+
+    var today: String = rememberSaveable("today", "")
+    var driftMinutes: Int = rememberSaveable("driftMinutes", 0)
+    var usingDeviceClock: Bool = rememberSaveable("usingDeviceClock", false)
+    var clockNote: String = rememberSaveable("clockNote", "")
+    var clockSyncJson: String = rememberSaveable("clockSyncJson", "")
+
+    var settingsJson: String = rememberSaveable("settingsJson", "")
+    var minWordsInput: String = rememberSaveable("minWordsInput", "80")
+    var settingsNotice: String = rememberSaveable("settingsNotice", "")
+    var settingsSaving: Bool = rememberSaveable("settingsSaving", false)
+
+    var currentEntryJson: String = rememberSaveable("currentEntryJson", "")
+    var baseRevision: Int = rememberSaveable("baseRevision", 0)
+    var todayLoading: Bool = rememberSaveable("todayLoading", true)
+    var todayLoaded: Bool = rememberSaveable("todayLoaded", false)
+
+    var settings: JournalSettings = defaultSettings()
+    var currentEntry: JournalEntry = createEmptyEntry("2026-01-01", 80)
+    var jsonHydrated: Bool = false
+    var dirty: Bool = rememberSaveable("dirty", false)
+    var saveStateText: String = rememberSaveable("saveStateText", "")
+    var readError: String = rememberSaveable("readError", "")
+    var hasConflict: Bool = rememberSaveable("hasConflict", false)
+    var conflictMessage: String = rememberSaveable("conflictMessage", "")
+    var conflictCloudJson: String = rememberSaveable("conflictCloudJson", "")
+    var pastConflictDates: String[] = rememberSaveable("pastConflictDates", [])
+    var pastUploadInFlight: String[] = rememberSaveable("pastUploadInFlight", [])
+
+    var saveOps: Array<SaveOpState> = rememberSaveable("saveOps", [])
+    var cachedEntries: Array<JournalEntry> = rememberSaveable("cachedEntries", [])
+
+    var indexItems: Array<DaySummary> = rememberSaveable("indexItems", [])
+    var indexLoading: Bool = rememberSaveable("indexLoading", true)
+    var indexNeedsRebuild: Bool = rememberSaveable("indexNeedsRebuild", false)
+    var indexMergeActive: Bool = rememberSaveable("indexMergeActive", false)
+    var pendingSummaries: Array<DaySummary> = rememberSaveable("pendingSummaries", [])
+    var indexMergeInFlight: Array<DaySummary> = rememberSaveable("indexMergeInFlight", [])
+    var rebuildOpJson: String = rememberSaveable("rebuildOpJson", "")
+
+    var selectedEntryJson: String = rememberSaveable("selectedEntryJson", "")
+    var selectedLoading: Bool = rememberSaveable("selectedLoading", false)
+    var selectedRefreshing: Bool = rememberSaveable("selectedRefreshing", false)
+    var selectedPastDraftJson: String = rememberSaveable("selectedPastDraftJson", "")
+    var selectedPastConflictError: String = rememberSaveable("selectedPastConflictError", "")
+    var selectedLoadError: String = rememberSaveable("selectedLoadError", "")
+    var selectedReviewPendingSave: Bool = rememberSaveable("selectedReviewPendingSave", false)
+
+    var reviewOpJson: String = rememberSaveable("reviewOpJson", "")
+    var reviewErrors: Array<DateNote> = rememberSaveable("reviewErrors", [])
+    var aiRemaining: Int = rememberSaveable("aiRemaining", -1)
+    var aiRemainingLoaded: Bool = rememberSaveable("aiRemainingLoaded", false)
+
+    var clockSync: ClockSyncState = emptyClockSync()
+    var rebuildOp: RebuildOpState = emptyRebuildOp()
+    var reviewOp: ReviewOpState = emptyReviewOp()
+
+    constructor() {
+        super()
+    }
+
+    @override
+    fun onCreate() {
+        OsWindow.setTitle("Nhật ký")
+        OsTimer.setInterval("autosave_tick", 30000)
+        OsTimer.setInterval("clock_tick", 600000)
+        this.bootApp()
+    }
+
+    fun getConflictCloudEntry(): JournalEntry? {
+        if (this.conflictCloudJson == "") { return null }
+        try {
+            return Json.decodeFromString<JournalEntry>(this.conflictCloudJson)
+        } catch (e) {
+            return null
+        }
+    }
+
+    fun setConflictCloudEntry(entry: JournalEntry?): Void {
+        if (entry == null) {
+            this.conflictCloudJson = ""
+            return
+        }
+        val json: Json = entry
+        this.conflictCloudJson = json.toString()
+    }
+
+    fun getSelectedEntry(): JournalEntry? {
+        if (this.selectedEntryJson == "") { return null }
+        try {
+            return Json.decodeFromString<JournalEntry>(this.selectedEntryJson)
+        } catch (e) {
+            return null
+        }
+    }
+
+    fun setSelectedEntry(entry: JournalEntry?): Void {
+        if (entry == null) {
+            this.selectedEntryJson = ""
+            return
+        }
+        val json: Json = entry
+        this.selectedEntryJson = json.toString()
+    }
+
+    fun getSelectedPastDraft(): DraftRecord? {
+        if (this.selectedPastDraftJson == "") { return null }
+        try {
+            return Json.decodeFromString<DraftRecord>(this.selectedPastDraftJson)
+        } catch (e) {
+            return null
+        }
+    }
+
+    fun setSelectedPastDraft(draft: DraftRecord?): Void {
+        if (draft == null) {
+            this.selectedPastDraftJson = ""
+            return
+        }
+        val json: Json = draft
+        this.selectedPastDraftJson = json.toString()
+    }
+
+    fun hydrateJsonFields(): Void {
+        if (this.jsonHydrated) { return }
+        this.jsonHydrated = true
+        if (this.settingsJson != "") {
+            try {
+                this.settings = Json.decodeFromString<JournalSettings>(this.settingsJson)
+            } catch (e) {
+                this.settings = defaultSettings()
+            }
+        }
+        if (this.currentEntryJson != "") {
+            try {
+                this.currentEntry = Json.decodeFromString<JournalEntry>(this.currentEntryJson)
+            } catch (e) {
+                this.currentEntry = createEmptyEntry(if (this.today != "") this.today else "2026-01-01", this.settings.minWords)
+            }
+        }
+        if (this.clockSyncJson != "") {
+            try {
+                this.clockSync = Json.decodeFromString<ClockSyncState>(this.clockSyncJson)
+            } catch (e) {
+                this.clockSync = emptyClockSync()
+            }
+        }
+        if (this.rebuildOpJson != "") {
+            try {
+                this.rebuildOp = Json.decodeFromString<RebuildOpState>(this.rebuildOpJson)
+            } catch (e) {
+                this.rebuildOp = emptyRebuildOp()
+            }
+        }
+        if (this.reviewOpJson != "") {
+            try {
+                this.reviewOp = Json.decodeFromString<ReviewOpState>(this.reviewOpJson)
+            } catch (e) {
+                this.reviewOp = emptyReviewOp()
+            }
+        }
+    }
+
+    fun persistSettings(): Void {
+        val json: Json = this.settings
+        this.settingsJson = json.toString()
+    }
+
+    fun persistCurrentEntry(): Void {
+        val json: Json = this.currentEntry
+        this.currentEntryJson = json.toString()
+    }
+
+    fun persistOpStates(): Void {
+        val cs: Json = this.clockSync
+        this.clockSyncJson = cs.toString()
+        val rb: Json = this.rebuildOp
+        this.rebuildOpJson = rb.toString()
+        val rv: Json = this.reviewOp
+        this.reviewOpJson = rv.toString()
+    }
+
+    fun findSaveOpIndex(date: String): Int {
+        var i: Int = 0
+        while (i < this.saveOps.size()) {
+            if (this.saveOps[i].date == date) {
+                return i
+            }
+            i = i + 1
+        }
+        return -1
+    }
+
+    fun isSavingDate(date: String): Bool {
+        return this.findSaveOpIndex(date) >= 0
+    }
+
+    fun removeSaveOp(date: String): Void {
+        var out: Array<SaveOpState> = []
+        var i: Int = 0
+        while (i < this.saveOps.size()) {
+            if (this.saveOps[i].date != date) {
+                out.add(this.saveOps[i])
+            }
+            i = i + 1
+        }
+        this.saveOps = out
+    }
+
+    fun setSaveOp(op: SaveOpState): Void {
+        var out: Array<SaveOpState> = []
+        var replaced = false
+        var i: Int = 0
+        while (i < this.saveOps.size()) {
+            if (this.saveOps[i].date == op.date) {
+                out.add(op)
+                replaced = true
+            } else {
+                out.add(this.saveOps[i])
+            }
+            i = i + 1
+        }
+        if (!replaced) {
+            out.add(op)
+        }
+        this.saveOps = out
+    }
+
+    fun bootApp(): Void {
+        this.today = computeTodayFromDrift(this.driftMinutes)
+        if (this.calendarMonth == "") {
+            this.calendarMonth = monthOfDate(this.today)
+        }
+
+        val localDraft = readLocalDraft(this.today)
+        if (localDraft != null) {
+            this.currentEntry = JournalEntry(
+                this.today,
+                localDraft.topic,
+                localDraft.text,
+                countWords(localDraft.text),
+                this.settings.minWords,
+                "draft",
+                localDraft.baseRevision,
+                localDraft.updatedAt,
+                null,
+                null,
+                false
+            )
+            this.baseRevision = localDraft.baseRevision
+            this.dirty = localDraft.pending
+            OsWindow.setDirty(this.dirty)
+            this.todayLoading = false
+            this.saveStateText = "Đang hiển thị bản nháp trên thiết bị, đang tải đám mây..."
+        } else {
+            this.currentEntry = createEmptyEntry(this.today, this.settings.minWords)
+            this.baseRevision = 0
+            this.dirty = false
+            OsWindow.setDirty(false)
+            this.todayLoading = true
+            this.saveStateText = ""
+        }
+        this.todayLoaded = false
+        this.persistCurrentEntry()
+
+        this.startClockSync("boot")
+        OsCloud.readTextAsync("settings", "settings.json")
+        this.indexLoading = true
+        OsCloud.readTextAsync("index", "index.json")
+        this.startLoadToday(this.today)
+        this.persistOpStates()
+    }
+
+    @override
+    fun onTimer(id: String) {
+        this.hydrateJsonFields()
+        if (id == "autosave_tick") {
+            this.handleAutosaveTick()
+        } else if (id == "clock_tick") {
+            this.startClockSync("tick")
+        }
+        this.persistSettings()
+        this.persistCurrentEntry()
+        this.persistOpStates()
+    }
+
+    @override
+    fun onAsyncResult(id: String, result: AsyncResult) {
+        this.hydrateJsonFields()
+        if (id == "clock-write") {
+            this.handleClockWriteResult(result)
+        } else if (id == "clock-list") {
+            this.handleClockListResult(result)
+        } else if (id == "settings") {
+            this.handleSettingsLoadResult(result)
+        } else if (id == "settings-save") {
+            this.handleSettingsSaveResult(result)
+        } else if (id == "index") {
+            this.handleIndexLoadResult(result)
+        } else if (id == "index-merge-read") {
+            this.handleIndexMergeReadResult(result)
+        } else if (id == "index-merge-write") {
+            this.handleIndexMergeWriteResult(result)
+        } else if (id == "rebuild-list-root") {
+            this.handleRebuildListRootResult(result)
+        } else if (id.startsWith("rebuild-list-year:")) {
+            this.handleRebuildListYearResult(id.substring(18, id.length()), result)
+        } else if (id.startsWith("rebuild-read:")) {
+            this.handleRebuildReadResult(id.substring(13, id.length()), result)
+        } else if (id == "rebuild-save") {
+            this.handleRebuildSaveResult(result)
+        } else if (id.startsWith("today:")) {
+            this.handleTodayLoadResult(id.substring(6, id.length()), result)
+        } else if (id.startsWith("day:")) {
+            this.handleDayLoadResult(id.substring(4, id.length()), result)
+        } else if (id.startsWith("save-read:")) {
+            this.handleSaveReadResult(id.substring(10, id.length()), result)
+        } else if (id.startsWith("save-write:")) {
+            this.handleSaveWriteResult(id.substring(11, id.length()), result)
+        } else if (id.startsWith("past-upload-read:")) {
+            this.handlePastUploadReadResult(id.substring(17, id.length()), result)
+        } else if (id.startsWith("review:")) {
+            this.handleReviewResult(id.substring(7, id.length()), result)
+        } else if (id == "review-remaining") {
+            this.handleReviewRemainingResult(result)
+        }
+        this.persistSettings()
+        this.persistCurrentEntry()
+        this.persistOpStates()
+    }
+
+    fun nowLocalStr(): String {
+        return computeNowLocalFromDrift(this.driftMinutes)
+    }
+
+    fun checkRollover(): Bool {
+        val localToday = computeTodayFromDrift(this.driftMinutes)
+        if (this.today != "" && localToday != this.today) {
+            this.switchDay(localToday)
+            return true
+        }
+        return false
+    }
+
+    fun startClockSync(purpose: String): Void {
+        if (this.clockSync.active) {
+            if (purpose == "complete") {
+                this.clockSync.purpose = "complete"
+                this.persistOpStates()
+            }
+            return
+        }
+        this.clockSync = ClockSyncState(true, "writing", purpose)
+        this.persistOpStates()
+        OsCloud.writeTextAsync("clock-write", "clock.txt", "sync")
+    }
+
+    fun handleClockWriteResult(result: AsyncResult): Void {
+        if (!result.ok) {
+            val purpose = this.clockSync.purpose
+            this.clockSync = emptyClockSync()
+            val snap = offlineClockSnapshot(this.driftMinutes)
+            this.usingDeviceClock = snap.usingDeviceClock
+            this.clockNote = snap.note
+            if (purpose == "complete") {
+                this.finishCompleteToday()
+            } else {
+                this.startUploadPendingPastDrafts()
+            }
+            return
+        }
+        this.clockSync.phase = "listing"
+        OsCloud.listAsync("clock-list", "")
+    }
+
+    fun handleClockListResult(result: AsyncResult): Void {
+        val purpose = this.clockSync.purpose
+        this.clockSync = emptyClockSync()
+        val previousToday = this.today
+        val snap = if (result.ok) {
+            resolveClockSnapshotFromList(result.text, this.driftMinutes)
+        } else {
+            offlineClockSnapshot(this.driftMinutes)
+        }
+        this.driftMinutes = snap.driftMinutes
+        this.usingDeviceClock = snap.usingDeviceClock
+        this.clockNote = snap.note
+
+        var dayChanged = false
+        if (previousToday != "" && snap.today != previousToday) {
+            this.switchDay(snap.today)
+            dayChanged = true
+        } else {
+            this.today = snap.today
+        }
+
+        if (purpose == "complete") {
+            if (dayChanged) {
+                this.saveStateText = "Đã sang ngày mới, bài hôm qua đã khóa."
+            } else {
+                this.finishCompleteToday()
+            }
+            return
+        }
+
+        this.startUploadPendingPastDrafts()
+    }
+
+    fun switchDay(newDate: String): Void {
+        val oldDate = this.today
+        val movedForward = oldDate != "" && compareDates(newDate, oldDate) > 0
+        if (this.dirty && oldDate != "" && this.currentEntry.date == oldDate) {
+            val frozenWords = countWords(this.currentEntry.text)
+            val frozenStatus = frozenStatusFor(this.currentEntry.text, this.currentEntry.minWords, this.currentEntry.completedAt)
+            val frozen = JournalEntry(
+                oldDate,
+                this.currentEntry.topic,
+                this.currentEntry.text,
+                frozenWords,
+                this.currentEntry.minWords,
+                frozenStatus,
+                this.currentEntry.revision,
+                this.nowLocalStr(),
+                this.currentEntry.completedAt,
+                this.currentEntry.review,
+                this.currentEntry.reviewStale
+            )
+            writeLocalDraft(oldDate, frozen.topic, frozen.text, this.baseRevision, true, frozen.updatedAt)
+            if (this.todayLoaded && this.readError == "" && !this.hasConflict) {
+                this.startSave(frozen, this.baseRevision, "freeze")
+            }
+        }
+
+        this.today = newDate
+        this.calendarMonth = monthOfDate(newDate)
+        this.dirty = false
+        this.hasConflict = false
+        this.conflictMessage = ""
+        this.setConflictCloudEntry(null)
+        this.readError = ""
+        this.todayLoaded = false
+        this.todayLoading = true
+        OsWindow.setDirty(false)
+        this.currentEntry = createEmptyEntry(newDate, this.settings.minWords)
+        this.baseRevision = 0
+        this.persistCurrentEntry()
+        this.startLoadToday(newDate)
+        if (movedForward) {
+            Os.notify("Đã chuyển sang ngày mới " + formatDisplayDate(newDate), Tone.INFO)
+        } else {
+            Os.notify("Đã cập nhật ngày " + formatDisplayDate(newDate), Tone.INFO)
+        }
+    }
+
+    fun startLoadToday(date: String): Void {
+        OsCloud.readTextAsync("today:" + date, entryPathForDate(date))
+    }
+
+    fun handleTodayLoadResult(date: String, result: AsyncResult): Void {
+        if (date != this.today) {
+            return
+        }
+        this.todayLoading = false
+
+        val keepInMemory = this.dirty && this.currentEntry.date == date
+        val memEntry = this.currentEntry
+        val memBaseRev = this.baseRevision
+        val localDraft = readLocalDraft(date)
+
+        val cloudRes = parseCloudEntry(date, result.ok, result.text, result.error, result.code)
+        this.readError = ""
+        this.hasConflict = false
+        this.conflictMessage = ""
+        this.setConflictCloudEntry(null)
+
+        if (cloudRes.status == "error") {
+            this.readError = cloudRes.error
+            this.todayLoaded = false
+            if (keepInMemory) {
+                this.currentEntry = memEntry
+                this.baseRevision = memBaseRev
+                this.dirty = true
+                OsWindow.setDirty(true)
+                this.saveStateText = "Đang giữ nội dung đang viết, chưa tải được bản trên đám mây."
+            } else if (localDraft != null) {
+                this.currentEntry = JournalEntry(
+                    date,
+                    localDraft.topic,
+                    localDraft.text,
+                    countWords(localDraft.text),
+                    this.settings.minWords,
+                    "draft",
+                    localDraft.baseRevision,
+                    localDraft.updatedAt,
+                    null,
+                    null,
+                    false
+                )
+                this.baseRevision = localDraft.baseRevision
+                this.dirty = localDraft.pending
+                OsWindow.setDirty(this.dirty)
+                this.saveStateText = "Đang giữ bản nháp trên thiết bị."
+            } else {
+                this.currentEntry = createEmptyEntry(date, this.settings.minWords)
+                this.baseRevision = 0
+                this.dirty = false
+                OsWindow.setDirty(false)
+                this.saveStateText = "Chưa tải được bản trên đám mây."
+            }
+            return
+        }
+
+        this.todayLoaded = true
+        val effectiveDraft: DraftRecord? = if (keepInMemory) {
+            DraftRecord(date, memEntry.topic, memEntry.text, memBaseRev, true, memEntry.updatedAt)
+        } else {
+            localDraft
+        }
+
+        val cloudEntry = cloudRes.entry
+        if (cloudRes.status == "found" && cloudEntry != null) {
+            this.cachedEntries = upsertCachedEntry(this.cachedEntries, cloudEntry, 20)
+            if (effectiveDraft != null && effectiveDraft.pending && (effectiveDraft.topic != cloudEntry.topic || effectiveDraft.text != cloudEntry.text)) {
+                if (effectiveDraft.baseRevision != cloudEntry.revision) {
+                    this.currentEntry = JournalEntry(
+                        date,
+                        effectiveDraft.topic,
+                        effectiveDraft.text,
+                        countWords(effectiveDraft.text),
+                        cloudEntry.minWords,
+                        if (keepInMemory) memEntry.status else cloudEntry.status,
+                        effectiveDraft.baseRevision,
+                        effectiveDraft.updatedAt,
+                        if (keepInMemory) memEntry.completedAt else cloudEntry.completedAt,
+                        if (keepInMemory) memEntry.review else cloudEntry.review,
+                        if (keepInMemory) memEntry.reviewStale else cloudEntry.reviewStale
+                    )
+                    this.baseRevision = effectiveDraft.baseRevision
+                    this.setConflictCloudEntry(cloudEntry)
+                    this.hasConflict = true
+                    this.conflictMessage = "Bản trên thiết bị và bản trên đám mây đã thay đổi khác nhau."
+                    this.dirty = true
+                    OsWindow.setDirty(true)
+                    this.saveStateText = "Cần xử lý xung đột phiên bản."
+                    return
+                }
+                this.currentEntry = JournalEntry(
+                    date,
+                    effectiveDraft.topic,
+                    effectiveDraft.text,
+                    countWords(effectiveDraft.text),
+                    cloudEntry.minWords,
+                    if (keepInMemory) memEntry.status else "draft",
+                    cloudEntry.revision,
+                    effectiveDraft.updatedAt,
+                    if (keepInMemory) memEntry.completedAt else cloudEntry.completedAt,
+                    if (keepInMemory) memEntry.review else cloudEntry.review,
+                    if (keepInMemory) memEntry.reviewStale else cloudEntry.reviewStale
+                )
+                this.baseRevision = cloudEntry.revision
+                this.dirty = true
+                OsWindow.setDirty(true)
+                this.saveStateText = "Chưa lưu lên đám mây."
+                return
+            }
+
+            this.currentEntry = cloudEntry
+            this.baseRevision = cloudEntry.revision
+            this.dirty = false
+            OsWindow.setDirty(false)
+            this.saveStateText = "Đã lưu trên đám mây."
+            if (cloudEntry.status == "done" && !this.aiRemainingLoaded) {
+                OsAi.remainingAsync("review-remaining")
+            }
+            return
+        }
+
+        if (effectiveDraft != null && (effectiveDraft.topic != "" || effectiveDraft.text != "")) {
+            this.currentEntry = JournalEntry(
+                date,
+                effectiveDraft.topic,
+                effectiveDraft.text,
+                countWords(effectiveDraft.text),
+                if (keepInMemory) memEntry.minWords else this.settings.minWords,
+                if (keepInMemory) memEntry.status else "draft",
+                effectiveDraft.baseRevision,
+                effectiveDraft.updatedAt,
+                if (keepInMemory) memEntry.completedAt else null,
+                if (keepInMemory) memEntry.review else null,
+                if (keepInMemory) memEntry.reviewStale else false
+            )
+            this.baseRevision = effectiveDraft.baseRevision
+            this.dirty = effectiveDraft.pending
+            OsWindow.setDirty(this.dirty)
+            this.saveStateText = "Chưa lưu lên đám mây."
+            return
+        }
+
+        this.currentEntry = createEmptyEntry(date, this.settings.minWords)
+        this.baseRevision = 0
+        this.dirty = false
+        OsWindow.setDirty(false)
+        if (this.saveStateText != "Đã sang ngày mới, bài hôm qua đã khóa.") {
+            this.saveStateText = "Chưa có bài viết hôm nay."
+        }
+    }
+
+    fun handleSettingsLoadResult(result: AsyncResult): Void {
+        val res = parseCloudSettings(result.ok, result.text, result.error, result.code)
+        this.settings = res.settings
+        this.persistSettings()
+        this.minWordsInput = this.settings.minWords.toString()
+        if (!res.ok) {
+            this.settingsNotice = res.error
+        }
+        if (this.currentEntry.status == "draft" && this.baseRevision == 0 && this.currentEntry.text == "" && this.currentEntry.topic == "") {
+            this.currentEntry.minWords = this.settings.minWords
+        }
+    }
+
+    fun handleSettingsSaveResult(result: AsyncResult): Void {
+        this.settingsSaving = false
+        val savedOk = result.ok && result.text != "false"
+        this.settingsNotice = if (savedOk) "Đã lưu cài đặt." else "Chưa lưu được cài đặt lên đám mây."
+    }
+
+    fun handleIndexLoadResult(result: AsyncResult): Void {
+        this.indexLoading = false
+        val res = parseCloudIndex(result.ok, result.text, result.error, result.code)
+        if (res.status == "found") {
+            this.indexItems = res.items
+            this.indexNeedsRebuild = false
+            return
+        }
+        this.indexNeedsRebuild = true
+        this.indexItems = []
+        this.startIndexRebuild()
+    }
+
+    fun queueSummaryMerge(summary: DaySummary): Void {
+        this.indexItems = upsertSummary(this.indexItems, summary)
+        if (this.indexNeedsRebuild) {
+            return
+        }
+        this.pendingSummaries = upsertSummary(this.pendingSummaries, summary)
+        this.pumpIndexMerge()
+    }
+
+    fun pumpIndexMerge(): Void {
+        if (this.indexMergeActive || this.indexNeedsRebuild || this.pendingSummaries.size() == 0) {
+            return
+        }
+        this.indexMergeActive = true
+        OsCloud.readTextAsync("index-merge-read", "index.json")
+    }
+
+    fun handleIndexMergeReadResult(result: AsyncResult): Void {
+        val fresh = parseCloudIndex(result.ok, result.text, result.error, result.code)
+        if (fresh.status != "found") {
+            this.indexNeedsRebuild = true
+            this.indexMergeActive = false
+            this.pendingSummaries = []
+            this.indexMergeInFlight = []
+            return
+        }
+        var merged = fresh.items
+        var i: Int = 0
+        while (i < this.pendingSummaries.size()) {
+            merged = upsertSummary(merged, this.pendingSummaries[i])
+            i = i + 1
+        }
+        this.indexMergeInFlight = merged
+        this.pendingSummaries = []
+        val payload: String = Json.encodeToString(merged)
+        OsCloud.writeTextAsync("index-merge-write", "index.json", payload)
+    }
+
+    fun handleIndexMergeWriteResult(result: AsyncResult): Void {
+        this.indexMergeActive = false
+        val savedOk = result.ok && result.text != "false"
+        if (savedOk) {
+            this.indexItems = this.indexMergeInFlight
+        } else {
+            this.indexNeedsRebuild = true
+        }
+        this.indexMergeInFlight = []
+        if (!this.indexNeedsRebuild && this.pendingSummaries.size() > 0) {
+            this.pumpIndexMerge()
+        }
+    }
+
+    fun startIndexRebuild(): Void {
+        if (this.rebuildOp.active) { return }
+        this.indexNeedsRebuild = true
+        this.rebuildOp = RebuildOpState(true, "listing-root", [], 0, [], 0, 0, 0, [])
+        this.persistOpStates()
+        this.settingsNotice = "Đang tìm danh sách bài viết trên đám mây..."
+        OsCloud.listAsync("rebuild-list-root", "entries")
+    }
+
+    fun handleRebuildListRootResult(result: AsyncResult): Void {
+        if (!this.rebuildOp.active) { return }
+        if (!result.ok) {
+            this.rebuildOp = emptyRebuildOp()
+            this.indexNeedsRebuild = true
+            this.settingsNotice = "Không liệt kê được danh sách bài viết: " + result.error.trim()
+            return
+        }
+        val parsed = parseRootEntryList(result.text)
+        if (!parsed.ok) {
+            this.rebuildOp = emptyRebuildOp()
+            this.indexNeedsRebuild = true
+            this.settingsNotice = parsed.error
+            return
+        }
+        this.rebuildOp.pendingPaths = parsed.filePaths
+        this.rebuildOp.pendingYears = parsed.yearPaths
+        this.rebuildOp.inFlightYears = 0
+        if (parsed.yearPaths.size() > 0) {
+            this.rebuildOp.phase = "listing-years"
+            var i: Int = 0
+            while (i < parsed.yearPaths.size()) {
+                val yp = parsed.yearPaths[i]
+                this.rebuildOp.inFlightYears = this.rebuildOp.inFlightYears + 1
+                OsCloud.listAsync("rebuild-list-year:" + yp, yp)
+                i = i + 1
+            }
+            return
+        }
+        this.startRebuildReadingOrFinish()
+    }
+
+    fun handleRebuildListYearResult(yearPath: String, result: AsyncResult): Void {
+        if (!this.rebuildOp.active) { return }
+        this.rebuildOp.inFlightYears = this.rebuildOp.inFlightYears - 1
+        if (!result.ok) {
+            this.rebuildOp.failedCount = this.rebuildOp.failedCount + 1
+        } else {
+            val parsed = parseYearEntryList(yearPath, result.text)
+            if (!parsed.ok) {
+                this.rebuildOp.failedCount = this.rebuildOp.failedCount + 1
+            } else {
+                var i: Int = 0
+                while (i < parsed.filePaths.size()) {
+                    this.rebuildOp.pendingPaths.add(parsed.filePaths[i])
+                    i = i + 1
+                }
+            }
+        }
+        if (this.rebuildOp.inFlightYears <= 0) {
+            this.startRebuildReadingOrFinish()
+        }
+    }
+
+    fun startRebuildReadingOrFinish(): Void {
+        if (this.rebuildOp.pendingPaths.size() == 0) {
+            this.finishRebuildReading()
+            return
+        }
+        this.rebuildOp.phase = "reading"
+        this.pumpRebuildReads()
+    }
+
+    fun pumpRebuildReads(): Void {
+        while (this.rebuildOp.inFlightReads < 8 && this.rebuildOp.pendingPaths.size() > 0) {
+            val nextPath = this.rebuildOp.pendingPaths[0]
+            var rest: String[] = []
+            var i: Int = 1
+            while (i < this.rebuildOp.pendingPaths.size()) {
+                rest.add(this.rebuildOp.pendingPaths[i])
+                i = i + 1
+            }
+            this.rebuildOp.pendingPaths = rest
+            this.rebuildOp.inFlightReads = this.rebuildOp.inFlightReads + 1
+            OsCloud.readTextAsync("rebuild-read:" + nextPath, nextPath)
+        }
+        if (this.rebuildOp.inFlightReads == 0 && this.rebuildOp.pendingPaths.size() == 0) {
+            this.finishRebuildReading()
+        }
+    }
+
+    fun handleRebuildReadResult(path: String, result: AsyncResult): Void {
+        if (!this.rebuildOp.active) { return }
+        this.rebuildOp.inFlightReads = this.rebuildOp.inFlightReads - 1
+        this.rebuildOp.processedCount = this.rebuildOp.processedCount + 1
+
+        if (!result.ok || result.text.trim() == "") {
+            this.rebuildOp.failedCount = this.rebuildOp.failedCount + 1
+        } else {
+            try {
+                val entry = Json.decodeFromString<JournalEntry>(result.text)
+                this.rebuildOp.items = upsertSummary(this.rebuildOp.items, summaryFromEntry(entry))
+            } catch (e) {
+                this.rebuildOp.failedCount = this.rebuildOp.failedCount + 1
+            }
+        }
+        this.pumpRebuildReads()
+    }
+
+    fun finishRebuildReading(): Void {
+        if (this.rebuildOp.failedCount > 0) {
+            val fails = this.rebuildOp.failedCount
+            this.rebuildOp = emptyRebuildOp()
+            this.indexNeedsRebuild = true
+            this.settingsNotice = "Chưa lưu chỉ mục vì có " + fails.toString() + " tệp không đọc được."
+            return
+        }
+        this.rebuildOp.phase = "saving"
+        val payload: String = Json.encodeToString(this.rebuildOp.items)
+        OsCloud.writeTextAsync("rebuild-save", "index.json", payload)
+    }
+
+    fun handleRebuildSaveResult(result: AsyncResult): Void {
+        val items = this.rebuildOp.items
+        this.rebuildOp = emptyRebuildOp()
+        val savedOk = result.ok && result.text != "false"
+        if (savedOk) {
+            this.indexItems = items
+            this.indexNeedsRebuild = false
+            this.settingsNotice = if (items.size() == 0) {
+                "Chưa có bài viết nào để lập chỉ mục."
+            } else {
+                "Đã dựng lại chỉ mục (" + items.size().toString() + " ngày)."
+            }
+        } else {
+            this.indexNeedsRebuild = true
+            this.settingsNotice = "Chưa lưu được chỉ mục sau khi dựng lại."
+        }
+    }
+
+    fun startUploadPendingPastDrafts(): Void {
+        if (this.today == "") { return }
+        val pendingDates = listPendingDraftDates()
+        var i: Int = 0
+        while (i < pendingDates.size()) {
+            val d = pendingDates[i]
+            if (compareDates(d, this.today) < 0 && !dateListContains(this.pastUploadInFlight, d) && !this.isSavingDate(d)) {
+                this.pastUploadInFlight = addUniqueDate(this.pastUploadInFlight, d)
+                OsCloud.readTextAsync("past-upload-read:" + d, entryPathForDate(d))
+            }
+            i = i + 1
+        }
+    }
+
+    fun handlePastUploadReadResult(date: String, result: AsyncResult): Void {
+        this.pastUploadInFlight = removeDateFromList(this.pastUploadInFlight, date)
+        val draft = readLocalDraft(date)
+        if (draft == null || !draft.pending) { return }
+
+        val cloudRes = parseCloudEntry(date, result.ok, result.text, result.error, result.code)
+        if (cloudRes.status == "error") {
+            return
+        }
+        if (cloudRes.status == "missing") {
+            if (draft.topic.trim() == "" && draft.text.trim() == "") {
+                removeLocalDraftIfMatch(date, draft.topic, draft.text)
+                this.pastConflictDates = removeDateFromList(this.pastConflictDates, date)
+            } else {
+                val newEntry = JournalEntry(
+                    date,
+                    draft.topic,
+                    draft.text,
+                    countWords(draft.text),
+                    this.settings.minWords,
+                    "draft",
+                    0,
+                    draft.updatedAt,
+                    null,
+                    null,
+                    false
+                )
+                this.startSave(newEntry, 0, "past-upload")
+            }
+            return
+        }
+
+        val cloudEntry = cloudRes.entry
+        if (cloudEntry == null) { return }
+        if (cloudEntry.topic == draft.topic && cloudEntry.text == draft.text) {
+            removeLocalDraftIfMatch(date, draft.topic, draft.text)
+            this.pastConflictDates = removeDateFromList(this.pastConflictDates, date)
+        } else if (cloudEntry.revision == draft.baseRevision) {
+            val mergedStatus = frozenStatusFor(draft.text, cloudEntry.minWords, cloudEntry.completedAt)
+            val merged = JournalEntry(
+                date,
+                draft.topic,
+                draft.text,
+                countWords(draft.text),
+                cloudEntry.minWords,
+                mergedStatus,
+                cloudEntry.revision,
+                draft.updatedAt,
+                cloudEntry.completedAt,
+                cloudEntry.review,
+                cloudEntry.review != null
+            )
+            this.startSave(merged, draft.baseRevision, "past-upload")
+        } else {
+            this.pastConflictDates = addUniqueDate(this.pastConflictDates, date)
+        }
+    }
+
+    fun updateDraftField(newTopic: String, newText: String): Void {
+        if (this.currentEntry.status == "done") { return }
+        val now = this.nowLocalStr()
+        this.currentEntry.topic = newTopic
+        this.currentEntry.text = newText
+        this.currentEntry.words = countWords(newText)
+        this.currentEntry.updatedAt = now
+        this.persistCurrentEntry()
+        this.dirty = true
+        OsWindow.setDirty(true)
+        val draftOk = writeLocalDraft(this.currentEntry.date, newTopic, newText, this.baseRevision, true, now)
+        if (!draftOk) {
+            this.saveStateText = "Không lưu được bản nháp trên thiết bị, hãy bấm Lưu."
+        } else if (this.isSavingDate(this.today)) {
+            this.saveStateText = "Đang lưu... (có thay đổi mới)"
+        } else {
+            this.saveStateText = "Chưa lưu lên đám mây."
+        }
+    }
+
+    fun handleAutosaveTick(): Void {
+        if (this.checkRollover()) { return }
+        if (this.dirty && this.todayLoaded && !this.hasConflict && this.readError == "") {
+            this.startSave(this.currentEntry, this.baseRevision, "normal")
+        }
+    }
+
+    fun requestManualSave(): Void {
+        if (this.checkRollover()) {
+            this.saveStateText = "Đã sang ngày mới, bài hôm qua đã khóa."
+            return
+        }
+        if (!this.todayLoaded || this.readError != "") {
+            return
+        }
+        this.startSave(this.currentEntry, this.baseRevision, "normal")
+    }
+
+    fun startSave(candidate: JournalEntry, expectedBaseRev: Int, kind: String): Void {
+        val targetDate = candidate.date
+        if (targetDate == "") { return }
+        if (kind == "normal" || kind == "complete" || kind == "reopen" || kind == "conflict-keep") {
+            if (targetDate != this.today) { return }
+            if (this.readError != "") { return }
+        }
+
+        val now = this.nowLocalStr()
+        val toWrite = JournalEntry(
+            targetDate,
+            candidate.topic,
+            candidate.text,
+            countWords(candidate.text),
+            clampMinWords(candidate.minWords),
+            candidate.status,
+            candidate.revision,
+            now,
+            candidate.completedAt,
+            candidate.review,
+            candidate.reviewStale
+        )
+
+        if (kind == "normal" || kind == "complete" || kind == "reopen" || kind == "conflict-keep" || kind == "freeze") {
+            val draftOk = writeLocalDraft(targetDate, toWrite.topic, toWrite.text, expectedBaseRev, true, now)
+            if (!draftOk && targetDate == this.today) {
+                this.saveStateText = "Không lưu được bản nháp trên thiết bị, hãy bấm Lưu."
+            }
+        }
+
+        val idx = this.findSaveOpIndex(targetDate)
+        if (idx >= 0) {
+            val existing = this.saveOps[idx]
+            val waiting = existing.nextCandidate
+            if (kind == "normal" && existing.nextKind == "complete" && waiting != null && waiting.text == toWrite.text && waiting.topic == toWrite.topic) {
+                // An autosave of the same text must not undo the "Hoàn thành" that is waiting.
+                return
+            }
+            existing.pendingNext = true
+            existing.nextKind = kind
+            existing.nextCandidate = toWrite
+            this.setSaveOp(existing)
+            if (targetDate == this.today) {
+                this.saveStateText = "Đang lưu... (có thay đổi mới)"
+            }
+            return
+        }
+
+        val op = SaveOpState(targetDate, "reading", kind, expectedBaseRev, toWrite, false, "", null)
+        this.setSaveOp(op)
+        if (targetDate == this.today) {
+            this.saveStateText = "Đang lưu..."
+        }
+        OsCloud.readTextAsync("save-read:" + targetDate, entryPathForDate(targetDate))
+    }
+
+    fun handleSaveReadResult(date: String, result: AsyncResult): Void {
+        val idx = this.findSaveOpIndex(date)
+        if (idx < 0) { return }
+        val op = this.saveOps[idx]
+        val existing = parseCloudEntry(date, result.ok, result.text, result.error, result.code)
+
+        if (existing.status == "error") {
+            this.removeSaveOp(date)
+            if (op.kind == "review") {
+                if (date == this.today) {
+                    this.dirty = true
+                    OsWindow.setDirty(true)
+                    this.saveStateText = "Chưa lưu được nhận xét lên đám mây."
+                } else if (date == this.selectedDate) {
+                    this.selectedReviewPendingSave = true
+                }
+                this.reviewErrors = setDateNote(this.reviewErrors, date, "Đã tạo nhận xét nhưng chưa lưu được lên đám mây.")
+            } else if (op.kind == "past-keep-local" && date == this.selectedDate) {
+                this.selectedPastConflictError = existing.error
+            } else if (date == this.today) {
+                this.saveStateText = if (existing.error != "") existing.error else "Lưu tạm trên thiết bị, chưa đồng bộ được."
+            }
+            return
+        }
+
+        var nextRevision: Int = 1
+        val cloudEntry = existing.entry
+        if (existing.status == "found" && cloudEntry != null) {
+            if (cloudEntry.revision != op.expectedBaseRev) {
+                this.removeSaveOp(date)
+                val conflictMsg = "Bài viết trên đám mây đã có bản mới hơn (phiên bản " + cloudEntry.revision.toString() + ")."
+                if (date == this.today && op.kind != "past-upload") {
+                    this.hasConflict = true
+                    this.conflictMessage = conflictMsg
+                    this.setConflictCloudEntry(cloudEntry)
+                    this.saveStateText = "Cần chọn phiên bản giữ lại."
+                } else if (op.kind == "past-upload") {
+                    this.pastConflictDates = addUniqueDate(this.pastConflictDates, date)
+                } else if (op.kind == "past-keep-local" && date == this.selectedDate) {
+                    this.setSelectedEntry(cloudEntry)
+                    this.selectedPastConflictError = conflictMsg
+                } else if (op.kind == "review") {
+                    if (date == this.selectedDate) {
+                        this.selectedReviewPendingSave = true
+                    }
+                    this.reviewErrors = setDateNote(this.reviewErrors, date, "Đã tạo nhận xét nhưng phiên bản trên đám mây đã thay đổi.")
+                }
+                return
+            }
+            nextRevision = cloudEntry.revision + 1
+        }
+
+        val c = op.candidate
+        val toSave = JournalEntry(
+            c.date,
+            c.topic,
+            c.text,
+            countWords(c.text),
+            clampMinWords(c.minWords),
+            c.status,
+            nextRevision,
+            c.updatedAt,
+            c.completedAt,
+            c.review,
+            c.reviewStale
+        )
+        op.phase = "writing"
+        op.candidate = toSave
+        this.setSaveOp(op)
+        val json: Json = toSave
+        OsCloud.writeTextAsync("save-write:" + date, entryPathForDate(date), json.toString())
+    }
+
+    fun handleSaveWriteResult(date: String, result: AsyncResult): Void {
+        val idx = this.findSaveOpIndex(date)
+        if (idx < 0) { return }
+        val op = this.saveOps[idx]
+        this.removeSaveOp(date)
+
+        val savedOk = result.ok && result.text != "false"
+        if (!savedOk) {
+            if (op.kind == "review") {
+                if (date == this.today) {
+                    this.dirty = true
+                    OsWindow.setDirty(true)
+                    this.saveStateText = "Chưa lưu được nhận xét lên đám mây."
+                } else if (date == this.selectedDate) {
+                    this.selectedReviewPendingSave = true
+                }
+                this.reviewErrors = setDateNote(this.reviewErrors, date, "Đã tạo nhận xét nhưng chưa lưu được lên đám mây.")
+            } else if (op.kind == "past-keep-local" && date == this.selectedDate) {
+                this.selectedPastConflictError = if (result.error != "") "Không lưu được lên đám mây: " + result.error else "Chưa lưu được bản trên thiết bị."
+            } else if (date == this.today) {
+                this.saveStateText = if (result.error != "") "Không lưu được lên đám mây: " + result.error else "Lưu tạm trên thiết bị, chưa đồng bộ được."
+            }
+            return
+        }
+
+        val saved = op.candidate
+        this.cachedEntries = upsertCachedEntry(this.cachedEntries, saved, 20)
+        removeLocalDraftIfMatch(date, saved.topic, saved.text)
+        this.queueSummaryMerge(summaryFromEntry(saved))
+
+        if (op.kind == "past-upload" || op.kind == "past-keep-local") {
+            this.pastConflictDates = removeDateFromList(this.pastConflictDates, date)
+            if (date == this.selectedDate) {
+                this.setSelectedEntry(saved)
+                this.setSelectedPastDraft(null)
+                this.selectedPastConflictError = ""
+            }
+        }
+
+        if (date == this.today) {
+            this.baseRevision = saved.revision
+            this.hasConflict = false
+            this.conflictMessage = ""
+            this.setConflictCloudEntry(null)
+            val textUnchanged = this.currentEntry.topic == saved.topic && this.currentEntry.text == saved.text
+            val statusMatches = this.currentEntry.status == saved.status || op.kind == "complete" || op.kind == "reopen" || op.kind == "conflict-keep"
+            if (textUnchanged && statusMatches && !op.pendingNext) {
+                this.currentEntry = saved
+                this.persistCurrentEntry()
+                this.dirty = false
+                OsWindow.setDirty(false)
+                this.saveStateText = "Đã lưu trên đám mây."
+                if (op.kind == "review") {
+                    this.reviewErrors = setDateNote(this.reviewErrors, date, "")
+                }
+            } else {
+                this.currentEntry.revision = saved.revision
+                this.persistCurrentEntry()
+                this.dirty = true
+                OsWindow.setDirty(true)
+                this.saveStateText = "Có thay đổi mới chưa lưu lên đám mây."
+            }
+        } else if (date == this.selectedDate) {
+            this.setSelectedEntry(saved)
+            if (op.kind == "review") {
+                this.selectedReviewPendingSave = false
+                this.reviewErrors = setDateNote(this.reviewErrors, date, "")
+                Os.notify("Đã lưu nhận xét bài viết.", Tone.INFO)
+            }
+        }
+
+        if (op.kind == "complete" && saved.status == "done" && date == this.today) {
+            this.startReview(saved)
+        }
+
+        val nextCand = op.nextCandidate
+        if (op.pendingNext && nextCand != null) {
+            nextCand.revision = saved.revision
+            this.startSave(nextCand, saved.revision, op.nextKind)
+        }
+    }
+
+    fun completeToday(): Void {
+        if (!this.todayLoaded || this.readError != "") { return }
+        if (this.hasConflict) {
+            this.saveStateText = "Vui lòng xử lý xung đột phiên bản trước."
+            return
+        }
+        val words = countWords(this.currentEntry.text)
+        val minWords = clampMinWords(this.currentEntry.minWords)
+        if (words < minWords) {
+            this.saveStateText = "Cần ít nhất " + minWords.toString() + " từ để hoàn thành."
+            return
+        }
+        this.startClockSync("complete")
+    }
+
+    fun finishCompleteToday(): Void {
+        if (this.checkRollover()) {
+            this.saveStateText = "Đã sang ngày mới, bài hôm qua đã khóa."
+            return
+        }
+        val words = countWords(this.currentEntry.text)
+        val minWords = clampMinWords(this.currentEntry.minWords)
+        if (words < minWords) {
+            this.saveStateText = "Cần ít nhất " + minWords.toString() + " từ để hoàn thành."
+            return
+        }
+        if (this.hasConflict) {
+            this.saveStateText = "Vui lòng xử lý xung đột phiên bản trước."
+            return
+        }
+        if (!this.todayLoaded || this.readError != "") {
+            return
+        }
+
+        val now = this.nowLocalStr()
+        val candidate = JournalEntry(
+            this.currentEntry.date,
+            this.currentEntry.topic,
+            this.currentEntry.text,
+            words,
+            minWords,
+            "done",
+            this.currentEntry.revision,
+            now,
+            now,
+            this.currentEntry.review,
+            this.currentEntry.reviewStale
+        )
+        this.startSave(candidate, this.baseRevision, "complete")
+    }
+
+    fun reopenToday(): Void {
+        if (this.currentEntry.date != this.today) { return }
+        if (!this.todayLoaded || this.readError != "") { return }
+        val candidate = JournalEntry(
+            this.currentEntry.date,
+            this.currentEntry.topic,
+            this.currentEntry.text,
+            countWords(this.currentEntry.text),
+            this.currentEntry.minWords,
+            "draft",
+            this.currentEntry.revision,
+            this.nowLocalStr(),
+            this.currentEntry.completedAt,
+            this.currentEntry.review,
+            this.currentEntry.review != null
+        )
+        this.currentEntry = candidate
+        this.persistCurrentEntry()
+        this.dirty = true
+        OsWindow.setDirty(true)
+        this.saveStateText = "Đã mở lại để viết tiếp."
+        this.startSave(candidate, this.baseRevision, "reopen")
+    }
+
+    fun startReview(target: JournalEntry): Void {
+        if (target.status != "done") { return }
+        if (this.reviewOp.active) { return }
+
+        val recentCounts = topUsedStructures(this.indexItems, 8)
+        var recentNames: String[] = []
+        var i: Int = 0
+        while (i < recentCounts.size()) {
+            recentNames.add(recentCounts[i].name)
+            i = i + 1
+        }
+
+        val pair = buildReviewPrompt(target, this.settings.reviewLanguage, recentNames)
+        val totalChars = pair.system.length() + pair.prompt.length()
+        if (totalChars > 24000) {
+            this.reviewErrors = setDateNote(
+                this.reviewErrors,
+                target.date,
+                "Bài viết quá dài để gửi nhận xét (vượt giới hạn 24.000 ký tự). Nội dung của bạn không bị cắt."
+            )
+            return
+        }
+
+        this.reviewErrors = setDateNote(this.reviewErrors, target.date, "")
+        this.reviewOp = ReviewOpState(
+            true,
+            target.date,
+            target.topic,
+            target.text,
+            countWords(target.text),
+            target.minWords,
+            target.status,
+            target.revision,
+            target.completedAt
+        )
+        this.persistOpStates()
+        OsAi.askJsonAsync("review:" + target.date, pair.prompt, pair.system, 3000)
+    }
+
+    fun handleReviewRemainingResult(result: AsyncResult): Void {
+        if (result.ok) {
+            val rem = parseIntSafe(result.text, -1)
+            if (rem >= 0) {
+                this.aiRemaining = rem
+                this.aiRemainingLoaded = true
+            }
+        }
+    }
+
+    fun handleReviewResult(date: String, result: AsyncResult): Void {
+        val snap = this.reviewOp
+        this.reviewOp = emptyReviewOp()
+        OsAi.remainingAsync("review-remaining")
+
+        if (!result.ok) {
+            val mapped = mapAiErrorByCode(result.code, result.error)
+            this.reviewErrors = setDateNote(this.reviewErrors, date, mapped)
+            return
+        }
+
+        val parsed = parseAiReviewResult(result.text)
+        val review = parsed.review
+        if (!parsed.ok || review == null) {
+            this.reviewErrors = setDateNote(this.reviewErrors, date, parsed.error)
+            return
+        }
+
+        this.reviewErrors = setDateNote(this.reviewErrors, date, "")
+        val isOpenToday = date == this.currentEntry.date
+        if (isOpenToday) {
+            val textChanged = this.currentEntry.text != snap.targetText || this.currentEntry.topic != snap.targetTopic
+            val updated = JournalEntry(
+                date,
+                this.currentEntry.topic,
+                this.currentEntry.text,
+                countWords(this.currentEntry.text),
+                this.currentEntry.minWords,
+                this.currentEntry.status,
+                this.currentEntry.revision,
+                this.nowLocalStr(),
+                this.currentEntry.completedAt,
+                review,
+                textChanged
+            )
+            this.currentEntry = updated
+            this.persistCurrentEntry()
+            this.cachedEntries = upsertCachedEntry(this.cachedEntries, updated, 20)
+            this.startSave(updated, this.baseRevision, "review")
+            Os.notify("Đã cập nhật nhận xét bài viết.", Tone.INFO)
+            return
+        }
+
+        val cached = findCachedEntry(this.cachedEntries, date)
+        val baseEntry = if (cached != null) cached else JournalEntry(
+            date,
+            snap.targetTopic,
+            snap.targetText,
+            snap.targetWords,
+            snap.targetMinWords,
+            snap.targetStatus,
+            snap.targetRevision,
+            this.nowLocalStr(),
+            snap.targetCompletedAt,
+            null,
+            false
+        )
+        val textChanged = baseEntry.text != snap.targetText || baseEntry.topic != snap.targetTopic
+        val updated = JournalEntry(
+            date,
+            baseEntry.topic,
+            baseEntry.text,
+            countWords(baseEntry.text),
+            baseEntry.minWords,
+            baseEntry.status,
+            baseEntry.revision,
+            this.nowLocalStr(),
+            baseEntry.completedAt,
+            review,
+            textChanged
+        )
+        this.cachedEntries = upsertCachedEntry(this.cachedEntries, updated, 20)
+        if (this.selectedDate == date) {
+            this.setSelectedEntry(updated)
+        }
+        this.startSave(updated, updated.revision, "review")
+        Os.notify("Đã cập nhật nhận xét bài viết.", Tone.INFO)
+    }
+
+    fun retrySavePastReview(): Void {
+        val sel = this.getSelectedEntry()
+        if (sel == null || !this.selectedReviewPendingSave) { return }
+        this.startSave(sel, sel.revision, "review")
+    }
+
+    fun resolveUseCloud(): Void {
+        val cloud = this.getConflictCloudEntry()
+        if (cloud == null) { return }
+        this.currentEntry = cloud
+        this.persistCurrentEntry()
+        this.baseRevision = cloud.revision
+        this.cachedEntries = upsertCachedEntry(this.cachedEntries, cloud, 20)
+        this.hasConflict = false
+        this.conflictMessage = ""
+        this.setConflictCloudEntry(null)
+        this.dirty = false
+        OsWindow.setDirty(false)
+        try {
+            OsData.remove(draftPathForDate(cloud.date))
+        } catch (e) {
+            // ignore remove error
+        }
+        this.saveStateText = "Đã lấy bản trên đám mây."
+    }
+
+    fun resolveKeepLocal(): Void {
+        val cloud = this.getConflictCloudEntry()
+        if (cloud == null) { return }
+        this.startSave(this.currentEntry, cloud.revision, "conflict-keep")
+    }
+
+    fun resolvePastUseCloud(): Void {
+        val date = this.selectedDate
+        val draft = this.getSelectedPastDraft()
+        if (date == "") { return }
+        if (draft != null) {
+            removeLocalDraftIfMatch(date, draft.topic, draft.text)
+        } else {
+            try {
+                OsData.remove(draftPathForDate(date))
+            } catch (e) {
+                // ignore remove error
+            }
+        }
+        this.pastConflictDates = removeDateFromList(this.pastConflictDates, date)
+        this.setSelectedPastDraft(null)
+        this.selectedPastConflictError = ""
+    }
+
+    fun resolvePastKeepLocal(): Void {
+        val date = this.selectedDate
+        val draft = this.getSelectedPastDraft()
+        if (date == "" || draft == null) { return }
+        val cloud = this.getSelectedEntry()
+        val baseRev = if (cloud != null) cloud.revision else 0
+        val minWords = if (cloud != null) cloud.minWords else this.settings.minWords
+        val completedAt = if (cloud != null) cloud.completedAt else null
+        val review = if (cloud != null) cloud.review else null
+        val status = frozenStatusFor(draft.text, minWords, completedAt)
+        val candidate = JournalEntry(
+            date,
+            draft.topic,
+            draft.text,
+            countWords(draft.text),
+            minWords,
+            status,
+            baseRev,
+            draft.updatedAt,
+            completedAt,
+            review,
+            review != null
+        )
+        this.startSave(candidate, baseRev, "past-keep-local")
+    }
+
+    fun selectCalendarDate(date: String): Void {
+        this.selectedDate = date
+        this.selectedLoadError = ""
+        this.selectedPastConflictError = ""
+        this.selectedReviewPendingSave = false
+        this.setSelectedPastDraft(null)
+
+        if (this.today != "" && compareDates(date, this.today) < 0) {
+            val draft = readLocalDraft(date)
+            if (draft != null && draft.pending) {
+                this.setSelectedPastDraft(draft)
+            }
+        }
+
+        val cached = findCachedEntry(this.cachedEntries, date)
+        if (cached != null) {
+            this.setSelectedEntry(cached)
+            this.selectedLoading = false
+            this.selectedRefreshing = true
+        } else {
+            this.setSelectedEntry(null)
+            this.selectedLoading = true
+            this.selectedRefreshing = false
+        }
+        OsCloud.readTextAsync("day:" + date, entryPathForDate(date))
+    }
+
+    fun handleDayLoadResult(date: String, result: AsyncResult): Void {
+        if (date != this.selectedDate) {
+            return
+        }
+        this.selectedLoading = false
+        this.selectedRefreshing = false
+
+        val res = parseCloudEntry(date, result.ok, result.text, result.error, result.code)
+        val entry = res.entry
+        if (res.status == "found" && entry != null) {
+            this.cachedEntries = upsertCachedEntry(this.cachedEntries, entry, 20)
+            this.setSelectedEntry(entry)
+            this.selectedLoadError = ""
+            if (entry.status == "done" && !this.aiRemainingLoaded) {
+                OsAi.remainingAsync("review-remaining")
+            }
+        } else if (res.status == "missing") {
+            this.setSelectedEntry(null)
+            this.selectedLoadError = ""
+        } else {
+            if (this.getSelectedEntry() == null) {
+                this.selectedLoadError = res.error
+            }
+        }
+    }
+
+    fun saveSettingsFromUi(): Void {
+        val parsed = parseIntSafe(this.minWordsInput, this.settings.minWords)
+        val clamped = clampMinWords(parsed)
+        this.settings = JournalSettings(clamped, normalizeReviewLanguage(this.settings.reviewLanguage))
+        this.persistSettings()
+        this.minWordsInput = clamped.toString()
+        if (this.currentEntry.status == "draft") {
+            this.currentEntry.minWords = clamped
+            this.persistCurrentEntry()
+        }
+        this.settingsSaving = true
+        this.settingsNotice = "Đang lưu cài đặt..."
+        val json: Json = this.settings
+        OsCloud.writeTextAsync("settings-save", "settings.json", json.toString())
+    }
+
+    @override
+    fun onBuild(): Widget {
+        this.hydrateJsonFields()
+        val self = this
+        val streak = computeStreak(this.indexItems, this.today)
+        val todaySaving = this.isSavingDate(this.today)
+        val todayReviewLoading = this.reviewOp.active && this.reviewOp.targetDate == this.today
+        val selectedReviewLoading = this.reviewOp.active && this.reviewOp.targetDate == this.selectedDate
+        val todayReviewError = getDateNote(this.reviewErrors, this.today)
+        val selectedReviewError = getDateNote(this.reviewErrors, this.selectedDate)
+
+        val navItems = [
+            NavigationItem(id = "today", label = "Hôm nay", icon = Icons.NOTEBOOK),
+            NavigationItem(id = "calendar", label = "Lịch", icon = Icons.CALENDAR),
+            NavigationItem(id = "progress", label = "Tiến bộ", icon = Icons.ACTIVITY),
+            NavigationItem(id = "settings", label = "Cài đặt", icon = Icons.SETTINGS)
+        ]
+
+        val body: Widget = when (this.activeView) {
+            "calendar" -> buildCalendarView(
+                this.today,
+                this.calendarMonth,
+                this.selectedDate,
+                this.indexItems,
+                this.indexLoading,
+                this.getSelectedEntry(),
+                this.selectedLoading,
+                this.selectedRefreshing,
+                this.getSelectedPastDraft(),
+                this.selectedPastConflictError,
+                this.selectedLoadError,
+                this.selectedReviewPendingSave,
+                this.indexNeedsRebuild,
+                this.rebuildOp.active,
+                this.rebuildOp.pendingPaths.size(),
+                selectedReviewError,
+                selectedReviewLoading,
+                this.aiRemaining,
+                onMonthChange = { m -> self.calendarMonth = m },
+                onSelectDate = { d -> self.selectCalendarDate(d) },
+                onRebuildIndex = { self.startIndexRebuild() },
+                onRetrySelected = {
+                    if (self.selectedDate != "") {
+                        self.selectCalendarDate(self.selectedDate)
+                    }
+                },
+                onUsePastCloud = { self.resolvePastUseCloud() },
+                onKeepPastLocal = { self.resolvePastKeepLocal() },
+                onRetryReview = {
+                    val sel = self.getSelectedEntry()
+                    if (sel != null) {
+                        self.startReview(sel)
+                    }
+                },
+                onSaveRetryReview = { self.retrySavePastReview() }
+            )
+            "progress" -> buildProgressView(
+                this.today,
+                streak,
+                this.indexItems,
+                this.indexLoading,
+                this.indexNeedsRebuild
+            )
+            "settings" -> buildSettingsView(
+                this.minWordsInput,
+                this.settings.reviewLanguage,
+                this.settingsNotice,
+                this.settingsSaving,
+                this.rebuildOp.active,
+                this.rebuildOp.pendingPaths.size(),
+                onMinWordsChange = { v -> self.minWordsInput = v },
+                onLanguageChange = { v ->
+                    self.settings.reviewLanguage = normalizeReviewLanguage(v)
+                    self.persistSettings()
+                },
+                onSaveSettings = { self.saveSettingsFromUi() },
+                onRebuildIndex = { self.startIndexRebuild() }
+            )
+            else -> buildTodayView(
+                this.today,
+                this.clockNote,
+                this.currentEntry,
+                this.todayLoading,
+                todaySaving,
+                this.todayLoaded,
+                streak,
+                this.saveStateText,
+                this.readError,
+                this.hasConflict,
+                this.conflictMessage,
+                this.pastConflictDates,
+                todayReviewError,
+                todayReviewLoading,
+                this.aiRemaining,
+                onTopicChange = { v -> self.updateDraftField(v, self.currentEntry.text) },
+                onTextChange = { v -> self.updateDraftField(self.currentEntry.topic, v) },
+                onSave = { self.requestManualSave() },
+                onComplete = { self.completeToday() },
+                onReopen = { self.reopenToday() },
+                onRetryRead = {
+                    self.todayLoading = true
+                    self.startLoadToday(self.today)
+                },
+                onUseCloud = { self.resolveUseCloud() },
+                onKeepLocal = { self.resolveKeepLocal() },
+                onRetryReview = { self.startReview(self.currentEntry) }
+            )
+        }
+
+        val widget = AdaptiveScaffold(
+            id = "journal.nav",
+            title = "Nhật ký",
+            subtitle = "Viết mỗi ngày",
+            navigation = navItems,
+            selected = this.activeView,
+            body = body,
+            onSelect = { id -> self.activeView = id }
+        )
+        this.persistOpStates()
+        return widget
+    }
+}

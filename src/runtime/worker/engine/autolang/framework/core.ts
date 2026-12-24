@@ -5,7 +5,7 @@ export const APP_CORE = defineAutolangModule({
   category: "app",
   autoImport: true,
   description: "Lớp Application, Widget, vòng đời, callback và rememberSaveable",
-  deps: ["os/core"],
+  deps: ["os/core", "os/async"],
   source: joinParts(
     `typealias Widget = String
 
@@ -72,6 +72,9 @@ fun __os_noop_bool(v: Bool) {
     }
 
     fun onDialogResult(id: String, result: String) {
+    }
+
+    fun onAsyncResult(id: String, result: AsyncResult) {
     }
 
     fun onBuild(): Widget {

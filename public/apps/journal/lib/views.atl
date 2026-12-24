@@ -1,0 +1,802 @@
+@import("ui/navigation")
+@import("ui/forms")
+@import("ui/data")
+@import("ui/overlay")
+@import("ui/calendar")
+@import("ui/chart")
+@import("std/json")
+@import("shared/models")
+@import("lib/store")
+
+fun buildReviewSection(
+    review: Review?,
+    reviewStale: Bool,
+    reviewError: String,
+    reviewLoading: Bool,
+    aiRemaining: Int,
+    canRetry: Bool,
+    canSaveRetry: Bool,
+    onRetry: () -> Void,
+    onSaveRetry: () -> Void
+): Widget {
+    var nodes: Widget[] = []
+
+    val headerChildren: Widget[] = [
+        Title("Nhận xét bài viết", level = 2),
+        Spacer(modifier = Modifier(fill = 1))
+    ]
+    if (aiRemaining >= 0) {
+        headerChildren.add(Badge("Còn " + aiRemaining.toString() + " lượt hôm nay", tone = Tone.INFO))
+    }
+    nodes.add(Row(headerChildren, gap = 8))
+
+    if (reviewStale) {
+        nodes.add(Alert(
+            tone = Tone.WARN,
+            title = "Nhận xét cũ",
+            message = "Bài viết đã được mở lại để sửa sau lần nhận xét trước. Nhấn Hoàn thành để nhận xét bản mới."
+        ))
+    }
+
+    if (reviewLoading && review != null) {
+        nodes.add(Alert(
+            tone = Tone.INFO,
+            title = "Đang nhận xét",
+            message = "Hệ thống đang đọc và tạo gợi ý mới cho bài viết của bạn."
+        ))
+    }
+
+    if (reviewError != "") {
+        nodes.add(Alert(
+            tone = Tone.ERROR,
+            title = "Chưa có nhận xét mới",
+            message = reviewError
+        ))
+    }
+
+    if (canRetry || canSaveRetry) {
+        var actionButtons: Widget[] = []
+        if (canRetry) {
+            actionButtons.add(Button(
+                label = "Nhận xét lại",
+                tone = ButtonTone.SECONDARY,
+                size = ButtonSize.SM,
+                disabled = reviewLoading,
+                loading = reviewLoading,
+                onClick = onRetry
+            ))
+        }
+        if (canSaveRetry) {
+            actionButtons.add(Button(
+                label = "Lưu lại nhận xét",
+                tone = ButtonTone.PRIMARY,
+                size = ButtonSize.SM,
+                disabled = reviewLoading,
+                onClick = onSaveRetry
+            ))
+        }
+        nodes.add(Row(actionButtons, gap = 8))
+    }
+
+    if (review != null) {
+        val scoreRatio = review.score / 9.0
+        nodes.add(Card(
+            title = "Điểm tham khảo: " + formatScoreText(review.score) + " / 9.0",
+            subtitle = "Thang chấm viết tham khảo, không phải kết quả chính thức",
+            children = [
+                Progress(value = scoreRatio),
+                Text(if (review.summary != "") review.summary else "Chưa có tóm tắt nhận xét.")
+            ]
+        ))
+
+        var mistakeItems: Widget[] = []
+        var i: Int = 0
+        while (i < review.mistakes.size()) {
+            val m = review.mistakes[i]
+            mistakeItems.add(Column([
+                Text("Gốc: " + m.original),
+                Text("Sửa: " + m.corrected),
+                Muted(m.explanation)
+            ], gap = 2))
+            if (i < review.mistakes.size() - 1) {
+                mistakeItems.add(Divider())
+            }
+            i = i + 1
+        }
+        nodes.add(Card(
+            title = "Lỗi cần sửa (" + review.mistakes.size().toString() + ")",
+            children = if (mistakeItems.size() > 0) mistakeItems else [Muted("Không phát hiện lỗi ngữ pháp hoặc từ vựng nổi bật.")]
+        ))
+
+        var styleItems: Widget[] = []
+        var sIdx: Int = 0
+        while (sIdx < review.style.size()) {
+            val s = review.style[sIdx]
+            styleItems.add(Column([
+                Text("Câu gốc: " + s.original),
+                Text("Hay hơn: " + s.better),
+                Muted(s.reason)
+            ], gap = 2))
+            if (sIdx < review.style.size() - 1) {
+                styleItems.add(Divider())
+            }
+            sIdx = sIdx + 1
+        }
+        nodes.add(Card(
+            title = "Cách diễn đạt hay hơn (" + review.style.size().toString() + ")",
+            children = if (styleItems.size() > 0) styleItems else [Muted("Chưa có gợi ý diễn đạt thêm.")]
+        ))
+
+        if (review.rewritten != "") {
+            nodes.add(Card(
+                title = "Bản viết lại",
+                children = [Text(review.rewritten)]
+            ))
+        }
+
+        var tryItems: Widget[] = []
+        var tIdx: Int = 0
+        while (tIdx < review.structuresToTry.size()) {
+            val st = review.structuresToTry[tIdx]
+            tryItems.add(Column([
+                Text(st.structure),
+                Muted("Ví dụ: " + st.example)
+            ], gap = 2))
+            tIdx = tIdx + 1
+        }
+        nodes.add(Card(
+            title = "Cấu trúc nên thử",
+            children = if (tryItems.size() > 0) tryItems else [Muted("Chưa có gợi ý cấu trúc mới.")]
+        ))
+
+        var synStrings: String[] = []
+        var yIdx: Int = 0
+        while (yIdx < review.synonyms.size()) {
+            val sy = review.synonyms[yIdx]
+            var alts = ""
+            var aIdx: Int = 0
+            while (aIdx < sy.alternatives.size()) {
+                if (aIdx > 0) { alts = alts + ", " }
+                alts = alts + sy.alternatives[aIdx]
+                aIdx = aIdx + 1
+            }
+            synStrings.add(sy.word + ": " + alts)
+            yIdx = yIdx + 1
+        }
+        nodes.add(Card(
+            title = "Từ đồng nghĩa gợi ý",
+            children = if (synStrings.size() > 0) [Items(synStrings)] else [Muted("Chưa có gợi ý từ đồng nghĩa.")]
+        ))
+    } else if (reviewLoading) {
+        nodes.add(Card(
+            title = "Đang nhận xét",
+            subtitle = "Hệ thống đang đọc và tạo gợi ý cho bài viết của bạn.",
+            children = [
+                Skeleton(variant = "text", lines = 4)
+            ]
+        ))
+    } else if (reviewError == "") {
+        nodes.add(EmptyState(
+            title = "Chưa có nhận xét",
+            description = "Bài viết đã hoàn thành. Nhấn Nhận xét lại để tạo góp ý và điểm tham khảo."
+        ))
+    }
+
+    return Column(nodes, gap = 10)
+}
+
+fun buildTodayView(
+    today: String,
+    clockNote: String,
+    entry: JournalEntry,
+    todayLoading: Bool,
+    todaySaving: Bool,
+    todayLoaded: Bool,
+    streak: Int,
+    saveStateText: String,
+    readError: String,
+    hasConflict: Bool,
+    conflictMessage: String,
+    pastConflictDates: String[],
+    reviewError: String,
+    reviewLoading: Bool,
+    aiRemaining: Int,
+    onTopicChange: (String) -> Void,
+    onTextChange: (String) -> Void,
+    onSave: () -> Void,
+    onComplete: () -> Void,
+    onReopen: () -> Void,
+    onRetryRead: () -> Void,
+    onUseCloud: () -> Void,
+    onKeepLocal: () -> Void,
+    onRetryReview: () -> Void
+): Widget {
+    val words = countWords(entry.text)
+    val minWords = clampMinWords(entry.minWords)
+    val isDone = entry.status == "done"
+    val ratioRaw = words.toDouble() / minWords.toDouble()
+    val ratio = if (ratioRaw > 1.0) 1.0 else ratioRaw
+    val shortage = minWords - words
+    val canComplete = !isDone && shortage <= 0 && !hasConflict && todayLoaded
+
+    var topNodes: Widget[] = [
+        Row([
+            Column([
+                Title("Hôm nay · " + formatDisplayDate(today), level = 1),
+                Muted(if (saveStateText != "") saveStateText else if (todayLoading) "Đang tải bài viết hôm nay..." else "Sẵn sàng viết bài hôm nay.")
+            ], gap = 2, modifier = Modifier(fill = 1)),
+            Badge(if (isDone) "Hoàn thành" else "Đang viết", tone = if (isDone) Tone.INFO else Tone.WARN)
+        ], gap = 8)
+    ]
+
+    if (clockNote != "") {
+        topNodes.add(Alert(tone = Tone.WARN, title = "Giờ thiết bị", message = clockNote))
+    }
+
+    if (pastConflictDates.size() > 0) {
+        var joinedDates = ""
+        var pIdx: Int = 0
+        while (pIdx < pastConflictDates.size()) {
+            if (pIdx > 0) { joinedDates = joinedDates + ", " }
+            joinedDates = joinedDates + formatDisplayDate(pastConflictDates[pIdx])
+            pIdx = pIdx + 1
+        }
+        topNodes.add(Alert(
+            tone = Tone.WARN,
+            title = "Bản nháp ngày cũ có xung đột",
+            message = "Các ngày có bản nháp khác với đám mây: " + joinedDates + ". Mở mục Lịch để chọn bản cần giữ."
+        ))
+    }
+
+    if (readError != "") {
+        topNodes.add(Card(
+            title = "Không tải được bài viết trên đám mây",
+            subtitle = "Bản nháp trên thiết bị vẫn được giữ an toàn",
+            children = [
+                Alert(tone = Tone.ERROR, title = "Lỗi đọc bài viết", message = readError),
+                Row([
+                    Button(label = "Thử lại", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = onRetryRead)
+                ], gap = 8)
+            ]
+        ))
+    }
+
+    if (hasConflict) {
+        topNodes.add(Card(
+            title = "Phát hiện hai phiên bản khác nhau",
+            subtitle = conflictMessage,
+            children = [
+                Row([
+                    Button(label = "Dùng bản trên đám mây", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = onUseCloud),
+                    Button(label = "Giữ bản đang viết", tone = ButtonTone.PRIMARY, size = ButtonSize.SM, onClick = onKeepLocal)
+                ], gap = 8)
+            ]
+        ))
+    }
+
+    topNodes.add(Grid(
+        columns = 3,
+        gap = 8,
+        children = [
+            Stat(label = "Chuỗi ngày", value = streak.toString(), hint = "ngày hoàn thành liên tiếp", tone = Tone.INFO),
+            Stat(label = "Số từ", value = words.toString() + "/" + minWords.toString(), hint = if (shortage > 0) "còn thiếu " + shortage.toString() + " từ" else "đã đạt tối thiểu", tone = if (shortage > 0) Tone.WARN else Tone.INFO),
+            Stat(label = "Trạng thái", value = if (isDone) "Hoàn thành" else "Bản nháp", hint = "chỉ sửa được hôm nay", tone = if (isDone) Tone.INFO else Tone.WARN)
+        ]
+    ))
+
+    val editorChildren: Widget[] = [
+        Input(
+            id = "journal.topic",
+            label = "Chủ đề (tùy chọn)",
+            value = entry.topic,
+            placeholder = "Ví dụ: Một điều khiến bạn suy nghĩ hôm nay",
+            disabled = isDone,
+            onChange = onTopicChange
+        ),
+        TextArea(
+            id = "journal.text",
+            label = "Nội dung nhật ký",
+            value = entry.text,
+            rows = 12,
+            placeholder = "Viết suy nghĩ của bạn bằng tiếng Anh hoặc ngôn ngữ bạn muốn luyện...",
+            readOnly = isDone,
+            onChange = onTextChange
+        ),
+        Column([
+            Row([
+                Text("Tiến độ: " + words.toString() + " / " + minWords.toString() + " từ", modifier = Modifier(fill = 1)),
+                Muted(if (shortage > 0) "Cần thêm " + shortage.toString() + " từ để hoàn thành" else "Đủ điều kiện hoàn thành")
+            ], gap = 8),
+            Progress(value = ratio)
+        ], gap = 4)
+    ]
+
+    if (isDone) {
+        editorChildren.add(Row([
+            Button(
+                id = "journal.reopen",
+                label = "Viết tiếp",
+                tone = ButtonTone.SECONDARY,
+                disabled = reviewLoading,
+                onClick = onReopen
+            ),
+            Button(
+                id = "journal.retryReview",
+                label = "Nhận xét lại",
+                tone = ButtonTone.PRIMARY,
+                disabled = reviewLoading,
+                loading = reviewLoading,
+                onClick = onRetryReview
+            )
+        ], gap = 8))
+    } else {
+        editorChildren.add(Row([
+            Button(
+                id = "journal.save",
+                label = if (todaySaving) "Đang lưu" else "Lưu",
+                tone = ButtonTone.SECONDARY,
+                loading = todaySaving,
+                disabled = !todayLoaded,
+                onClick = onSave
+            ),
+            Button(
+                id = "journal.complete",
+                label = "Hoàn thành",
+                tone = ButtonTone.PRIMARY,
+                disabled = !canComplete || reviewLoading,
+                onClick = onComplete
+            )
+        ], gap = 8))
+        if (!todayLoaded && readError == "") {
+            editorChildren.add(Muted("Đang tải bài viết trên đám mây, nội dung bạn gõ được giữ tạm trên thiết bị."))
+        } else if (shortage > 0) {
+            editorChildren.add(Muted("Nút Hoàn thành đang khóa vì chưa đủ số từ tối thiểu (" + minWords.toString() + " từ)."))
+        } else if (hasConflict) {
+            editorChildren.add(Muted("Vui lòng chọn phiên bản cần giữ trước khi hoàn thành."))
+        }
+    }
+
+    if (todayLoading) {
+        topNodes.add(Card(
+            title = "Bài viết hôm nay",
+            subtitle = "Đang tải từ đám mây...",
+            children = [
+                Skeleton(variant = "text", lines = 6)
+            ]
+        ))
+    } else {
+        topNodes.add(Card(
+            title = "Bài viết hôm nay",
+            children = editorChildren
+        ))
+    }
+
+    if (isDone || entry.review != null || reviewError != "" || reviewLoading) {
+        topNodes.add(buildReviewSection(
+            entry.review,
+            entry.reviewStale,
+            reviewError,
+            reviewLoading,
+            aiRemaining,
+            isDone,
+            false,
+            onRetryReview,
+            { }
+        ))
+    }
+
+    return Column(topNodes, gap = 12)
+}
+
+fun buildCalendarView(
+    today: String,
+    calendarMonth: String,
+    selectedDate: String,
+    indexItems: Array<DaySummary>,
+    indexLoading: Bool,
+    selectedEntry: JournalEntry?,
+    selectedLoading: Bool,
+    selectedRefreshing: Bool,
+    selectedPastDraft: DraftRecord?,
+    selectedPastConflictError: String,
+    selectedLoadError: String,
+    selectedReviewPendingSave: Bool,
+    indexNeedsRebuild: Bool,
+    rebuildActive: Bool,
+    rebuildPendingCount: Int,
+    reviewError: String,
+    reviewLoading: Bool,
+    aiRemaining: Int,
+    onMonthChange: (String) -> Void,
+    onSelectDate: (String) -> Void,
+    onRebuildIndex: () -> Void,
+    onRetrySelected: () -> Void,
+    onUsePastCloud: () -> Void,
+    onKeepPastLocal: () -> Void,
+    onRetryReview: () -> Void,
+    onSaveRetryReview: () -> Void
+): Widget {
+    var events: String[] = []
+    val first = firstEntryDate(indexItems)
+    var i: Int = 0
+    while (i < indexItems.size()) {
+        val item = indexItems[i]
+        val isDone = item.status == "done"
+        val title = if (isDone) "Hoàn thành" else "Chưa hoàn thành"
+        events.add(CalendarEvent(
+            id = item.date,
+            title = title,
+            date = item.date,
+            tone = if (isDone) Tone.INFO else Tone.WARN,
+            description = item.words.toString() + " từ"
+        ))
+        i = i + 1
+    }
+
+    // Mark missed days for the displayed month between firstEntryDate and yesterday
+    if (!indexNeedsRebuild && first != "" && isValidDateStr(today) && calendarMonth.length() == 7) {
+        val yesterday = prevDateStr(today)
+        var dayNum: Int = 1
+        while (dayNum <= 31) {
+            val dStr = if (dayNum < 10) "0" + dayNum.toString() else dayNum.toString()
+            val candidate = calendarMonth + "-" + dStr
+            if (isValidDateStr(candidate) && compareDates(candidate, first) >= 0 && compareDates(candidate, yesterday) <= 0) {
+                if (findSummaryIndex(indexItems, candidate) < 0) {
+                    events.add(CalendarEvent(
+                        id = "missed-" + candidate,
+                        title = "Đã bỏ lỡ",
+                        date = candidate,
+                        tone = Tone.ERROR,
+                        description = "Không có bài viết"
+                    ))
+                }
+            }
+            dayNum = dayNum + 1
+        }
+    }
+
+    var nodes: Widget[] = [
+        Title("Lịch nhật ký", level = 1),
+        Muted("Chọn một ngày để xem lại ở chế độ chỉ đọc.")
+    ]
+
+    if (indexNeedsRebuild || rebuildPendingCount > 0 || rebuildActive) {
+        val msg = if (rebuildActive) {
+            "Đang dựng lại chỉ mục từ các bài viết trên đám mây..."
+        } else if (rebuildPendingCount > 0) {
+            "Còn " + rebuildPendingCount.toString() + " tệp chưa đọc xong khi dựng lại chỉ mục."
+        } else {
+            "Chỉ mục lịch chưa có hoặc chưa đọc được. Bạn có thể dựng lại từ các bài viết trên đám mây."
+        }
+        nodes.add(Card(
+            title = "Chỉ mục lịch",
+            children = [
+                Text(msg),
+                Row([
+                    Button(
+                        label = if (rebuildPendingCount > 0) "Tiếp tục dựng lại" else "Dựng lại chỉ mục",
+                        tone = ButtonTone.SECONDARY,
+                        size = ButtonSize.SM,
+                        loading = rebuildActive,
+                        disabled = rebuildActive,
+                        onClick = onRebuildIndex
+                    )
+                ], gap = 8)
+            ]
+        ))
+    }
+
+    if (indexLoading && indexItems.size() == 0) {
+        nodes.add(Card(
+            title = "Tháng " + calendarMonth,
+            subtitle = "Đang tải chỉ mục lịch...",
+            children = [Skeleton(variant = "text", lines = 5)]
+        ))
+    } else {
+        nodes.add(Card(
+            title = "Tháng " + calendarMonth,
+            children = [
+                Calendar(
+                    id = "journal.calendar",
+                    month = calendarMonth,
+                    selectedDate = selectedDate,
+                    events = events,
+                    onSelectDate = onSelectDate,
+                    onMonthChange = onMonthChange
+                )
+            ]
+        ))
+    }
+
+    if (selectedDate != "") {
+        val pastStatus = statusLabelForPastDate(selectedDate, today, indexItems, indexNeedsRebuild)
+        if (selectedLoading && selectedEntry == null && selectedPastDraft == null) {
+            nodes.add(Card(
+                title = "Ngày " + formatDisplayDate(selectedDate),
+                subtitle = "Đang tải bài viết...",
+                children = [Skeleton(variant = "text", lines = 5)]
+            ))
+        } else if (selectedLoadError != "") {
+            nodes.add(Card(
+                title = "Ngày " + formatDisplayDate(selectedDate),
+                children = [
+                    Alert(tone = Tone.ERROR, title = "Không đọc được bài viết", message = selectedLoadError),
+                    Button(label = "Thử lại", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = onRetrySelected)
+                ]
+            ))
+        } else if (selectedPastDraft != null && compareDates(selectedDate, today) < 0) {
+            var conflictChildren: Widget[] = [
+                Alert(
+                    tone = Tone.WARN,
+                    title = "Xung đột phiên bản ngày cũ",
+                    message = "Bản nháp trên thiết bị khác với phiên bản trên đám mây. Chọn phiên bản muốn giữ."
+                )
+            ]
+            if (selectedPastConflictError != "") {
+                conflictChildren.add(Alert(tone = Tone.ERROR, title = "Chưa lưu được", message = selectedPastConflictError))
+            }
+            if (selectedEntry != null) {
+                conflictChildren.add(Text("Bản trên đám mây (phiên bản " + selectedEntry.revision.toString() + "):"))
+                if (selectedEntry.topic != "") {
+                    conflictChildren.add(Muted("Chủ đề: " + selectedEntry.topic))
+                }
+                conflictChildren.add(TextArea(
+                    id = "journal.past.cloudText",
+                    label = "Nội dung trên đám mây",
+                    value = selectedEntry.text,
+                    rows = 6,
+                    readOnly = true
+                ))
+            } else {
+                conflictChildren.add(Muted("Chưa có bài viết trên đám mây cho ngày này."))
+            }
+            conflictChildren.add(Text("Bản nháp trên thiết bị:"))
+            if (selectedPastDraft.topic != "") {
+                conflictChildren.add(Muted("Chủ đề: " + selectedPastDraft.topic))
+            }
+            conflictChildren.add(TextArea(
+                id = "journal.past.draftText",
+                label = "Nội dung trên thiết bị",
+                value = selectedPastDraft.text,
+                rows = 6,
+                readOnly = true
+            ))
+            conflictChildren.add(Row([
+                Button(
+                    label = "Dùng bản trên đám mây",
+                    tone = ButtonTone.SECONDARY,
+                    size = ButtonSize.SM,
+                    onClick = onUsePastCloud
+                ),
+                Button(
+                    label = "Giữ bản trên thiết bị",
+                    tone = ButtonTone.PRIMARY,
+                    size = ButtonSize.SM,
+                    onClick = onKeepPastLocal
+                )
+            ], gap = 8))
+            nodes.add(Card(
+                title = "Ngày " + formatDisplayDate(selectedDate) + " · Xung đột bản nháp",
+                children = conflictChildren
+            ))
+        } else if (selectedEntry != null) {
+            val isDone = selectedEntry.status == "done"
+            val statusText = if (isDone) "Hoàn thành" else "Chưa hoàn thành"
+            val subtitleText = selectedEntry.words.toString() + " từ · Chỉ đọc" + (if (selectedRefreshing) " · Đang làm mới..." else "")
+            nodes.add(Card(
+                title = "Ngày " + formatDisplayDate(selectedDate) + " · " + statusText,
+                subtitle = subtitleText,
+                children = [
+                    if (selectedEntry.topic != "") Text("Chủ đề: " + selectedEntry.topic) else Muted("Không có chủ đề"),
+                    TextArea(
+                        id = "journal.past.text",
+                        label = "Nội dung",
+                        value = selectedEntry.text,
+                        rows = 8,
+                        readOnly = true
+                    )
+                ]
+            ))
+            if (isDone) {
+                nodes.add(buildReviewSection(
+                    selectedEntry.review,
+                    selectedEntry.reviewStale,
+                    reviewError,
+                    reviewLoading,
+                    aiRemaining,
+                    true,
+                    selectedReviewPendingSave,
+                    onRetryReview,
+                    onSaveRetryReview
+                ))
+            }
+        } else {
+            val label = if (pastStatus != "") pastStatus else "Chưa có bài viết"
+            nodes.add(Card(
+                title = "Ngày " + formatDisplayDate(selectedDate) + " · " + label,
+                children = [
+                    Muted(if (pastStatus == "Đã bỏ lỡ") "Ngày này không có bài viết và không thể viết bù." else "Không có bài viết cho ngày này.")
+                ]
+            ))
+        }
+    }
+
+    return Column(nodes, gap = 12)
+}
+
+fun buildProgressView(
+    today: String,
+    streak: Int,
+    indexItems: Array<DaySummary>,
+    indexLoading: Bool,
+    indexNeedsRebuild: Bool
+): Widget {
+    if (indexLoading && indexItems.size() == 0) {
+        return Column([
+            Title("Tiến bộ", level = 1),
+            Card(
+                title = "Thống kê tiến bộ",
+                subtitle = "Đang tải dữ liệu...",
+                children = [Skeleton(variant = "text", lines = 5)]
+            )
+        ], gap = 12)
+    }
+    var doneCount: Int = 0
+    var totalWords: Int = 0
+    var scoreSum: Double = 0.0
+    var scoreCount: Int = 0
+    var scoreLabels: String[] = []
+    var scoreValues: Array<Double> = []
+
+    var i: Int = 0
+    while (i < indexItems.size()) {
+        val item = indexItems[i]
+        totalWords = totalWords + item.words
+        if (item.status == "done") {
+            doneCount = doneCount + 1
+            val itemScore = item.score
+            if (itemScore != null) {
+                scoreSum = scoreSum + itemScore
+                scoreCount = scoreCount + 1
+                scoreLabels.add(item.date.substring(5, 10))
+                scoreValues.add(itemScore)
+            }
+        }
+        i = i + 1
+    }
+
+    val missedCount = if (indexNeedsRebuild) 0 else countMissedDays(indexItems, today)
+    val missedValue = if (indexNeedsRebuild) "—" else missedCount.toString()
+    val missedHint = if (indexNeedsRebuild) "đang chờ dựng lại chỉ mục" else ""
+    val missedTone = if (!indexNeedsRebuild && missedCount > 0) Tone.ERROR else Tone.INFO
+    val avgScoreText = if (scoreCount > 0) formatScoreText(scoreSum / scoreCount.toDouble()) else "—"
+    val topStructs = topUsedStructures(indexItems, 8)
+
+    var nodes: Widget[] = [
+        Title("Tiến bộ", level = 1),
+        Grid(
+            columns = 2,
+            gap = 8,
+            children = [
+                Stat(label = "Ngày hoàn thành", value = doneCount.toString(), tone = Tone.INFO),
+                Stat(label = "Ngày đã bỏ lỡ", value = missedValue, hint = missedHint, tone = missedTone),
+                Stat(label = "Tổng số từ", value = totalWords.toString(), tone = Tone.INFO),
+                Stat(label = "Điểm trung bình", value = avgScoreText, hint = "tham khảo", tone = Tone.INFO)
+            ]
+        ),
+        Stat(label = "Chuỗi ngày hiện tại", value = streak.toString(), hint = "ngày hoàn thành liên tiếp", tone = Tone.INFO)
+    ]
+
+    if (scoreValues.size() >= 2) {
+        val series: Array<ChartSeriesItem> = [ChartSeriesItem("Điểm tham khảo", "#2563eb", scoreValues)]
+        nodes.add(Card(
+            title = "Biểu đồ điểm tham khảo",
+            children = [
+                Chart(
+                    chartType = ChartType.LINE,
+                    seriesJson = Json.encodeToString(series),
+                    labels = scoreLabels,
+                    height = 220,
+                    max = 9.0
+                )
+            ]
+        ))
+    } else {
+        nodes.add(Card(
+            title = "Biểu đồ điểm tham khảo",
+            children = [
+                EmptyState(
+                    title = "Chưa đủ bài viết để vẽ biểu đồ",
+                    description = "Cần ít nhất 2 ngày hoàn thành có điểm nhận xét."
+                )
+            ]
+        ))
+    }
+
+    var structItems: String[] = []
+    var sIdx: Int = 0
+    while (sIdx < topStructs.size()) {
+        val sc = topStructs[sIdx]
+        structItems.add(sc.name + " (" + sc.count.toString() + " lần)")
+        sIdx = sIdx + 1
+    }
+    nodes.add(Card(
+        title = "Cấu trúc dùng nhiều nhất",
+        children = if (structItems.size() > 0) {
+            [Items(structItems)]
+        } else {
+            [EmptyState(title = "Chưa có thống kê cấu trúc", description = "Các cấu trúc sẽ xuất hiện sau khi bạn nhận xét bài viết.")]
+        }
+    ))
+
+    return Column(nodes, gap = 12)
+}
+
+fun buildSettingsView(
+    minWordsInput: String,
+    reviewLanguage: String,
+    settingsNotice: String,
+    settingsSaving: Bool,
+    rebuildActive: Bool,
+    rebuildPendingCount: Int,
+    onMinWordsChange: (String) -> Void,
+    onLanguageChange: (String) -> Void,
+    onSaveSettings: () -> Void,
+    onRebuildIndex: () -> Void
+): Widget {
+    var nodes: Widget[] = [
+        Title("Cài đặt", level = 1),
+        Card(
+            title = "Mục tiêu hằng ngày",
+            children = [
+                Input(
+                    id = "journal.settings.minWords",
+                    label = "Số từ tối thiểu (20 - 2000)",
+                    value = minWordsInput,
+                    placeholder = "80",
+                    helperText = "Áp dụng cho bài nháp hôm nay và các ngày sau.",
+                    onChange = onMinWordsChange
+                ),
+                Select(
+                    id = "journal.settings.language",
+                    label = "Ngôn ngữ nhận xét",
+                    value = reviewLanguage,
+                    options = ["Tiếng Việt", "English"],
+                    onChange = onLanguageChange
+                ),
+                Row([
+                    Button(
+                        id = "journal.settings.save",
+                        label = "Lưu cài đặt",
+                        tone = ButtonTone.PRIMARY,
+                        loading = settingsSaving,
+                        disabled = settingsSaving,
+                        onClick = onSaveSettings
+                    )
+                ], gap = 8)
+            ]
+        ),
+        Card(
+            title = "Chỉ mục lịch và tiến bộ",
+            subtitle = "Nếu lịch hiển thị thiếu ngày, bạn có thể dựng lại chỉ mục từ các bài viết trên đám mây.",
+            children = [
+                Row([
+                    Button(
+                        id = "journal.settings.rebuild",
+                        label = if (rebuildActive) "Đang dựng lại..." else if (rebuildPendingCount > 0) "Tiếp tục dựng lại (" + rebuildPendingCount.toString() + " tệp)" else "Dựng lại chỉ mục",
+                        tone = ButtonTone.SECONDARY,
+                        loading = rebuildActive,
+                        disabled = rebuildActive,
+                        onClick = onRebuildIndex
+                    )
+                ], gap = 8)
+            ]
+        )
+    ]
+
+    if (settingsNotice != "") {
+        nodes.add(Alert(tone = Tone.INFO, title = "Thông báo", message = settingsNotice))
+    }
+
+    return Column(nodes, gap = 12)
+}

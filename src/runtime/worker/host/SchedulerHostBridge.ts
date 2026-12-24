@@ -1,5 +1,5 @@
 import type { HostSchedulerBridge } from "../../autolang/scheduler/transport/native-bindings";
-import { syncRequest, type OnNetworkWait, type SyncResponse } from "./syncXhr";
+import { lookupOnce, syncRequest, type OnNetworkWait, type SyncResponse } from "./syncXhr";
 
 export interface SchedulerHostBridgeOptions {
   projectId: string;
@@ -79,7 +79,7 @@ export function createSchedulerHostBridge(options: SchedulerHostBridgeOptions): 
 
   /** Every change may start, stop or remove a run, so what was known about the tasks is dropped. */
   const change = (method: "POST" | "DELETE", script: string, taskName: string, action = ""): boolean => {
-    const ref = resolveTask(script, taskName);
+    const ref = lookupOnce(`task:${script}:${taskName}`, () => resolveTask(script, taskName));
     refs.clear();
     assertOk(request(method, `${taskPath(ref)}${action}`, method === "POST" ? {} : undefined));
     return true;

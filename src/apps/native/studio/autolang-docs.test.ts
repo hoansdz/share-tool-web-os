@@ -16,7 +16,14 @@ describe("Autolang docs in App Studio", () => {
         body.matchAll(/static fun ((?!__)\w+(?:<\w+>)?\([^)]*\): [\w<>?\[\]]+)/g),
         ([, signature]) => name + "." + signature.replace(/\s+/g, " ").replace("( ", "(").replace(" )", ")"),
       );
-      expect(reference.get(name)?.split("\n"), name).toEqual(signatures);
+      // `xAsync(requestId, ...)` follows one rule, explained in its own section, so the table lists `x` only.
+      const background = signatures.filter((signature) => signature.includes("Async("));
+      const listed = signatures.filter((signature) => !background.includes(signature));
+      const twins = listed.map((signature) =>
+        signature.replace("(", "Async(requestId: String, ").replace(", )", ")").replace(/\): .*$/, "): Void"),
+      );
+      for (const signature of background) expect(twins).toContain(signature);
+      expect(reference.get(name)?.split("\n"), name).toEqual(listed);
     }
     for (const [, name, fields] of SDK_SOURCE.matchAll(/^class (\w+)\(val (.*)\)/gm)) {
       expect(reference.get(name), name).toBe(fields.replaceAll("val ", ""));
@@ -24,7 +31,7 @@ describe("Autolang docs in App Studio", () => {
   });
 
   it("includes lifecycle, compiler and integration guidance with valid JSON examples", () => {
-    for (const topic of ["onFileChanged", "onOpenFile", "autolang-compiler 0.0.38", "/api/autolang/compile-all", "/api/mcp"]) {
+    for (const topic of ["onFileChanged", "onAsyncResult", "startAsync", "onOpenFile", "autolang-compiler 0.0.38", "/api/autolang/compile-all", "/api/mcp"]) {
       expect(text).toContain(topic);
     }
     for (const section of AUTOLANG_DOC_SECTIONS) {

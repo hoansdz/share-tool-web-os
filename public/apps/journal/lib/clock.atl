@@ -1,0 +1,113 @@
+@import("os/cloud")
+@import("std/json")
+@import("shared/models")
+
+class ClockSnapshot(
+    val today: String,
+    val nowLocal: String,
+    val driftMinutes: Int,
+    val usingDeviceClock: Bool,
+    val note: String
+)
+
+fun deviceToday(): String {
+    val iso = OsTime.local()
+    if (iso.length() >= 10) { return iso.substring(0, 10) }
+    val utc = OsTime.iso()
+    if (utc.length() >= 10) { return utc.substring(0, 10) }
+    return "2026-01-01"
+}
+
+fun deviceNowLocal(): String {
+    val local = OsTime.local()
+    if (local.length() >= 16) { return local.substring(0, 16) }
+    return local
+}
+
+fun first16Chars(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.length() < 16) { return "" }
+    return trimmed.substring(0, 16)
+}
+
+fun computeTodayFromDrift(driftMinutes: Int): String {
+    val shifted = OsTime.addMinutes("", driftMinutes)
+    if (shifted.length() >= 10) { return shifted.substring(0, 10) }
+    return deviceToday()
+}
+
+fun computeNowLocalFromDrift(driftMinutes: Int): String {
+    val shifted = OsTime.addMinutes("", driftMinutes)
+    if (shifted.length() >= 16) { return shifted.substring(0, 16) }
+    return deviceNowLocal()
+}
+
+fun extractClockUpdatedAt(listJson: String): String {
+    try {
+        val items = Json.decodeArrayFromString<CloudFileItem>(listJson)
+        var i: Int = 0
+        while (i < items.size()) {
+            val item = items[i]
+            val itemPath = item.path
+            val itemName = item.name
+            val matches = (itemPath != null && itemPath == "clock.txt") || (itemName != null && itemName == "clock.txt")
+            if (matches) {
+                val ts = item.updatedAt
+                if (ts != null && ts.trim() != "") {
+                    return ts.trim()
+                }
+            }
+            i = i + 1
+        }
+        return ""
+    } catch (e) {
+        return ""
+    }
+}
+
+fun normalizeDriftMinutes(rawDrift: Int): Int {
+    if (rawDrift >= -2 && rawDrift <= 2) {
+        return 0
+    }
+    return rawDrift
+}
+
+fun resolveClockSnapshotFromList(rawList: String, lastDriftMinutes: Int): ClockSnapshot {
+    val serverUtc = extractClockUpdatedAt(rawList)
+    val serverPart = first16Chars(serverUtc)
+    val devicePart = first16Chars(OsTime.iso())
+    if (serverPart == "" || devicePart == "") {
+        return ClockSnapshot(
+            computeTodayFromDrift(lastDriftMinutes),
+            computeNowLocalFromDrift(lastDriftMinutes),
+            lastDriftMinutes,
+            true,
+            "Không đọc được giờ máy chủ, đang tạm dùng độ lệch giờ gần nhất."
+        )
+    }
+    val serverDiff = OsTime.diffMinutesOrNull(serverPart)
+    val deviceDiff = OsTime.diffMinutesOrNull(devicePart)
+    if (serverDiff == null || deviceDiff == null) {
+        return ClockSnapshot(
+            computeTodayFromDrift(lastDriftMinutes),
+            computeNowLocalFromDrift(lastDriftMinutes),
+            lastDriftMinutes,
+            true,
+            "Không phân tích được giờ máy chủ, đang tạm dùng độ lệch giờ gần nhất."
+        )
+    }
+    val drift = normalizeDriftMinutes(serverDiff - deviceDiff)
+    val today = computeTodayFromDrift(drift)
+    val nowLocal = computeNowLocalFromDrift(drift)
+    return ClockSnapshot(today, nowLocal, drift, false, "")
+}
+
+fun offlineClockSnapshot(lastDriftMinutes: Int): ClockSnapshot {
+    return ClockSnapshot(
+        computeTodayFromDrift(lastDriftMinutes),
+        computeNowLocalFromDrift(lastDriftMinutes),
+        lastDriftMinutes,
+        true,
+        "Không kết nối được giờ máy chủ, đang tạm dùng độ lệch giờ gần nhất."
+    )
+}

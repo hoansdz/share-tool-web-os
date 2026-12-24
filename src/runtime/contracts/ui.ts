@@ -1,3 +1,4 @@
+import type { EventTarget } from "./event-target";
 import { z } from "zod";
 import {
   accordionItemSchema,
@@ -1747,11 +1748,14 @@ export type ToolEvent = {
     | "shortcut"
     | "themechanged"
     | "appresult"
-    | "dialogresult";
+    | "dialogresult"
+    | "asyncresult";
   nodeId: string;
   value?: string;
   /** Cửa sổ phát sinh sự kiện (tùy chọn để tương thích ngược). */
   windowId?: string;
+  /** Widget được bấm trông thế nào trên màn hình lúc đó, để tìm lại khi màn hình đã đổi. */
+  target?: EventTarget;
   seq: number;
 };
 
@@ -1771,10 +1775,19 @@ export const toolEventSchema = z.object({
     "themechanged",
     "appresult",
     "dialogresult",
+    "asyncresult",
   ]),
   nodeId: z.string().min(1).max(64),
   value: z.string().max(100_000).optional(),
   windowId: z.string().min(1).max(128).optional(),
+  target: z
+    .object({
+      face: z.string(),
+      context: z.string().nullable(),
+      index: z.number().int().nonnegative(),
+      shape: z.string(),
+    })
+    .optional(),
   seq: z.number().int().nonnegative(),
 });
 

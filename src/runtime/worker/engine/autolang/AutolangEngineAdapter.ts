@@ -403,7 +403,7 @@ if (__ev.hasEvent) {
     val __evtType = __ev.type + ""
     if (__evtType == "close") {
         __os_app.onClose()
-    } else if (__evtType == "focus" || __evtType == "blur" || __evtType == "openfile" || __evtType == "filechanged" || __evtType == "timer" || __evtType == "shortcut" || __evtType == "themechanged" || __evtType == "appresult" || __evtType == "dialogresult") {
+    } else if (__evtType == "focus" || __evtType == "blur" || __evtType == "openfile" || __evtType == "filechanged" || __evtType == "timer" || __evtType == "shortcut" || __evtType == "themechanged" || __evtType == "appresult" || __evtType == "dialogresult" || __evtType == "asyncresult") {
         if (__evtType == "focus") {
             __os_app.onFocus()
         } else if (__evtType == "blur") {
@@ -420,6 +420,8 @@ if (__ev.hasEvent) {
             __os_app.onThemeChanged()
         } else if (__evtType == "appresult") {
             __os_app.onAppResult(__ev.nodeId + "", __ev.value + "")
+        } else if (__evtType == "asyncresult") {
+            __os_app.onAsyncResult(__ev.nodeId + "", OsAsync.__current())
         } else {
             __os_app.onDialogResult(__ev.nodeId + "", __ev.value + "")
         }

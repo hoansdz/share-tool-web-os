@@ -152,4 +152,18 @@ export const STORE_APPS: readonly StoreApp[] = [
     supportsMobile: true,
     badge: "Autolang",
   },
+  {
+    id: "journal",
+    name: "Nhật ký",
+    author: "WebOS Admin",
+    version: "1.0.0",
+    tagline: "Viết nhật ký mỗi ngày theo số từ tối thiểu, nhận xét, chấm điểm tham khảo và gợi ý viết lại",
+    category: "utility",
+    icon: "notebook",
+    accent: "green",
+    available: true,
+    builtIn: false,
+    supportsMobile: true,
+    badge: "Autolang",
+  },
 ];

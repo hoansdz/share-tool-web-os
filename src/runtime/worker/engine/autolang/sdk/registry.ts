@@ -1,5 +1,6 @@
 import type { AutolangModuleDef } from "../framework/types";
 import { OS_AI } from "./ai";
+import { OS_ASYNC } from "./async";
 import { OS_CLIPBOARD } from "./clipboard";
 import { OS_CLOUD } from "./cloud";
 import { OS_CORE } from "./core";
@@ -19,6 +20,7 @@ import { OS_TIME } from "./time";
 /** Every `os/*` module. To add one: write its file with `defineAutolangModule`, then list it here. */
 export const SDK_MODULES: readonly AutolangModuleDef[] = [
   OS_CORE,
+  OS_ASYNC,
   OS_STORAGE,
   OS_TIME,
   OS_THEME,

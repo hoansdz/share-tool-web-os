@@ -26,6 +26,7 @@ import { checkMobileSupport, isMobileViewport, manifestSupportsMobile } from "@/
 import { queueUserFileUpload, removeFileFromSupabaseUsers } from "@/lib/supabase-storage";
 import { HOME, isInside, joinPath, normalizeFsPath } from "@/lib/path";
 import { validateUiJson, validateUiSchema, type ToolEvent } from "@/runtime/contracts/ui";
+import { describeEventTarget } from "@/runtime/contracts/event-target";
 import { applyUIPatch } from "@/runtime/contracts/ui-patch";
 import type { ToolManifest } from "@/runtime/contracts/manifest";
 import { canAppReadVirtualPath, relativeHomePath, resolveDefaultAppForFile, supportsMultipleInstances } from "@/runtime/shell/file-associations";
@@ -1066,7 +1067,10 @@ export function dispatchToolEvent(
   if (type === "click" || type === "contextmenu") editorChanges.flush(instanceId);
   const seq = (sequences.get(instanceId) ?? 0) + 1;
   sequences.set(instanceId, seq);
-  host.sendEvent({ type, nodeId, value, windowId, seq });
+  const inst = useShellStore.getState().instances[instanceId];
+  const schema = inst && (inst.windowSchemas[windowId] ?? inst.schema);
+  const target = schema ? describeEventTarget(schema, nodeId) : undefined;
+  host.sendEvent({ type, nodeId, value, windowId, seq, ...(target ? { target } : {}) });
 }
 
 export function shutdownAll(): void {

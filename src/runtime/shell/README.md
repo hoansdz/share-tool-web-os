@@ -24,7 +24,7 @@ Vì sao watchdog ở đây: vòng lặp WASM chặn hẳn thread Worker, `termin
 - `requestCloseAllAppWindows(appId)`: đóng mọi cửa sổ của app, hỏi một lần nếu có cửa sổ chưa lưu.
 - `requestUninstallApp(appId)`: hỏi xác nhận rồi gọi `uninstallApp`; trả `false` khi người dùng huỷ hoặc gỡ lỗi. Giao diện phải dùng hàm này, không gọi thẳng `uninstallApp`.
 - Webhook hoặc Telegram không xếp được vào hàng đợi sẽ báo lỗi cho người dùng.
-- `dispatchToolEvent(instanceId, type, nodeId, value)`: tăng `seq`, gửi sang Worker (sandbox) hoặc xử lý theo event bridge của native app.
+- `dispatchToolEvent(instanceId, type, nodeId, value)`: tăng `seq`, gắn `target` mô tả widget đang hiện trên màn hình, gửi sang Worker (sandbox) hoặc xử lý theo event bridge của native app.
 - `shutdownAll()`: dùng cho `pagehide`.
 - `bootstrapShell()`: nạp install records, đăng ký manifest built-in, khởi động shell (native apps + sandbox khi được mở). Khi phiên đã đăng nhập Supabase, shell gọi chạy nền `osFs.syncAndMergeLocalWithSupabase()` sau khi chuyển phạm vi lưu trữ sang tài khoản để tự động kéo dữ liệu cũ từ đám mây, gộp dữ liệu cục bộ chưa có trên tài khoản, sau đó tự động đăng ký lại các ứng dụng cá nhân trong `~/Apps` và đồng bộ danh sách ứng dụng đã cài đặt từ `/home/.webos/installed-apps.json` (gồm cả dấu gỡ app, để app đã gỡ không quay lại).
 - Lỗi của các bước khởi động chạy nền được ghi vào console với tiền tố `Khởi động WebOS`. Không đọc hoặc gộp được `installed-apps.json` thì danh sách này giữ nguyên. Tệp do app lưu mà không đưa được lên đám mây sẽ hiện thông báo.

@@ -397,15 +397,25 @@
   animation: os-spin 700ms linear infinite;
 }
 
-/* Skeleton shimmer */
-@keyframes os-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.48; }
+/* Skeleton shimmer: a highlight fixed to the viewport, so all blocks on screen share one sweep. */
+@keyframes os-shimmer {
+  from { background-position: 100vw 0; }
+  to { background-position: -100vw 0; }
 }
 .os-skeleton {
-  background: var(--os-theme-secondary);
+  --os-skeleton-base: color-mix(in srgb, var(--os-theme-text) 9%, var(--os-theme-surface));
+  --os-skeleton-light: color-mix(in srgb, var(--os-theme-text) 3%, var(--os-theme-surface));
+  background: var(--os-skeleton-base)
+    linear-gradient(100deg, transparent 35%, var(--os-skeleton-light) 50%, transparent 65%)
+    0 0 / 100vw 100% no-repeat fixed;
   border-radius: 6px;
-  animation: os-pulse 1.4s ease-in-out infinite;
+  animation: os-shimmer 1.6s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .os-skeleton {
+    background: var(--os-skeleton-base);
+    animation: none;
+  }
 }
 
 /* Tooltip */

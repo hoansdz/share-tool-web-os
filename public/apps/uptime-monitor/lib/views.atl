@@ -112,8 +112,15 @@ fun buildSummaryGrid(
 
 fun buildSchedulerStatusCard(schedulerState: String, activeCount: Int, coveragePct: Double, lastSyncMs: Int, nowMs: Int): Widget {
     val isConnected = schedulerState == "Connected"
-    val tone = if (isConnected) Tone.INFO else Tone.WARN
-    val label = if (isConnected) "Đã kết nối Scheduler" else "Scheduler chưa kết nối hoặc chưa triển khai"
+    val isConnecting = schedulerState == "Connecting"
+    val tone = if (isConnected || isConnecting) Tone.INFO else Tone.WARN
+    val label = if (isConnected) {
+        "Đã kết nối Scheduler"
+    } else if (isConnecting) {
+        "Đang kết nối Scheduler"
+    } else {
+        "Scheduler chưa kết nối hoặc chưa triển khai"
+    }
     val covText = if (activeCount > 0) formatPercentValue(coveragePct) else "-"
     val detail = "Monitor đang bật: " + activeCount.toString() + " | Độ phủ 24 giờ: " + covText + " | Cập nhật: " + formatRelativeMs(nowMs, lastSyncMs)
     return Alert(tone = tone, title = label, message = detail)
@@ -172,6 +179,9 @@ fun buildOverviewContent(
                 else -> "#64748b"
             }
 
+            val isChecking = OsAsync.isPending("check:" + mId) || OsAsync.isPending("check-out:" + mId)
+            val isToggling = OsAsync.isPending("pause:" + mId) || OsAsync.isPending("resume:" + mId)
+            val isDeleting = OsAsync.isPending("delete:" + mId) || m.syncStatus == "PENDING_DELETE"
             listNodes.add(
                 Card(
                     title = m.name,
@@ -182,19 +192,19 @@ fun buildOverviewContent(
                             Text("Phản hồi: " + formatDurationMs(m.lastDurationMs)),
                             Text("Uptime 24 giờ: " + uptimeText),
                             Spacer(modifier = Modifier(fill = 1)),
-                            Button(label = "Kiểm tra ngay", size = ButtonSize.SM, tone = ButtonTone.SECONDARY, onClick = {
+                            Button(label = "Kiểm tra ngay", size = ButtonSize.SM, tone = ButtonTone.SECONDARY, disabled = isChecking, loading = isChecking, onClick = {
                                 onCheckNow(mId)
                             }),
                             Button(label = "Chi tiết", size = ButtonSize.SM, tone = ButtonTone.GHOST, onClick = {
                                 onOpenDetail(mId)
                             }),
-                            Button(label = pauseLabel, size = ButtonSize.SM, tone = ButtonTone.GHOST, onClick = {
+                            Button(label = pauseLabel, size = ButtonSize.SM, tone = ButtonTone.GHOST, disabled = isToggling, loading = isToggling, onClick = {
                                 onTogglePause(mId)
                             }),
                             Button(label = "Sửa", size = ButtonSize.SM, tone = ButtonTone.GHOST, onClick = {
                                 onEdit(mId)
                             }),
-                            Button(label = "Xóa", size = ButtonSize.SM, tone = ButtonTone.DANGER, onClick = {
+                            Button(label = "Xóa", size = ButtonSize.SM, tone = ButtonTone.DANGER, disabled = isDeleting, loading = isDeleting, onClick = {
                                 onDelete(mId)
                             })
                         ], gap = 8),
@@ -289,16 +299,18 @@ fun buildMonitorDetailContent(
     val u30Str = if (stats.totalChecks > 0) formatPercentValue(stats.uptime30d) else "-"
     val covStr = formatPercentValue(stats.coveragePercent)
 
+    val isChecking = OsAsync.isPending("check:" + mId) || OsAsync.isPending("check-out:" + mId)
+    val isToggling = OsAsync.isPending("pause:" + mId) || OsAsync.isPending("resume:" + mId)
     return Column([
         Row([
             Button(label = "Quay lại", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = onBack),
             Title(mName, level = 2),
             Badge(label = statusDisplayLabel(mStatus), tone = statusTone(mStatus)),
             Spacer(modifier = Modifier(fill = 1)),
-            Button(label = "Kiểm tra ngay", size = ButtonSize.SM, tone = ButtonTone.PRIMARY, onClick = {
+            Button(label = "Kiểm tra ngay", size = ButtonSize.SM, tone = ButtonTone.PRIMARY, disabled = isChecking, loading = isChecking, onClick = {
                 onCheckNow(mId)
             }),
-            Button(label = pauseLabel, size = ButtonSize.SM, tone = ButtonTone.SECONDARY, onClick = {
+            Button(label = pauseLabel, size = ButtonSize.SM, tone = ButtonTone.SECONDARY, disabled = isToggling, loading = isToggling, onClick = {
                 onTogglePause(mId)
             }),
             Button(label = "Chỉnh sửa", size = ButtonSize.SM, tone = ButtonTone.GHOST, onClick = {
@@ -433,6 +445,8 @@ fun buildSettingsContent(
     settings: UptimeSettings,
     schedulerState: String,
     notifications: Array<NotificationRecord>,
+    reconciling: Bool,
+    cleanupPending: Bool,
     onToggleDegraded: (Bool) -> Void,
     onHealthEndpointChange: (String) -> Void,
     onSaveSettings: () -> Void,
@@ -452,6 +466,12 @@ fun buildSettingsContent(
         i = i - 1
     }
 
+    val connValue = when (schedulerState) {
+        "Connected" -> "Đã kết nối"
+        "Connecting" -> "Đang kết nối"
+        else -> "Chưa kết nối"
+    }
+
     return Column([
         Title("Cài đặt giám sát", level = 2),
         Card("Thông báo và ngưỡng cảnh báo", [
@@ -468,13 +488,13 @@ fun buildSettingsContent(
             ),
             Row([
                 Button(label = "Lưu cài đặt", tone = ButtonTone.PRIMARY, onClick = onSaveSettings),
-                Button(label = "Đồng bộ lại Scheduler", tone = ButtonTone.SECONDARY, onClick = onReconcile),
-                Button(label = "Dọn dẹp lịch sử cũ", tone = ButtonTone.GHOST, onClick = onRunCleanup)
+                Button(label = "Đồng bộ lại Scheduler", tone = ButtonTone.SECONDARY, disabled = reconciling, loading = reconciling, onClick = onReconcile),
+                Button(label = "Dọn dẹp lịch sử cũ", tone = ButtonTone.GHOST, disabled = cleanupPending, loading = cleanupPending, onClick = onRunCleanup)
             ], gap = 8)
         ]),
         Card("Chính sách lưu trữ dữ liệu", [
             Column([
-                KeyValue(label = "Trạng thái kết nối Scheduler", value = schedulerState),
+                KeyValue(label = "Trạng thái kết nối Scheduler", value = connValue),
                 KeyValue(label = "Kết quả kiểm tra chi tiết", value = settings.rawRetentionDays.toString() + " ngày"),
                 KeyValue(label = "Thống kê theo giờ", value = settings.hourlyRetentionDays.toString() + " ngày"),
                 KeyValue(label = "Thống kê theo ngày", value = settings.dailyRetentionDays.toString() + " ngày"),

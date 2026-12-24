@@ -4,6 +4,7 @@ import type { ToolManifest } from "../../contracts/manifest";
 import type { WorkerToShell } from "../../contracts/messages";
 import type { ToolEvent, UISchema } from "../../contracts/ui";
 import { validateUiJson, validateUiSchema } from "../../contracts/ui";
+import { resolveEventTarget } from "../../contracts/event-target";
 import { diffUISchema } from "../../contracts/ui-patch";
 import { AppDataStorage } from "./AppDataStorage";
 import { createProviders, type Providers, type VirtualRequest } from "./providers";
@@ -12,6 +13,7 @@ import { VirtualFileSystem } from "./VirtualFileSystem";
 import { createSchedulerHostBridge } from "./SchedulerHostBridge";
 import { createCloudHostBridge } from "./CloudHostBridge";
 import { createAiHostBridge } from "./AiHostBridge";
+import { AsyncRequests, type AsyncDelivery } from "./async-requests";
 
 interface WorkerHostOptions {
   instanceId: string;
@@ -21,6 +23,8 @@ interface WorkerHostOptions {
   permissions?: Record<string, boolean>;
   incrementalUi?: boolean;
   onTimer?: (id: string) => void;
+  /** A background call finished; `deliver` runs the app once with its result, unless it was replaced. */
+  onAsyncResult?: (deliver: AsyncDelivery) => void;
   post(message: WorkerToShell): void;
 }
 
@@ -55,6 +59,7 @@ export class WorkerHostAPI implements HostAPI {
   readonly scheduler: NonNullable<HostAPI["scheduler"]>;
   readonly cloud: NonNullable<HostAPI["cloud"]>;
   readonly ai: NonNullable<HostAPI["ai"]>;
+  readonly async: AsyncRequests;
   readonly auth: NonNullable<HostAPI["auth"]>;
 
   private readonly manifest: ToolManifest;
@@ -116,6 +121,8 @@ export class WorkerHostAPI implements HostAPI {
       enabled: Boolean(options.manifest.permissions.ai),
       onWait,
     });
+
+    this.async = new AsyncRequests((deliver) => options.onAsyncResult?.(deliver));
 
     this.vfs = new VirtualFileSystem({
       userId: options.userId,
@@ -636,6 +643,14 @@ export class WorkerHostAPI implements HostAPI {
     return path === "" || isPathAllowed(path, fsPermission.paths ?? []);
   }
 
+  /** Aim an event at the widget the person saw; null when that widget has left the main window. */
+  locateEvent(event: ToolEvent): ToolEvent | null {
+    const inMain = !event.windowId || event.windowId === this.instanceId || event.windowId === "main";
+    if (!event.target || !this.lastRenderedSchema || !inMain) return event;
+    const nodeId = resolveEventTarget(this.lastRenderedSchema, event.nodeId, event.target);
+    return nodeId === null ? null : { ...event, nodeId };
+  }
+
   setEvent(event: ToolEvent | null): void {
     this.event = event;
     if (event?.windowId) {
@@ -707,7 +722,7 @@ export class WorkerHostAPI implements HostAPI {
   async shutdown(): Promise<void> {
     this.timer.cancelAll();
     this.vfs.flushAll();
-    await Promise.all([this.vfs.drain(), this.appData.drain()]);
+    await Promise.all([this.vfs.drain(), this.appData.drain(), this.async.shutdown()]);
   }
 
   setThemeSnapshot(snapshot: Partial<typeof this.themeSnapshot>): void {

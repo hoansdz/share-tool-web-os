@@ -9,6 +9,7 @@ import type { HostAPI } from "@/runtime/contracts/host-api";
 import { validateUiJson, validateUiSchema } from "@/runtime/contracts/ui";
 import { applyUIPatch, diffUISchema } from "@/runtime/contracts/ui-patch";
 import { AutolangEngineAdapter } from "@/runtime/worker/engine/autolang/AutolangEngineAdapter";
+import { AsyncRequests } from "@/runtime/worker/host/async-requests";
 
 function loadUptimeMonitorFiles(): Record<string, string> {
   const root = resolve(process.cwd(), "public/apps/uptime-monitor");
@@ -140,6 +141,7 @@ describe("Uptime Monitor Autolang App", () => {
         getHistory: () => "[]",
         getOutput: () => "",
       },
+      async: new AsyncRequests(() => undefined),
     };
 
     const adapter = new AutolangEngineAdapter({
@@ -245,6 +247,7 @@ describe("Uptime Monitor Autolang App", () => {
         expect(modalAfter?.open).toBe(true);
       }
     } finally {
+      await (host.async as AsyncRequests).shutdown();
       adapter.destroy();
     }
   }, 30000);
@@ -301,4 +304,365 @@ main()
       adapter.destroy();
     }
   }, 30000);
+
+  describe("non-blocking async Scheduler flows", () => {
+    const findNode = (node: unknown, pred: (n: Record<string, unknown>) => boolean): Record<string, unknown> | null => {
+      if (!node || typeof node !== "object") return null;
+      const rec = node as Record<string, unknown>;
+      if (pred(rec)) return rec;
+      for (const key of ["root", "body", "topBar", "bottomBar", "children", "footer", "navigation"]) {
+        const val = rec[key];
+        if (Array.isArray(val)) {
+          for (const item of val) {
+            const hit = findNode(item, pred);
+            if (hit) return hit;
+          }
+        } else if (val && typeof val === "object") {
+          const hit = findNode(val, pred);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    };
+
+    async function createHarness(options: {
+      initialMonitors?: Array<Record<string, unknown>>;
+      listImpl?: () => string;
+      getOutputImpl?: (script: string, taskName: string) => string;
+      executeImpl?: (script: string, op: string, name: string) => string;
+      deleteImpl?: (script: string, taskName: string) => boolean;
+      holdList?: boolean;
+      holdCheckOutput?: boolean;
+    } = {}) {
+      const files = loadUptimeMonitorFiles();
+      const manifest = parseManifest(JSON.parse(files["manifest.json"]), "uptime-monitor");
+      const source = files[manifest.entry];
+      const modules: Record<string, string> = {};
+      for (const [k, v] of Object.entries(files)) {
+        if (k === "manifest.json" || k === manifest.entry) continue;
+        modules[k] = v;
+      }
+
+      let renderedSchema = "";
+      let currentEvent: { type: string; nodeId: string; value: string } | null = null;
+      const state = new Map<string, string>();
+      const data = new Map<string, string>();
+      if (options.initialMonitors) {
+        data.set("monitors.json", JSON.stringify(options.initialMonitors));
+      }
+
+      const syncCalls: string[] = [];
+      let releaseList: (() => void) | null = null;
+      let releaseCheckOut: (() => void) | null = null;
+      let chain: Promise<unknown> = Promise.resolve();
+      const pendingDeliveries: Array<Promise<unknown>> = [];
+      let seq = 0;
+
+      const queueWork = <T,>(fn: () => Promise<T>): Promise<T> => {
+        const next = chain.then(fn, fn);
+        chain = next.catch(() => undefined);
+        return next;
+      };
+
+      let adapterRef: AutolangEngineAdapter | null = null;
+
+      const asyncRequests = new AsyncRequests((deliver) => {
+        const p = queueWork(async () => {
+          await deliver(async (id) => {
+            currentEvent = { type: "asyncresult", nodeId: id, value: "" };
+            if (adapterRef) {
+              await adapterRef.dispatchEvent({ seq: ++seq, type: "asyncresult", nodeId: id, value: "" });
+            }
+          });
+        });
+        pendingDeliveries.push(p);
+      });
+
+      const host: HostAPI = {
+        notify: () => undefined,
+        log: () => undefined,
+        app: { launchFile: () => "" },
+        clipboard: { get: () => "", set: () => undefined, clear: () => undefined, hasText: () => false },
+        ui: {
+          render: (json: string) => { renderedSchema = json; },
+          hasEvent: () => (currentEvent ? 1 : 0),
+          eventType: () => currentEvent?.type ?? "",
+          eventNode: () => currentEvent?.nodeId ?? "",
+          eventValue: () => currentEvent?.value ?? "",
+        },
+        state: {
+          has: (key) => state.has(key),
+          keys: () => [...state.keys()],
+          get: (k: string) => state.get(k) ?? "",
+          set: (k: string, v: string) => { state.set(k, v); },
+          remove: (k: string) => { state.delete(k); },
+          clear: () => { state.clear(); },
+        },
+        data: {
+          exists: (p: string) => (data.has(p) ? 1 : 0),
+          readText: (p: string) => data.get(p) ?? "",
+          writeText: (p: string, d: string) => { data.set(p, d); },
+          remove: (p: string) => (data.delete(p) ? 1 : 0),
+          mkdir: () => 1,
+          list: () => "[]",
+          stat: () => "",
+          usage: () => 0,
+          clear: () => { data.clear(); },
+        },
+        fs: {
+          open: () => -1, read: () => "", write: () => 0, flush: () => 0, close: () => undefined,
+          exists: () => 0, readText: () => "", writeText: () => undefined, remove: () => 0,
+          mkdir: () => 0, list: () => "[]", stat: () => "",
+        },
+        net: { fetchJson: () => '{"status":403,"body":""}' },
+        env: { profileJson: () => "{}" },
+        json: { escape: (s: string) => JSON.stringify(s).slice(1, -1) },
+        scheduler: {
+          invoke: () => { syncCalls.push("invoke"); return "stub-id"; },
+          execute: (s, op, name) => {
+            syncCalls.push(`execute:${s}:${op}:${name}`);
+            return options.executeImpl ? options.executeImpl(s, op, name) : (name || "none1");
+          },
+          list: (s) => {
+            syncCalls.push(`list:${s}`);
+            if (options.holdList) {
+              return new Promise<string>((resolve) => {
+                releaseList = () => resolve(options.listImpl ? options.listImpl() : "[]");
+              }) as unknown as string;
+            }
+            return options.listImpl ? options.listImpl() : "[]";
+          },
+          get: (s, name) => { syncCalls.push(`get:${s}:${name}`); return ""; },
+          cancel: (s, name) => { syncCalls.push(`cancel:${s}:${name}`); return true; },
+          restart: (s, name) => { syncCalls.push(`restart:${s}:${name}`); return true; },
+          delete: (s, name) => {
+            syncCalls.push(`delete:${s}:${name}`);
+            return options.deleteImpl ? options.deleteImpl(s, name) : true;
+          },
+          enable: (s, name) => { syncCalls.push(`enable:${s}:${name}`); return true; },
+          disable: (s, name) => { syncCalls.push(`disable:${s}:${name}`); return true; },
+          getLogs: () => { syncCalls.push("getLogs"); return "[]"; },
+          getHistory: () => { syncCalls.push("getHistory"); return "[]"; },
+          getOutput: (s, name) => {
+            syncCalls.push(`getOutput:${s}:${name}`);
+            if (options.holdCheckOutput && name.startsWith("uptime-")) {
+              return new Promise<string>((resolve) => {
+                releaseCheckOut = () => resolve(options.getOutputImpl ? options.getOutputImpl(s, name) : "");
+              }) as unknown as string;
+            }
+            return options.getOutputImpl ? options.getOutputImpl(s, name) : "";
+          },
+        },
+        async: asyncRequests,
+      };
+
+      const adapter = new AutolangEngineAdapter({
+        instanceId: "uptime-async-test",
+        manifest,
+        source,
+        modules,
+        host,
+        setEvent: (ev) => {
+          currentEvent = ev ? { type: ev.type, nodeId: ev.nodeId ?? "", value: ev.value ?? "" } : null;
+        },
+      });
+      adapterRef = adapter;
+
+      const init = await adapter.init();
+      expect(init.ok).toBe(true);
+
+      const drain = async (rounds = 6) => {
+        for (let i = 0; i < rounds; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          await chain;
+          await Promise.allSettled([...pendingDeliveries]);
+        }
+      };
+
+      return {
+        adapter,
+        state,
+        data,
+        syncCalls,
+        schema: () => (renderedSchema ? JSON.parse(renderedSchema) : null),
+        rawSchema: () => renderedSchema,
+        run: () => queueWork(() => adapter.run()),
+        click: (nodeId: string, value = "") =>
+          queueWork(() => adapter.dispatchEvent({ seq: ++seq, type: "click", nodeId, value })),
+        selectNav: (tabId: string) => {
+          const parsed = renderedSchema ? JSON.parse(renderedSchema) : null;
+          const nav = findNode(parsed, (n) => n.type === "adaptivescaffold");
+          return queueWork(() => adapter.dispatchEvent({ seq: ++seq, type: "click", nodeId: String(nav?.id ?? ""), value: tabId }));
+        },
+        drain,
+        releaseList: () => releaseList?.(),
+        releaseCheckOut: () => releaseCheckOut?.(),
+        asyncRequests,
+        destroy: async () => {
+          await asyncRequests.shutdown();
+          adapter.destroy();
+        },
+      };
+    }
+
+    it("does not call scheduler synchronously on constructor or tab click, and switches tab before listAsync answers", async () => {
+      const h = await createHarness({ holdList: true });
+      try {
+        const res = await h.run();
+        expect(res.ok).toBe(true);
+        // Right after run(), listAsync has only been queued; no synchronous scheduler call occurred.
+        expect(h.syncCalls).toEqual([]);
+        expect(h.rawSchema()).toContain("Đang kết nối Scheduler");
+
+        // Switch to Settings tab while sched:list is still pending.
+        const tabRes = await h.selectNav("settings");
+        expect(tabRes.ok).toBe(true);
+        expect(h.rawSchema()).toContain("Cài đặt giám sát");
+        // Wait until AsyncRequests invokes host.scheduler.list in a macrotask.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(h.syncCalls).toEqual(["list:checkMonitor"]);
+
+        h.releaseList();
+        await h.drain();
+        expect(h.rawSchema()).toContain("Scheduler đã kết nối");
+      } finally {
+        await h.destroy();
+      }
+    }, 30000);
+
+    it("applies monitor outputs returned after async refresh", async () => {
+      const monitor = {
+        id: "m1",
+        name: "API Prod",
+        url: "https://example.com/health",
+        method: "GET",
+        intervalSeconds: 60,
+        timeoutSeconds: 10,
+        retryCount: 1,
+        expectedStatusMin: 200,
+        expectedStatusMax: 299,
+        slowThresholdMs: 1000,
+        enabled: true,
+        notifyDown: true,
+        notifyRecovery: true,
+        taskName: "uptime-m1",
+        lastStatus: "PENDING",
+        lastHttpStatus: 0,
+        lastDurationMs: 0,
+        lastCheckedAt: 0,
+        lastError: "",
+        consecutiveFailures: 0,
+        createdAt: 1,
+        updatedAt: 1,
+        syncStatus: "SYNCED",
+      };
+      const outPayload = JSON.stringify({
+        monitorId: "m1",
+        status: "UP",
+        statusCode: 200,
+        durationMs: 123,
+        checkedAt: "2026-12-24T04:00:00Z",
+        attempts: 1,
+        errorType: "",
+        error: "",
+        runId: "run-1",
+        checkedAtMs: Date.now(),
+      });
+      const h = await createHarness({
+        initialMonitors: [monitor],
+        listImpl: () => JSON.stringify([{ taskName: "uptime-m1" }]),
+        getOutputImpl: () => outPayload,
+      });
+      try {
+        await h.run();
+        await h.drain();
+        const savedMonitors = JSON.parse(h.data.get("monitors.json") ?? "[]");
+        expect(savedMonitors).toHaveLength(1);
+        expect(savedMonitors[0].lastStatus).toBe("UP");
+        expect(savedMonitors[0].lastHttpStatus).toBe(200);
+        expect(savedMonitors[0].lastDurationMs).toBe(123);
+        const savedHistory = JSON.parse(h.data.get("history.json") ?? "[]");
+        expect(savedHistory).toHaveLength(1);
+        expect(savedHistory[0].runId).toBe("run-1");
+      } finally {
+        await h.destroy();
+      }
+    }, 30000);
+
+    it("does not resurrect a monitor deleted while a check is pending", async () => {
+      const monitor = {
+        id: "m1",
+        name: "API Delete",
+        url: "https://example.com/health",
+        method: "GET",
+        intervalSeconds: 60,
+        timeoutSeconds: 10,
+        retryCount: 1,
+        expectedStatusMin: 200,
+        expectedStatusMax: 299,
+        slowThresholdMs: 1000,
+        enabled: true,
+        notifyDown: true,
+        notifyRecovery: true,
+        taskName: "uptime-m1",
+        lastStatus: "PENDING",
+        lastHttpStatus: 0,
+        lastDurationMs: 0,
+        lastCheckedAt: 0,
+        lastError: "",
+        consecutiveFailures: 0,
+        createdAt: 1,
+        updatedAt: 1,
+        syncStatus: "SYNCED",
+      };
+      const outPayload = JSON.stringify({
+        monitorId: "m1",
+        status: "UP",
+        statusCode: 200,
+        durationMs: 88,
+        checkedAt: "2026-12-24T04:01:00Z",
+        attempts: 1,
+        errorType: "",
+        error: "",
+        runId: "run-del",
+        checkedAtMs: Date.now(),
+      });
+      const h = await createHarness({
+        initialMonitors: [monitor],
+        listImpl: () => JSON.stringify([{ taskName: "uptime-m1" }]),
+        getOutputImpl: () => outPayload,
+        holdCheckOutput: true,
+      });
+      try {
+        await h.run();
+        await h.drain(2);
+        const deleteBtn = findNode(h.schema(), (n) => n.type === "button" && n.label === "Xóa");
+        expect(deleteBtn).not.toBeNull();
+        await h.click(String(deleteBtn!.id));
+        await h.drain(3);
+        expect(JSON.parse(h.data.get("monitors.json") ?? "[]")).toHaveLength(0);
+
+        // Now let the late check output arrive.
+        h.releaseCheckOut();
+        await h.drain(3);
+        expect(JSON.parse(h.data.get("monitors.json") ?? "[]")).toHaveLength(0);
+        expect(JSON.parse(h.data.get("history.json") ?? "[]")).toHaveLength(0);
+      } finally {
+        await h.destroy();
+      }
+    }, 30000);
+
+    it("shows not connected when listAsync fails", async () => {
+      const h = await createHarness({
+        listImpl: () => { throw new Error("NETWORK_ERROR: offline"); },
+      });
+      try {
+        await h.run();
+        await h.drain();
+        expect(h.rawSchema()).toContain("Scheduler chưa kết nối");
+      } finally {
+        await h.destroy();
+      }
+    }, 30000);
+  });
 });

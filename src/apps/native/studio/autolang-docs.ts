@@ -156,7 +156,7 @@ val escaped = escField("dòng 1")`,
       },
       {
         kind: "paragraph",
-        text: "Class kế thừa Application bắt buộc khai báo constructor() và gọi super() ở đầu, kể cả khi không có state cần khôi phục. Constructor là nơi nạp state/dữ liệu ban đầu trước lần onBuild đầu tiên.",
+        text: "Class kế thừa Application bắt buộc khai báo constructor() và gọi super() ở đầu, kể cả khi không có state cần khôi phục. Cả chương trình chạy lại ở mỗi sự kiện, nên constructor() cũng chạy lại ở mỗi lần bấm. Chỉ đọc OsState hoặc OsData ở đó; gọi mạng thì đặt trong onCreate(), nếu không Build sẽ cảnh báo NETWORK_IN_CONSTRUCTOR.",
       },
       {
         kind: "table",
@@ -165,6 +165,7 @@ val escaped = escField("dòng 1")`,
           ["onCreate()", "Lần chạy đầu tiên, chưa có sự kiện", "Khôi phục state ban đầu, chuẩn bị dữ liệu."],
           ["onBuild(): Widget", "Mỗi lần chạy và sau mỗi sự kiện", "Đọc state/dữ liệu rồi trả cây giao diện mới."],
           ["onEvent(type, nodeId, value)", "Trước onBuild khi có sự kiện", "Xử lý thủ công nếu không dùng callback trực tiếp."],
+          ["onAsyncResult(id: String, result: AsyncResult)", "Khi lệnh *Async có trả lời", "Nhận result.ok, result.text, result.error, result.code theo mã yêu cầu đã gửi."],
           ["onOpenFile(path: String)", "Khi mở tệp", "Khai báo fileAssociations và permissions.fs.read trong manifest để nhận tệp từ mục Mở bằng."],
           ["onFileChanged(path: String)", "Khi tệp thay đổi", "So sánh với bản đang sửa trước khi tải lại."],
           ["onFocus() / onBlur()", "Khi cửa sổ nhận hoặc mất tiêu điểm", "Cập nhật trạng thái hiển thị."],
@@ -206,6 +207,63 @@ class MyApp extends Application {
       {
         kind: "paragraph",
         text: "State của instance được giữ bằng OsState giữa các lần chạy. Dữ liệu bền vững theo app/người dùng nên đặt trong OsData, OsDb hoặc OsFs tùy nhu cầu.",
+      },
+    ],
+  },
+  {
+    id: "goi-mang-nen",
+    title: "Gọi mạng ở nền và trạng thái tải",
+    summary: "Dùng bản *Async của OsCloud, OsScheduler, OsAi để app không đứng khi chờ mạng.",
+    blocks: [
+      {
+        kind: "paragraph",
+        text: "OsCloud, OsScheduler, OsAi và Scheduler.<lịch>(...).start(...) dừng cả app cho tới khi có trả lời. Trong app có giao diện, dùng bản *Async: cùng tên, cùng tham số, thêm requestId ở đầu. Lệnh trả về ngay, giao diện vẽ ngay, kết quả đến ở onAsyncResult. Với lịch của app, dùng Scheduler.<lịch>(...).startAsync(requestId).",
+      },
+      {
+        kind: "code",
+        language: "autolang",
+        code: `@import("os/cloud")
+
+class NotesApp extends Application {
+    var loading: Bool = rememberSaveable("loading", false)
+    var text: String = rememberSaveable("text", "")
+    var error: String = rememberSaveable("error", "")
+
+    constructor() { super() }
+
+    @override
+    fun onCreate() {
+        this.loading = true
+        this.error = ""
+        OsCloud.readTextAsync("load", "notes.txt")
+    }
+
+    @override
+    fun onAsyncResult(id: String, result: AsyncResult) {
+        if (id == "load") {
+            this.loading = false
+            if (result.ok) { this.text = result.text } else { this.error = result.error }
+        }
+    }
+
+    @override
+    fun onBuild(): Widget {
+        if (this.error != "") { return Alert(tone = Tone.ERROR, title = "Không tải được", message = this.error) }
+        if (this.loading && this.text == "") { return Skeleton(lines = 4) }
+        return Text(this.text)
+    }
+}`,
+      },
+      {
+        kind: "bullets",
+        items: [
+          "Chỉ vẽ Skeleton khi mở lần đầu và chưa có dữ liệu nào. Khi quay lại, hiện ngay dữ liệu đã lưu rồi tải lại ở nền.",
+          "Khi lưu hoặc hỏi AI, chỉ báo đang chạy ở nút (loading = true) hoặc vùng kết quả; phần còn lại vẫn dùng được.",
+          "Callback không giữ được tới lúc có trả lời. Đưa ngữ cảnh vào requestId, ví dụ \"day:2026-05-01\", rồi so với ngày đang mở khi kết quả đến.",
+          "Gọi lại cùng requestId: lệnh giống hệt đang chạy thì bỏ qua, lệnh đọc hoặc AI khác thì thay lệnh cũ. Lệnh ghi luôn chạy xong và luôn báo kết quả.",
+          "OsAsync.isPending(id) cho biết lệnh còn chạy; OsAsync.cancel(id) bỏ kết quả. Tối đa 32 lệnh cùng lúc.",
+          "Tệp trong schedule/ không có giao diện nên dùng bản thường.",
+        ],
       },
     ],
   },
@@ -331,7 +389,7 @@ class DemoApp extends Application {
         columns: ["Nhóm", "Widget chuẩn hóa trong Autolang"],
         rows: [
           ["Chữ", "Title(value, level = 1 | 2), Text, Muted"],
-          ["Bố cục", "Row(noWrap, onClick), Column(onClick), Card(subtitle, onClick), Panel, Divider, Grid, Scroll, Collapsible(defaultOpen: Bool), Split(ratio, SplitDirection, minFirstWidth, maxFirstWidth), Stack, Wrap, Center, Align, Box, Expanded, AspectRatio, ResponsiveLayout, AdaptiveScaffold(sidebarFooter, activeBar), Section, StickyHeader, Page"],
+          ["Bố cục", "Row(noWrap, onClick), Column(onClick), Card(subtitle, onClick), Panel, Divider, Grid, Scroll (cao 100–900 px, không bọc cả màn hình vì khung app đã tự cuộn), Collapsible(defaultOpen: Bool), Split(ratio, SplitDirection, minFirstWidth, maxFirstWidth), Stack, Wrap, Center, Align, Box, Expanded, AspectRatio, ResponsiveLayout, AdaptiveScaffold(sidebarFooter, activeBar), Section, StickyHeader, Page"],
           ["Điều hướng", "NavigationItem, Sidebar, NavigationRail, BottomNavigation, Drawer, AppBar, MenuDefinition, MenuBar, SegmentedControl, BreadcrumbItem, Breadcrumb, Pagination, StepItem, Stepper, Tabs, Tab, Tree, TreeNode"],
           ["Hành động", "Button(ButtonTone, ButtonSize, disabled, loading, icon), Icon, IconButton, ButtonGroup, DropdownButton, SplitButton, FloatingActionButton, ToggleButton, Link, Chip(selected, onClick), ActionMenu, Tooltip. items của menu nhận chuỗi thường hoặc MenuItem(id = ...); onSelect của menu nhận chuỗi hoặc id đó"],
           ["Biểu mẫu & nhập liệu", "Input(required, disabled, error, helperText, maxLength, prefixIcon, suffixIcon), TextArea(error, helperText, disabled, readOnly, monospace, dark), Select, Checkbox, Switch, Slider, RadioGroup, DatePicker, TimePicker, NumberInput, PasswordInput, CodeEditor, FilePicker, Form, FormField, SearchBar(shortcut, onShortcut), Autocomplete, ComboBox, MultiSelect, TagInput, ColorPicker, DateRangePicker, Rating, FileDropZone, EditorAction, RichTextEditor(extraActions, trailingActions)"],
@@ -601,7 +659,8 @@ OsFs.writeText("Documents/note.txt", content + "\\nDòng mới")`,
           ["OsTheme","OsTheme.isDark(): Bool\nOsTheme.mode(): String\nOsTheme.primary(): String\nOsTheme.background(): String\nOsTheme.foreground(): String\nOsTheme.accent(): String","Thông tin giao diện hiện tại của WebOS (hiện luôn là light)"],
           ["OsScheduler", "OsScheduler.list(script: String = \"\"): String\nOsScheduler.get(script: String, taskName: String): String\nOsScheduler.cancel(script: String, taskName: String): Bool\nOsScheduler.restart(script: String, taskName: String): Bool\nOsScheduler.delete(script: String, taskName: String): Bool\nOsScheduler.enable(script: String, taskName: String): Bool\nOsScheduler.disable(script: String, taskName: String): Bool\nOsScheduler.getLogs(script: String, taskName: String): String\nOsScheduler.getHistory(script: String, taskName: String): String\nOsScheduler.getOutput(script: String, taskName: String): String", "Xem, hủy, chạy lại và đọc kết quả tác vụ trên máy chủ Scheduler. getOutput trả chuỗi rỗng khi tác vụ chưa có kết quả. Thời gian chờ máy chủ không tính vào timeoutMs, tối đa 60 giây mỗi lượt"],
           ["OsCloud", "OsCloud.writeText(path: String, content: String): Bool\nOsCloud.readText(path: String): String\nOsCloud.writeBase64(path: String, content: String): Bool\nOsCloud.readBase64(path: String): String\nOsCloud.exists(path: String): Bool\nOsCloud.delete(path: String): Bool\nOsCloud.list(path: String = \"\"): String\nOsCloud.size(path: String): Int\nOsCloud.copy(source: String, destination: String): Bool\nOsCloud.move(source: String, destination: String): Bool\nOsCloud.getUsage(): Int\nOsCloud.getQuota(): Int\nOsCloud.set(key: String, value: String): Bool\nOsCloud.get(key: String, defaultValue: String = \"\"): String\nOsCloud.setInt(key: String, value: Int): Bool\nOsCloud.getInt(key: String, defaultValue: Int = 0): Int\nOsCloud.setDouble(key: String, value: Double): Bool\nOsCloud.getDouble(key: String, defaultValue: Double = 0.0): Double\nOsCloud.setBool(key: String, value: Bool): Bool\nOsCloud.getBool(key: String, defaultValue: Bool = false): Bool\nOsCloud.has(key: String): Bool\nOsCloud.remove(key: String): Bool\nOsCloud.keys(): String", "Kho đám mây riêng của ứng dụng, dùng chung với script lịch, tối đa 200 MB mỗi app và 20 MB mỗi tệp. Cần @import(\"os/cloud\")"],
-          ["OsAi", "OsAi.ask(prompt: String, system: String = \"\", maxTokens: Int = 0): String\nOsAi.askJson(prompt: String, system: String = \"\", maxTokens: Int = 0): String\nOsAi.remaining(): Int", "Gọi AI qua máy chủ. Cần @import(\"os/ai\") và quyền ai (manifest ứng dụng permissions.ai: true; lịch \"ai\"). Mặc định 50 lượt/ngày (tính trước khi gửi, gồm cả retry), tối đa 24000 ký tự prompt + system. Trong ứng dụng, lời gọi chặn tạm thời và tổng thời gian chờ mạng tối đa 60 giây mỗi lượt chạy (vượt mức sẽ dừng ứng dụng, không bắt được bằng try/catch). Văn bản gửi tới nhà cung cấp AI đã cấu hình."],
+          ["OsAsync", "OsAsync.isPending(requestId: String): Bool\nOsAsync.cancel(requestId: String): Void", "Theo dõi hoặc bỏ lệnh *Async đang chạy; luôn có sẵn, không cần @import. Lệnh ghi đã gửi vẫn hoàn tất sau cancel."],
+          ["OsAi", "OsAi.ask(prompt: String, system: String = \"\", maxTokens: Int = 0): String\nOsAi.askJson(prompt: String, system: String = \"\", maxTokens: Int = 0): String\nOsAi.remaining(): Int", "Gọi AI qua máy chủ. Cần @import(\"os/ai\") và quyền ai (manifest ứng dụng permissions.ai: true; lịch \"ai\"). Mặc định 50 lượt/ngày (tính trước khi gửi, gồm cả retry), tối đa 24000 ký tự prompt + system. Trong ứng dụng, dùng askAsync/askJsonAsync (nhận kết quả ở onAsyncResult); bản thường dừng cả ứng dụng và tổng thời gian chờ mạng tối đa 60 giây mỗi lượt chạy (vượt mức sẽ dừng ứng dụng, không bắt được bằng try/catch). Văn bản gửi tới nhà cung cấp AI đã cấu hình."],
         ],
       },
       {
@@ -610,6 +669,7 @@ OsFs.writeText("Documents/note.txt", content + "\\nDòng mới")`,
         rows: [
           ["FsEntry","path: String, kind: String, size: Int, updatedAt: Int"],
           ["GrepHit","path: String, line: Int, text: String"],
+          ["AsyncResult", "ok: Bool, text: String, error: String, code: String"],
           ["TextStats","lines: Int, words: Int, chars: Int, bytes: Int"],
           ["ReplaceResult","text: String, count: Int"],
           ["EventInfo","hasEvent: Bool, type: String, nodeId: String, value: String"],

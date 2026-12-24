@@ -36,6 +36,12 @@ App chỉ hiển thị/mở được trên điện thoại khi manifest khai bá
 - API chuẩn cho QuickJS: đối tượng `os.*` (`os.state`, `os.fs`, `os.net`, `os.notify`, `os.data`, `os.env`, `os.app`, `os.window`, `os.dialog`, ...), `console` nối vào log của app và widget callback trực tiếp (`onClick`, `onChange`, `onSelect`). Không có DOM, `fetch` thật, `localStorage`, `std`, `require`, `process`.
 - Thử: `+1`, `Ghi tệp` → tạo `quickjs-demo.txt` trong `~/`, `GET /status` → fixture 200 từ `api.demo.local`.
 
+## App 4 — `journal` (Nhật ký hằng ngày)
+
+- Quyền: `ui`, `notifications`, `cloud: { read: true, write: true }`, `ai: true`; không dùng `fs`, không mở `net`.
+- Cấu trúc: `shared/models.atl`, `lib/clock.atl` (giờ máy chủ từ `clock.txt`), `lib/store.atl` (lưu `OsCloud` + bản nháp cục bộ `OsData` + kiểm tra xung đột `revision` + dựng lại `index.json`), `lib/review.atl` (`OsAi.askJsonAsync` tối đa 1 lần mỗi lượt bấm, chuẩn hóa trường thiếu và điểm 0..9 bước 0.5), `lib/views.atl` (**Hôm nay**, **Lịch**, **Tiến bộ**, **Cài đặt**), `main.atl`.
+- Khóa bài theo ngày (chỉ sửa được hôm nay theo giờ máy chủ, chuyển ngày hai chiều không trộn bài cũ sang ngày mới), giữ độ lệch giờ gần nhất khi mất kết nối, xử lý xung đột phiên bản cả ngày hiện tại lẫn bản nháp ngày cũ mà không ghi đè cưỡng bức, và gọi đám mây lẫn AI ở nền (`*Async` + `onAsyncResult`), có gói `journal.webos-project.json`.
+
 ## Viết app mới — checklist
 
 1. `manifest.json`: `id` slug, `engine` (`"autolang"` hoặc `"quickjs"`), `entry` (`main.atl` / `main.js`), `supportsMobile` (đặt `true` nếu giao diện dùng được trên điện thoại), `limits` (RAM 16–32 MB, opcode 2 M, timeout 3000–4000 ms là mặc định hợp lý), `ui` (width/height/minWidth/minHeight), chỉ khai báo quyền thật sự dùng.

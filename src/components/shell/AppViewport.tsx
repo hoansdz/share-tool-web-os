@@ -58,6 +58,20 @@ class AppErrorBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 }
 
+/** Page outline shown until an app draws its first screen. */
+function AppLoading({ label }: { label: string }) {
+  return (
+    <div data-webos-loading role="status" className="flex h-full flex-col gap-4 overflow-hidden p-5">
+      <span className="sr-only">{label}</span>
+      <div className="os-skeleton h-6 w-2/5 shrink-0" aria-hidden />
+      <div className="os-skeleton h-28 w-full shrink-0 rounded-xl" aria-hidden />
+      <div className="os-skeleton h-3.5 w-full shrink-0" aria-hidden />
+      <div className="os-skeleton h-3.5 w-11/12 shrink-0" aria-hidden />
+      <div className="os-skeleton h-3.5 w-2/3 shrink-0" aria-hidden />
+    </div>
+  );
+}
+
 export const AppViewport = memo(function AppViewport({ instanceId }: { instanceId: string }) {
   const win = useShellStore((state) => state.windows[instanceId]);
   const ownerInstanceId = win?.instanceId ?? instanceId;
@@ -155,20 +169,14 @@ export const AppViewport = memo(function AppViewport({ instanceId }: { instanceI
         <AppErrorBoundary key={`${instanceId}:${appId}`} instanceId={instanceId} appId={appId}>
           {NativeApp ? (
             <Suspense
-              fallback={
-                <div data-webos-loading className="flex h-full items-center justify-center font-mono text-[11px] text-[var(--os-muted)]">
-                  Đang mở ứng dụng...
-                </div>
-              }
+              fallback={<AppLoading label="Đang mở ứng dụng" />}
             >
               <NativeApp cliAppId={cli ? appId : undefined} instanceId={instanceId} launchPath={launchPath} />
             </Suspense>
           ) : schema ? (
             <SchemaRenderer instanceId={instanceId} schema={schema} allowedOrigins={allowedOrigins} />
           ) : (
-            <div data-webos-loading className="flex h-full items-center justify-center gap-2 font-mono text-[11px] text-[var(--os-muted)]">
-              {status === "booting" ? "Đang nạp runtime..." : "Đang chờ giao diện từ ứng dụng..."}
-            </div>
+            <AppLoading label={status === "booting" ? "Đang nạp runtime" : "Đang chờ giao diện từ ứng dụng"} />
           )}
         </AppErrorBoundary>
       )}

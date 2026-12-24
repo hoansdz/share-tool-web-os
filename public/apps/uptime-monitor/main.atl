@@ -17,8 +17,14 @@ class UptimeMonitorApp extends Application {
     var incidents: Array<IncidentRecord> = []
     var notifications: Array<NotificationRecord> = []
     var settings: UptimeSettings = defaultUptimeSettings()
-    var schedulerState: String = "Disconnected"
-    var lastSyncMs: Int = 0
+    var schedulerState: String = rememberSaveable("schedulerState", "Connecting")
+    var lastSyncMs: Int = rememberSaveable("lastSyncMs", 0)
+    var outQueue: String[] = rememberSaveable("outQueue", [])
+    var outInFlight: String[] = rememberSaveable("outInFlight", [])
+    var reconciling: Bool = rememberSaveable("reconciling", false)
+    var reconcilePending: String[] = rememberSaveable("reconcilePending", [])
+    var reconcileSynced: Int = rememberSaveable("reconcileSynced", 0)
+    var reconcileDeleted: Int = rememberSaveable("reconcileDeleted", 0)
     var statusNotice: String = ""
 
     // Add/Edit modal state
@@ -46,8 +52,6 @@ class UptimeMonitorApp extends Application {
         this.incidents = loadIncidents()
         this.notifications = loadNotifications()
         this.settings = loadSettings()
-        this.schedulerState = checkSchedulerConnection()
-        this.lastSyncMs = OsTime.now()
         this.restoreUiState()
     }
 
@@ -147,6 +151,7 @@ class UptimeMonitorApp extends Application {
     fun onCreate() {
         OsWindow.setTitle("Uptime Monitor")
         OsTimer.setInterval("refresh_tick", 30000)
+        this.refreshState()
     }
 
     @override
@@ -156,46 +161,459 @@ class UptimeMonitorApp extends Application {
         }
     }
 
-    fun refreshState(): Void {
-        this.schedulerState = checkSchedulerConnection()
-        this.lastSyncMs = OsTime.now()
-        this.syncLatestOutputsFromScheduler()
+    fun removeFromList(items: String[], target: String): String[] {
+        var next: String[] = []
+        for (item in items) {
+            if (item != target) {
+                next.add(item)
+            }
+        }
+        return next
     }
 
-    fun syncLatestOutputsFromScheduler(): Void {
-        if (this.schedulerState != "Connected") {
+    fun refreshState(): Void {
+        OsScheduler.listAsync("sched:list", "checkMonitor")
+    }
+
+    fun pumpOutputQueue(): Void {
+        var active: String[] = []
+        for (id in this.outInFlight) {
+            if (OsAsync.isPending("out:" + id)) {
+                active.add(id)
+            }
+        }
+        var queue = this.outQueue
+        while (active.size() < 8 && queue.size() > 0) {
+            val mid = queue[0]
+            var rest: String[] = []
+            var k: Int = 1
+            while (k < queue.size()) {
+                rest.add(queue[k])
+                k = k + 1
+            }
+            queue = rest
+            val idx = this.findMonitorIndex(mid)
+            if (idx >= 0) {
+                val m = this.monitors[idx]
+                if (m.syncStatus != "PENDING_DELETE" && m.lastStatus != "PENDING_DELETE") {
+                    active.add(mid)
+                    OsScheduler.getOutputAsync("out:" + mid, "checkMonitor", m.taskName)
+                }
+            }
+        }
+        this.outInFlight = active
+        this.outQueue = queue
+    }
+
+    fun applyOutputPayload(monitorId: String, rawOut: String, manualFallback: Bool): Void {
+        if (rawOut == "") {
             return
         }
-        var changed: Bool = false
-        val nowMs = OsTime.now()
-        var i: Int = 0
-        while (i < this.monitors.size()) {
-            val m = this.monitors[i]
-            if (m.syncStatus == "PENDING_DELETE" || m.lastStatus == "PENDING_DELETE") {
-                i = i + 1
-                continue
+        val idx = this.findMonitorIndex(monitorId)
+        if (idx < 0) {
+            return
+        }
+        val m = this.monitors[idx]
+        if (m.syncStatus == "PENDING_DELETE" || m.lastStatus == "PENDING_DELETE") {
+            return
+        }
+        try {
+            val out = Json.decodeFromString<ScheduleCheckOutput>(rawOut)
+            val nowMs = OsTime.now()
+            val outRunId = if (out.runId != "") {
+                out.runId
+            } else if (out.checkedAt != "") {
+                out.checkedAt
+            } else if (manualFallback) {
+                "manual-" + nowMs.toString()
+            } else {
+                ""
             }
-            try {
-                val rawOut = OsScheduler.getOutput("checkMonitor", m.taskName)
-                if (rawOut != "") {
-                    val out = Json.decodeFromString<ScheduleCheckOutput>(rawOut)
-                    val outRunId = if (out.runId != "") out.runId else out.checkedAt
-                    val outCheckedAtMs = if (out.checkedAtMs > 0) out.checkedAtMs else nowMs
-                    if (outRunId != "" && !this.hasHistoryRun(m.id, outRunId)) {
-                        this.applyCheckResult(i, outRunId, out.status, out.statusCode, out.durationMs, out.attempts, out.errorType, out.error, outCheckedAtMs)
-                        changed = true
+            val outCheckedAtMs = if (out.checkedAtMs > 0) out.checkedAtMs else nowMs
+            if (outRunId != "" && !this.hasHistoryRun(monitorId, outRunId)) {
+                this.applyCheckResult(idx, outRunId, out.status, out.statusCode, out.durationMs, out.attempts, out.errorType, out.error, outCheckedAtMs)
+                saveMonitors(this.monitors)
+                saveHistory(this.history)
+                saveIncidents(this.incidents)
+                saveNotifications(this.notifications)
+            }
+        } catch (e) {
+            // Skip malformed or unavailable output
+        }
+    }
+
+    fun cancelPendingTest(): Void {
+        OsAsync.cancel("test")
+        OsAsync.cancel("test-out")
+    }
+
+    fun finishReconcileIfDone(): Void {
+        if (this.reconcilePending.size() > 0) {
+            return
+        }
+        this.reconciling = false
+        this.lastSyncMs = OsTime.now()
+        val extra = if (this.reconcileDeleted > 0) " · Đã xóa " + this.reconcileDeleted.toString() + " lịch chờ xóa." else ""
+        this.statusNotice = "Đã đồng bộ " + this.reconcileSynced.toString() + "/" + this.monitors.size().toString() + " monitor với Scheduler" + extra
+        Os.notify(this.statusNotice, Tone.INFO)
+        this.persistUiState()
+    }
+
+    fun settleScheduleResult(monitorId: String, ok: Bool): Void {
+        val idx = this.findMonitorIndex(monitorId)
+        if (idx < 0) {
+            return
+        }
+        val m = this.monitors[idx]
+        if (m.syncStatus == "PENDING_DELETE" || m.lastStatus == "PENDING_DELETE") {
+            return
+        }
+        val wasCreate = m.syncStatus == "PENDING_CREATE"
+        if (ok) {
+            this.schedulerState = "Connected"
+            m.syncStatus = "SYNCED"
+            this.monitors[idx] = m
+            saveMonitors(this.monitors)
+            if (wasCreate) {
+                this.statusNotice = "Đã tạo monitor và đăng ký lịch trên Scheduler."
+                Os.notify("Đã thêm monitor " + m.name, Tone.INFO)
+            } else {
+                this.statusNotice = "Đã cập nhật monitor và lịch chạy trên Scheduler."
+                Os.notify("Đã cập nhật " + m.name, Tone.INFO)
+            }
+        } else {
+            m.syncStatus = "PENDING_UPDATE"
+            this.monitors[idx] = m
+            saveMonitors(this.monitors)
+            if (wasCreate) {
+                this.statusNotice = "Đã lưu monitor. Scheduler chưa kết nối nên lịch sẽ được đồng bộ lại sau."
+            } else {
+                this.statusNotice = "Đã lưu thay đổi cục bộ, nhưng chưa đồng bộ được lịch mới lên Scheduler Server."
+                Os.notify(this.statusNotice, Tone.WARN)
+            }
+        }
+        this.persistUiState()
+    }
+
+    @override
+    fun onAsyncResult(id: String, result: AsyncResult) {
+        if (id == "sched:list") {
+            if (result.ok && result.text != "") {
+                this.schedulerState = "Connected"
+                this.lastSyncMs = OsTime.now()
+                var queue: String[] = []
+                for (m in this.monitors) {
+                    if (m.syncStatus != "PENDING_DELETE" && m.lastStatus != "PENDING_DELETE") {
+                        queue.add(m.id)
                     }
                 }
-            } catch (e) {
-                // Skip monitors whose output is not yet available
+                this.outQueue = queue
+                this.pumpOutputQueue()
+            } else {
+                this.schedulerState = "Disconnected"
+                this.outQueue = []
             }
-            i = i + 1
+            return
         }
-        if (changed) {
-            saveMonitors(this.monitors)
-            saveHistory(this.history)
-            saveIncidents(this.incidents)
-            saveNotifications(this.notifications)
+
+        if (id.startsWith("out:")) {
+            val mid = id.substring(4, id.length())
+            this.outInFlight = this.removeFromList(this.outInFlight, mid)
+            if (result.ok && result.text != "") {
+                this.applyOutputPayload(mid, result.text, false)
+            }
+            this.pumpOutputQueue()
+            return
+        }
+
+        if (id.startsWith("schedule:")) {
+            val mid = id.substring(9, id.length())
+            val idx = this.findMonitorIndex(mid)
+            if (idx < 0) {
+                return
+            }
+            val m = this.monitors[idx]
+            if (m.syncStatus == "PENDING_DELETE" || m.lastStatus == "PENDING_DELETE") {
+                return
+            }
+            if (result.ok) {
+                if (!m.enabled) {
+                    pauseMonitorTaskAsync("schedule-disable:" + mid, m.taskName)
+                    return
+                }
+                this.settleScheduleResult(mid, true)
+            } else {
+                this.settleScheduleResult(mid, false)
+            }
+            return
+        }
+
+        if (id.startsWith("schedule-disable:")) {
+            val mid = id.substring(17, id.length())
+            this.settleScheduleResult(mid, result.ok && result.text != "false")
+            return
+        }
+
+        if (id.startsWith("check:")) {
+            val mid = id.substring(6, id.length())
+            val idx = this.findMonitorIndex(mid)
+            if (idx < 0) {
+                return
+            }
+            val m = this.monitors[idx]
+            if (m.syncStatus == "PENDING_DELETE" || m.lastStatus == "PENDING_DELETE") {
+                return
+            }
+            if (result.ok) {
+                val taskName = if (result.text != "") result.text else m.taskName
+                OsScheduler.getOutputAsync("check-out:" + mid, "checkMonitor", taskName)
+            } else {
+                val detail = result.error.trim()
+                val message = if (detail != "") "Scheduler chưa sẵn sàng: " + detail else "Scheduler chưa sẵn sàng"
+                this.statusNotice = message
+                Os.notify(message, Tone.WARN)
+                this.persistUiState()
+            }
+            return
+        }
+
+        if (id.startsWith("check-out:")) {
+            val mid = id.substring(10, id.length())
+            if (result.ok && result.text != "") {
+                this.applyOutputPayload(mid, result.text, true)
+            }
+            return
+        }
+
+        if (id.startsWith("pause:")) {
+            val mid = id.substring(6, id.length())
+            val idx = this.findMonitorIndex(mid)
+            if (idx < 0) {
+                return
+            }
+            val m = this.monitors[idx]
+            if (m.syncStatus == "PENDING_DELETE" || m.lastStatus == "PENDING_DELETE") {
+                return
+            }
+            if (result.ok && result.text == "true") {
+                m.enabled = false
+                m.lastStatus = "PAUSED"
+                m.syncStatus = "SYNCED"
+                m.updatedAt = OsTime.now()
+                this.monitors[idx] = m
+                saveMonitors(this.monitors)
+                this.statusNotice = "Đã tạm dừng " + m.name + "."
+            } else {
+                this.statusNotice = "Không thể tạm dừng " + m.name + " trên Scheduler. Vui lòng thử lại."
+                Os.notify(this.statusNotice, Tone.WARN)
+            }
+            this.persistUiState()
+            return
+        }
+
+        if (id.startsWith("resume:")) {
+            val mid = id.substring(7, id.length())
+            val idx = this.findMonitorIndex(mid)
+            if (idx < 0) {
+                return
+            }
+            val m = this.monitors[idx]
+            if (m.syncStatus == "PENDING_DELETE" || m.lastStatus == "PENDING_DELETE") {
+                return
+            }
+            if (result.ok && result.text == "true") {
+                m.enabled = true
+                m.lastStatus = "PENDING"
+                m.syncStatus = "SYNCED"
+                m.updatedAt = OsTime.now()
+                this.monitors[idx] = m
+                saveMonitors(this.monitors)
+                this.statusNotice = "Đã tiếp tục giám sát " + m.name + "."
+            } else {
+                this.statusNotice = "Không thể tiếp tục " + m.name + " trên Scheduler. Vui lòng thử lại."
+                Os.notify(this.statusNotice, Tone.WARN)
+            }
+            this.persistUiState()
+            return
+        }
+
+        if (id.startsWith("delete:")) {
+            val mid = id.substring(7, id.length())
+            val idx = this.findMonitorIndex(mid)
+            if (idx < 0) {
+                return
+            }
+            val removed = this.monitors[idx]
+            if (result.ok && result.text == "true") {
+                var nextMonitors: Array<MonitorConfig> = []
+                for (m in this.monitors) {
+                    if (m.id != mid) {
+                        nextMonitors.add(m)
+                    }
+                }
+                this.monitors = nextMonitors
+                saveMonitors(this.monitors)
+                if (this.selectedMonitorId == mid) {
+                    this.selectedMonitorId = ""
+                    this.activeTab = "overview"
+                }
+                this.statusNotice = "Đã xóa monitor " + removed.name + "."
+            } else {
+                removed.enabled = false
+                removed.syncStatus = "PENDING_DELETE"
+                removed.updatedAt = OsTime.now()
+                this.monitors[idx] = removed
+                saveMonitors(this.monitors)
+                this.statusNotice = "Chưa xóa được lịch trên Scheduler Server. " + removed.name + " được giữ ở trạng thái chờ xóa (PENDING_DELETE) để thử lại."
+                Os.notify(this.statusNotice, Tone.WARN)
+            }
+            this.persistUiState()
+            return
+        }
+
+        if (id == "test") {
+            if (!this.editorOpen) {
+                return
+            }
+            if (result.ok) {
+                if (result.text != "") {
+                    OsScheduler.getOutputAsync("test-out", "checkMonitor", result.text)
+                } else {
+                    this.testResultText = "Đã gửi yêu cầu kiểm tra kết nối tới Scheduler Server. Nhấn Lưu để tạo lịch giám sát."
+                    this.persistUiState()
+                }
+            } else {
+                this.testResultText = "Không thể kết nối Scheduler Server để kiểm tra URL."
+                this.persistUiState()
+            }
+            return
+        }
+
+        if (id == "test-out") {
+            if (!this.editorOpen) {
+                return
+            }
+            if (result.ok && result.text != "") {
+                try {
+                    val res = Json.decodeFromString<ScheduleCheckOutput>(result.text)
+                    if (res.status == "UP" || res.status == "DEGRADED") {
+                        this.testResultText = "Kết nối thành công từ Scheduler Server · HTTP " + res.statusCode.toString() + " · " + formatDurationMs(res.durationMs)
+                    } else {
+                        this.testResultText = "Kết nối thất bại (" + res.status + "): " + res.error
+                    }
+                } catch (e) {
+                    this.testResultText = "Không thể kết nối Scheduler Server để kiểm tra URL."
+                }
+            } else {
+                this.testResultText = "Không thể kết nối Scheduler Server để kiểm tra URL."
+            }
+            this.persistUiState()
+            return
+        }
+
+        if (id == "cleanup") {
+            this.statusNotice = if (result.ok) {
+                "Đã lên lịch dọn dẹp dữ liệu hằng ngày trên Scheduler."
+            } else {
+                "Scheduler chưa kết nối để lên lịch dọn dẹp."
+            }
+            this.persistUiState()
+            return
+        }
+
+        if (id == "reconcile:list") {
+            if (result.ok && result.text != "") {
+                this.schedulerState = "Connected"
+                this.lastSyncMs = OsTime.now()
+            } else {
+                this.schedulerState = "Disconnected"
+            }
+            var pending: String[] = []
+            for (m in this.monitors) {
+                if (m.syncStatus == "PENDING_DELETE" || m.lastStatus == "PENDING_DELETE") {
+                    val key = "reconcile-del:" + m.id
+                    pending.add(key)
+                    removeMonitorTaskAsync(key, m.taskName)
+                } else {
+                    val key = "reconcile-sched:" + m.id
+                    pending.add(key)
+                    scheduleMonitorTaskAsync(key, m)
+                }
+            }
+            this.reconcilePending = pending
+            this.finishReconcileIfDone()
+            return
+        }
+
+        if (id.startsWith("reconcile-del:")) {
+            val mid = id.substring(14, id.length())
+            this.reconcilePending = this.removeFromList(this.reconcilePending, id)
+            val idx = this.findMonitorIndex(mid)
+            if (idx >= 0 && result.ok && result.text == "true") {
+                var remaining: Array<MonitorConfig> = []
+                for (m in this.monitors) {
+                    if (m.id != mid) {
+                        remaining.add(m)
+                    }
+                }
+                this.monitors = remaining
+                saveMonitors(this.monitors)
+                this.reconcileDeleted = this.reconcileDeleted + 1
+            }
+            this.finishReconcileIfDone()
+            return
+        }
+
+        if (id.startsWith("reconcile-sched:")) {
+            val mid = id.substring(16, id.length())
+            this.reconcilePending = this.removeFromList(this.reconcilePending, id)
+            val idx = this.findMonitorIndex(mid)
+            if (idx >= 0) {
+                val m = this.monitors[idx]
+                if (m.syncStatus != "PENDING_DELETE" && m.lastStatus != "PENDING_DELETE") {
+                    if (result.ok) {
+                        if (!m.enabled) {
+                            val dKey = "reconcile-disable:" + mid
+                            val nextPending = this.reconcilePending
+                            nextPending.add(dKey)
+                            this.reconcilePending = nextPending
+                            pauseMonitorTaskAsync(dKey, m.taskName)
+                            return
+                        }
+                        m.syncStatus = "SYNCED"
+                        this.monitors[idx] = m
+                        saveMonitors(this.monitors)
+                        this.reconcileSynced = this.reconcileSynced + 1
+                    } else {
+                        m.syncStatus = "SYNC_FAILED"
+                        this.monitors[idx] = m
+                        saveMonitors(this.monitors)
+                    }
+                }
+            }
+            this.finishReconcileIfDone()
+            return
+        }
+
+        if (id.startsWith("reconcile-disable:")) {
+            val mid = id.substring(18, id.length())
+            this.reconcilePending = this.removeFromList(this.reconcilePending, id)
+            val idx = this.findMonitorIndex(mid)
+            if (idx >= 0) {
+                val m = this.monitors[idx]
+                if (m.syncStatus != "PENDING_DELETE" && m.lastStatus != "PENDING_DELETE") {
+                    if (result.ok && result.text != "false") {
+                        m.syncStatus = "SYNCED"
+                        this.reconcileSynced = this.reconcileSynced + 1
+                    } else {
+                        m.syncStatus = "SYNC_FAILED"
+                    }
+                    this.monitors[idx] = m
+                    saveMonitors(this.monitors)
+                }
+            }
+            this.finishReconcileIfDone()
+            return
         }
     }
 
@@ -391,35 +809,23 @@ class UptimeMonitorApp extends Application {
         val expMax = this.parseIntSafe(this.formExpectedMax, 299)
         val slowMs = this.parseIntSafe(this.formSlowThreshold, 3000)
 
-        try {
-            val testUrl = this.formUrl.trim()
-            val testMethod = this.formMethod
-            val testName = if (this.formName.trim() != "") this.formName.trim() else "Test"
-            val self = this
-            Scheduler.checkMonitor(
-                monitorId = "test-connection",
-                url = testUrl,
-                method = testMethod,
-                timeoutSeconds = timeoutSec,
-                retryCount = 0,
-                expectedStatusMin = expMin,
-                expectedStatusMax = expMax,
-                slowThresholdMs = slowMs,
-                monitorName = testName,
-                testOnly = true
-            ).start { res ->
-                if (res.status == "UP" || res.status == "DEGRADED") {
-                    self.testResultText = "Kết nối thành công từ Scheduler Server · HTTP " + res.statusCode.toString() + " · " + formatDurationMs(res.durationMs)
-                } else {
-                    self.testResultText = "Kết nối thất bại (" + res.status + "): " + res.error
-                }
-            }
-            if (this.testResultText == "") {
-                this.testResultText = "Đã gửi yêu cầu kiểm tra kết nối tới Scheduler Server. Nhấn Lưu để tạo lịch giám sát."
-            }
-        } catch (e) {
-            this.testResultText = "Không thể kết nối Scheduler Server để kiểm tra URL."
-        }
+        val testUrl = this.formUrl.trim()
+        val testMethod = this.formMethod
+        val testName = if (this.formName.trim() != "") this.formName.trim() else "Test"
+        this.cancelPendingTest()
+        Scheduler.checkMonitor(
+            monitorId = "test-connection",
+            url = testUrl,
+            method = testMethod,
+            timeoutSeconds = timeoutSec,
+            retryCount = 0,
+            expectedStatusMin = expMin,
+            expectedStatusMax = expMax,
+            slowThresholdMs = slowMs,
+            monitorName = testName,
+            testOnly = true
+        ).startAsync("test")
+        this.testResultText = "Đang gửi yêu cầu kiểm tra kết nối tới Scheduler Server..."
         this.persistUiState()
     }
 
@@ -470,18 +876,13 @@ class UptimeMonitorApp extends Application {
                 "",
                 0,
                 nowMs,
-                nowMs
+                nowMs,
+                "PENDING_CREATE"
             )
             this.monitors.add(created)
             saveMonitors(this.monitors)
-            val scheduled = scheduleMonitorTask(created)
-            if (scheduled) {
-                this.schedulerState = "Connected"
-                this.statusNotice = "Đã tạo monitor và đăng ký lịch trên Scheduler."
-            } else {
-                this.statusNotice = "Đã lưu monitor. Scheduler chưa kết nối nên lịch sẽ được đồng bộ lại sau."
-            }
-            Os.notify("Đã thêm monitor " + name, Tone.INFO)
+            scheduleMonitorTaskAsync("schedule:" + newId, created)
+            this.statusNotice = "Đang đồng bộ monitor " + name + " với Scheduler..."
         } else {
             val idx = this.findMonitorIndex(this.editingId)
             if (idx >= 0) {
@@ -498,6 +899,7 @@ class UptimeMonitorApp extends Application {
                 m.enabled = this.formEnabled
                 m.notifyDown = this.formNotifyDown
                 m.notifyRecovery = this.formNotifyRecovery
+                m.syncStatus = "PENDING_UPDATE"
                 m.updatedAt = nowMs
                 if (!m.enabled) {
                     m.lastStatus = "PAUSED"
@@ -506,21 +908,11 @@ class UptimeMonitorApp extends Application {
                 }
                 this.monitors[idx] = m
                 saveMonitors(this.monitors)
-                val scheduled = scheduleMonitorTask(m)
-                if (scheduled) {
-                    m.syncStatus = "SYNCED"
-                    this.schedulerState = "Connected"
-                    this.statusNotice = "Đã cập nhật monitor và lịch chạy trên Scheduler."
-                    Os.notify("Đã cập nhật " + name, Tone.INFO)
-                } else {
-                    m.syncStatus = "PENDING_UPDATE"
-                    this.monitors[idx] = m
-                    saveMonitors(this.monitors)
-                    this.statusNotice = "Đã lưu thay đổi cục bộ, nhưng chưa đồng bộ được lịch mới lên Scheduler Server."
-                    Os.notify(this.statusNotice, Tone.WARN)
-                }
+                scheduleMonitorTaskAsync("schedule:" + m.id, m)
+                this.statusNotice = "Đang đồng bộ thay đổi " + name + " với Scheduler..."
             }
         }
+        this.cancelPendingTest()
         this.editorOpen = false
         this.formError = ""
         this.persistUiState()
@@ -532,53 +924,27 @@ class UptimeMonitorApp extends Application {
             return
         }
         val m = this.monitors[idx]
+        if (m.syncStatus == "PENDING_DELETE" || m.lastStatus == "PENDING_DELETE") {
+            return
+        }
         val mName = m.name
         val mUrl = m.url
         val mMethod = m.method
-        val self = this
-        try {
-            Scheduler.checkMonitor(
-                monitorId = monitorId,
-                url = mUrl,
-                method = mMethod,
-                timeoutSeconds = m.timeoutSeconds,
-                retryCount = m.retryCount,
-                expectedStatusMin = m.expectedStatusMin,
-                expectedStatusMax = m.expectedStatusMax,
-                slowThresholdMs = m.slowThresholdMs,
-                monitorName = mName,
-                testOnly = false
-            ).start { res ->
-                val targetIdx = self.findMonitorIndex(monitorId)
-                if (targetIdx >= 0) {
-                    val syncedAtMs = OsTime.now()
-                    val runId = if (res.runId != "") res.runId else if (res.checkedAt != "") res.checkedAt else "manual-" + syncedAtMs.toString()
-                    val checkedAtMs = if (res.checkedAtMs > 0) res.checkedAtMs else syncedAtMs
-                    self.applyCheckResult(
-                        targetIdx,
-                        runId,
-                        res.status,
-                        res.statusCode,
-                        res.durationMs,
-                        res.attempts,
-                        res.errorType,
-                        res.error,
-                        checkedAtMs
-                    )
-                    saveMonitors(self.monitors)
-                    saveHistory(self.history)
-                    saveIncidents(self.incidents)
-                    saveNotifications(self.notifications)
-                }
-            }
-            this.statusNotice = "Đã gửi lệnh kiểm tra ngay tới Scheduler cho " + mName + "."
-            Os.notify("Đang kiểm tra " + mName, Tone.INFO)
-        } catch (e) {
-            val detail = ("" + e).trim()
-            val message = if (detail != "") "Scheduler chưa sẵn sàng: " + detail else "Scheduler chưa sẵn sàng"
-            this.statusNotice = message
-            Os.notify(message, Tone.WARN)
-        }
+        Scheduler.checkMonitor(
+            monitorId = monitorId,
+            url = mUrl,
+            method = mMethod,
+            timeoutSeconds = m.timeoutSeconds,
+            retryCount = m.retryCount,
+            expectedStatusMin = m.expectedStatusMin,
+            expectedStatusMax = m.expectedStatusMax,
+            slowThresholdMs = m.slowThresholdMs,
+            monitorName = mName,
+            testOnly = false
+        ).startAsync("check:" + monitorId)
+        this.statusNotice = "Đã gửi lệnh kiểm tra ngay tới Scheduler cho " + mName + "."
+        Os.notify("Đang kiểm tra " + mName, Tone.INFO)
+        this.persistUiState()
     }
 
     fun togglePauseMonitor(monitorId: String): Void {
@@ -587,30 +953,14 @@ class UptimeMonitorApp extends Application {
             return
         }
         val m = this.monitors[idx]
-        if (m.enabled) {
-            val paused = pauseMonitorTask(m.taskName)
-            if (!paused) {
-                this.statusNotice = "Không thể tạm dừng " + m.name + " trên Scheduler. Vui lòng thử lại."
-                Os.notify(this.statusNotice, Tone.WARN)
-                return
-            }
-            m.enabled = false
-            m.lastStatus = "PAUSED"
-            this.statusNotice = "Đã tạm dừng " + m.name + "."
-        } else {
-            val resumed = resumeMonitorTask(m.taskName)
-            if (!resumed) {
-                this.statusNotice = "Không thể tiếp tục " + m.name + " trên Scheduler. Vui lòng thử lại."
-                Os.notify(this.statusNotice, Tone.WARN)
-                return
-            }
-            m.enabled = true
-            m.lastStatus = "PENDING"
-            this.statusNotice = "Đã tiếp tục giám sát " + m.name + "."
+        if (m.syncStatus == "PENDING_DELETE" || m.lastStatus == "PENDING_DELETE") {
+            return
         }
-        m.updatedAt = OsTime.now()
-        this.monitors[idx] = m
-        saveMonitors(this.monitors)
+        if (m.enabled) {
+            pauseMonitorTaskAsync("pause:" + monitorId, m.taskName)
+        } else {
+            resumeMonitorTaskAsync("resume:" + monitorId, m.taskName)
+        }
     }
 
     fun deleteMonitor(monitorId: String): Void {
@@ -619,62 +969,22 @@ class UptimeMonitorApp extends Application {
             return
         }
         val removed = this.monitors[idx]
-        val removedRemote = removeMonitorTask(removed.taskName)
-        if (!removedRemote) {
-            removed.enabled = false
-            removed.syncStatus = "PENDING_DELETE"
-            removed.updatedAt = OsTime.now()
-            this.monitors[idx] = removed
-            saveMonitors(this.monitors)
-            this.statusNotice = "Chưa xóa được lịch trên Scheduler Server. " + removed.name + " được giữ ở trạng thái chờ xóa (PENDING_DELETE) để thử lại."
-            Os.notify(this.statusNotice, Tone.WARN)
-            return
-        }
-
-        var nextMonitors: Array<MonitorConfig> = []
-        for (m in this.monitors) {
-            if (m.id != monitorId) {
-                nextMonitors.add(m)
-            }
-        }
-        this.monitors = nextMonitors
+        removed.enabled = false
+        removed.syncStatus = "PENDING_DELETE"
+        removed.updatedAt = OsTime.now()
+        this.monitors[idx] = removed
         saveMonitors(this.monitors)
-
-        if (this.selectedMonitorId == monitorId) {
-            this.selectedMonitorId = ""
-            this.activeTab = "overview"
-        }
-        this.statusNotice = "Đã xóa monitor " + removed.name + "."
+        removeMonitorTaskAsync("delete:" + monitorId, removed.taskName)
+        this.statusNotice = "Đang xóa monitor " + removed.name + " trên Scheduler..."
+        this.persistUiState()
     }
 
     fun reconcileScheduler(): Void {
-        this.schedulerState = checkSchedulerConnection()
-        var synced: Int = 0
-        var deletedPending: Int = 0
-        var remaining: Array<MonitorConfig> = []
-        for (m in this.monitors) {
-            if (m.syncStatus == "PENDING_DELETE" || m.lastStatus == "PENDING_DELETE") {
-                if (removeMonitorTask(m.taskName)) {
-                    deletedPending = deletedPending + 1
-                } else {
-                    remaining.add(m)
-                }
-            } else {
-                if (scheduleMonitorTask(m)) {
-                    m.syncStatus = "SYNCED"
-                    synced = synced + 1
-                } else {
-                    m.syncStatus = "SYNC_FAILED"
-                }
-                remaining.add(m)
-            }
-        }
-        this.monitors = remaining
-        saveMonitors(this.monitors)
-        this.lastSyncMs = OsTime.now()
-        val extra = if (deletedPending > 0) " · Đã xóa " + deletedPending.toString() + " lịch chờ xóa." else ""
-        this.statusNotice = "Đã đồng bộ " + synced.toString() + "/" + this.monitors.size().toString() + " monitor với Scheduler" + extra
-        Os.notify(this.statusNotice, Tone.INFO)
+        this.reconciling = true
+        this.reconcilePending = []
+        this.reconcileSynced = 0
+        this.reconcileDeleted = 0
+        OsScheduler.listAsync("reconcile:list", "checkMonitor")
     }
 
     fun buildMainContent(nowMs: Int): Widget {
@@ -709,6 +1019,8 @@ class UptimeMonitorApp extends Application {
                 this.settings,
                 this.schedulerState,
                 this.notifications,
+                this.reconciling || OsAsync.isPending("reconcile:list"),
+                OsAsync.isPending("cleanup"),
                 onToggleDegraded = { checked ->
                     self.settings.notifyOnDegraded = checked
                 },
@@ -724,8 +1036,9 @@ class UptimeMonitorApp extends Application {
                     self.reconcileScheduler()
                 },
                 onRunCleanup = {
-                    val ok = runCleanupSchedule(self.settings.rawRetentionDays, self.settings.incidentRetentionDays)
-                    self.statusNotice = if (ok) "Đã lên lịch dọn dẹp dữ liệu hằng ngày trên Scheduler." else "Scheduler chưa kết nối để lên lịch dọn dẹp."
+                    runCleanupScheduleAsync("cleanup", self.settings.rawRetentionDays, self.settings.incidentRetentionDays)
+                    self.statusNotice = "Đang gửi lịch dọn dẹp dữ liệu hằng ngày tới Scheduler..."
+                    self.persistUiState()
                 }
             )
         }
@@ -771,13 +1084,17 @@ class UptimeMonitorApp extends Application {
             NavigationItem(id = "settings", label = "Cài đặt")
         ]
 
+        val isRefreshing = OsAsync.isPending("sched:list") || this.outInFlight.size() > 0 || this.outQueue.size() > 0
+        val isReconciling = this.reconciling || OsAsync.isPending("reconcile:list")
+        val isTesting = OsAsync.isPending("test") || OsAsync.isPending("test-out")
+
         val topBar = Toolbar([
             Title("Uptime Monitor", level = 2),
             Spacer(modifier = Modifier(fill = 1)),
-            Button(label = "Làm mới", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = {
+            Button(label = "Làm mới", tone = ButtonTone.GHOST, size = ButtonSize.SM, disabled = isRefreshing, loading = isRefreshing, onClick = {
                 self.refreshState()
             }),
-            Button(label = "Đồng bộ lịch", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = {
+            Button(label = "Đồng bộ lịch", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, disabled = isReconciling, loading = isReconciling, onClick = {
                 self.reconcileScheduler()
             }),
             Button(id = "btn.add.top", label = "Thêm Monitor", tone = ButtonTone.PRIMARY, size = ButtonSize.SM, onClick = {
@@ -786,8 +1103,8 @@ class UptimeMonitorApp extends Application {
         ], gap = 8)
 
         val statusRight = "Cập nhật: " + formatRelativeMs(nowMs, this.lastSyncMs)
-        val dotColor = if (this.schedulerState == "Connected") "#16a34a" else "#d97706"
-        val connLabel = if (this.schedulerState == "Connected") "Scheduler đã kết nối" else "Scheduler chưa kết nối"
+        val dotColor = if (this.schedulerState == "Connected") "#16a34a" else if (this.schedulerState == "Connecting") "#64748b" else "#d97706"
+        val connLabel = if (this.schedulerState == "Connected") "Scheduler đã kết nối" else if (this.schedulerState == "Connecting") "Đang kết nối Scheduler" else "Scheduler chưa kết nối"
         val noticeLabel = if (this.statusNotice != "") this.statusNotice else "Giám sát qua WebOS Scheduler"
         val bottomBar = StatusBar(
             items = [connLabel, noticeLabel],
@@ -799,6 +1116,7 @@ class UptimeMonitorApp extends Application {
             title = modalTitle,
             open = this.editorOpen,
             onClose = {
+                self.cancelPendingTest()
                 self.editorOpen = false
                 self.persistUiState()
             },
@@ -825,6 +1143,7 @@ class UptimeMonitorApp extends Application {
                         required = true,
                         error = if (this.formUrl.trim() == "") "" else validateMonitorUrl(this.formUrl),
                         onChange = { v ->
+                            self.cancelPendingTest()
                             self.formUrl = v
                             self.persistUiState()
                         }
@@ -941,11 +1260,12 @@ class UptimeMonitorApp extends Application {
                 ], gap = 8)
             ],
             footer = [
-                Button(id = "btn.form.test", label = "Kiểm tra kết nối", tone = ButtonTone.SECONDARY, onClick = {
+                Button(id = "btn.form.test", label = "Kiểm tra kết nối", tone = ButtonTone.SECONDARY, disabled = isTesting, loading = isTesting, onClick = {
                     self.runTestConnection()
                 }),
                 Spacer(modifier = Modifier(fill = 1)),
                 Button(id = "btn.form.cancel", label = "Hủy", tone = ButtonTone.GHOST, onClick = {
+                    self.cancelPendingTest()
                     self.editorOpen = false
                     self.persistUiState()
                 }),

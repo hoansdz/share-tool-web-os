@@ -123,7 +123,7 @@ export function createCloudHostBridge(options: CloudHostBridgeOptions): NonNulla
       const res = callCloudApi("GET", `/usage?appId=${appId}`);
       assertOk(res);
       const data = res.data as { quotaBytes?: number } | null;
-      return Number(data?.quotaBytes ?? 100 * 1024 * 1024);
+      return Number(data?.quotaBytes ?? 200 * 1024 * 1024);
     },
     set(key, value) {
       requireWrite();

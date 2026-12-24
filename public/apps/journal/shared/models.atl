@@ -1,0 +1,397 @@
+@import("std/json")
+
+@json
+class ReviewMistake(
+    val original: String,
+    val corrected: String,
+    val explanation: String
+)
+
+@json
+class ReviewStyle(
+    val original: String,
+    val better: String,
+    val reason: String
+)
+
+@json
+class ReviewStructure(
+    val structure: String,
+    val example: String
+)
+
+@json
+class ReviewSynonym(
+    val word: String,
+    val alternatives: String[]
+)
+
+@json
+class Review(
+    val score: Double,
+    val summary: String,
+    val mistakes: Array<ReviewMistake>,
+    val style: Array<ReviewStyle>,
+    val rewritten: String,
+    val structuresUsed: String[],
+    val structuresToTry: Array<ReviewStructure>,
+    val synonyms: Array<ReviewSynonym>
+)
+
+@json
+class RawMistake(
+    val original: String? = null,
+    val corrected: String? = null,
+    val explanation: String? = null
+)
+
+@json
+class RawStyle(
+    val original: String? = null,
+    val better: String? = null,
+    val reason: String? = null
+)
+
+@json
+class RawStructure(
+    val structure: String? = null,
+    val example: String? = null
+)
+
+@json
+class RawSynonym(
+    val word: String? = null,
+    val alternatives: String[]? = null
+)
+
+@json
+class RawReview(
+    val score: Double? = null,
+    val summary: String? = null,
+    val mistakes: Array<RawMistake>? = null,
+    val style: Array<RawStyle>? = null,
+    val rewritten: String? = null,
+    val structuresUsed: String[]? = null,
+    val structuresToTry: Array<RawStructure>? = null,
+    val synonyms: Array<RawSynonym>? = null
+)
+
+@json
+class JournalEntry(
+    var date: String,
+    var topic: String,
+    var text: String,
+    var words: Int,
+    var minWords: Int,
+    var status: String,
+    var revision: Int,
+    var updatedAt: String,
+    var completedAt: String? = null,
+    var review: Review? = null,
+    var reviewStale: Bool = false
+)
+
+@json
+class DaySummary(
+    val date: String,
+    val status: String,
+    val words: Int,
+    val structuresUsed: String[],
+    val score: Double? = null
+)
+
+@json
+class JournalSettings(
+    var minWords: Int,
+    var reviewLanguage: String
+)
+
+@json
+class DraftRecord(
+    val date: String,
+    val topic: String,
+    val text: String,
+    val baseRevision: Int,
+    val pending: Bool,
+    val updatedAt: String
+)
+
+@json
+class CloudFileItem(
+    val name: String? = null,
+    val path: String? = null,
+    val isDir: Bool? = null,
+    val size: Int? = null,
+    val updatedAt: String? = null
+)
+
+@json
+class ChartSeriesItem(
+    val name: String,
+    val color: String,
+    val data: Array<Double>
+)
+
+@json
+class StructureCount(
+    val name: String,
+    var count: Int
+)
+
+@json
+class SaveOpState(
+    var date: String,
+    var phase: String,
+    var kind: String,
+    var expectedBaseRev: Int,
+    var candidate: JournalEntry,
+    var pendingNext: Bool = false,
+    var nextKind: String = "",
+    var nextCandidate: JournalEntry? = null
+)
+
+@json
+class ReviewOpState(
+    var active: Bool = false,
+    var targetDate: String = "",
+    var targetTopic: String = "",
+    var targetText: String = "",
+    var targetWords: Int = 0,
+    var targetMinWords: Int = 80,
+    var targetStatus: String = "done",
+    var targetRevision: Int = 0,
+    var targetCompletedAt: String? = null
+)
+
+@json
+class ClockSyncState(
+    var active: Bool = false,
+    var phase: String = "idle",
+    var purpose: String = ""
+)
+
+@json
+class RebuildOpState(
+    var active: Bool = false,
+    var phase: String = "idle",
+    var pendingYears: String[] = [],
+    var inFlightYears: Int = 0,
+    var pendingPaths: String[] = [],
+    var inFlightReads: Int = 0,
+    var processedCount: Int = 0,
+    var failedCount: Int = 0,
+    var items: Array<DaySummary> = []
+)
+
+@json
+class DateNote(
+    val date: String,
+    val message: String
+)
+
+fun emptyReviewOp(): ReviewOpState {
+    return ReviewOpState(false, "", "", "", 0, 80, "done", 0, null)
+}
+
+fun emptyClockSync(): ClockSyncState {
+    return ClockSyncState(false, "idle", "")
+}
+
+fun emptyRebuildOp(): RebuildOpState {
+    return RebuildOpState(false, "idle", [], 0, [], 0, 0, 0, [])
+}
+
+fun defaultSettings(): JournalSettings {
+    return JournalSettings(80, "Tiếng Việt")
+}
+
+fun clampMinWords(value: Int): Int {
+    if (value < 20) { return 20 }
+    if (value > 2000) { return 2000 }
+    return value
+}
+
+fun normalizeReviewLanguage(value: String): String {
+    if (value == "English") { return "English" }
+    return "Tiếng Việt"
+}
+
+fun isWhitespaceChar(ch: Char): Bool {
+    return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
+}
+
+fun countWords(text: String): Int {
+    var count: Int = 0
+    var inWord: Bool = false
+    var i: Int = 0
+    val n = text.length()
+    while (i < n) {
+        val ch = text[i]
+        if (isWhitespaceChar(ch)) {
+            inWord = false
+        } else {
+            if (!inWord) {
+                count = count + 1
+                inWord = true
+            }
+        }
+        i = i + 1
+    }
+    return count
+}
+
+fun createEmptyEntry(date: String, minWords: Int): JournalEntry {
+    return JournalEntry(
+        date,
+        "",
+        "",
+        0,
+        clampMinWords(minWords),
+        "draft",
+        0,
+        "",
+        null,
+        null,
+        false
+    )
+}
+
+fun entryPathForDate(date: String): String {
+    val year = if (date.length() >= 4) date.substring(0, 4) else "0000"
+    return "entries/" + year + "/" + date + ".json"
+}
+
+fun draftPathForDate(date: String): String {
+    return "draft-" + date + ".json"
+}
+
+fun isLeapYear(year: Int): Bool {
+    return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+fun daysInMonth(year: Int, month: Int): Int {
+    return when (month) {
+        1, 3, 5, 7, 8, 10, 12 -> 31
+        4, 6, 9, 11 -> 30
+        2 -> if (isLeapYear(year)) 29 else 28
+        else -> 0
+    }
+}
+
+fun isValidDateStr(value: String): Bool {
+    if (value.length() != 10) { return false }
+    if (value[4] != '-' || value[7] != '-') { return false }
+    var i: Int = 0
+    while (i < 10) {
+        if (i != 4 && i != 7) {
+            val ch = value[i]
+            if (ch < '0' || ch > '9') { return false }
+        }
+        i = i + 1
+    }
+    val year = parseIntSafe(value.substring(0, 4), 0)
+    val month = parseIntSafe(value.substring(5, 7), 0)
+    val day = parseIntSafe(value.substring(8, 10), 0)
+    if (year < 1 || month < 1 || month > 12 || day < 1) { return false }
+    return day <= daysInMonth(year, month)
+}
+
+fun dateToEpochDay(value: String): Int {
+    val y = parseIntSafe(value.substring(0, 4), 1970)
+    val m = parseIntSafe(value.substring(5, 7), 1)
+    val d = parseIntSafe(value.substring(8, 10), 1)
+    val yAdj = if (m <= 2) y - 1 else y
+    val era = if (yAdj >= 0) yAdj / 400 else (yAdj - 399) / 400
+    val yoe = yAdj - era * 400
+    val mAdj = if (m > 2) m - 3 else m + 9
+    val doy = (153 * mAdj + 2) / 5 + d - 1
+    val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+fun frozenStatusFor(text: String, minWords: Int, completedAt: String?): String {
+    if (completedAt != null && countWords(text) >= clampMinWords(minWords)) {
+        return "done"
+    }
+    return "draft"
+}
+
+fun compareDates(a: String, b: String): Int {
+    val len = if (a.length() < b.length()) a.length() else b.length()
+    var i: Int = 0
+    while (i < len) {
+        val ca = a[i]
+        val cb = b[i]
+        if (ca < cb) { return -1 }
+        if (ca > cb) { return 1 }
+        i = i + 1
+    }
+    if (a.length() < b.length()) { return -1 }
+    if (a.length() > b.length()) { return 1 }
+    return 0
+}
+
+fun prevDateStr(date: String): String {
+    if (!isValidDateStr(date)) { return date }
+    val shifted = OsTime.addDays(date + " 12:00", -1)
+    if (shifted.length() >= 10) { return shifted.substring(0, 10) }
+    return date
+}
+
+fun nextDateStr(date: String): String {
+    if (!isValidDateStr(date)) { return date }
+    val shifted = OsTime.addDays(date + " 12:00", 1)
+    if (shifted.length() >= 10) { return shifted.substring(0, 10) }
+    return date
+}
+
+fun monthOfDate(date: String): String {
+    if (date.length() >= 7) { return date.substring(0, 7) }
+    return ""
+}
+
+fun formatScoreText(score: Double): String {
+    val roundedHalf = (score * 2.0 + 0.5).toInt()
+    val whole = roundedHalf / 2
+    val hasHalf = (roundedHalf - whole * 2) != 0
+    if (hasHalf) {
+        return whole.toString() + ".5"
+    }
+    return whole.toString() + ".0"
+}
+
+fun formatDisplayDate(date: String): String {
+    if (!isValidDateStr(date)) { return date }
+    return date.substring(8, 10) + "/" + date.substring(5, 7) + "/" + date.substring(0, 4)
+}
+
+fun summaryFromEntry(entry: JournalEntry): DaySummary {
+    val rev = entry.review
+    if (rev != null) {
+        return DaySummary(entry.date, entry.status, entry.words, rev.structuresUsed, rev.score)
+    }
+    val emptyStructs: String[] = []
+    return DaySummary(entry.date, entry.status, entry.words, emptyStructs, null)
+}
+
+fun parseIntSafe(raw: String, fallback: Int): Int {
+    val trimmed = raw.trim()
+    if (trimmed == "") { return fallback }
+    var i: Int = 0
+    var sign: Int = 1
+    if (trimmed[0] == '-') {
+        sign = -1
+        i = 1
+    }
+    if (i >= trimmed.length()) { return fallback }
+    var acc: Int = 0
+    while (i < trimmed.length()) {
+        val ch = trimmed[i]
+        if (ch < '0' || ch > '9') {
+            return fallback
+        }
+        acc = acc * 10 + (ch - '0')
+        i = i + 1
+    }
+    return acc * sign
+}

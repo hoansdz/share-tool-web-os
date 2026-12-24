@@ -19,12 +19,116 @@ export interface SyncRequestOptions {
   onWait?: OnNetworkWait;
 }
 
+interface Recorder {
+  answers: Map<string, SyncResponse | Error>;
+  memo: Map<string, unknown>;
+  missing: PreparedRequest | null;
+}
+
+interface PreparedRequest {
+  key: string;
+  method: string;
+  url: string;
+  service: string;
+  body?: string;
+  timeoutMs: number;
+}
+
+/** Set only while `runDeferred` runs a host call; never across an `await`. */
+let recorder: Recorder | null = null;
+
+const timeoutError = (service: string) => new Error(`REQUEST_TIMEOUT: ${service} phản hồi quá chậm.`);
+const connectError = (service: string, err: unknown) =>
+  new Error(`STORAGE_UNAVAILABLE: Không thể kết nối tới ${service} (${err instanceof Error ? err.message : String(err)}).`);
+
+function toResponse(service: string, status: number, text: string): SyncResponse {
+  if (status === 0) throw new Error(`STORAGE_UNAVAILABLE: Mất kết nối tới ${service}.`);
+  if (status === 504) throw timeoutError(service);
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+  return { ok: status >= 200 && status < 300, status, text, data };
+}
+
+/**
+ * Run a host call written with `syncRequest` without blocking. The call stops at its first request
+ * that has no answer yet, that request is sent with `fetch`, and the call runs again with the answer.
+ * So one implementation serves both forms, but a call must not change shared state before its last
+ * request in a way that alters the requests it makes; wrap such lookups in `lookupOnce`.
+ */
+export async function runDeferred<T>(call: () => T, signal: AbortSignal): Promise<T> {
+  const own: Recorder = { answers: new Map(), memo: new Map(), missing: null };
+  for (;;) {
+    signal.throwIfAborted();
+    own.missing = null;
+    let outcome: { value: T } | { error: unknown };
+    recorder = own;
+    try {
+      outcome = { value: call() };
+    } catch (error) {
+      outcome = { error };
+    } finally {
+      recorder = null;
+    }
+    // Checked before the outcome: a bridge may catch or rename the error that stopped it.
+    const missing = own.missing as PreparedRequest | null;
+    if (!missing) {
+      if ("error" in outcome) throw outcome.error;
+      return outcome.value;
+    }
+    own.answers.set(missing.key, await send(missing, signal));
+  }
+}
+
+/** Keep the result of `lookup` for the whole host call, also when `runDeferred` runs it again. */
+export function lookupOnce<T>(key: string, lookup: () => T): T {
+  const memo = recorder?.memo;
+  if (!memo) return lookup();
+  if (!memo.has(key)) memo.set(key, lookup());
+  return memo.get(key) as T;
+}
+
+async function send(request: PreparedRequest, signal: AbortSignal): Promise<SyncResponse | Error> {
+  const timeout = AbortSignal.timeout(request.timeoutMs);
+  try {
+    const res = await fetch(request.url, {
+      method: request.method,
+      headers: {
+        Accept: "application/json",
+        ...(request.body !== undefined ? { "Content-Type": "application/json" } : {}),
+      },
+      body: request.body,
+      signal: AbortSignal.any([signal, timeout]),
+    });
+    return toResponse(request.service, res.status, await res.text());
+  } catch (err) {
+    signal.throwIfAborted();
+    if (timeout.aborted) return timeoutError(request.service);
+    if (err instanceof Error && /^(REQUEST_TIMEOUT|STORAGE_UNAVAILABLE):/.test(err.message)) return err;
+    return connectError(request.service, err);
+  }
+}
+
 /** Blocking JSON request for host calls the VM makes synchronously. Worker only: `Window` forbids the timeout. */
 export function syncRequest(
   method: "GET" | "POST" | "DELETE",
   url: string,
   { service, body, timeoutMs = REQUEST_TIMEOUT_MS, onWait }: SyncRequestOptions,
 ): SyncResponse {
+  if (recorder) {
+    const json = body !== undefined ? JSON.stringify(body) : undefined;
+    const key = `${method} ${url}\n${json ?? ""}`;
+    const answer = recorder.answers.get(key);
+    if (answer instanceof Error) throw answer;
+    if (answer) return answer;
+    recorder.missing ??= { key, method, url, service, body: json, timeoutMs };
+    throw new Error("REQUEST_PENDING");
+  }
   if (typeof XMLHttpRequest === "undefined") {
     throw new Error("STORAGE_UNAVAILABLE: Môi trường thực thi không hỗ trợ XMLHttpRequest đồng bộ.");
   }
@@ -39,26 +143,12 @@ export function syncRequest(
     xhr.send(body !== undefined ? JSON.stringify(body) : null);
   } catch (err) {
     if ((err as { name?: string } | null)?.name === "TimeoutError") {
-      throw new Error(`REQUEST_TIMEOUT: ${service} phản hồi quá chậm.`);
+      throw timeoutError(service);
     }
-    throw new Error(
-      `STORAGE_UNAVAILABLE: Không thể kết nối tới ${service} (${err instanceof Error ? err.message : String(err)}).`,
-    );
+    throw connectError(service, err);
   } finally {
     onWait?.(false);
   }
 
-  if (xhr.status === 0) throw new Error(`STORAGE_UNAVAILABLE: Mất kết nối tới ${service}.`);
-  if (xhr.status === 504) throw new Error(`REQUEST_TIMEOUT: ${service} phản hồi quá chậm.`);
-
-  const text = xhr.responseText ?? "";
-  let data: unknown = null;
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = null;
-    }
-  }
-  return { ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, text, data };
+  return toResponse(service, xhr.status, xhr.responseText ?? "");
 }

@@ -14,7 +14,7 @@ Thanh tài khoản hiển thị tên của phiên Supabase hoặc “Thiết b�
 | `WindowFrame.tsx` | `react-rnd`: kéo, resize, min/max; lưu rect vào store khi thả tay. App được giữ nguyên khi thu nhỏ (chỉ ẩn bằng CSS) và khi phóng to (cùng một phần tử `Rnd`), nên không mất trạng thái trong bộ nhớ. Cửa sổ mở ở trạng thái ẩn chỉ render khi hiện lần đầu. Khi cửa sổ được chọn lại từ thanh tác vụ hoặc bàn phím, tiêu điểm trở về ô dùng gần nhất trong app; nếu chưa có ô nào thì về khung cửa sổ, để chữ không gõ vào cửa sổ phía sau |
 | `WindowChrome.tsx` | Khung kính mờ bo góc nền sáng; shadow/viền đổi theo cửa sổ active |
 | `TitleBar.tsx` | Ba traffic light bên trái, tên app + author + trạng thái căn giữa, badge sandbox/native bên phải; chuột phải mở menu cửa sổ |
-| `AppViewport.tsx` | `.os-app-viewport` (containment); render native app component hoặc schema renderer cho app sandbox |
+| `AppViewport.tsx` | `.os-app-viewport` (containment); render native app component hoặc schema renderer cho app sandbox. Trước màn hình đầu tiên, hiện khung `os-skeleton` có `data-webos-loading` và nhãn cho trình đọc màn hình |
 | `MobileWorkspace.tsx` | Lưới ứng dụng điện thoại mở liên kết /share/<appId> trong cùng tab. Trình duyệt xử lý Back và Forward. |
 | `Taskbar.tsx` | Thanh tác vụ dành riêng cho desktop |
 | `AppIcon.tsx` | Icon gradient bo góc; glyph co theo kích thước tile (dùng lại trong desktop, dock, launcher và title bar); icon và màu lấy từ `resolveAppVisual` trong `src/apps/app-visual.ts` |
