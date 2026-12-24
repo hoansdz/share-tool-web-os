@@ -13,7 +13,69 @@ import { useSettingsStore } from "@/store/settings-store";
 import { useShellStore } from "@/store/shell-store";
 import { contextMenuPointFromElement, useContextMenu } from "./ContextMenu";
 
-/** Desktop shortcuts: single click selects, double click / Enter opens. */
+export type DesktopArrowDirection = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
+
+export interface IconRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Picks the geometrically nearest icon strictly in `direction` from `currentRect`.
+ * Weights perpendicular distance more heavily so navigation follows rows/columns naturally.
+ */
+export function findNearestIconInDirection(
+  currentRect: IconRect,
+  candidates: ReadonlyArray<{ id: string; rect: IconRect }>,
+  direction: DesktopArrowDirection,
+): string | null {
+  const curCx = currentRect.left + currentRect.width / 2;
+  const curCy = currentRect.top + currentRect.height / 2;
+
+  let bestId: string | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+
+  for (const candidate of candidates) {
+    const cx = candidate.rect.left + candidate.rect.width / 2;
+    const cy = candidate.rect.top + candidate.rect.height / 2;
+    const dx = cx - curCx;
+    const dy = cy - curCy;
+
+    let primary = 0;
+    let cross = 0;
+    if (direction === "ArrowRight") {
+      if (dx <= 1) continue;
+      primary = dx;
+      cross = Math.abs(dy);
+    } else if (direction === "ArrowLeft") {
+      if (dx >= -1) continue;
+      primary = -dx;
+      cross = Math.abs(dy);
+    } else if (direction === "ArrowDown") {
+      if (dy <= 1) continue;
+      primary = dy;
+      cross = Math.abs(dx);
+    } else {
+      if (dy >= -1) continue;
+      primary = -dy;
+      cross = Math.abs(dx);
+    }
+
+    const score = primary * primary + (cross * 2) * (cross * 2);
+    if (score < bestScore) {
+      bestScore = score;
+      bestId = candidate.id;
+    }
+  }
+
+  return bestId;
+}
+
+/** Desktop shortcuts: single click selects, double click / Enter / Space opens. */
 export const DesktopIcons = memo(function DesktopIcons({
   selectedAppId,
   onSelect,
@@ -125,15 +187,49 @@ export const DesktopIcons = memo(function DesktopIcons({
     });
   };
 
+  const focusIconById = (container: HTMLElement | null, targetId: string) => {
+    onSelect(targetId);
+    const el = container?.querySelector<HTMLButtonElement>(`[data-desktop-icon="${targetId}"]`);
+    el?.focus();
+  };
+
   const onKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, appId: string, label: string) => {
-    if (event.key === "Enter") {
+    if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       void openApp(appId, { newWindow: true });
       return;
     }
-    if (event.key === " ") {
+    if (
+      event.key === "ArrowUp" ||
+      event.key === "ArrowDown" ||
+      event.key === "ArrowLeft" ||
+      event.key === "ArrowRight"
+    ) {
       event.preventDefault();
-      onSelect(appId);
+      const container = event.currentTarget.closest<HTMLElement>(".os-desktop-icons");
+      const buttons = Array.from(container?.querySelectorAll<HTMLButtonElement>("[data-desktop-icon]") ?? []);
+      const currentRect = event.currentTarget.getBoundingClientRect();
+      const candidates = buttons
+        .map((btn) => ({ id: btn.dataset.desktopIcon ?? "", rect: btn.getBoundingClientRect() }))
+        .filter((item) => item.id && item.id !== appId);
+      const nextId = findNearestIconInDirection(currentRect, candidates, event.key);
+      if (nextId) focusIconById(container, nextId);
+      return;
+    }
+    if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      const container = event.currentTarget.closest<HTMLElement>(".os-desktop-icons");
+      const buttons = Array.from(container?.querySelectorAll<HTMLButtonElement>("[data-desktop-icon]") ?? []);
+      const target = event.key === "Home" ? buttons[0] : buttons[buttons.length - 1];
+      const nextId = target?.dataset.desktopIcon;
+      if (nextId) focusIconById(container, nextId);
+      return;
+    }
+    if (event.key === "Delete") {
+      if (!isBuiltInDefaultApp(appId)) {
+        event.preventDefault();
+        void requestUninstallApp(appId);
+      }
       return;
     }
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
@@ -161,6 +257,10 @@ export const DesktopIcons = memo(function DesktopIcons({
     return [...builtIns, ...customs];
   }, [apps]);
 
+  const activeTabId = desktopItems.some((item) => item.id === selectedAppId)
+    ? selectedAppId
+    : desktopItems[0]?.id ?? null;
+
   return (
     <div className="os-desktop-icons" role="group" aria-label="Biểu tượng ứng dụng trên desktop">
       {desktopItems.map((descriptor) => {
@@ -170,10 +270,11 @@ export const DesktopIcons = memo(function DesktopIcons({
           <button
             key={descriptor.id}
             type="button"
+            tabIndex={activeTabId === descriptor.id ? 0 : -1}
             data-desktop-icon={descriptor.id}
             aria-label={label}
             aria-pressed={selected}
-            title="Nhấp đúp để mở · chuột phải để xem tùy chọn"
+            title={`${label} - Nhấp đúp để mở · chuột phải để xem tùy chọn`}
             className={cn("os-desktop-icon", selected && "os-desktop-icon-selected")}
             onClick={() => onSelect(descriptor.id)}
             onDoubleClick={() => void openApp(descriptor.id, { newWindow: true })}

@@ -238,6 +238,10 @@ class DesignSystemDemo extends Application {
       expect(html).toContain("os-textarea-mono");
       expect(html).toContain("os-statusbar-dot");
       expect(html).toContain("os-clickable-container");
+      expect(html).toContain("os-rte-toolbar flex flex-wrap");
+      expect(html).not.toContain("os-rte-toolbar flex flex-nowrap");
+      expect(html).toContain('aria-label="Tiêu đề cấp 2"');
+      expect(html).toContain('aria-label="Danh sách"');
       expect(html).not.toContain("os-calendar-nav");
 
       // Test interactive callback on AdaptiveScaffold

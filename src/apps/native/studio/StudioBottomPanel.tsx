@@ -206,7 +206,7 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
               : "text-[var(--os-muted)] hover:text-[var(--os-fg)]",
           )}
         >
-          Schedule
+          Lịch chạy
         </button>
         <button
           type="button"
@@ -251,7 +251,7 @@ export const StudioBottomPanel = memo(function StudioBottomPanel({
               : "text-[var(--os-muted)] hover:text-[var(--os-fg)]",
           )}
         >
-          Inspector
+          Kiểm tra giao diện
         </button>
         </div>
 

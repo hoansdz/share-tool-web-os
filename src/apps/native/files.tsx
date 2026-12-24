@@ -56,6 +56,7 @@ const PLACES = [
 
 const QUICK_ACCESS_KEY_PREFIX = "webos:quick-access:";
 const DEFAULT_PLACE_PATHS = new Set(PLACES.map((place) => place.path));
+const PLACE_LABELS = new Map(PLACES.map((place) => [place.path, place.label]));
 
 function loadQuickAccess(userId: string): string[] {
   if (typeof localStorage === "undefined") return [];
@@ -130,6 +131,8 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
   const [openWithEntry, setOpenWithEntry] = useState<FsEntry | null>(null);
   const [openWithNewWindow, setOpenWithNewWindow] = useState(true);
   const [pathDraft, setPathDraft] = useState(displayPath(HOME));
+  const [editingPath, setEditingPath] = useState(false);
+  const pathInputRef = useRef<HTMLInputElement>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
   const auth = useAuthStore();
   const [quickAccess, setQuickAccess] = useState<string[]>(() => loadQuickAccess(auth.user.id));
@@ -160,7 +163,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
 
   useEffect(() => {
     useShellStore.getState().setWindowMeta(instanceId, {
-      title: cwd === HOME ? "Files" : `Files — ${displayPath(cwd)}`,
+      title: cwd === HOME ? "Tệp tin" : `Tệp tin — ${displayPath(cwd)}`,
     });
   }, [cwd, instanceId]);
 
@@ -404,7 +407,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
         ? [
             {
               id: "open-new-window",
-              label: "Mở trong cửa sổ Files mới",
+              label: "Mở trong cửa sổ mới",
               icon: Plus,
               onSelect: () => void openApp("files", { newWindow: true, filePath: entry.path }),
             },
@@ -605,6 +608,46 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
     }
   };
 
+  const openPathEditor = useCallback(() => {
+    setPathDraft(displayPath(cwd));
+    setEditingPath(true);
+    requestAnimationFrame(() => {
+      pathInputRef.current?.focus();
+      pathInputRef.current?.select();
+    });
+  }, [cwd]);
+
+  // Opening a folder removes the focused row, so the shortcut cannot rely on focus staying inside the window.
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || event.shiftKey || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+      if (event.key.toLowerCase() !== "l" || useShellStore.getState().activeId !== instanceId) return;
+      event.preventDefault();
+      openPathEditor();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [instanceId, openPathEditor]);
+
+  const breadcrumbSegments = useMemo(() => {
+    const parts = displayPath(cwd)
+      .split("/")
+      .filter((segment) => segment && segment !== "~");
+    const items: Array<{ label: string; path: string; display: string }> = [
+      { label: PLACE_LABELS.get(HOME) ?? "~", path: HOME, display: "~" },
+    ];
+    let acc = HOME;
+    for (const part of parts) {
+      acc = joinPath(acc, part);
+      items.push({
+        label: PLACE_LABELS.get(acc) ?? part,
+        path: acc,
+        display: displayPath(acc),
+      });
+    }
+    return items;
+  }, [cwd]);
+
   return (
     <div className={cn(styles.workspace, "relative flex h-full min-h-0 flex-col bg-[var(--os-surface-strong)]")}>
       <div className={styles.browser}>
@@ -720,24 +763,70 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
             <input ref={uploadRef} type="file" multiple hidden onChange={(event) => void upload(event)} />
           </Toolbar>
           <div className={styles.location}>
-            <div className="flex min-w-0 flex-1 items-center gap-1 rounded-md border border-[var(--os-line)] bg-[var(--os-field-bg)] px-2">
+            <div
+              className="flex min-w-0 flex-1 items-center gap-1 rounded-md border border-[var(--os-line)] bg-[var(--os-field-bg)] px-2"
+              onClick={(event) => {
+                if (editingPath) return;
+                if ((event.target as Element | null)?.closest("button")) return;
+                openPathEditor();
+              }}
+            >
               <FolderOpen className="size-4 shrink-0 text-[var(--os-accent)]" aria-hidden />
-              <input
-                value={pathDraft}
-                aria-label="Đường dẫn"
-                onChange={(event) => setPathDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    try {
-                      go(pathDraft.trim() ? normalizeFsPath(pathDraft, cwd) : HOME);
-                    } catch (cause) {
-                      setError(cause instanceof Error ? cause.message : String(cause));
+              {editingPath ? (
+                <input
+                  ref={pathInputRef}
+                  value={pathDraft}
+                  aria-label="Đường dẫn"
+                  onChange={(event) => setPathDraft(event.target.value)}
+                  onBlur={() => setEditingPath(false)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      try {
+                        go(pathDraft.trim() ? normalizeFsPath(pathDraft, cwd) : HOME);
+                        setEditingPath(false);
+                      } catch (cause) {
+                        setError(cause instanceof Error ? cause.message : String(cause));
+                      }
+                    } else if (event.key === "Escape") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setPathDraft(displayPath(cwd));
+                      setEditingPath(false);
                     }
-                  }
-                }}
-                className="min-w-0 flex-1 bg-transparent py-1 font-mono text-xs text-[var(--os-fg)] outline-none"
-                spellCheck={false}
-              />
+                  }}
+                  className="min-w-0 flex-1 bg-transparent py-1 font-mono text-xs text-[var(--os-fg)] outline-none"
+                  spellCheck={false}
+                />
+              ) : (
+                <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto py-0.5 text-xs text-[var(--os-muted)] [scrollbar-width:none]">
+                  {breadcrumbSegments.map((segment, index) => (
+                    <span key={segment.path} className="flex shrink-0 items-center gap-0.5">
+                      {index > 0 ? <span aria-hidden className="px-0.5">/</span> : null}
+                      <button
+                        type="button"
+                        title={segment.display}
+                        className={cn(
+                          "rounded px-1 py-0.5 hover:bg-[var(--os-line-soft)]",
+                          index === breadcrumbSegments.length - 1 ? "font-medium text-[var(--os-fg)]" : "text-[var(--os-muted)]",
+                        )}
+                        onClick={() => go(segment.path)}
+                      >
+                        {segment.label}
+                      </button>
+                    </span>
+                  ))}
+                  <button
+                    type="button"
+                    aria-label="Nhập đường dẫn"
+                    title="Nhập đường dẫn (Ctrl+L)"
+                    className="ml-auto grid size-6 shrink-0 place-items-center rounded text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
+                    onClick={openPathEditor}
+                  >
+                    <Pencil className="size-3" aria-hidden />
+                  </button>
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-1 rounded-md border border-[var(--os-line)] bg-[var(--os-field-bg)] px-1.5">
               <Search className="size-3 text-[var(--os-muted)]" aria-hidden />
@@ -749,30 +838,6 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
                 className="w-20 bg-transparent py-1 text-xs text-[var(--os-fg)] outline-none placeholder:text-[var(--os-muted)]"
               />
             </div>
-          </div>
-
-          <div className="flex items-center gap-1 border-b border-[var(--os-line-soft)] px-2.5 py-1 text-xs text-[var(--os-muted)]">
-            <button type="button" className="rounded px-1 py-0.5 hover:bg-[var(--os-line-soft)]" onClick={() => go(HOME)}>
-              ~
-            </button>
-            {displayPath(cwd)
-              .split("/")
-              .filter((segment) => segment && segment !== "~")
-              .map((segment, index, parts) => {
-                const target = joinPath(cwd, parts.slice(index + 1).map(() => "..").join("/") || ".");
-                return (
-                  <span key={`${segment}-${index}`} className="flex min-w-0 items-center gap-1">
-                    <span aria-hidden>/</span>
-                    <button
-                      type="button"
-                      className="truncate rounded px-1 py-0.5 font-medium text-[var(--os-fg)] hover:bg-[var(--os-line-soft)]"
-                      onClick={() => go(target)}
-                    >
-                      {segment}
-                    </button>
-                  </span>
-                );
-              })}
           </div>
 
           {error ? (
@@ -854,7 +919,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
                       ) : (
                         <FileText className="size-5 shrink-0 text-slate-500" aria-hidden />
                       )}
-                      <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                      <span className="min-w-0 flex-1 truncate" title={entry.name}>{entry.name}</span>
                       <span className="w-20 text-right tabular-nums text-xs text-[var(--os-muted)]">
                         {entry.kind === "dir" ? "—" : formatBytes(entry.size)}
                       </span>

@@ -615,7 +615,7 @@ export const StudioExplorer = memo(function StudioExplorer({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between border-b border-[var(--os-line-soft)] px-2.5 py-1.5">
         <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--os-muted)]">
-          Explorer
+          Tệp dự án
         </span>
         <div className="flex items-center gap-0.5">
           <ToolButton title="Mở thư mục khác..." onClick={onChangeWorkspace}>

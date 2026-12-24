@@ -1,7 +1,7 @@
 {
   "id": "uptime-monitor",
   "name": "Uptime Monitor",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": { "name": "WebOS Team", "id": "a41439fe-3096-402b-873b-6c577daf454c" },
   "engine": "autolang",
   "entry": "main.atl",
@@ -12,7 +12,7 @@
     "lib/store.atl",
     "lib/views.atl"
   ],
-  "description": "Quản lý, kiểm tra và giám sát trạng thái website, API và server theo chu kỳ bằng WebOS Scheduler.",
+  "description": "Theo dõi website, API và máy chủ theo chu kỳ, báo khi có sự cố",
   "icon": "monitor",
   "multiInstance": false,
   "supportsMobile": true,

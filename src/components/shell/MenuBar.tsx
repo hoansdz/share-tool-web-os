@@ -11,6 +11,78 @@ import { useNotificationStore } from "@/store/notification-store";
 import { useShellStore } from "@/store/shell-store";
 import { useContextMenu, type ContextMenuItem } from "./ContextMenu";
 
+const TIME_FORMATTER = new Intl.DateTimeFormat("vi-VN", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat("vi-VN", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+});
+
+const FULL_DATE_FORMATTER = new Intl.DateTimeFormat("vi-VN", {
+  weekday: "long",
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+});
+
+const MenuBarClock = memo(function MenuBarClock() {
+  const [now, setNow] = useState<Date | null>(null);
+  const [showDate, setShowDate] = useState(false);
+
+  useEffect(() => {
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleNext = () => {
+      if (timerId !== null) clearTimeout(timerId);
+      const current = new Date();
+      setNow(current);
+      const delay = 60_000 - (current.getSeconds() * 1000 + current.getMilliseconds());
+      timerId = setTimeout(scheduleNext, Math.max(50, delay));
+    };
+
+    scheduleNext();
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        scheduleNext();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      if (timerId !== null) clearTimeout(timerId);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, []);
+
+  if (!now) return null;
+
+  const timeText = TIME_FORMATTER.format(now);
+  const shortDate = SHORT_DATE_FORMATTER.format(now);
+  const fullDate = FULL_DATE_FORMATTER.format(now);
+
+  return (
+    <button
+      type="button"
+      className="os-menu-button ml-0.5 gap-1.5 px-2 tabular-nums"
+      title={fullDate}
+      aria-label={`${timeText}, ${fullDate}`}
+      aria-pressed={showDate}
+      onClick={() => setShowDate((current) => !current)}
+    >
+      <time dateTime={now.toISOString()} className="flex items-center gap-1.5 whitespace-nowrap">
+        <span className="font-medium">{timeText}</span>
+        {showDate ? <span className="text-[10px] text-[var(--os-muted)]">{shortDate}</span> : null}
+      </time>
+    </button>
+  );
+});
+
 export const MenuBar = memo(function MenuBar() {
   const { openContextMenu } = useContextMenu();
   const launcherOpen = useShellStore((state) => state.launcherOpen);
@@ -180,6 +252,8 @@ export const MenuBar = memo(function MenuBar() {
       >
         <Search className="size-3.5" aria-hidden />
       </button>
+
+      <MenuBarClock />
     </div>
   );
 });

@@ -3,6 +3,8 @@
 import {
   Activity,
   Calculator,
+  CalendarClock,
+  Code2,
   FilePenLine,
   FolderOpen,
   LayoutGrid,
@@ -27,6 +29,8 @@ const ICONS = {
   monitor: Activity,
   calculator: Calculator,
   timer: Timer,
+  code: Code2,
+  calendar: CalendarClock,
 } satisfies Record<AppIconName, typeof LayoutGrid>;
 
 const GRADIENTS: Record<string, string> = {

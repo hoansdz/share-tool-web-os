@@ -648,7 +648,7 @@ export const RichTextEditorNodeView = memo(function RichTextEditorNodeView({
     <div className="os-field-wrap" style={node.modifier ? modifierStyle(node.modifier) : undefined}>
       {node.label ? <span className="os-field-label">{node.label}</span> : null}
       <div className="overflow-hidden rounded-lg border border-[var(--os-theme-border)] bg-[var(--os-theme-surface)]">
-        <div className="os-rte-toolbar flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-[var(--os-theme-border-soft)] bg-[var(--os-theme-secondary)] px-2 py-1">
+        <div className="os-rte-toolbar flex flex-wrap items-center gap-1 border-b border-[var(--os-theme-border-soft)] bg-[var(--os-theme-secondary)] px-2 py-1">
           <button
             type="button"
             aria-label="In đậm"
@@ -667,6 +667,8 @@ export const RichTextEditorNodeView = memo(function RichTextEditorNodeView({
           </button>
           <button
             type="button"
+            title="Tiêu đề cấp 2"
+            aria-label="Tiêu đề cấp 2"
             onClick={() => wrap("## ", "")}
             className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold hover:bg-[var(--os-theme-surface)]"
           >
@@ -674,6 +676,8 @@ export const RichTextEditorNodeView = memo(function RichTextEditorNodeView({
           </button>
           <button
             type="button"
+            title="Danh sách"
+            aria-label="Danh sách"
             onClick={() => wrap("- ", "")}
             className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] hover:bg-[var(--os-theme-surface)]"
           >

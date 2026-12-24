@@ -12,6 +12,8 @@ export const APP_ICONS = [
   "monitor",
   "calculator",
   "timer",
+  "code",
+  "calendar",
 ] as const;
 export type AppIcon = (typeof APP_ICONS)[number];
 
@@ -90,8 +92,8 @@ const DESCRIPTORS: readonly AppDescriptor[] = [
   },
   {
     id: "app-studio",
-    icon: "editor",
-    accent: "violet",
+    icon: "code",
+    accent: "cyan",
     label: "App Studio",
     description: "Soạn thảo dự án, dòng lệnh tích hợp và chạy thử ứng dụng",
     kind: "native",
@@ -129,7 +131,7 @@ const DESCRIPTORS: readonly AppDescriptor[] = [
     multiInstance: false,
     supportsMobile: true,
     width: 720,
-    height: 560,
+    height: 640,
   },
 ] as const;
 

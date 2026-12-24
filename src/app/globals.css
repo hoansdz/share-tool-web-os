@@ -250,11 +250,11 @@ button:disabled {
   height: 92px;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   border: 1px solid transparent;
   border-radius: 12px;
   background: transparent;
-  padding: 7px 4px 5px;
+  padding: 5px 4px 3px;
   color: var(--os-fg);
   transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
 }
@@ -476,6 +476,7 @@ button:disabled {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 
 .os-text-h1 {
@@ -1149,7 +1150,7 @@ html[data-compact="true"] .os-desktop-icon {
   width: 78px;
   height: 80px;
   gap: 3px;
-  padding: 5px 3px 4px;
+  padding: 4px 3px 2px;
 }
 
 html[data-compact="true"] .os-desktop-icon-tile {

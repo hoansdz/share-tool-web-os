@@ -697,10 +697,11 @@ export const NOTEPAD_STUDIO_TEMPLATE: ProjectTemplate = {
   id: "notepad-pro",
   name: "Notepad++",
   author: "WebOS Admin",
+  version: "1.0.1",
   engine: "autolang",
   entry: "main.atl",
   description:
-    "Trình soạn thảo nhiều tab kiểu Notepad++ viết bằng Autolang: cây thư mục, tô sáng cú pháp, định dạng JS/ATL/JSON/HTML/CSS/SQL/MD, tìm & thay thế và grep.",
+    "Trình soạn thảo văn bản nhiều tab: cây thư mục, tô màu mã nguồn, định dạng tự động, tìm và thay thế trong tệp hoặc toàn thư mục.",
   fsPaths: ["**"],
   multiInstance: true,
   supportsMobile: true,

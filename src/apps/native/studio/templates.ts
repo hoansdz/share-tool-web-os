@@ -163,16 +163,16 @@ class BlankApp extends Application {
     mode: "hybrid", terminal: { commands: ["calculator", "calc"] },
     name: "Máy tính",
     author: "WebOS Admin",
-    version: "1.1.1",
+    version: "1.1.2",
     engine: "autolang",
     entry: "main.atl",
-    description: "Máy tính chuẩn, khoa học, chuyển đổi đơn vị, lập trình viên kèm bộ nhớ, phím tắt OsKeyboard, OsClipboard và lịch sử OsDb",
+    description: "Tính cơ bản, khoa học, đổi đơn vị, hệ đếm cho lập trình viên, có bộ nhớ và lịch sử phép tính",
     fsPaths: [],
     multiInstance: true,
     supportsMobile: true,
     ui: {
-      width: 560,
-      height: 640,
+      width: 600,
+      height: 780,
       minWidth: 360,
       minHeight: 460,
     },
@@ -1262,7 +1262,7 @@ class CalculatorApp extends Application {
                     this.keyBtn("(", "("),
                     this.keyBtn(")", ")"),
                     Button(
-                        label = "⌫",
+                        label = "Xóa lùi",
                         tone = ButtonTone.GHOST,
                         modifier = Modifier(fill = 1),
                         onClick = {
@@ -1542,7 +1542,7 @@ class CalculatorApp extends Application {
     author: "WebOS Admin",
     engine: "autolang",
     entry: "main.atl",
-    description: "Đọc và phân tích nhanh tài liệu Markdown trong ~/Documents, viết bằng Autolang",
+    description: "Đọc và phân tích nhanh tài liệu Markdown trong thư mục Tài liệu",
     fsPaths: ["**"],
     multiInstance: true,
     supportsMobile: true,
@@ -1692,16 +1692,16 @@ class MarkdownPreviewApp extends Application {
     id: "focus-clock",
     name: "Đồng hồ tập trung",
     author: "WebOS Admin",
-    version: "1.1.1",
+    version: "1.1.2",
     engine: "autolang",
     entry: "main.atl",
-    description: "Pomodoro đếm ngược thực bằng OsTimer, cấu hình OsPreferences, khôi phục phiên và thống kê theo ngày/tuần/tháng với OsDb",
+    description: "Đếm giờ tập trung và nghỉ ngơi, giữ phiên khi mở lại, thống kê theo ngày, tuần, tháng",
     fsPaths: ["Documents/**"],
     multiInstance: true,
     supportsMobile: true,
     ui: {
       width: 600,
-      height: 620,
+      height: 780,
       minWidth: 360,
       minHeight: 420,
     },
@@ -2283,26 +2283,18 @@ class FocusClockApp extends Application {
                     Badge(statusLabel, statusTone),
                     Badge(todaySessions.toString() + " phiên hôm nay", if (todaySessions >= this.dailyTarget) Tone.INFO else Tone.WARN)
                 ], gap = 8),
-                Select(
-                    label = "Chế độ",
-                    value = modeLabel,
-                    options = ["Tập trung", "Tập trung sâu", "Nghỉ ngắn", "Nghỉ dài"],
-                    id = "focus.mode",
-                    onChange = { next -> this.switchMode(parseFocusModeKey(next)) }
-                ),
-                Input(
-                    label = "Mục tiêu phiên",
-                    value = this.taskName,
-                    placeholder = "Nhập công việc đang làm...",
-                    id = "focus.task",
-                    onChange = { next ->
-                        this.taskName = next
-                        OsState.set("task", next)
-                    }
-                ),
                 Panel([
                     Column([
-                        Title(formatClock(this.remainingSeconds), level = 2),
+                        Title(
+                            formatClock(this.remainingSeconds),
+                            modifier = Modifier(
+                                fontSize = 64,
+                                fontWeight = "700",
+                                textAlign = "center",
+                                color = if (isBreakMode(this.mode)) Theme.SUCCESS else Theme.DANGER
+                            ),
+                            level = 2
+                        ),
                         Muted("Thời lượng: " + this.durationForMode(this.mode).toString() + " phút · Đã trôi qua " + timerPct.toString() + "%"),
                         ProgressPercent(timerPct)
                     ], gap = 6)
@@ -2333,7 +2325,24 @@ class FocusClockApp extends Application {
                         id = "focus.complete",
                         onClick = { this.handleSessionComplete(false) }
                     )
-                ], gap = 8)
+                ], gap = 8),
+                Select(
+                    label = "Chế độ",
+                    value = modeLabel,
+                    options = ["Tập trung", "Tập trung sâu", "Nghỉ ngắn", "Nghỉ dài"],
+                    id = "focus.mode",
+                    onChange = { next -> this.switchMode(parseFocusModeKey(next)) }
+                ),
+                Input(
+                    label = "Mục tiêu phiên",
+                    value = this.taskName,
+                    placeholder = "Nhập công việc đang làm...",
+                    id = "focus.task",
+                    onChange = { next ->
+                        this.taskName = next
+                        OsState.set("task", next)
+                    }
+                )
             ]),
             Card("Tiến độ hôm nay", [
                 Row([
@@ -3160,8 +3169,8 @@ const DEFAULT_SEEDED_APPS = [
  */
 export const RELEASED_STARTER_HASHES: Record<string, readonly string[]> = {
   note: ["1e17e17ccc531e00", "20a939e538441081", "4c176af18c35dd5d", "824d21d9f1b58445", "b63ba9e5733ba0f1"],
-  calculator: ["ae24e744f53a3f08", "1493a20e4b9d722a", "b5b11a17d44bdb9b", "181106c18db44b35"],
-  "focus-clock": ["6e6e758323906c5f", "149ce8e1ff51f1d5", "56c8e0faad82ca8e", "add373e39cce03b7", "76cdd349030aa2ad"],
+  calculator: ["ae24e744f53a3f08", "1493a20e4b9d722a", "b5b11a17d44bdb9b", "181106c18db44b35", "fe7663e328a54f4f"],
+  "focus-clock": ["6e6e758323906c5f", "149ce8e1ff51f1d5", "56c8e0faad82ca8e", "add373e39cce03b7", "76cdd349030aa2ad", "cdedc72076991db4"],
   "notepad-pro": ["95129e8446359100", "3ef5f25920e41b35", "5c557e904ef3adbc"],
 };
 

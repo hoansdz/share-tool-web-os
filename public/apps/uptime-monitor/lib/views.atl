@@ -155,13 +155,10 @@ fun buildOverviewContent(
         listNodes.add(
             EmptyState(
                 title = "Chưa có monitor nào",
-                description = "Thêm website, API hoặc server để bắt đầu giám sát chu kỳ qua WebOS Scheduler."
+                description = "Thêm website, API hoặc máy chủ để WebOS kiểm tra theo chu kỳ, kể cả khi bạn không mở ứng dụng.",
+                actionLabel = "Thêm monitor đầu tiên",
+                onAction = onAddClick
             )
-        )
-        listNodes.add(
-            Row([
-                Button(label = "Thêm monitor đầu tiên", tone = ButtonTone.PRIMARY, onClick = onAddClick)
-            ])
         )
     } else {
         for (m in monitors) {

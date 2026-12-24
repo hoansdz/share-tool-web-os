@@ -6,8 +6,8 @@ Thanh tài khoản hiển thị tên của phiên Supabase hoặc “Thiết b�
 | --- | --- |
 | `DesktopShell.tsx` | Gốc: boot, chọn layout desktop/mobile theo `useMediaQuery("(max-width: 767px)")`, áp settings (`data-wallpaper`, `data-compact`, `--os-accent`), gắn `pagehide` → `shutdownAll()`, hỏi lại trước khi tải lại trang nếu còn thay đổi chưa lưu, host menu desktop và quản lý icon đang chọn |
 | `BootScreen.tsx` | Màn hình khởi động nền sáng với logo W, thanh tiến trình trong lúc `bootstrapShell()` chạy |
-| `MenuBar.tsx` | Tài khoản, thông báo, toàn màn hình và tìm kiếm trong thanh tác vụ desktop |
-| `DesktopIcons.tsx` | Biểu tượng mọi app built-in ở bên trái desktop: click chọn, double-click/Enter mở, có chấm app đang chạy và menu riêng |
+| `MenuBar.tsx` | Tài khoản, thông báo, toàn màn hình, tìm kiếm và đồng hồ 24h (`HH:mm`, `tabular-nums`, bấm để hiện/ẩn ngày `dd/MM/yyyy`, đồng bộ theo đầu phút và `visibilitychange`) trong thanh tác vụ desktop |
+| `DesktopIcons.tsx` | Biểu tượng mọi app built-in và ứng dụng đã cài ở bên trái desktop: click chọn, double-click/`Enter`/`Space` mở, phím mũi tên di chuyển theo vị trí gần nhất, `Home`/`End` đầu/cuối, `Delete` gọi `requestUninstallApp` cho app không mặc định, roving `tabIndex`, có menu riêng |
 | `DesktopWindows.tsx` | Vùng hiển thị các cửa sổ trên desktop. Vùng này là một lớp riêng (`z-[2]`), nên `z` của cửa sổ chỉ xếp thứ tự giữa các cửa sổ: cửa sổ "luôn ở trên" không che thanh tác vụ, trình khởi chạy hay hộp thoại hệ thống (`z-[9800]`) |
 | `DesktopWidgets.tsx` | Widget bên phải: lời chào + đồng hồ, thống kê bộ nhớ OS, lối tắt Chẩn đoán. Menu chuột phải có lệnh đồng bộ, luôn báo kết quả hoặc lỗi |
 | `ContextMenu.tsx` | Menu chuột phải dùng chung: portal vào `body`, clamp trong viewport, điều khiển bằng `↑`/`↓`/`Home`/`End`/`Enter`/`Esc`, đóng khi click ngoài |
@@ -26,7 +26,7 @@ Thanh tài khoản hiển thị tên của phiên Supabase hoặc “Thiết b�
 - Kéo cửa sổ chỉ ở `.os-drag-handle` (title bar) — không cho kéo từ nội dung app.
 - Nút traffic light `stopPropagation` ở `pointerDown` để không kích hoạt kéo; `Minus` thu nhỏ, `Square` phóng to, `X` đóng.
 - Cửa sổ inactive vẫn có thể đóng/focus; đèn chuyển xám để phân biệt active/inactive.
-- Desktop là nơi khởi chạy chính: double-click hoặc `Enter` trên icon mở app; click đơn chỉ chọn, click nền bỏ chọn.
+- Desktop là nơi khởi chạy chính: double-click, `Enter` hoặc `Space` trên icon mở app; click đơn chỉ chọn, click nền bỏ chọn. Phím mũi tên di chuyển chọn và tiêu điểm tới icon gần nhất theo hình học; `Home`/`End` nhảy tới icon đầu/cuối; `Delete` gọi `requestUninstallApp()` cho ứng dụng không phải mặc định (có hộp thoại xác nhận và kiểm tra quyền gỡ ứng dụng). Roving `tabIndex` chỉ giữ `tabIndex=0` trên icon đang chọn (hoặc icon đầu tiên).
 - Dock không liệt kê mọi app: chỉ giữ launcher, app đã ghim và app đang chạy. Ghim/bỏ ghim từ menu chuột phải của icon desktop/dock hoặc trang Ứng dụng trong Cài đặt.
 - Chuột phải: nền desktop (launcher, Terminal, ẩn/hiện widget/icon, chế độ gọn, Cài đặt), icon desktop (Mở/Ghim/Đóng), dock (Mở/Thu nhỏ/Ghim/Đóng), title bar (Thu nhỏ/Phóng to/Đóng). Nội dung app giữ menu native của trình duyệt để phục vụ sửa văn bản.
 - `ContextMenuProvider` đặt ở gốc shell; mọi menu là portal, focus item đầu, `Escape` trả focus cho control đã mở menu.

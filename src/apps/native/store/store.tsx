@@ -37,6 +37,7 @@ const FEATURED = STORE_APPS.find((app) => app.id === "editor") ?? STORE_APPS[0];
 
 export function StoreAppView() {
   const [installed, setInstalled] = useState<Set<string>>(new Set());
+  const [installsLoaded, setInstallsLoaded] = useState(false);
   const [registryById, setRegistryById] = useState<Record<string, AppRegistryEntry>>({});
   const [publicUpdates, setPublicUpdates] = useState<Record<string, PublicBundleDiff>>({});
   const [confirmUpdateApp, setConfirmUpdateApp] = useState<AppRegistryEntry | null>(null);
@@ -59,6 +60,7 @@ export function StoreAppView() {
       setInstalled(new Set(records.map((record) => record.appId)));
       setRegistryById(Object.fromEntries(entries.map((entry) => [entry.id, entry])));
       setPublicUpdates(Object.fromEntries(updates.map((item) => [item.appId, item])));
+      setInstallsLoaded(true);
     });
   };
 
@@ -277,7 +279,7 @@ export function StoreAppView() {
         <h2 className="mb-1 text-base font-semibold" aria-live="polite">{query ? "Kết quả tìm kiếm" : "Danh sách ứng dụng"} <span className="ml-1 text-sm font-normal text-slate-500">{apps.length}</span></h2>
         <div className="grid gap-x-6 @min-[650px]:grid-cols-2 @min-[1050px]:grid-cols-3">
           {apps.map((app) => {
-            const isInstalled = app.builtIn || installed.has(app.id);
+            const isInstalled = app.builtIn || installed.has(app.id) || Boolean(shellApps[app.id]);
             const regEntry = registryById[app.id];
             return (
               <article
@@ -355,6 +357,10 @@ export function StoreAppView() {
                           <Trash2 className="size-3" aria-hidden />
                         </ToolButton>
                       </>
+                    ) : !installsLoaded ? (
+                      <ToolButton tone="ghost" disabled>
+                        Đang kiểm tra…
+                      </ToolButton>
                     ) : (
                       <ToolButton
                         tone={app.available ? "primary" : "ghost"}

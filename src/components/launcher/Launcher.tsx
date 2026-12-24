@@ -16,6 +16,21 @@ import { useOpenWithStore } from "@/store/open-with-store";
 import { useShellStore } from "@/store/shell-store";
 import { cn } from "@/lib/cn";
 import { foldSearchText } from "@/lib/search-text";
+import { findMatchRange, rankApp } from "./search-rank";
+
+function renderHighlighted(text: string, needle: string) {
+  const range = findMatchRange(text, needle);
+  if (!range) return text;
+  return (
+    <>
+      {text.slice(0, range.start)}
+      <mark className="bg-transparent font-bold text-inherit underline">
+        {text.slice(range.start, range.end)}
+      </mark>
+      {text.slice(range.end)}
+    </>
+  );
+}
 
 type SpotlightEntry =
   | {
@@ -153,11 +168,14 @@ export function Launcher() {
       }));
     }
 
-    const entries: SpotlightEntry[] = [];
+    const isCommandMode = needle.startsWith(">");
+    const commandNeedle = isCommandMode ? needle.slice(1).trim() : needle;
+    const matchNeedle = isCommandMode ? commandNeedle : needle;
 
-    const mathResult = tryEvaluateMath(query);
+    const mathEntries: SpotlightEntry[] = [];
+    const mathResult = !isCommandMode ? tryEvaluateMath(query) : null;
     if (mathResult !== null) {
-      entries.push({
+      mathEntries.push({
         kind: "math",
         key: "math:eval",
         title: `= ${mathResult}`,
@@ -193,14 +211,14 @@ export function Launcher() {
       },
     ];
 
-    const commandNeedle = needle.startsWith(">") ? needle.slice(1).trim() : needle;
+    const actionEntries: SpotlightEntry[] = [];
     for (const action of systemActions) {
       if (
-        needle.startsWith(">") ||
+        isCommandMode ||
         foldSearchText(`${action.id} ${action.title} ${action.subtitle}`).includes(commandNeedle)
       ) {
         if (!commandNeedle || foldSearchText(`${action.id} ${action.title}`).includes(commandNeedle)) {
-          entries.push({
+          actionEntries.push({
             kind: "action",
             key: `act:${action.id}`,
             title: action.title,
@@ -212,34 +230,53 @@ export function Launcher() {
       }
     }
 
-    for (const app of allApps) {
-      const haystack = foldSearchText(`${app.label} ${app.id} ${app.description}`);
-      if (haystack.includes(needle)) {
-        entries.push({
-          kind: "app",
-          key: `app:${app.id}`,
-          id: app.id,
-          icon: app.icon,
-          accent: app.accent,
-          title: app.label,
-          subtitle: app.description,
-          badge: "Ứng dụng",
-        });
-      }
-    }
+    const rankedApps = allApps
+      .map((app, index) => ({
+        app,
+        index,
+        score: rankApp(matchNeedle, { label: app.label, id: app.id, description: app.description }),
+      }))
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score || a.index - b.index);
 
-    for (const file of files) {
-      if (foldSearchText(`${file.name} ${file.path}`).includes(needle)) {
-        entries.push({
+    const toAppEntry = (item: (typeof rankedApps)[number]): SpotlightEntry => ({
+      kind: "app",
+      key: `app:${item.app.id}`,
+      id: item.app.id,
+      icon: item.app.icon,
+      accent: item.app.accent,
+      title: item.app.label,
+      subtitle: item.app.description,
+      badge: "Ứng dụng",
+    });
+
+    const primaryAppEntries = rankedApps.filter((item) => item.score >= 40).map(toAppEntry);
+    const descriptionAppEntries = rankedApps.filter((item) => item.score === 10).map(toAppEntry);
+
+    const fileNameMatches: SpotlightEntry[] = [];
+    const filePathMatches: SpotlightEntry[] = [];
+    if (matchNeedle) {
+      for (const file of files) {
+        const nameMatches = foldSearchText(file.name).includes(matchNeedle);
+        const pathMatches = !nameMatches && foldSearchText(file.path).includes(matchNeedle);
+        if (!nameMatches && !pathMatches) continue;
+        const entry: SpotlightEntry = {
           kind: "file",
           key: `file:${file.path}`,
           path: file.path,
           title: file.name,
           subtitle: displayPath(file.path),
           badge: "Tệp",
-        });
+        };
+        if (nameMatches) fileNameMatches.push(entry);
+        else filePathMatches.push(entry);
       }
     }
+    const fileEntries = [...fileNameMatches, ...filePathMatches];
+
+    const entries: SpotlightEntry[] = isCommandMode
+      ? [...actionEntries, ...primaryAppEntries, ...fileEntries, ...descriptionAppEntries]
+      : [...mathEntries, ...primaryAppEntries, ...fileEntries, ...actionEntries, ...descriptionAppEntries];
 
     return entries.slice(0, 24);
   }, [apps, files, mobile, query]);
@@ -366,7 +403,14 @@ export function Launcher() {
                         </span>
                       )}
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-medium">{entry.title}</span>
+                        <span className="block truncate text-[13px] font-medium">
+                          {entry.kind === "math"
+                            ? entry.title
+                            : renderHighlighted(
+                                entry.title,
+                                query.trim().startsWith(">") ? query.trim().slice(1).trim() : query.trim(),
+                              )}
+                        </span>
                         <span
                           className={cn(
                             "block truncate text-[11px]",

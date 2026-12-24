@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { resolveAppVisual } from "./app-visual";
 import { STORE_APPS } from "./native/store/catalog";
 import { PROJECT_TEMPLATES } from "./native/studio/templates";
+import { listBuiltInApps } from "./registry";
 
 describe("resolveAppVisual", () => {
   it("gives every store app its catalog icon, whatever its manifest says", () => {
@@ -23,6 +24,24 @@ describe("resolveAppVisual", () => {
   it("tells the utility apps apart", () => {
     const seen = STORE_APPS.filter((app) => !app.builtIn).map((app) => `${app.icon}/${app.accent}`);
     expect(new Set(seen).size).toBe(seen.length);
+  });
+
+  it("gives every store app and built-in descriptor a unique icon+accent pair", () => {
+    const byId = new Map<string, string>();
+    for (const app of listBuiltInApps()) {
+      byId.set(app.id, `${app.icon}/${app.accent}`);
+    }
+    for (const app of STORE_APPS) {
+      const pair = `${app.icon}/${app.accent}`;
+      const existing = byId.get(app.id);
+      if (existing) {
+        expect(pair, app.id).toBe(existing);
+      } else {
+        byId.set(app.id, pair);
+      }
+    }
+    const pairs = [...byId.values()];
+    expect(new Set(pairs).size).toBe(pairs.length);
   });
 
   it("lists the same version as the starter template it installs", () => {
