@@ -16,6 +16,7 @@
   - Mọi mã yêu cầu theo ngày đều chứa ngày (`today:<ngày>`, `day:<ngày>`, `save-read:<ngày>`, `save-write:<ngày>`, `review:<ngày>`, `past-upload-read:<ngày>`).
   - Lưu theo hàng đợi từng ngày: ghi bản nháp cục bộ ngay, kiểm tra `revision` trước khi ghi, giữ nguyên nội dung mới gõ trong lúc đang lưu để lưu ở lượt tiếp theo.
   - Nhận xét AI chạy nền qua `OsAi.askJsonAsync`, cập nhật lượt còn lại bằng `OsAi.remainingAsync`, đánh dấu `reviewStale` nếu nội dung thay đổi trong lúc chờ và chỉ ghi vào đúng ngày được yêu cầu.
+  - Hẹn giờ tự lưu và đồng bộ giờ gọi `OsUi.skipRender()` khi không có gì cần hiển thị lại.
   - Dựng lại chỉ mục đọc tối đa 8 tệp cùng lúc và không lưu khi còn tệp lỗi.
 
 ## Viết trong Editor

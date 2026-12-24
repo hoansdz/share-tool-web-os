@@ -6,7 +6,7 @@ import { getNativeApp } from "@/apps/native";
 import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
 import { findMatchingShortcut, isEditableTarget } from "@/runtime/shell/keyboard-shortcuts";
 import { useShellStore } from "@/store/shell-store";
-import { useErrorStore } from "@/store/error-store";
+import { logEvent } from "@/lib/system-log";
 import { SchemaRenderer } from "@/components/ui-renderer/SchemaRenderer";
 
 interface BoundaryProps {
@@ -28,10 +28,13 @@ class AppErrorBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    useErrorStore.getState().report({
+    logEvent({
+      level: "error",
       source: "app",
-      message: `${this.props.appId}: ${error.message}`,
-      detail: info.componentStack?.slice(0, 4000) ?? error.stack?.slice(0, 4000),
+      event: "app.render",
+      message: `${error.name}: ${error.message}`,
+      detail: info.componentStack?.trim(),
+      appId: this.props.appId,
     });
   }
 

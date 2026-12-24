@@ -11,7 +11,7 @@ import { bootstrapShell, minimizeAllWindows, openApp, shutdownAll } from "@/runt
 import { Launcher } from "@/components/launcher/Launcher";
 import { useAuthStore } from "@/store/auth-store";
 import { accentHex, useSettingsStore } from "@/store/settings-store";
-import { installErrorCapture } from "@/store/error-store";
+import { installLogCapture } from "@/lib/system-log";
 import { hasUnsavedWindow, warnBeforeUnload } from "@/runtime/shell/unsaved-guard";
 import { useShellStore } from "@/store/shell-store";
 import { createClient } from "@/utils/supabase/client";
@@ -87,7 +87,7 @@ function Shell({ initialUser }: { initialUser: InitialUserPayload | null }) {
     };
     navigator.serviceWorker?.addEventListener("message", onSwMessage);
 
-    const stopCapture = installErrorCapture();
+    const stopCapture = installLogCapture();
 
     const supabase = createClient();
     const subscription = supabase

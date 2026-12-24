@@ -62,6 +62,7 @@ Valid `icon` values: `notebook`, `plug`, `folder`, `editor`, `terminal`, `store`
   - Callback chạy là callback của lần dựng gần nhất. Dựng widget trong `onBuild()`, không cất `Widget` vào trường của app.
   - Opcode và thời gian tính riêng cho từng sự kiện; bộ nhớ tính cho cả chương trình đang sống.
   - App dòng lệnh và app tự khai báo điểm chạy bỏ qua cờ này. App không khai báo vẫn chạy như trước.
+  - Gọi `OsUi.skipRender()` khi sự kiện không đổi gì trên màn hình (ví dụ `onTimer` chạy mà dữ liệu vẫn vậy) để WebOS giữ nguyên giao diện, không dựng lại. Chỉ gọi khi chắc chắn không có trường nào đang hiển thị bị đổi. Không có `keepAlive` thì lệnh này không có tác dụng.
 - Khi cửa sổ bật `OsWindow.setDirty(true)`, shell sẽ tự hiển thị hộp thoại xác nhận trước khi đóng.
 - Hỗ trợ tự động lưu trường ở cấp top-level của lớp `Application` qua `rememberSaveable("key", defaultValue)` cho các kiểu `Int`, `String`, `Bool`/`Boolean`, `Double`, `String[]`, `Int[]`, lớp dữ liệu JSON và `Array<Class>`.
 - Trường `var` thường trở về giá trị khởi tạo ở mỗi sự kiện. Dữ liệu cần giữ giữa hai lần bấm nên dùng `rememberSaveable`. Khai báo trên một dòng, mỗi khóa một lần; viết sai chỗ hoặc sai dạng sẽ bị báo lỗi biên dịch. Giá trị được lưu sau mỗi lượt chạy thành công; nếu sự kiện bị lỗi giữa chừng, giá trị đã lưu trước đó được giữ nguyên. Chỉ dùng `OsState` khi tên khóa được tạo lúc chạy hoặc khi cần ghi ngay, và `OsPreferences` cho cài đặt của người dùng.

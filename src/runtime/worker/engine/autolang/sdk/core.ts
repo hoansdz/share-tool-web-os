@@ -69,6 +69,8 @@ class Os {
     }
 }
 
+var __os_skip_render: Bool = false
+
 @no_constructor
 class OsUi {
     @native("__os_oop_ui_render")
@@ -76,6 +78,10 @@ class OsUi {
 
     @native("__ui_skip_alloc")
     static fun __setSkipAlloc(enabled: Int): Void
+
+    static fun skipRender(): Void {
+        __os_skip_render = true
+    }
 
     @native("__os_oop_ui_reset_widgets")
     static fun __resetWidgets(): Void

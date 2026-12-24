@@ -35,3 +35,7 @@ Tệp tin: thanh đường dẫn gộp chung với breadcrumb (tên thân thiệ
 Kho ứng dụng: ứng dụng đã có trong `shellApps` được tính là đã cài ngay cả khi thiếu bản ghi cài đặt; trước khi lượt kiểm tra đầu tiên hoàn tất, ứng dụng chưa xác định hiển thị nút bị vô hiệu "Đang kiểm tra…".
 
 Cài đặt → Thông báo: bật hoặc tắt thông báo cho thiết bị đang dùng, gửi thử, xem và gỡ các thiết bị đã bật. Trên iPhone và iPad phải thêm WebOS vào Màn hình chính trước.
+
+## Nhật ký hệ thống
+
+`system-log.tsx` hiển thị nhật ký do `src/lib/system-log.ts` ghi: lọc theo mức, app, thời gian, chữ; sự kiện trùng được gộp thành "lặp N lần"; bảng chi tiết kèm các sự kiện trong 5 phút trước đó. **Sao chép báo cáo** chép văn bản đã che dữ liệu riêng vào bộ nhớ tạm. Phần lọc nằm ở `system-log-model.ts` (thuần, có test). Không ghi nội dung người dùng viết vào nhật ký.

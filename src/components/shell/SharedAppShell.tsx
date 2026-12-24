@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { loadManifest } from "@/apps/registry";
 import { Toaster } from "@/components/notifications/Toaster";
-import { installErrorCapture } from "@/store/error-store";
+import { installLogCapture } from "@/lib/system-log";
 import { useAuthStore } from "@/store/auth-store";
 import { hasUnsavedWindow, warnBeforeUnload } from "@/runtime/shell/unsaved-guard";
 import { useShellStore } from "@/store/shell-store";
@@ -99,7 +99,7 @@ export function SharedAppShell({ appId: requestedId, initialUser = null }: Share
       useAuthStore.getState().setSupabaseUser(initialUser);
     }
 
-    const stopCapture = installErrorCapture();
+    const stopCapture = installLogCapture();
     const supabase = createClient();
     const subscription = supabase
       ? supabase.auth.onAuthStateChange((_event, session) => {

@@ -334,9 +334,15 @@ class JournalApp extends Application {
     fun onTimer(id: String) {
         this.hydrateJsonFields()
         if (id == "autosave_tick") {
-            this.handleAutosaveTick()
+            if (!this.handleAutosaveTick()) {
+                // Không có gì đổi: khỏi vẽ lại.
+                OsUi.skipRender()
+                return
+            }
         } else if (id == "clock_tick") {
             this.startClockSync("tick")
+            // Hỏi giờ máy chủ chạy ngầm, màn hình chưa đổi.
+            OsUi.skipRender()
         }
         this.persistSettings()
         this.persistCurrentEntry()
@@ -1028,11 +1034,14 @@ class JournalApp extends Application {
         this.lateText = ""
     }
 
-    fun handleAutosaveTick(): Void {
-        if (this.checkRollover()) { return }
+    /** Trả về true khi có việc để làm: sang ngày mới hoặc bắt đầu lưu. */
+    fun handleAutosaveTick(): Bool {
+        if (this.checkRollover()) { return true }
         if (this.dirty && this.todayLoaded && !this.hasConflict && this.readError == "") {
             this.startSave(this.currentEntry, this.baseRevision, "normal")
+            return true
         }
+        return false
     }
 
     fun requestManualSave(): Void {

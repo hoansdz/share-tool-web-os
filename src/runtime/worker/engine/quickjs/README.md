@@ -11,6 +11,6 @@
 6. `Promise` và `async/await` được chạy hết trước khi kết thúc mỗi bước (khởi động, sự kiện, dựng màn hình, lưu). Promise bị từ chối mà không ai bắt sẽ thành lỗi của app.
 7. Lỗi ghi loại lỗi, nội dung và vị trí trong tệp của app, ví dụ `(main.js:3)`. QuickJS không ghi số dòng khi lỗi ở dòng đầu của một hàm; khi đó thông báo ghi tên hàm và tên tệp.
 8. Lớp `Application` nhận thêm `onTimer`, `onShortcut`, `onThemeChanged`, `onAppResult`, `onDialogResult` như bên Autolang. Sự kiện đến trước khi app khởi động xong được xử lý sau `onCreate`.
-9. Trả về `RunResult` giống Autolang để shell không cần biết engine nào; lỗi runtime/schema được báo về `useErrorStore` như cả app Autolang.
+9. Trả về `RunResult` giống Autolang để shell không cần biết engine nào; lỗi runtime/schema được ghi vào nhật ký hệ thống (`src/lib/system-log.ts`) như cả app Autolang.
 
 Kiểm thử nằm ở `QuickJSEngineAdapter.test.ts`: chạy app `quickjs-lab` và validate schema, lỗi cú pháp, default argument, cô lập global, vòng lặp vô hạn bị cắt theo deadline, promise, giới hạn bộ nhớ và vị trí lỗi.

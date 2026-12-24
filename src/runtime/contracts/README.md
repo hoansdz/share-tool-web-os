@@ -10,7 +10,7 @@
 | `host-api.ts` | Bề mặt năng lực tool thấy được: `notify`, `log`, `ui`, `state`, `fs`, `env`, `net`, `json`, `async` (gọi mạng ở nền, trả lời qua sự kiện `asyncresult`), `intent` (gọi ứng dụng khác xử lý tác vụ) |
 | `intent.ts` | Quy ước hành động và giới hạn cho `OsIntent` (`INTENT_ACTION_RE`, `textEditSchema`, `IntentRequest`) |
 | `engine.ts` | `RuntimeEngine` (`init/run/dispatchEvent/destroy`), `RunResult`, `RuntimeContext` (có `setEvent`) |
-| `messages.ts` | `ShellToWorker` = `boot | run | event | shutdown`; `WorkerToShell` = `ready | ui.render | notify | log | host.wait | save.failed | run.result | fs.sync | shutdown.saving | shutdown.ack`; `isWorkerToShell()` |
+| `messages.ts` | `ShellToWorker` = `boot | run | event | shutdown`; `WorkerToShell` = `ready | ui.render | notify | log | host.wait | save.failed | request.failed | run.result | fs.sync | shutdown.saving | shutdown.ack`; `isWorkerToShell()` |
 | `index.ts` | Barrel export |
 
 ## Bất biến quan trọng

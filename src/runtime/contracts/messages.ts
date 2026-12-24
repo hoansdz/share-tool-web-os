@@ -61,6 +61,8 @@ export type WorkerToShell =
   | { kind: "notify"; level: NotifyLevel; message: string }
   | { kind: "log"; line: string }
   | { kind: "save.failed"; message: string }
+  /** For the system log only: no address and no body, and `status` 0 means no connection. */
+  | { kind: "request.failed"; service: string; method: string; status: number }
   /** The worker is blocked on a network answer; the shell does not count that as app code running. */
   | { kind: "host.wait"; waiting: boolean }
   /** `background`: work the shell did not ask for (timer, changed file); it must not settle the current run. */
@@ -104,6 +106,7 @@ export const WORKER_KINDS: ReadonlyArray<WorkerToShell["kind"]> = [
   "notify",
   "log",
   "save.failed",
+  "request.failed",
   "host.wait",
   "run.result",
   "fs.sync",

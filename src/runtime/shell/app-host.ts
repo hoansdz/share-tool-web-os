@@ -18,6 +18,8 @@ export interface AppHostCallbacks {
   onLog(line: string): void;
   /** Data of this app could not be written to disk. Also sent while the app is closing. */
   onSaveFailed(message: string): void;
+  /** A WebOS service (cloud, scheduler, AI) did not answer or refused; status 0 means no connection. */
+  onRequestFailed?(failure: { service: string; method: string; status: number }): void;
   onResult(result: RunResult): void;
   onSync(changes: FsChange[]): void;
   onScheduleSet?(schedule: {
@@ -274,6 +276,9 @@ export class AppHost {
         break;
       case "save.failed":
         this.callbacks.onSaveFailed(raw.message);
+        break;
+      case "request.failed":
+        this.callbacks.onRequestFailed?.({ service: raw.service, method: raw.method, status: raw.status });
         break;
       case "host.wait":
         this.setNetworkWait(raw.waiting);

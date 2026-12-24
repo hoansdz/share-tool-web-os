@@ -14,6 +14,7 @@ export const APP_ICONS = [
   "timer",
   "code",
   "calendar",
+  "activity",
 ] as const;
 export type AppIcon = (typeof APP_ICONS)[number];
 
@@ -134,6 +135,18 @@ const DESCRIPTORS: readonly AppDescriptor[] = [
     supportsMobile: true,
     width: 720,
     height: 640,
+  },
+  {
+    id: "system-log",
+    icon: "activity",
+    accent: "slate",
+    label: "Nhật ký hệ thống",
+    description: "Xem lỗi và sự kiện của WebOS để tìm nguyên nhân",
+    kind: "native",
+    multiInstance: false,
+    supportsMobile: true,
+    width: 860,
+    height: 600,
   },
 ] as const;
 

@@ -526,12 +526,17 @@ async function loadBundleHistory(): Promise<Record<string, string[]>> {
   return (await response.json()) as Record<string, string[]>;
 }
 
+const newerHere = (local: string, page: string) =>
+  `Bản trên máy (${local}) mới hơn trang đang mở (${page})`;
+
 export interface AutoUpdateResult {
   /** Names of the apps that now run the latest code. */
   updated: string[];
   /** The part of `updated` whose code was edited or rolled back; the old code is in the version history. */
   overwritten: string[];
   failed: Array<{ name: string; error: string }>;
+  /** Left alone because the copy here is newer than the page that is open. */
+  skipped: Array<{ name: string; reason: string }>;
 }
 
 /**
@@ -540,7 +545,7 @@ export interface AutoUpdateResult {
  * released after this page or server, which an old tab must not downgrade.
  */
 export async function autoUpdateApps(): Promise<AutoUpdateResult> {
-  const result: AutoUpdateResult = { updated: [], overwritten: [], failed: [] };
+  const result: AutoUpdateResult = { updated: [], overwritten: [], failed: [], skipped: [] };
   const attempt = async (name: string, edited: boolean, update: () => Promise<{ ok: boolean; error?: string }>) => {
     try {
       const { ok, error } = await update();
@@ -562,11 +567,19 @@ export async function autoUpdateApps(): Promise<AutoUpdateResult> {
     const latestVersion = buildTemplateManifest(tpl).version;
     const localHash = computeFilesHash(packageFilesMap(pkg));
     const newer = compareVersions(latestVersion, pkg.manifest.version);
-    if (newer < 0 || (newer === 0 && localHash === computeFilesHash(tpl.files))) continue;
+    if (newer === 0 && localHash === computeFilesHash(tpl.files)) continue;
+    const skip = () => result.skipped.push({ name: tpl.name, reason: newerHere(pkg.manifest.version, latestVersion) });
+    if (newer < 0) {
+      skip();
+      continue;
+    }
     const released = Boolean(RELEASED_STARTER_HASHES[tpl.id]?.includes(localHash));
     const untouched = released || record?.templateHash === localHash;
     // Installed as is, yet unknown here: a release newer than this page.
-    if (newer === 0 && untouched && !released) continue;
+    if (newer === 0 && untouched && !released) {
+      skip();
+      continue;
+    }
     const edited = !untouched && localHash !== computeFilesHash(tpl.files);
     await attempt(tpl.name, edited, () => updateAppFromTemplate(tpl.id, { overwriteModified: true }));
   }
@@ -581,7 +594,13 @@ export async function autoUpdateApps(): Promise<AutoUpdateResult> {
     const newer = compareVersions(diff.remoteVersion, diff.localVersion);
     const released = Boolean(history[diff.appId]?.includes(diff.localHash));
     const untouched = released || installById.get(diff.appId)?.templateHash === diff.localHash;
-    if (newer < 0 || (newer === 0 && untouched && !released)) continue;
+    if (newer < 0 || (newer === 0 && untouched && !released)) {
+      result.skipped.push({
+        name: diff.name,
+        reason: newerHere(diff.localVersion, diff.remoteVersion),
+      });
+      continue;
+    }
     await attempt(diff.name, !untouched, () => updateAppFromPublicBundle(diff.appId));
   }
   return result;

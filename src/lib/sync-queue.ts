@@ -1,4 +1,5 @@
 import { sanitizeUserScopeId } from "@/lib/permissions";
+import { logEvent, safePath } from "@/lib/system-log";
 
 export type SyncOperationKind = "upload" | "delete" | "move";
 export type SyncOperationStatus = "pending" | "syncing" | "failed" | "conflict";
@@ -458,6 +459,13 @@ export function markSyncOperationFailed(userId: string, opId: string, errorMessa
   const current = (opsByUser.get(scope) ?? []).find((op) => op.id === opId);
   if (!current) return;
   const retryCount = current.retryCount + 1;
+  logEvent({
+    level: "warn",
+    source: "sync",
+    event: "sync.failed",
+    message: `Không đồng bộ được tệp ${safePath(current.path)} (${current.operation})`,
+    detail: errorMessage,
+  });
   updateSyncOperation(scope, opId, {
     status: "failed",
     retryCount,
@@ -484,6 +492,8 @@ export function markSyncOperationConflict(
   remoteHash: string,
   errorMessage = "Tệp đã bị chỉnh sửa trên thiết bị khác.",
 ): void {
+  const path = (opsByUser.get(sanitizeUserScopeId(userId)) ?? []).find((op) => op.id === opId)?.path ?? "";
+  logEvent({ level: "warn", source: "sync", event: "sync.conflict", message: `Tệp ${safePath(path)} bị sửa ở hai nơi` });
   updateSyncOperation(userId, opId, {
     status: "conflict",
     remoteHash,

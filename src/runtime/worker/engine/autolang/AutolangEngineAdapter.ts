@@ -484,6 +484,9 @@ fun __os_draw() {
 fun ${HANDLE_EVENT}() {
     val __ev = OsUi.event()
     val __evtType = __ev.type + ""
+    // A new run always draws: only a drawing clears the error of the event before it.
+    val __os_can_skip = __os_bound
+    __os_skip_render = false
     if (__evtType == "close") {
         __os_app.onClose()
     } else {
@@ -502,7 +505,7 @@ fun ${HANDLE_EVENT}() {
             }
             __os_fire(__evtType, __ev.nodeId)
         }
-        __os_draw()
+        if (!__os_can_skip || !__os_skip_render) { __os_draw() }
     }
     ${saves}
 }

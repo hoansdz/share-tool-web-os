@@ -48,7 +48,7 @@ import { useSystemDialogStore } from "@/store/dialog-store";
 import { useOpenWithStore } from "@/store/open-with-store";
 import { useSettingsStore } from "@/store/settings-store";
 import { useShellStore } from "@/store/shell-store";
-import { useErrorStore } from "@/store/error-store";
+import { logAppError, logEvent, setLogUser } from "@/lib/system-log";
 import { AppHost, type AppHostCallbacks } from "./app-host";
 
 export interface OpenAppOptions {
@@ -57,6 +57,8 @@ export interface OpenAppOptions {
   filePath?: string;
 }
 
+/** Longer runs of one event go to the system log. */
+const SLOW_EVENT_MS = 500;
 const hosts = new Map<string, AppHost>();
 const externalEventHandlers = new Map<string, (type: ToolEvent["type"], nodeId: string, value?: string) => void>();
 const sequences = new Map<string, number>();
@@ -138,6 +140,7 @@ async function postTaskQueueAction(body: Record<string, unknown>): Promise<Recor
     });
     return (await res.json().catch(() => null)) as Record<string, unknown> | null;
   } catch {
+    logEvent({ level: "warn", source: "network", event: "network.request", message: "Không kết nối được máy chủ hẹn giờ" });
     return null;
   }
 }
@@ -242,10 +245,7 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
         if (!inst) return;
         const count = inst.windowIds.length;
         if (count >= 8) {
-          useErrorStore.getState().report({
-            source: "app",
-            message: `${manifest.name}: Vượt quá giới hạn số cửa sổ phụ (8)`,
-          });
+          logEvent({ level: "warn", source: "app", event: "app.windows", message: "Vượt quá giới hạn 8 cửa sổ phụ", appId: manifest.id });
           return;
         }
         const width = Math.max(240, Math.min(payload.width ?? manifest.ui.width ?? 520, 1400));
@@ -355,11 +355,7 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
       }
       if (!validated.ok) {
         useShellStore.getState().setStatus(instanceId, "error", validated.error);
-        useErrorStore.getState().report({
-          source: "app",
-          message: `${manifest.name}: UI schema bị từ chối`,
-          detail: validated.error,
-        });
+        logEvent({ level: "error", source: "app", event: "app.ui", message: "Giao diện app gửi lên bị từ chối", detail: validated.error, appId: manifest.id });
         notifySystem("error", `${manifest.name}: UI bị từ chối (${validated.error})`);
         return;
       }
@@ -400,11 +396,7 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
       }
       if (!validated.ok) {
         store.setStatus(instanceId, "error", validated.error);
-        useErrorStore.getState().report({
-          source: "app",
-          message: `${manifest.name}: UI patch bị từ chối`,
-          detail: validated.error,
-        });
+        logEvent({ level: "error", source: "app", event: "app.ui", message: "Phần giao diện app cập nhật bị từ chối", detail: validated.error, appId: manifest.id });
         return;
       }
       if (store.instances[instanceId]?.status === "error") store.setStatus(instanceId, "ready");
@@ -429,8 +421,20 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
     },
 
     onSaveFailed(message) {
+      logEvent({ level: "error", source: "sync", event: "file.save", message: "Không lưu được tệp của app", detail: message.split(": ").at(-1), appId: manifest.id });
       if (!allowNotify(`${instanceId}:save`)) return;
       notifyFromApp(manifest, "error", message);
+    },
+
+    onRequestFailed({ service, method, status }) {
+      logEvent({
+        level: "warn",
+        source: "network",
+        event: "network.request",
+        message: status === 0 ? `Không kết nối được ${service}` : `${service} trả lời lỗi ${status}`,
+        detail: `${method} · HTTP ${status}`,
+        appId: manifest.id,
+      });
     },
 
     onLog(line) {
@@ -440,6 +444,16 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
     onResult(result) {
       const store = useShellStore.getState();
       store.setMetrics(instanceId, { memoryBytes: result.memoryBytes, durationMs: result.durationMs });
+      if (result.durationMs > SLOW_EVENT_MS) {
+        logEvent({
+          level: "warn",
+          source: "app",
+          event: "app.slow",
+          message: `App xử lý một sự kiện lâu hơn ${SLOW_EVENT_MS} ms`,
+          detail: `Lần gần nhất: ${Math.round(result.durationMs)} ms, gồm cả thời gian chờ mạng · bộ nhớ ${Math.round(result.memoryBytes / 1024)} KB`,
+          appId: manifest.id,
+        });
+      }
 
       if (result.ok) {
         return;
@@ -447,11 +461,7 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
       if (!result.error) return;
 
       store.setStatus(instanceId, "error", result.error.message, result.error.exception ?? null);
-      useErrorStore.getState().report({
-        source: "runtime",
-        message: `${manifest.name}: ${result.error.message}`,
-        detail: `${result.error.kind} · engine ${manifest.engine} · instance ${instanceId}`,
-      });
+      logAppError(manifest.id, result.error);
       if (result.error.kind === "runtime") {
         notifyFromApp(manifest, "error", result.error.message);
       } else {
@@ -730,11 +740,7 @@ export async function openApp(appId: string, options: OpenAppOptions = {}): Prom
       useShellStore.getState().registerApp(manifest);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
-      useErrorStore.getState().report({
-        source: "app",
-        message: `Không mở được ${appId}`,
-        detail: message,
-      });
+      logEvent({ level: "error", source: "app", event: "app.open", message: "Không mở được app", detail: message, appId });
       notifySystem("error", `Không mở được ${appId}: ${message}`);
       return;
     }
@@ -787,6 +793,7 @@ export async function openApp(appId: string, options: OpenAppOptions = {}): Prom
     rect: centeredRect(descriptor?.width ?? manifest.ui.width ?? 560, descriptor?.height ?? manifest.ui.height ?? 520, openCounter),
     ...(launchPath ? { launchPath } : {}),
   });
+  logEvent({ level: "info", source: "app", event: "app.open", message: "Mở app", detail: `Phiên bản ${manifest.version}`, appId });
 
   try {
     const pkg = await loadApp(appId);
@@ -829,11 +836,7 @@ export async function openApp(appId: string, options: OpenAppOptions = {}): Prom
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     useShellStore.getState().setStatus(instanceId, "error", message);
-    useErrorStore.getState().report({
-      source: "app",
-      message: `Không mở được ${appId}`,
-      detail: message,
-    });
+    logEvent({ level: "error", source: "app", event: "app.open", message: "Không mở được app", detail: message, appId });
     notifySystem("error", `Không mở được ${appId}: ${message}`);
   }
 }
@@ -918,6 +921,7 @@ export async function refreshRunningApp(appId: string) {
   } catch (cause) {
     // A partially written package or a transient network failure must not close the running app.
     console.warn("Cannot refresh " + appId, cause);
+    logEvent({ level: "warn", source: "update", event: "update.reload", message: "Không tải lại được app đang mở", detail: String(cause), appId });
   } finally {
     refreshing.delete(appId);
   }
@@ -1018,8 +1022,10 @@ export async function openFileWithDefault(filePath: string): Promise<boolean> {
 }
 
 export function closeApp(windowOrInstanceId: string): void {
+  const appId = useShellStore.getState().windows[windowOrInstanceId]?.appId;
   const result = useShellStore.getState().closeWindowOnly(windowOrInstanceId);
   if (result.closedInstance && result.instanceId) {
+    logEvent({ level: "info", source: "app", event: "app.close", message: "Đóng app", appId });
     intentInstanceClosed(result.instanceId);
     const host = hosts.get(result.instanceId);
     hosts.delete(result.instanceId);
@@ -1295,6 +1301,7 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
     // Startup carries on without these steps, but the reason must stay findable.
     const warnStartup = (step: string) => (cause: unknown) => {
       console.warn(`Khởi động WebOS: không ${step} được`, cause);
+      logEvent({ level: "error", source: "system", event: "system.startup", message: `Khởi động: không ${step} được`, detail: String(cause) });
     };
 
     const registerCustomAppsFromDisk = async () => {
@@ -1369,7 +1376,7 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
 
     const updateInstalledApps = async () => {
       if (!useAuthStore.getState().can("fs.write")) return;
-      const { updated, overwritten, failed } = await autoUpdateApps();
+      const { updated, overwritten, failed, skipped } = await autoUpdateApps();
       if (updated.length > 0) notifySystem("info", `Đã tự cập nhật ${updated.join(", ")} lên bản mới nhất.`);
       if (overwritten.length > 0) {
         notifySystem(
@@ -1377,10 +1384,22 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
           `Mã đã sửa của ${overwritten.join(", ")} được thay bằng bản mới nhất. Bản trước đó vẫn còn trong lịch sử phiên bản ở Kho ứng dụng.`,
         );
       }
-      for (const { name, error } of failed) notifySystem("error", `Không tự cập nhật được ${name}: ${error}`);
+      for (const { name, error } of failed) {
+        notifySystem("error", `Không tự cập nhật được ${name}: ${error}`);
+        logEvent({ level: "error", source: "update", event: "update.failed", message: `Không tự cập nhật được ${name}`, detail: error });
+      }
+      for (const name of updated) {
+        const edited = overwritten.includes(name) ? ", thay bản đã sửa tay" : "";
+        logEvent({ level: "info", source: "update", event: "update.done", message: `Đã cập nhật ${name} lên bản mới nhất${edited}` });
+      }
+      for (const { name, reason } of skipped) {
+        logEvent({ level: "warn", source: "update", event: "update.skipped", message: `Bỏ qua cập nhật ${name}`, detail: reason });
+      }
     };
 
     try {
+      setLogUser(activeUser.id);
+      logEvent({ level: "info", source: "system", event: "system.start", message: "WebOS khởi động" });
       await osFs.setUserScope(activeUser.id);
       watchUserApps();
       await registerCustomAppsFromDisk();

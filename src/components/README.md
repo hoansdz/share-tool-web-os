@@ -9,7 +9,7 @@ Tool không render React. Nó gửi JSON schema, và các component ở đây v�
 | `ui-renderer/` | `SchemaRenderer` — hiện thực `os.ui.render()` |
 | `notifications/` | Toast gắn nguồn, chống giả mạo nhãn |
 
-Native apps (Files, Editor, Terminal, Store, Settings, Diagnostics) nằm ở `src/apps/native/`, không render qua schema JSON.
+Native apps (Files, Editor, Terminal, Store, Settings, Nhật ký hệ thống) nằm ở `src/apps/native/`, không render qua schema JSON.
 
 Quy tắc chung:
 

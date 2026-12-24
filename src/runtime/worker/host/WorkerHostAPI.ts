@@ -15,6 +15,7 @@ import { createSchedulerHostBridge } from "./SchedulerHostBridge";
 import { createCloudHostBridge } from "./CloudHostBridge";
 import { createAiHostBridge } from "./AiHostBridge";
 import { AsyncRequests, type AsyncDelivery } from "./async-requests";
+import { setRequestFailureListener } from "./syncXhr";
 
 interface WorkerHostOptions {
   instanceId: string;
@@ -118,6 +119,7 @@ export class WorkerHostAPI implements HostAPI {
     const canRead = (path: string) => Boolean(fsPermission?.read) && isPathAllowed(path, fsPermission?.paths ?? []);
     const canWrite = (path: string) => Boolean(fsPermission?.write) && isPathAllowed(path, fsPermission?.paths ?? []);
 
+    setRequestFailureListener((service, method, status) => this.post({ kind: "request.failed", service, method, status }));
     const onWait = (waiting: boolean) => this.post({ kind: "host.wait", waiting });
     this.scheduler = createSchedulerHostBridge({
       projectId: options.manifest.id,

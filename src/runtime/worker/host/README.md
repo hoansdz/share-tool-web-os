@@ -5,7 +5,7 @@
 | `WorkerHostAPI.ts` | Hiện thực `HostAPI`: quyền, state, ui, net, env, json, fs; giới hạn kích thước + rate limit |
 | `VirtualFileSystem.ts` | FS đệm: fd, buffer RAM, `dirty`, auto-flush, ghi OPFS, phát `fs.sync` |
 | `PathSandbox.ts` | Chuẩn hóa/chặn path, `isPathAllowed()` theo pattern manifest |
-| `syncXhr.ts` | Yêu cầu HTTP đồng bộ dùng chung cho hai cầu nối dưới: hạn 30 giây, báo `onWait` trước và sau khi chờ. `runDeferred` chạy lại đúng hàm đồng bộ đó nhưng gửi bằng `fetch`, nên bản `*Async` không cần viết lại cầu nối |
+| `syncXhr.ts` | Yêu cầu HTTP đồng bộ dùng chung cho hai cầu nối dưới: hạn 30 giây, báo `onWait` trước và sau khi chờ. `runDeferred` chạy lại đúng hàm đồng bộ đó nhưng gửi bằng `fetch`, nên bản `*Async` không cần viết lại cầu nối. Yêu cầu thất bại (trừ 404, 409) được báo qua `setRequestFailureListener`, chỉ gồm dịch vụ, phương thức và mã trạng thái |
 | `async-requests.ts` | Hàng đợi lệnh nền: tối đa 32 lệnh, ghi lần lượt theo dịch vụ, đọc chờ các lệnh ghi trước nó, thay lệnh cũ cùng mã, chờ lệnh ghi tối đa 10 giây khi đóng app |
 | `CloudHostBridge.ts` | `OsCloud` của app → `/api/cloud` |
 | `SchedulerHostBridge.ts` | `Scheduler`/`OsScheduler` của app → `/api/scheduler/v1` |

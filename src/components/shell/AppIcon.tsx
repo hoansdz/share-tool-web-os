@@ -31,6 +31,7 @@ const ICONS = {
   timer: Timer,
   code: Code2,
   calendar: CalendarClock,
+  activity: Activity,
 } satisfies Record<AppIconName, typeof LayoutGrid>;
 
 const GRADIENTS: Record<string, string> = {

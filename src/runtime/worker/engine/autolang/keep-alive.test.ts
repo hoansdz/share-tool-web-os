@@ -33,6 +33,10 @@ const SOURCE = `@import("ui/navigation") @import("ui/overlay") class KeepApp ext
                 this.saved = this.saved + 1
                 this.plain = this.plain + 1
             }),
+            Button("Quiet", id = "quiet", onClick = { ->
+                this.saved = this.saved + 1
+                OsUi.skipRender()
+            }),
             Button("Boom", id = "boom", onClick = { ->
                 this.saved = 50
                 throw Exception("boom")
@@ -130,12 +134,30 @@ describe("manifest keepAlive", () => {
     expect(app.shown()).toMatch(/log=ER1ES:twoEC:oneEM:EN:newE12T:tickE\.$/);
   });
 
+  it("keeps the last drawing when a callback calls OsUi.skipRender()", async () => {
+    const app = await open(true);
+    await app.send("click", "quiet");
+    expect(app.shown()).toBe("saved=0 plain=0 builds=1 text= log=.");
+    await app.send("click", "add");
+    expect(app.shown()).toBe("saved=2 plain=1 builds=2 text= log=EE.");
+    // The run after an error draws anyway, which is what clears the error in the window.
+    await app.send("click", "boom");
+    await app.send("click", "quiet");
+    expect(app.shown()).toContain("saved=3 ");
+  });
+
+  it("ignores OsUi.skipRender() without keepAlive", async () => {
+    const app = await open(undefined);
+    await app.send("click", "quiet");
+    expect(app.shown()).toContain("saved=1 ");
+  });
+
   it("starts again from the saved values after a callback throws", async () => {
     const app = await open(true);
     await app.send("click", "add");
     const failed = await app.send("click", "boom");
     expect(failed.ok).toBe(false);
-    expect(failed.error).toMatchObject({ message: "boom", file: "main.atl", line: 30 });
+    expect(failed.error).toMatchObject({ message: "boom", file: "main.atl", line: 34 });
     // First event of the new run: its callback must work too, and the half-done change is gone.
     expect((await app.send("click", "add")).ok).toBe(true);
     expect(app.shown()).toBe("saved=2 plain=1 builds=2 text= log=E.");

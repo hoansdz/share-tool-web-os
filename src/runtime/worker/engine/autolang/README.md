@@ -108,6 +108,8 @@ App có `"keepAlive": true` trong manifest chỉ chạy chương trình một l�
 
 Adapter bỏ chương trình bằng `releaseProgram()` khi sự kiện lỗi, hoặc khi bộ nhớ vẫn quá nửa `maxMemoryBytes` sau `collectGarbage()`; sự kiện kế tiếp chạy lại từ giá trị đã lưu. Bước kiểm tra bộ nhớ là cần thiết vì compiler 0.0.39 không giải phóng giá trị cũ khi gán lại một trường của đối tượng. Kiểm thử: `keep-alive.test.ts`.
 
+`OsUi.skipRender()` đặt cờ `__os_skip_render`; `__os_handle()` bỏ qua bước dựng của sự kiện đó. Lần chạy đầu và lần chạy lại sau lỗi luôn dựng, vì lúc đó chưa có callback nào được đăng ký.
+
 ### Lưu trạng thái tự động
 
 Khai báo trường trên một dòng trong lớp Application tự khởi chạy ở main.atl, ví dụ `var count = rememberSaveable("count", 0)`. Trình chạy đọc lại giá trị khi tạo đối tượng và lưu sau mỗi lượt chạy thành công. Sự kiện bị lỗi giữa chừng không ghi gì, nên trạng thái hỏng không theo app sang lần mở sau. Hỗ trợ Int, Boolean, Double, String, String[], Int[], lớp dữ liệu và Array<Lớp>. Khai báo sai chỗ, sai dạng hoặc trùng khóa bị báo lỗi biên dịch tại đúng dòng (`explainAutolangMessage`). Khóa riêng của từng trường dài tối đa 59 ký tự ASCII gồm chữ, số, dấu chấm, gạch dưới, gạch ngang hoặc dấu hai chấm. Tiền tố `save:` được dành cho các giá trị JSON này trong AppData. Khi trình duyệt không cung cấp OPFS, trạng thái chỉ tồn tại trong bộ nhớ tạm.

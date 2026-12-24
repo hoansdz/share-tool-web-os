@@ -34,6 +34,18 @@ interface PreparedRequest {
   timeoutMs: number;
 }
 
+let onFailure: ((service: string, method: string, status: number) => void) | null = null;
+
+/** Told about each request that failed on the way or in the service. One worker runs one app, so one listener is enough. */
+export function setRequestFailureListener(listener: typeof onFailure): void {
+  onFailure = listener;
+}
+
+/** 404 and 409 are normal answers: a file that is not there yet, or a newer version of it. */
+function reportFailure({ service, method }: { service: string; method: string }, status: number): void {
+  if (status === 0 || (status >= 400 && status !== 404 && status !== 409)) onFailure?.(service, method, status);
+}
+
 /** Set only while `runDeferred` runs a host call; never across an `await`. */
 let recorder: Recorder | null = null;
 
@@ -105,11 +117,17 @@ async function send(request: PreparedRequest, signal: AbortSignal): Promise<Sync
       body: request.body,
       signal: AbortSignal.any([signal, timeout]),
     });
-    return toResponse(request.service, res.status, await res.text());
+    const text = await res.text();
+    reportFailure(request, res.status);
+    return toResponse(request.service, res.status, text);
   } catch (err) {
     signal.throwIfAborted();
-    if (timeout.aborted) return timeoutError(request.service);
+    if (timeout.aborted) {
+      reportFailure(request, 504);
+      return timeoutError(request.service);
+    }
     if (err instanceof Error && /^(REQUEST_TIMEOUT|STORAGE_UNAVAILABLE):/.test(err.message)) return err;
+    reportFailure(request, 0);
     return connectError(request.service, err);
   }
 }
@@ -142,7 +160,9 @@ export function syncRequest(
   try {
     xhr.send(body !== undefined ? JSON.stringify(body) : null);
   } catch (err) {
-    if ((err as { name?: string } | null)?.name === "TimeoutError") {
+    const timedOut = (err as { name?: string } | null)?.name === "TimeoutError";
+    reportFailure({ service, method }, timedOut ? 504 : 0);
+    if (timedOut) {
       throw timeoutError(service);
     }
     throw connectError(service, err);
@@ -150,5 +170,6 @@ export function syncRequest(
     onWait?.(false);
   }
 
+  reportFailure({ service, method }, xhr.status);
   return toResponse(service, xhr.status, xhr.responseText ?? "");
 }

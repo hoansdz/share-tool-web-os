@@ -48,20 +48,20 @@ it("updates an unedited store app once, even at the same version", async () => {
   history.unshift(await installBundle("\n// bản cũ"));
   expect(await autoUpdateApps()).toMatchObject({ updated: ["Uptime Monitor"], overwritten: [], failed: [] });
   expect(await hashOf(BUNDLE_APP)).toBe(latestHash);
-  expect(await autoUpdateApps()).toEqual({ updated: [], overwritten: [], failed: [] });
+  expect(await autoUpdateApps()).toEqual({ updated: [], overwritten: [], failed: [], skipped: [] });
 });
 
 it("updates a store app when a release changes only the manifest", async () => {
   await installBundle("", { version: "0.0.1" });
   expect(await autoUpdateApps()).toMatchObject({ updated: ["Uptime Monitor"], overwritten: [], failed: [] });
   expect((await loadCustomApp(BUNDLE_APP))!.manifest.version).toBe(bundle.manifest.version);
-  expect(await autoUpdateApps()).toEqual({ updated: [], overwritten: [], failed: [] });
+  expect(await autoUpdateApps()).toEqual({ updated: [], overwritten: [], failed: [], skipped: [] });
 });
 
 it("replaces an edited or rolled back store app and keeps the old code in the history", async () => {
   for (const source of ["store-bundle", "rollback"]) {
     const edited = await installBundle(`\n// người dùng sửa ${source}`, { source });
-    expect(await autoUpdateApps()).toEqual({ updated: ["Uptime Monitor"], overwritten: ["Uptime Monitor"], failed: [] });
+    expect(await autoUpdateApps()).toEqual({ updated: ["Uptime Monitor"], overwritten: ["Uptime Monitor"], failed: [], skipped: [] });
     expect(await hashOf(BUNDLE_APP)).toBe(latestHash);
     const [saved] = await listLocalAppSnapshots(BUNDLE_APP);
     expect(computeFilesHash({ [saved.manifest.entry]: saved.source, ...saved.modules })).toBe(edited);
