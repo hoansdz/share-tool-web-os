@@ -1229,6 +1229,8 @@ func (p *PostgresStore) AppendLog(runID, level, message string) {
 	)
 }
 
+// EnqueueDueTasks mirrors MemoryStore.EnqueueDueTasks. Due rows are read completely before the
+// first write: a transaction has one connection, which refuses commands while rows are open.
 func (p *PostgresStore) EnqueueDueTasks(now time.Time) int {
 	now = now.UTC()
 	tx, err := p.db.Begin()
@@ -1251,49 +1253,89 @@ func (p *PostgresStore) EnqueueDueTasks(now time.Time) int {
 		`SELECT t.id, t.deployment_id, t.script_name, t.input::text, t.input_hash, t.trigger_type, t.trigger_config::text
 		 FROM scheduler_tasks t
 		 WHERE t.enabled = TRUE AND t.next_run_at IS NOT NULL AND t.next_run_at <= $1
+		   AND NOT EXISTS (
+		     SELECT 1 FROM scheduler_runs r
+		     WHERE r.task_id = t.id AND r.status IN ('QUEUED', 'RUNNING', 'CANCELLING')
+		   )
 		 ORDER BY t.next_run_at ASC
-		 FOR UPDATE SKIP LOCKED
+		 FOR UPDATE OF t SKIP LOCKED
 		 LIMIT 50`,
 		now,
 	)
 	if err != nil {
+		log.Printf("[postgres] could not read due tasks: %v", err)
 		return 0
 	}
-	defer rows.Close()
+	type dueTask struct {
+		id, deploymentID, scriptName, input, inputHash, triggerType string
+		trigger                                                     sql.NullString
+	}
+	due := make([]dueTask, 0)
+	for rows.Next() {
+		var t dueTask
+		if err := rows.Scan(&t.id, &t.deploymentID, &t.scriptName, &t.input, &t.inputHash, &t.triggerType, &t.trigger); err != nil {
+			log.Printf("[postgres] could not read a due task: %v", err)
+			continue
+		}
+		due = append(due, t)
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		log.Printf("[postgres] could not read due tasks: %v", err)
+		return 0
+	}
 
 	enqueued := 0
-	for rows.Next() {
-		var taskID, depID, scriptName, inputRaw, inputHash, trigType string
-		var trigRaw sql.NullString
-		if rows.Scan(&taskID, &depID, &scriptName, &inputRaw, &inputHash, &trigType, &trigRaw) != nil {
-			continue
+	for _, t := range due {
+		// The savepoint keeps one failing task from undoing the others.
+		if _, err := tx.Exec(`SAVEPOINT due_task`); err != nil {
+			log.Printf("[postgres] could not enqueue due tasks: %v", err)
+			return 0
 		}
-		var scriptID string
-		if tx.QueryRow(`SELECT id FROM scheduler_scripts WHERE deployment_id=$1 AND name=$2`, depID, scriptName).Scan(&scriptID) != nil {
-			continue
-		}
-		_, err := tx.Exec(
-			`INSERT INTO scheduler_runs (id, task_id, script_id, deployment_id, input_snapshot, input_hash, status, progress, message, attempt, created_at)
-			 VALUES ($1,$2,$3,$4,$5,$6,'QUEUED',0,'Đang chờ thực thi',1,$7)`,
-			newID("run"), taskID, scriptID, depID, inputRaw, inputHash, now,
-		)
-		if err != nil {
-			continue
-		}
-		var nextRun sql.NullTime
-		if isPeriodicTrigger(trigType) && trigRaw.Valid {
-			var spec cron.TriggerSpec
-			if json.Unmarshal([]byte(trigRaw.String), &spec) == nil {
-				if next := cron.ComputeNextRunAt(&spec, now); next != nil {
-					nextRun = sql.NullTime{Time: *next, Valid: true}
-				}
+		if err := enqueueDueTaskTx(tx, t.id, t.deploymentID, t.scriptName, t.input, t.inputHash, t.triggerType, t.trigger, now); err != nil {
+			log.Printf("[postgres] could not enqueue due task %s: %v", t.id, err)
+			if _, err := tx.Exec(`ROLLBACK TO SAVEPOINT due_task`); err != nil {
+				return 0
 			}
+			continue
 		}
-		_, _ = tx.Exec(`UPDATE scheduler_tasks SET next_run_at=$1, updated_at=$2 WHERE id=$3`, nextRun, now, taskID)
 		enqueued++
 	}
-	_ = tx.Commit()
+	if err := tx.Commit(); err != nil {
+		log.Printf("[postgres] could not enqueue due tasks: %v", err)
+		return 0
+	}
 	return enqueued
+}
+
+// enqueueDueTaskTx queues one run and moves the task to its next due time.
+func enqueueDueTaskTx(tx *sql.Tx, taskID, deploymentID, scriptName, input, inputHash, triggerType string, trigger sql.NullString, now time.Time) error {
+	var scriptID string
+	if err := tx.QueryRow(`SELECT id FROM scheduler_scripts WHERE deployment_id=$1 AND name=$2`, deploymentID, scriptName).Scan(&scriptID); err != nil {
+		return fmt.Errorf("find script: %w", err)
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO scheduler_runs (id, task_id, script_id, deployment_id, input_snapshot, input_hash, status, progress, message, attempt, created_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,'QUEUED',0,'Đang chờ thực thi',1,$7)`,
+		newID("run"), taskID, scriptID, deploymentID, input, inputHash, now,
+	); err != nil {
+		return fmt.Errorf("insert run: %w", err)
+	}
+	var nextRun sql.NullTime
+	if isPeriodicTrigger(triggerType) && trigger.Valid {
+		var spec cron.TriggerSpec
+		if err := json.Unmarshal([]byte(trigger.String), &spec); err != nil {
+			return fmt.Errorf("read trigger: %w", err)
+		}
+		if next := cron.ComputeNextRunAt(&spec, now); next != nil {
+			nextRun = sql.NullTime{Time: *next, Valid: true}
+		}
+	}
+	if _, err := tx.Exec(`UPDATE scheduler_tasks SET next_run_at=$1, updated_at=$2 WHERE id=$3`, nextRun, now, taskID); err != nil {
+		return fmt.Errorf("advance task: %w", err)
+	}
+	return nil
 }
 
 func (p *PostgresStore) ClaimNextQueuedRun(workerID string, lease time.Duration) *ClaimedJob {

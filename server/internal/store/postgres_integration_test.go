@@ -7,6 +7,8 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+
+	"webos-autolang-scheduler/internal/cron"
 )
 
 func runSharedBehaviorSuite(t *testing.T, st Store, label string) {
@@ -371,6 +373,49 @@ func runSharedBehaviorSuite(t *testing.T, st Store, label string) {
 		deps := st.ListDeployments("u-rep", "p-rep")
 		if len(deps) != 1 || deps[0].ID != v3.ID || deps[0].Status != "ACTIVE" {
 			t.Fatalf("expected only v3 to remain: %+v", deps)
+		}
+	})
+
+	t.Run(label+"/due_tasks_are_enqueued_and_run", func(t *testing.T) {
+		in := CreateDeploymentInput{OwnerID: "u-due", ProjectID: "p-due"}
+		in.Schedules = append(in.Schedules, struct {
+			Name     string          `json:"name"`
+			Source   string          `json:"source"`
+			Manifest *ScriptManifest `json:"manifest,omitempty"`
+		}{Name: "tick", Source: "OsTask.log(\"ok\")"})
+		st.CreateDeployment(in)
+		ids := map[string]bool{}
+		for _, name := range []string{"one", "two"} {
+			task, _, err := st.CreateTask(CreateTaskInput{
+				OwnerID: "u-due", ProjectID: "p-due", ScriptName: "tick", TaskName: name,
+				Trigger: &cron.TriggerSpec{Type: "interval", IntervalSeconds: 3600},
+			})
+			if err != nil {
+				t.Fatalf("CreateTask: %v", err)
+			}
+			ids[task.ID] = true
+		}
+
+		due := time.Now().UTC().Add(2 * time.Hour)
+		st.EnqueueDueTasks(due)
+		// Neither a second pass nor the next due time may queue a run while one is waiting.
+		st.EnqueueDueTasks(due)
+		st.EnqueueDueTasks(due.Add(2 * time.Hour))
+		for id := range ids {
+			runs, _ := st.GetTaskRuns("u-due", id)
+			if len(runs) != 1 || runs[0].Status != StatusQueued {
+				t.Fatalf("task %s should have one queued run: %+v", id, runs)
+			}
+			task, _ := st.GetTask("u-due", id)
+			next, err := time.Parse(time.RFC3339, *task.NextRunAt)
+			if err != nil || !next.After(due) {
+				t.Fatalf("next run was not moved past %s: %v", due, *task.NextRunAt)
+			}
+		}
+		for id := range ids {
+			if !st.DeleteTask("u-due", id) {
+				t.Fatalf("could not delete task %s", id)
+			}
 		}
 	})
 }

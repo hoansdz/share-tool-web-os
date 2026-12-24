@@ -11,3 +11,5 @@ Dùng PostgreSQL riêng cho kiểm thử, chạy `migrations/all_scheduler_migra
 `ValidateSchemaPayload` chấp nhận `null` cho trường bắt buộc nếu kiểu cho phép `null`. `ApplySchemaDefaults` trả bản sao đã điền `default`, kể cả trong object và mảng lồng nhau, và không sửa payload gốc.
 
 `save_error.go`: đổi lỗi ghi bản triển khai (`SaveDeployment`) thành lời hướng dẫn cho chủ tài khoản.
+
+`EnqueueDueTasks` đọc hết các tác vụ đến hạn rồi mới ghi, vì một giao dịch pgx từ chối lệnh mới khi kết quả truy vấn còn mở. Tác vụ còn lượt đang chờ hoặc đang chạy thì chưa được xếp thêm lượt. Một tác vụ lỗi được ghi log và không làm hỏng các tác vụ khác.
