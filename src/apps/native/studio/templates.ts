@@ -3085,6 +3085,8 @@ export function validateProjectFiles(files: Record<string, string>): ProjectDiag
         const mod = match[1];
         if (
           getAutolangModule(mod) !== undefined ||
+          // Only the schedule compiler provides this one.
+          (mod === "os/notify" && relPath.startsWith("schedule/")) ||
           mod === "std/json" ||
           mod === "std/math" ||
           mod === "std/regex" ||

@@ -71,7 +71,7 @@ Thanh tiêu đề (`StudioHeader.tsx`) hiển thị gọn hai nút chính khi m�
 
 Khi bấm **Build** (`studio-build.ts` và `handleBuildProject` trong `app-studio.tsx`):
 1. Bắt buộc kiểm tra biên dịch toàn bộ dự án; dừng lại nếu còn lỗi.
-2. Nếu dự án có thư mục `schedule/`, máy chủ chạy thử từng lịch với `test.input` trong manifest. Đạt hết thì bản mới thay bản cũ cho mọi tác vụ đã đặt. Có lịch lỗi hoặc thiếu dữ liệu chạy thử thì Build dừng, không xuất tệp. Dự án không có `schedule/` bỏ qua bước này.
+2. Nếu dự án có thư mục `schedule/`, máy chủ chạy thử từng lịch với `test.input` trong manifest. Đạt hết thì bản mới thay bản cũ cho mọi tác vụ đã đặt. Có lịch lỗi hoặc thiếu dữ liệu chạy thử thì Build dừng, không xuất tệp. Dự án không có `schedule/` bỏ qua bước này. Trình kiểm tra chấp nhận `@import("os/notify")` chỉ trong `schedule/`.
 3. Làm gọn mã nguồn an toàn (bỏ chú thích dòng/khối ngoài chuỗi ký tự, khoảng trắng và dòng trống thừa, nén tệp JSON) mà không đổi tên biến hay đường dẫn để giữ nguyên an toàn chuyển đổi dữ liệu và liên kết giao diện.
 4. Xuất riêng tệp `<appId>.build.webos-project.json` và giữ nguyên mã nguồn gốc trong `~/Apps/<appId>`.
 

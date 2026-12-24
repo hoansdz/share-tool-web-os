@@ -78,6 +78,17 @@ describe("validateProjectFiles", () => {
     expect(issues.some((issue) => issue.id === "atl-onbuild-main.atl" && issue.severity === "warn")).toBe(true);
   });
 
+  it("accepts os/notify in a schedule but not in the app itself", () => {
+    const issues = validateProjectFiles({
+      "manifest.json": manifestFile({ engine: "autolang", entry: "main.atl" }),
+      "main.atl": '@import("os/notify")\nclass X extends Application {}\n',
+      "schedule/remind.atl": '@import("os/notify")\n',
+    });
+    expect(issues.filter((issue) => issue.id.startsWith("atl-missing-")).map((issue) => issue.file)).toEqual([
+      "main.atl",
+    ]);
+  });
+
   it("reports missing QuickJS require() modules", () => {
     const issues = validateProjectFiles({
       "manifest.json": manifestFile({ engine: "quickjs", entry: "main.js" }),
