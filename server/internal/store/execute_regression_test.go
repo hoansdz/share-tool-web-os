@@ -182,3 +182,21 @@ func TestInputValidationAndLeaseFencing(t *testing.T) {
 		t.Fatalf("owning worker complete failed: %v", err)
 	}
 }
+
+func TestResumeSkipsMissedOccurrence(t *testing.T) {
+	now := time.Date(2026, 5, 4, 3, 0, 0, 0, time.UTC)
+	daily := &cron.TriggerSpec{Type: "cron", Cron: "0 7 * * 1,3,5", Timezone: "Asia/Ho_Chi_Minh"}
+	missed := now.Add(-48 * time.Hour)
+
+	next := nextRunAfterResume(daily, missed, now)
+	if want := time.Date(2026, 5, 6, 0, 0, 0, 0, time.UTC); next == nil || !next.Equal(want) {
+		t.Fatalf("resume should wait for Wednesday 07:00 ICT, got %v", next)
+	}
+	if nextRunAfterResume(daily, now.Add(time.Hour), now) != nil {
+		t.Fatal("a due time still ahead must stay")
+	}
+	once := &cron.TriggerSpec{Type: "at", RunAt: missed.Format(time.RFC3339)}
+	if nextRunAfterResume(once, missed, now) != nil {
+		t.Fatal("a one-time task has no next occurrence")
+	}
+}

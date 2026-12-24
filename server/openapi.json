@@ -1336,6 +1336,8 @@
           "error": { "type": "string" },
           "runId": { "type": "string" },
           "attempt": { "type": "integer" },
+          "input": { "type": "object", "additionalProperties": true, "description": "Input the task runs with" },
+          "triggerConfig": { "type": "object", "additionalProperties": true, "description": "Trigger the task was created with (cron, runAt, timezone, ...)" },
           "createdAt": { "type": "string", "format": "date-time" },
           "updatedAt": { "type": "string", "format": "date-time" }
         }

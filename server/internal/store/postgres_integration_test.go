@@ -14,6 +14,40 @@ import (
 func runSharedBehaviorSuite(t *testing.T, st Store, label string) {
 	now := time.Now().UTC().Truncate(time.Second)
 
+	t.Run(label+"/list_returns_input_and_resume_waits", func(t *testing.T) {
+		st.SetLimits(DefaultSchedulerLimits())
+		st.CreateDeployment(CreateDeploymentInput{
+			OwnerID:   "u-resume",
+			ProjectID: "p-resume",
+			Schedules: []struct {
+				Name     string          `json:"name"`
+				Source   string          `json:"source"`
+				Manifest *ScriptManifest `json:"manifest,omitempty"`
+			}{{Name: "remind", Source: "OsTask.log(\"ok\")"}},
+		})
+		created := now.Add(-72 * time.Hour)
+		res, err := st.ExecuteAt(ExecuteInput{
+			OwnerID: "u-resume", ProjectID: "p-resume", ScriptName: "remind", Operation: "start", TaskName: "t1",
+			Input:   map[string]any{"title": "Đọc sách"},
+			Trigger: &cron.TriggerSpec{Type: "cron", Cron: "0 7 * * *", Timezone: "Asia/Ho_Chi_Minh"},
+		}, created)
+		if err != nil {
+			t.Fatalf("execute failed: %v", err)
+		}
+		sum, ok := st.GetTask("u-resume", res.TaskID)
+		if !ok || sum.Input["title"] != "Đọc sách" || sum.TriggerConfig == nil || sum.TriggerConfig.Cron != "0 7 * * *" {
+			t.Fatalf("summary must carry input and trigger: %+v", sum)
+		}
+		st.SetTaskEnabled("u-resume", res.TaskID, false)
+		sum, ok = st.SetTaskEnabled("u-resume", res.TaskID, true)
+		if !ok || !sum.Enabled || sum.NextRunAt == nil {
+			t.Fatalf("resume failed: %+v", sum)
+		}
+		if next, err := time.Parse(time.RFC3339, *sum.NextRunAt); err != nil || !next.After(now) {
+			t.Fatalf("resume must move to a future run, got %v", *sum.NextRunAt)
+		}
+	})
+
 	t.Run(label+"/lease_token_fencing", func(t *testing.T) {
 		st.SetLimits(DefaultSchedulerLimits())
 		st.CreateDeployment(CreateDeploymentInput{

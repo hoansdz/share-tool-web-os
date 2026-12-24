@@ -263,30 +263,33 @@ type LogEntry struct {
 }
 
 type TaskSummary struct {
-	ID              string    `json:"id"`
-	ProjectID       string    `json:"projectId"`
-	ScriptName      string    `json:"scriptName"`
-	TaskName        string    `json:"taskName"`
-	DeploymentID    string    `json:"deploymentId"`
-	Enabled         bool      `json:"enabled"`
-	TriggerType     string    `json:"triggerType"`
-	NextRunAt       *string   `json:"nextRunAt"`
-	Status          RunStatus `json:"status"`
-	Progress        int       `json:"progress"`
-	Message         string    `json:"message"`
-	Output          any       `json:"output,omitempty"`
-	Error           string    `json:"error,omitempty"`
-	RunID           string    `json:"runId,omitempty"`
-	ParentRunID     string    `json:"parentRunId,omitempty"`
-	RootRunID       string    `json:"rootRunId,omitempty"`
-	Depth           int       `json:"depth,omitempty"`
-	ExecutionTarget string    `json:"executionTarget,omitempty"`
-	RecoveryPolicy  string    `json:"recoveryPolicy,omitempty"`
-	WaitReason      string    `json:"waitReason,omitempty"`
-	Checkpoint      string    `json:"checkpoint,omitempty"`
-	Attempt         int       `json:"attempt,omitempty"`
-	CreatedAt       string    `json:"createdAt"`
-	UpdatedAt       string    `json:"updatedAt"`
+	ID           string    `json:"id"`
+	ProjectID    string    `json:"projectId"`
+	ScriptName   string    `json:"scriptName"`
+	TaskName     string    `json:"taskName"`
+	DeploymentID string    `json:"deploymentId"`
+	Enabled      bool      `json:"enabled"`
+	TriggerType  string    `json:"triggerType"`
+	NextRunAt    *string   `json:"nextRunAt"`
+	Status       RunStatus `json:"status"`
+	// Input and TriggerConfig let an app show and rebuild its schedules from the server alone.
+	Input           map[string]any    `json:"input"`
+	TriggerConfig   *cron.TriggerSpec `json:"triggerConfig,omitempty"`
+	Progress        int               `json:"progress"`
+	Message         string            `json:"message"`
+	Output          any               `json:"output,omitempty"`
+	Error           string            `json:"error,omitempty"`
+	RunID           string            `json:"runId,omitempty"`
+	ParentRunID     string            `json:"parentRunId,omitempty"`
+	RootRunID       string            `json:"rootRunId,omitempty"`
+	Depth           int               `json:"depth,omitempty"`
+	ExecutionTarget string            `json:"executionTarget,omitempty"`
+	RecoveryPolicy  string            `json:"recoveryPolicy,omitempty"`
+	WaitReason      string            `json:"waitReason,omitempty"`
+	Checkpoint      string            `json:"checkpoint,omitempty"`
+	Attempt         int               `json:"attempt,omitempty"`
+	CreatedAt       string            `json:"createdAt"`
+	UpdatedAt       string            `json:"updatedAt"`
 }
 
 type CreateDeploymentInput struct {
@@ -872,19 +875,21 @@ func (s *MemoryStore) latestRunLocked(taskID string) *Run {
 
 func (s *MemoryStore) toSummaryLocked(task *Task) *TaskSummary {
 	sum := &TaskSummary{
-		ID:           task.ID,
-		ProjectID:    task.ProjectID,
-		ScriptName:   task.ScriptName,
-		TaskName:     task.TaskName,
-		DeploymentID: task.DeploymentID,
-		Enabled:      task.Enabled,
-		TriggerType:  task.TriggerType,
-		NextRunAt:    task.NextRunAt,
-		Status:       StatusQueued,
-		Progress:     0,
-		Message:      "",
-		CreatedAt:    task.CreatedAt,
-		UpdatedAt:    task.UpdatedAt,
+		ID:            task.ID,
+		ProjectID:     task.ProjectID,
+		ScriptName:    task.ScriptName,
+		TaskName:      task.TaskName,
+		DeploymentID:  task.DeploymentID,
+		Enabled:       task.Enabled,
+		TriggerType:   task.TriggerType,
+		NextRunAt:     task.NextRunAt,
+		Input:         copyMap(task.Input),
+		TriggerConfig: task.TriggerConfig,
+		Status:        StatusQueued,
+		Progress:      0,
+		Message:       "",
+		CreatedAt:     task.CreatedAt,
+		UpdatedAt:     task.UpdatedAt,
 	}
 	if r := s.latestRunLocked(task.ID); r != nil {
 		sum.Status = r.Status
@@ -1012,6 +1017,15 @@ func (s *MemoryStore) RestartTask(ownerID, taskID string) (*TaskSummary, error) 
 	return s.toSummaryLocked(t), nil
 }
 
+// nextRunAfterResume returns a new due time when a repeating task was paused past its old one.
+// Without it, resuming would fire the missed occurrence at once. nil keeps the current due time.
+func nextRunAfterResume(trigger *cron.TriggerSpec, due, now time.Time) *time.Time {
+	if trigger == nil || !isPeriodicTrigger(trigger.Type) || due.After(now) {
+		return nil
+	}
+	return cron.ComputeNextRunAt(trigger, now)
+}
+
 func (s *MemoryStore) SetTaskEnabled(ownerID, taskID string, enabled bool) (*TaskSummary, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1019,8 +1033,17 @@ func (s *MemoryStore) SetTaskEnabled(ownerID, taskID string, enabled bool) (*Tas
 	if !ok || t.OwnerID != ownerID {
 		return nil, false
 	}
+	now := time.Now().UTC()
+	if enabled && !t.Enabled && t.NextRunAt != nil {
+		if due, err := time.Parse(time.RFC3339, *t.NextRunAt); err == nil {
+			if next := nextRunAfterResume(t.TriggerConfig, due, now); next != nil {
+				v := next.UTC().Format(time.RFC3339)
+				t.NextRunAt = &v
+			}
+		}
+	}
 	t.Enabled = enabled
-	t.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	t.UpdatedAt = now.Format(time.RFC3339)
 	return s.toSummaryLocked(t), true
 }
 

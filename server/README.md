@@ -89,6 +89,7 @@ go build -o bin/scheduler-server ./cmd/server
 ## Sửa lỗi đã thực hiện
 
 - Sửa `store/execute.go` và `store/store.go`: các trigger `delay`, `at`, `interval`, `cron` không còn bị enqueue chạy ngay khi tạo; chỉ enqueue khi `EnqueueDueTasks` xác nhận `NextRunAt <= now` và `Enabled == true`.
+- Danh sách và chi tiết tác vụ trả kèm `input` và `triggerConfig`, để app hiển thị lại lịch chỉ từ máy chủ. Bật lại một lịch lặp đã qua giờ trong lúc tạm dừng sẽ chờ lần kế tiếp thay vì chạy bù ngay.
 - Thêm regression test `internal/store/execute_regression_test.go` và test worker pool `internal/worker/pool_test.go`.
 - Autolang được gói vào máy chủ khi build có CGO (`//go:build cgo`). Không có tệp ở `SCHEDULER_EXECUTOR_PATH` thì máy chủ tự gọi lại chính nó làm tiến trình con, nên chỉ cần `app` là chạy được lịch. Build với `CGO_ENABLED=0` vẫn được nhưng phải có `autolang-executor` riêng.
 

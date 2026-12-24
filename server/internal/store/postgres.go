@@ -539,13 +539,23 @@ func (p *PostgresStore) getTaskTx(tx *sql.Tx, ownerID, taskID string) (*TaskSumm
 	var sum TaskSummary
 	var nextRun sql.NullTime
 	var createdAt, updatedAt time.Time
+	var inputRaw, triggerRaw sql.NullString
 	err := tx.QueryRow(
-		`SELECT id, project_id, script_name, task_name, deployment_id, enabled, trigger_type, next_run_at, created_at, updated_at
+		`SELECT id, project_id, script_name, task_name, deployment_id, enabled, trigger_type, next_run_at, created_at, updated_at, input::text, trigger_config::text
 		 FROM scheduler_tasks WHERE id=$1 AND owner_id=$2`,
 		taskID, ownerID,
-	).Scan(&sum.ID, &sum.ProjectID, &sum.ScriptName, &sum.TaskName, &sum.DeploymentID, &sum.Enabled, &sum.TriggerType, &nextRun, &createdAt, &updatedAt)
+	).Scan(&sum.ID, &sum.ProjectID, &sum.ScriptName, &sum.TaskName, &sum.DeploymentID, &sum.Enabled, &sum.TriggerType, &nextRun, &createdAt, &updatedAt, &inputRaw, &triggerRaw)
 	if err != nil {
 		return nil, false
+	}
+	if inputRaw.Valid {
+		_ = json.Unmarshal([]byte(inputRaw.String), &sum.Input)
+	}
+	if sum.Input == nil {
+		sum.Input = map[string]any{}
+	}
+	if triggerRaw.Valid {
+		_ = json.Unmarshal([]byte(triggerRaw.String), &sum.TriggerConfig)
 	}
 	sum.CreatedAt = createdAt.UTC().Format(time.RFC3339)
 	sum.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
@@ -713,17 +723,40 @@ func (p *PostgresStore) RestartTask(ownerID, taskID string) (*TaskSummary, error
 }
 
 func (p *PostgresStore) SetTaskEnabled(ownerID, taskID string, enabled bool) (*TaskSummary, bool) {
-	res, err := p.db.Exec(
-		`UPDATE scheduler_tasks SET enabled=$1, updated_at=NOW() WHERE id=$2 AND owner_id=$3`,
-		enabled, taskID, ownerID,
-	)
+	tx, err := p.db.Begin()
 	if err != nil {
 		return nil, false
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	defer func() { _ = tx.Rollback() }()
+	var wasEnabled bool
+	var triggerRaw sql.NullString
+	var nextRun sql.NullTime
+	if tx.QueryRow(
+		`SELECT enabled, trigger_config::text, next_run_at FROM scheduler_tasks WHERE id=$1 AND owner_id=$2 FOR UPDATE`,
+		taskID, ownerID,
+	).Scan(&wasEnabled, &triggerRaw, &nextRun) != nil {
 		return nil, false
 	}
-	return p.GetTask(ownerID, taskID)
+	now := time.Now().UTC()
+	if enabled && !wasEnabled && nextRun.Valid && triggerRaw.Valid {
+		var trigger *cron.TriggerSpec
+		if json.Unmarshal([]byte(triggerRaw.String), &trigger) == nil {
+			if next := nextRunAfterResume(trigger, nextRun.Time, now); next != nil {
+				nextRun.Time = *next
+			}
+		}
+	}
+	if _, err := tx.Exec(
+		`UPDATE scheduler_tasks SET enabled=$1, next_run_at=$2, updated_at=$3 WHERE id=$4`,
+		enabled, nextRun, now, taskID,
+	); err != nil {
+		return nil, false
+	}
+	sum, ok := p.getTaskTx(tx, ownerID, taskID)
+	if !ok || tx.Commit() != nil {
+		return nil, false
+	}
+	return sum, true
 }
 
 func (p *PostgresStore) GetTaskRuns(ownerID, taskID string) ([]*Run, bool) {

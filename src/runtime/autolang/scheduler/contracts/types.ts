@@ -178,6 +178,9 @@ export interface ScheduleTaskSummary {
   waitReason?: string;
   checkpoint?: string;
   attempt?: number;
+  /** Input and trigger the task was created with. */
+  input?: Record<string, unknown>;
+  triggerConfig?: ScheduleTriggerConfig;
   logs?: ScheduleLogEntry[];
 }
 
