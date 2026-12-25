@@ -202,6 +202,8 @@ fun buildTodayView(
     writingInEditor: Bool,
     lateDate: String,
     lateText: String,
+    topicPromptText: String,
+    topicDoneNotice: String,
     reviewError: String,
     reviewLoading: Bool,
     aiRemaining: Int,
@@ -209,6 +211,9 @@ fun buildTodayView(
     onTextChange: (String) -> Void,
     onWriteInEditor: () -> Void,
     onDismissLate: () -> Void,
+    onAcceptTopic: () -> Void,
+    onKeepOldTopic: () -> Void,
+    onDismissTopicDone: () -> Void,
     onSave: () -> Void,
     onComplete: () -> Void,
     onReopen: () -> Void,
@@ -262,6 +267,52 @@ fun buildTodayView(
                 TextArea(id = "journal.late", label = "Nội dung", value = lateText, rows = 6, readOnly = true, onChange = { v -> }),
                 Row([
                     Button(id = "journal.dismissLate", label = "Bỏ bản này", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = onDismissLate)
+                ], gap = 8)
+            ]
+        ))
+    }
+
+    if (topicDoneNotice != "") {
+        topNodes.add(Card(
+            title = "Gợi ý chủ đề từ Trợ lý",
+            children = [
+                Alert(
+                    tone = Tone.INFO,
+                    title = "Đã hoàn thành hôm nay",
+                    message = "Hôm nay bạn đã viết xong. Mở lại bài nếu muốn viết về: " + topicDoneNotice
+                ),
+                Row([
+                    Button(
+                        id = "journal.topic.dismissDone",
+                        label = "Đóng",
+                        tone = ButtonTone.SECONDARY,
+                        size = ButtonSize.SM,
+                        onClick = onDismissTopicDone
+                    )
+                ], gap = 8)
+            ]
+        ))
+    } else if (topicPromptText != "") {
+        topNodes.add(Card(
+            title = "Chủ đề gợi ý từ Trợ lý",
+            subtitle = "Chủ đề mới sẽ chỉ thay ô chủ đề, không thay nội dung bài viết.",
+            children = [
+                Text(topicPromptText),
+                Row([
+                    Button(
+                        id = "journal.topic.use",
+                        label = "Dùng chủ đề này",
+                        tone = ButtonTone.PRIMARY,
+                        size = ButtonSize.SM,
+                        onClick = onAcceptTopic
+                    ),
+                    Button(
+                        id = "journal.topic.keep",
+                        label = "Giữ chủ đề cũ",
+                        tone = ButtonTone.SECONDARY,
+                        size = ButtonSize.SM,
+                        onClick = onKeepOldTopic
+                    )
                 ], gap = 8)
             ]
         ))

@@ -27,6 +27,15 @@ fun __cloud_delete(path: String): Bool
 @native("__cloud_list")
 fun __cloud_list(path: String): String
 
+@native("__cloud_read_shared")
+fun __cloud_read_shared(appId: String, path: String): String
+
+@native("__cloud_exists_shared")
+fun __cloud_exists_shared(appId: String, path: String): Bool
+
+@native("__cloud_list_shared")
+fun __cloud_list_shared(appId: String, path: String): String
+
 @native("__cloud_size")
 fun __cloud_size(path: String): Int
 
@@ -98,6 +107,15 @@ class OsCloud {
     static fun list(path: String = ""): String {
         return __cloud_list(path)
     }
+    static fun readShared(appId: String, path: String): String {
+        return __cloud_read_shared(appId, path)
+    }
+    static fun existsShared(appId: String, path: String): Bool {
+        return __cloud_exists_shared(appId, path)
+    }
+    static fun listShared(appId: String, path: String): String {
+        return __cloud_list_shared(appId, path)
+    }
     static fun size(path: String): Int {
         return __cloud_size(path)
     }
@@ -158,6 +176,9 @@ function createCloudStubs(): Record<string, AutolangNativeFunc> {
     __cloud_exists: () => false,
     __cloud_delete: () => true,
     __cloud_list: () => "[]",
+    __cloud_read_shared: () => "",
+    __cloud_exists_shared: () => false,
+    __cloud_list_shared: () => "[]",
     __cloud_size: () => 0,
     __cloud_copy: () => true,
     __cloud_move: () => true,
@@ -188,6 +209,9 @@ export function createCloudNativeBindings(bridge: HostAPI["cloud"]): Record<stri
     __cloud_exists: (path) => bridge.exists(String(path ?? "")),
     __cloud_delete: (path) => bridge.delete(String(path ?? "")),
     __cloud_list: (path) => bridge.list(String(path ?? "")),
+    __cloud_read_shared: (appId, path) => bridge.readShared(String(appId ?? ""), String(path ?? "")),
+    __cloud_exists_shared: (appId, path) => bridge.existsShared(String(appId ?? ""), String(path ?? "")),
+    __cloud_list_shared: (appId, path) => bridge.listShared(String(appId ?? ""), String(path ?? "")),
     __cloud_size: (path) => bridge.size(String(path ?? "")),
     __cloud_copy: (src, dst) => bridge.copy(String(src ?? ""), String(dst ?? "")),
     __cloud_move: (src, dst) => bridge.move(String(src ?? ""), String(dst ?? "")),

@@ -42,11 +42,16 @@ interface SchedulerCall {
 
 interface HarnessOptions {
   initialCloud?: Record<string, string>;
+  initialSharedCloud?: Record<string, Record<string, string>>;
   serverUpdatedAt?: string | (() => string);
   cloudWriteHandler?: (path: string, content: string) => boolean;
   cloudDeleteHandler?: (path: string) => boolean;
   cloudListHandler?: (dir: string) => string | null;
   cloudReadHandler?: (path: string) => string | null;
+  sharedListHandler?: (appId: string, dir: string) => string | null;
+  sharedReadHandler?: (appId: string, path: string) => string | null;
+  sharedExistsHandler?: (appId: string, path: string) => boolean | null;
+  onAppOpen?: (appId: string, filePath?: string) => void;
   aiHandler?: (prompt: string, system: string, maxTokens: number) => string;
   schedulerListHandler?: (script: string) => string;
   schedulerExecuteHandler?: (
@@ -65,10 +70,16 @@ interface HarnessOptions {
 
 function createAssistantHarness(options: HarnessOptions = {}) {
   const cloud = new Map<string, string>(Object.entries(options.initialCloud ?? {}));
+  const sharedCloud = new Map<string, Map<string, string>>();
+  for (const [appId, entries] of Object.entries(options.initialSharedCloud ?? {})) {
+    sharedCloud.set(appId, new Map(Object.entries(entries)));
+  }
   const data = new Map<string, string>();
   const state = new Map<string, string>();
   const notices: string[] = [];
   const cloudOps: Array<{ op: string; path: string; content?: string }> = [];
+  const sharedOps: Array<{ op: string; appId: string; path: string }> = [];
+  const appOpens: Array<{ appId: string; filePath?: string }> = [];
   const syncCloudCalls: string[] = [];
   const syncAiCalls: number[] = [];
   const syncSchedulerCalls: string[] = [];
@@ -134,7 +145,13 @@ function createAssistantHarness(options: HarnessOptions = {}) {
       notices.push(msg);
     },
     log: () => undefined,
-    app: { launchFile: () => "" },
+    app: {
+      launchFile: () => "",
+      open: (appId: string, filePath?: string) => {
+        appOpens.push({ appId, filePath });
+        options.onAppOpen?.(appId, filePath);
+      },
+    },
     ui: {
       render: (json) => {
         schemaJson = json;
@@ -286,7 +303,64 @@ function createAssistantHarness(options: HarnessOptions = {}) {
       has: () => false,
       remove: () => false,
       keys: () => "[]",
-    },
+      readShared(appId: string, path: string) {
+        if (!inAsyncCall) syncCloudCalls.push(`readShared:${appId}:${path}`);
+        sharedOps.push({ op: "readShared", appId, path });
+        if (!path.startsWith("shared/")) throw new Error(`PERMISSION_DENIED: ${path}`);
+        if (options.sharedReadHandler) {
+          const overridden = options.sharedReadHandler(appId, path);
+          if (overridden !== null) return overridden;
+        }
+        const v = sharedCloud.get(appId)?.get(path);
+        if (v === undefined) throw new Error(`FILE_NOT_FOUND: ${path}`);
+        return v;
+      },
+      existsShared(appId: string, path: string) {
+        if (!inAsyncCall) syncCloudCalls.push(`existsShared:${appId}:${path}`);
+        sharedOps.push({ op: "existsShared", appId, path });
+        if (!path.startsWith("shared/")) throw new Error(`PERMISSION_DENIED: ${path}`);
+        if (options.sharedExistsHandler) {
+          const overridden = options.sharedExistsHandler(appId, path);
+          if (overridden !== null) return overridden;
+        }
+        return sharedCloud.get(appId)?.has(path) ?? false;
+      },
+      listShared(appId: string, rawDir: string) {
+        if (!inAsyncCall) syncCloudCalls.push(`listShared:${appId}:${rawDir}`);
+        const dir = rawDir.trim().replace(/^\/+|\/+$/g, "");
+        sharedOps.push({ op: "listShared", appId, path: dir });
+        if (!dir.startsWith("shared/")) throw new Error(`PERMISSION_DENIED: ${dir}`);
+        if (options.sharedListHandler) {
+          const overridden = options.sharedListHandler(appId, dir);
+          if (overridden !== null) return overridden;
+        }
+        const appFiles = sharedCloud.get(appId);
+        const prefix = dir ? `${dir}/` : "";
+        const seen = new Map<string, { name: string; path: string; isDir: boolean; size: number; updatedAt: string }>();
+        let matchedAny = false;
+        if (appFiles) {
+          for (const [fullPath, content] of appFiles.entries()) {
+            if (!fullPath.startsWith(prefix)) continue;
+            matchedAny = true;
+            const rest = fullPath.slice(prefix.length);
+            const slashIdx = rest.indexOf("/");
+            if (slashIdx >= 0) {
+              const folder = rest.slice(0, slashIdx);
+              const folderPath = dir ? `${dir}/${folder}` : folder;
+              if (!seen.has(folderPath)) {
+                seen.set(folderPath, { name: folder, path: folderPath, isDir: true, size: 0, updatedAt: "2026-12-24T04:00:00.000Z" });
+              }
+            } else {
+              seen.set(fullPath, { name: rest, path: fullPath, isDir: false, size: content.length, updatedAt: "2026-12-24T04:00:00.000Z" });
+            }
+          }
+        }
+        if (dir && !matchedAny) {
+          throw new Error(`FILE_NOT_FOUND: ${dir}`);
+        }
+        return JSON.stringify([...seen.values()]);
+      },
+    } as HostAPI["cloud"],
     ai: {
       ask: () => "",
       askJson(prompt, system, maxTokens) {
@@ -424,7 +498,10 @@ function createAssistantHarness(options: HarnessOptions = {}) {
 
   return {
     cloud,
+    sharedCloud,
     cloudOps,
+    sharedOps,
+    appOpens,
     aiCalls,
     syncCloudCalls,
     syncAiCalls,
@@ -1107,8 +1184,8 @@ describe("Trợ lý (assistant) Hôm nay / daily ticks", () => {
 
     const saved = JSON.parse(h.cloud.get("habits/plan.json") ?? "{}");
     expect(saved.habits[0].periods).toEqual([
-      { from: "2026-12-20", to: "2026-12-23", days: [0, 1, 2, 3, 4, 5, 6] },
-      { from: "2026-12-24", to: "", days: [1, 2, 3, 4, 5, 6] },
+      { from: "2026-12-20", to: "2026-12-23", days: [0, 1, 2, 3, 4, 5, 6], link: null },
+      { from: "2026-12-24", to: "", days: [1, 2, 3, 4, 5, 6], link: null },
     ]);
     h.dispose();
   });
@@ -1133,7 +1210,7 @@ describe("Trợ lý (assistant) Hôm nay / daily ticks", () => {
     const saved = JSON.parse(h.cloud.get("habits/plan.json") ?? "{}");
     expect(saved.habits.length).toBe(1);
     expect(saved.habits[0].periods).toEqual([
-      { from: "2026-12-24", to: "2026-12-24", days: [0, 1, 2, 3, 4, 5, 6] },
+      { from: "2026-12-24", to: "2026-12-24", days: [0, 1, 2, 3, 4, 5, 6], link: null },
     ]);
     h.dispose();
   });
@@ -1173,6 +1250,274 @@ describe("Trợ lý (assistant) Hôm nay / daily ticks", () => {
     expect(created).toBeTruthy();
     expect(JSON.parse(created?.inputJson ?? "{}")).toEqual({ version: 1, time: "22:30" });
     expect(JSON.parse(created?.triggerJson ?? "{}").cron || JSON.parse(created?.triggerJson ?? "{}").expression).toBe("30 22 * * *");
+    h.dispose();
+  });
+});
+
+describe("Trợ lý (assistant) liên kết Nhật ký", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-24T04:00:00.000Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const samplePlan = (habits: Array<{ id: string; name: string; periods: Array<{ from: string; to: string; days: number[]; link?: string | null }> }>) =>
+    JSON.stringify({ version: 1, habits });
+
+  it("reads legacy plans without link field and rejects invalid link values", async () => {
+    const h = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": samplePlan([
+          { id: "h1x1", name: "Đọc sách", periods: [{ from: "2026-12-20", to: "", days: [0, 1, 2, 3, 4, 5, 6] }] },
+        ]),
+      },
+    });
+    await h.boot();
+    expect(JSON.stringify(h.getSchema())).toContain("Đọc sách");
+    expect(h.sharedOps).toEqual([]);
+    h.dispose();
+
+    const hBad = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": samplePlan([
+          { id: "h1x1", name: "Lỗi", periods: [{ from: "2026-12-20", to: "", days: [0, 1, 2, 3, 4, 5, 6], link: "unknown" }] },
+        ]),
+      },
+    });
+    await hBad.boot();
+    expect(JSON.stringify(hBad.getSchema())).toContain("không đọc được");
+    hBad.dispose();
+  });
+
+  it("shows quick add button for Viết nhật ký when empty and opens prefilled form", async () => {
+    const h = createAssistantHarness();
+    await h.boot();
+
+    await h.clickButtonByLabel("Thêm việc Viết nhật ký");
+    const schema = JSON.stringify(h.getSchema());
+    expect(schema).toContain("Viết nhật ký");
+    expect(schema).toContain("Tự tick khi viết xong Nhật ký");
+
+    await h.clickButtonByLabel("Thêm");
+    const saved = JSON.parse(h.cloud.get("habits/plan.json") ?? "{}");
+    expect(saved.habits[0].name).toBe("Viết nhật ký");
+    expect(saved.habits[0].periods[0]).toEqual({
+      from: "2026-12-24",
+      to: "",
+      days: [0, 1, 2, 3, 4, 5, 6],
+      link: "journal",
+    });
+    h.dispose();
+  });
+
+  it("toggling link keeps history by closing old period at yesterday and opening new today", async () => {
+    const h = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": samplePlan([
+          { id: "h1x1", name: "Viết nhật ký", periods: [{ from: "2026-12-20", to: "", days: [0, 1, 2, 3, 4, 5, 6] }] },
+        ]),
+      },
+    });
+    await h.boot();
+
+    await h.dispatch("click", "habit.edit.h1x1", "");
+    await h.dispatch("change", "habit.edit.linkJournal", "1");
+    await h.clickButtonByLabel("Lưu thay đổi");
+
+    const saved = JSON.parse(h.cloud.get("habits/plan.json") ?? "{}");
+    expect(saved.habits[0].periods).toEqual([
+      { from: "2026-12-20", to: "2026-12-23", days: [0, 1, 2, 3, 4, 5, 6], link: null },
+      { from: "2026-12-24", to: "", days: [0, 1, 2, 3, 4, 5, 6], link: "journal" },
+    ]);
+    h.dispose();
+  });
+
+  it("auto ticks from journal done mark, locks checkbox, and ignores earlier unlinked days", async () => {
+    const h = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": samplePlan([
+          {
+            id: "h1x1",
+            name: "Viết nhật ký",
+            periods: [
+              { from: "2026-12-22", to: "2026-12-23", days: [0, 1, 2, 3, 4, 5, 6], link: null },
+              { from: "2026-12-24", to: "", days: [0, 1, 2, 3, 4, 5, 6], link: "journal" },
+            ],
+          },
+        ]),
+      },
+      initialSharedCloud: {
+        journal: {
+          "shared/done/2026-12/23.txt": "1",
+          "shared/done/2026-12/24.txt": "1",
+        },
+      },
+    });
+    await h.boot();
+
+    const text = JSON.stringify(h.getSchema());
+    expect(text).toContain("Đã xong 1/1 việc");
+    expect(text).toContain("Tự tick từ Nhật ký");
+    // 2026-12-23 was not linked, so it must still show as missed
+    expect(text).toContain("Bỏ lỡ: Viết nhật ký.");
+    expect(text).toContain("Đã làm 1/3");
+
+    // Trying to untick manually must not write/delete anything
+    await h.dispatch("change", "habit.tick.h1x1", "0");
+    expect(h.cloud.has("habits/ticks/2026-12/24-h1x1.txt")).toBe(false);
+    expect(JSON.stringify(h.getSchema())).toContain("Đã xong 1/1 việc");
+    h.dispose();
+  });
+
+  it("allows manual tick when linked but journal not done yet", async () => {
+    const h = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": samplePlan([
+          { id: "h1x1", name: "Viết nhật ký", periods: [{ from: "2026-12-24", to: "", days: [0, 1, 2, 3, 4, 5, 6], link: "journal" }] },
+        ]),
+      },
+    });
+    await h.boot();
+
+    const before = JSON.stringify(h.getSchema());
+    expect(before).toContain("Tự tick khi viết xong Nhật ký");
+    expect(before).toContain("Đã xong 0/1 việc");
+
+    await h.dispatch("change", "habit.tick.h1x1", "1");
+    expect(h.cloud.get("habits/ticks/2026-12/24-h1x1.txt")).toBe("1");
+    expect(JSON.stringify(h.getSchema())).toContain("Đã xong 1/1 việc");
+    h.dispose();
+  });
+
+  it("handles journal done read errors without breaking list or clearing known marks", async () => {
+    let fail = false;
+    const h = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": samplePlan([
+          { id: "h1x1", name: "Viết nhật ký", periods: [{ from: "2026-12-24", to: "", days: [0, 1, 2, 3, 4, 5, 6], link: "journal" }] },
+        ]),
+      },
+      initialSharedCloud: {
+        journal: {
+          "shared/done/2026-12/24.txt": "1",
+        },
+      },
+      sharedListHandler: (_appId, dir) => {
+        if (fail && dir.startsWith("shared/done/")) throw new Error("CLOUD_DOWN: tạm lỗi");
+        return null;
+      },
+    });
+    await h.boot();
+    expect(JSON.stringify(h.getSchema())).toContain("Đã xong 1/1 việc");
+
+    fail = true;
+    await h.dispatch("focus", "", "");
+    const afterErr = JSON.stringify(h.getSchema());
+    expect(afterErr).toContain("Chưa đọc được trạng thái Nhật ký");
+    expect(afterErr).toContain("Đã xong 1/1 việc");
+    expect(afterErr).toContain("Tự tick từ Nhật ký");
+    h.dispose();
+  });
+
+  it("refreshes journal done marks on focus and ignores stale generation results", async () => {
+    const h = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": samplePlan([
+          { id: "h1x1", name: "Viết nhật ký", periods: [{ from: "2026-12-24", to: "", days: [0, 1, 2, 3, 4, 5, 6], link: "journal" }] },
+        ]),
+      },
+    });
+    await h.boot();
+    expect(JSON.stringify(h.getSchema())).toContain("Đã xong 0/1 việc");
+
+    // Simulate stale generation 0 arriving after boot
+    await h.dispatch("asyncresult", "habit-load-done:0:2026-12", "", false);
+
+    // Journal marks today done, then focus refreshes without full reload
+    h.sharedCloud.set("journal", new Map([["shared/done/2026-12/24.txt", "1"]]));
+    await h.dispatch("focus", "", "");
+    expect(JSON.stringify(h.getSchema())).toContain("Đã xong 1/1 việc");
+    expect(JSON.stringify(h.getSchema())).toContain("Tự tick từ Nhật ký");
+    h.dispose();
+  });
+
+  it("stopping a habit done via journal keeps today as period end date", async () => {
+    const h = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": samplePlan([
+          { id: "h1x1", name: "Viết nhật ký", periods: [{ from: "2026-12-20", to: "", days: [0, 1, 2, 3, 4, 5, 6], link: "journal" }] },
+        ]),
+      },
+      initialSharedCloud: {
+        journal: {
+          "shared/done/2026-12/24.txt": "1",
+        },
+      },
+    });
+    await h.boot();
+    await h.dispatch("click", "habit.edit.h1x1", "");
+    await h.clickButtonByLabel("Ngừng theo dõi");
+    await h.dispatch("click", "habit.stop.confirm", "");
+
+    const saved = JSON.parse(h.cloud.get("habits/plan.json") ?? "{}");
+    expect(saved.habits[0].periods[0]).toEqual({
+      from: "2026-12-20",
+      to: "2026-12-24",
+      days: [0, 1, 2, 3, 4, 5, 6],
+      link: "journal",
+    });
+    h.dispose();
+  });
+
+  it("writes shared/journal-topic.json before opening journal from topic card, and handles write error", async () => {
+    const order: string[] = [];
+    let shouldFail = false;
+    const h = createAssistantHarness({
+      initialCloud: {
+        "topics/2026-12-24/a1x1.json": JSON.stringify({
+          version: 1,
+          taskName: "a1x1",
+          date: "2026-12-24",
+          generatedAt: "2026-12-24T00:00:00.000Z",
+          title: "AI in Healthcare",
+          summary: "How AI supports doctors.",
+          questions: ["What are the benefits?"],
+        }),
+      },
+      cloudWriteHandler: (path) => {
+        if (path === "shared/journal-topic.json") {
+          order.push("write");
+          if (shouldFail) throw new Error("CLOUD_FAIL: không ghi được");
+        }
+        return true;
+      },
+      onAppOpen: (appId) => {
+        order.push(`open:${appId}`);
+      },
+    });
+    await h.boot();
+    await h.dispatch("click", "assistant.nav", "topics");
+
+    // Fail case first: reports error and re-enables button without opening app
+    shouldFail = true;
+    await h.clickButtonByLabel("Viết về chủ đề này");
+    expect(order).toEqual(["write"]);
+    expect(JSON.stringify(h.getSchema())).toContain("Chưa gửi được chủ đề sang Nhật ký");
+    expect(h.getButtonByLabel("Viết về chủ đề này")?.disabled).toBeFalsy();
+
+    // Success case: writes JSON first, then opens journal
+    order.length = 0;
+    shouldFail = false;
+    await h.clickButtonByLabel("Viết về chủ đề này");
+    expect(order).toEqual(["write", "open:journal"]);
+    const saved = JSON.parse(h.cloud.get("shared/journal-topic.json") ?? "{}");
+    expect(saved.date).toBe("2026-12-24");
+    expect(saved.topic).toBe("AI in Healthcare");
+    expect(typeof saved.id).toBe("string");
+    expect(saved.id.length).toBeGreaterThan(0);
     h.dispose();
   });
 });

@@ -48,7 +48,8 @@ class HabitPlanEditOp(
     val habitId: String,
     val name: String,
     val days: Int[],
-    val tickedToday: Bool
+    val tickedToday: Bool,
+    val link: String? = null
 )
 
 @json
@@ -78,6 +79,16 @@ class HabitState(
     var pendingTicks: Array<HabitTickOp> = [],
     var queuedTicks: Array<HabitTickQueued> = [],
 
+    var journalDoneDates: String[] = [],
+    var journalDoneGen: Int = 0,
+    var journalDoneLoading: Bool = false,
+    var journalDoneMonthsExpected: String[] = [],
+    var journalDoneMonthsDone: String[] = [],
+    var journalDoneError: String = "",
+    var journalDoneBatchDates: String[] = [],
+    var journalDoneBatchFailed: Bool = false,
+    var journalDonePendingReload: Bool = false,
+
     var notice: String = "",
     var noticeIsError: Bool = false,
 
@@ -88,12 +99,14 @@ class HabitState(
     var addOpen: Bool = false,
     var addName: String = "",
     var addDays: Int[] = [0, 1, 2, 3, 4, 5, 6],
+    var addLinkJournal: Bool = false,
     var addError: String = "",
 
     var editOpen: Bool = false,
     var editHabitId: String = "",
     var editName: String = "",
     var editDays: Int[] = [0, 1, 2, 3, 4, 5, 6],
+    var editLinkJournal: Bool = false,
     var editError: String = "",
 
     var stopConfirmOpen: Bool = false,
@@ -278,6 +291,31 @@ fun extractTickKeysFromMonthList(month: String, listJson: String, plan: HabitPla
     return out
 }
 
+fun extractJournalDoneDatesFromMonthList(month: String, listJson: String, dates: String[]): String[] {
+    var out: String[] = []
+    val trimmed = listJson.trim()
+    if (trimmed == "") { return out }
+    val entries = Json.decodeArrayFromString<HabitCloudEntry>(trimmed)
+    var i: Int = 0
+    while (i < entries.size()) {
+        val entry = entries[i]
+        val isDir = entry.isDir != null && entry.isDir
+        if (!isDir) {
+            val rawName = entry.name
+            val entryName = if (rawName != null) rawName.trim() else ""
+            if (entryName.length() == 6 && entryName.endsWith(".txt")) {
+                val dayPart = entryName.substring(0, 2)
+                val fullDate = month + "-" + dayPart
+                if (isValidDateStr(fullDate) && listContainsString(dates, fullDate)) {
+                    out = addUniqueString(out, fullDate)
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
 class HabitDesk {
     var s: HabitState = emptyHabitState()
     var changed: Bool = true
@@ -313,6 +351,8 @@ class HabitDesk {
         this.s.loading = false
         this.s.pendingTicks = []
         this.s.queuedTicks = []
+        this.s.journalDoneLoading = false
+        this.s.journalDonePendingReload = false
         this.s.planSaving = false
         this.s.pendingEdit = null
         this.s.remindLoading = false
@@ -330,6 +370,8 @@ class HabitDesk {
         }
         if (!this.s.loaded && !this.s.loading && !this.s.clockSyncActive) {
             this.startClockSync(true)
+        } else if (this.s.loaded && hasHabitLink(this.getPlan(), HABIT_LINK_JOURNAL)) {
+            this.startLoadJournalDone()
         }
     }
 
@@ -338,6 +380,9 @@ class HabitDesk {
         val nowDate = vnTodayWithDrift(this.s.driftMinutes)
         val dateChanged = this.s.screenDate != "" && nowDate != this.s.screenDate
         this.startClockSync(dateChanged)
+        if (!dateChanged && this.s.loaded && hasHabitLink(this.getPlan(), HABIT_LINK_JOURNAL)) {
+            this.startLoadJournalDone()
+        }
     }
 
     fun onClockTick(): Void {
@@ -345,6 +390,9 @@ class HabitDesk {
         val nowDate = vnTodayWithDrift(this.s.driftMinutes)
         val dateChanged = this.s.screenDate != "" && nowDate != this.s.screenDate
         this.startClockSync(dateChanged)
+        if (!dateChanged && this.s.loaded && this.hasUnfinishedLinkedHabitToday()) {
+            this.startLoadJournalDone()
+        }
     }
 
     fun refresh(): Void {
@@ -485,6 +533,77 @@ class HabitDesk {
             OsCloud.listAsync("habit-load-month:" + genStr + ":" + m, habitTickFolder(m))
             i = i + 1
         }
+        if (hasHabitLink(this.getPlan(), HABIT_LINK_JOURNAL)) {
+            this.startLoadJournalDone()
+        }
+    }
+
+    fun startLoadJournalDone(): Void {
+        if (!hasHabitLink(this.getPlan(), HABIT_LINK_JOURNAL)) { return }
+        if (this.s.journalDoneLoading) {
+            this.s.journalDonePendingReload = true
+            return
+        }
+        this.changed = true
+        this.s.journalDoneGen = this.s.journalDoneGen + 1
+        val gen = this.s.journalDoneGen
+        val targetDate = if (this.s.loadDate != "") this.s.loadDate else vnTodayWithDrift(this.s.driftMinutes)
+        val dates = lastNDates(targetDate, 14)
+        val months = monthsForDates(dates)
+        if (months.size() == 0) { return }
+        this.s.journalDoneLoading = true
+        this.s.journalDoneMonthsExpected = months
+        this.s.journalDoneMonthsDone = []
+        this.s.journalDoneBatchDates = []
+        this.s.journalDoneBatchFailed = false
+        var i: Int = 0
+        while (i < months.size()) {
+            val m = months[i]
+            OsCloud.listSharedAsync("habit-load-done:" + gen.toString() + ":" + m, JOURNAL_APP_ID, journalDoneFolder(m))
+            i = i + 1
+        }
+    }
+
+    fun handleLoadDoneResult(rest: String, result: AsyncResult): Void {
+        val parts = rest.split(":")
+        if (parts.size() < 2) { return }
+        val genStr = parts[0]
+        val month = parts[1]
+        if (genStr != this.s.journalDoneGen.toString()) { return }
+
+        if (!result.ok && !isMissingHabitCloud(result.code, result.error)) {
+            this.s.journalDoneBatchFailed = true
+            this.s.journalDoneError = "Chưa đọc được trạng thái Nhật ký: " + result.error.trim()
+        } else if (result.ok) {
+            try {
+                val targetDate = if (this.s.loadDate != "") this.s.loadDate else vnTodayWithDrift(this.s.driftMinutes)
+                val dates = lastNDates(targetDate, 14)
+                val found = extractJournalDoneDatesFromMonthList(month, result.text, dates)
+                var merged = this.s.journalDoneBatchDates
+                var i: Int = 0
+                while (i < found.size()) {
+                    merged = addUniqueString(merged, found[i])
+                    i = i + 1
+                }
+                this.s.journalDoneBatchDates = merged
+            } catch (e) {
+                this.s.journalDoneBatchFailed = true
+                this.s.journalDoneError = "Chưa đọc được trạng thái Nhật ký."
+            }
+        }
+
+        this.s.journalDoneMonthsDone = addUniqueString(this.s.journalDoneMonthsDone, month)
+        if (this.s.journalDoneMonthsDone.size() >= this.s.journalDoneMonthsExpected.size()) {
+            this.s.journalDoneLoading = false
+            if (!this.s.journalDoneBatchFailed) {
+                this.s.journalDoneDates = this.s.journalDoneBatchDates
+                this.s.journalDoneError = ""
+            }
+            if (this.s.journalDonePendingReload) {
+                this.s.journalDonePendingReload = false
+                this.startLoadJournalDone()
+            }
+        }
     }
 
     fun handleLoadMonthResult(rest: String, result: AsyncResult): Void {
@@ -549,8 +668,49 @@ class HabitDesk {
         this.s.loadError = ""
     }
 
-    fun isHabitTicked(date: String, habitId: String): Bool {
+    fun effectiveTickedKeys(dates: String[]): String[] {
+        return computeEffectiveTickedKeys(this.getPlan(), dates, this.s.tickedKeys, this.s.journalDoneDates)
+    }
+
+    fun isHabitManuallyTicked(date: String, habitId: String): Bool {
         return listContainsString(this.s.tickedKeys, habitTickKey(date, habitId))
+    }
+
+    fun isHabitDoneViaJournal(habit: HabitItem, date: String): Bool {
+        return isHabitDoneByJournal(habit, date, this.s.journalDoneDates)
+    }
+
+    fun findHabitById(habitId: String): HabitItem? {
+        val plan = this.getPlan()
+        var i: Int = 0
+        while (i < plan.habits.size()) {
+            if (plan.habits[i].id == habitId) {
+                return plan.habits[i]
+            }
+            i = i + 1
+        }
+        return null
+    }
+
+    fun isHabitTicked(date: String, habitId: String): Bool {
+        if (this.isHabitManuallyTicked(date, habitId)) { return true }
+        val habit = this.findHabitById(habitId)
+        if (habit == null) { return false }
+        return isHabitDoneByJournal(habit, date, this.s.journalDoneDates)
+    }
+
+    fun hasUnfinishedLinkedHabitToday(): Bool {
+        val today = if (this.s.screenDate != "") this.s.screenDate else vnTodayWithDrift(this.s.driftMinutes)
+        val plan = this.getPlan()
+        var i: Int = 0
+        while (i < plan.habits.size()) {
+            val h = plan.habits[i]
+            if (isHabitDueOn(h, today) && isHabitLinkedOn(h, today, HABIT_LINK_JOURNAL) && !this.isHabitTicked(today, h.id)) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
     }
 
     fun findPendingTick(habitId: String): HabitTickOp? {
@@ -632,10 +792,14 @@ class HabitDesk {
             return
         }
         if (!this.s.loaded || this.s.loadError != "") { return }
+        val targetHabit = this.findHabitById(habitId)
+        if (targetHabit != null && this.isHabitDoneViaJournal(targetHabit, tapDate)) {
+            return
+        }
         this.s.notice = ""
         this.s.noticeIsError = false
         val key = habitTickKey(tapDate, habitId)
-        val prevDone = listContainsString(this.s.tickedKeys, key)
+        val prevDone = this.isHabitManuallyTicked(tapDate, habitId)
         this.s.tickedKeys = if (wantDone) addUniqueString(this.s.tickedKeys, key) else removeStringFromList(this.s.tickedKeys, key)
 
         val inFlight = this.findPendingTick(habitId)
@@ -718,6 +882,17 @@ class HabitDesk {
         this.s.addOpen = true
         this.s.addName = ""
         this.s.addDays = [0, 1, 2, 3, 4, 5, 6]
+        this.s.addLinkJournal = false
+        this.s.addError = ""
+    }
+
+    fun openAddJournalForm(): Void {
+        if (this.s.planSaving) { return }
+        this.changed = true
+        this.s.addOpen = true
+        this.s.addName = "Viết nhật ký"
+        this.s.addDays = [0, 1, 2, 3, 4, 5, 6]
+        this.s.addLinkJournal = true
         this.s.addError = ""
     }
 
@@ -761,8 +936,9 @@ class HabitDesk {
         }
         this.s.idCounter = this.s.idCounter + 1
         val newId = "h" + OsTime.now().toString() + "x" + this.s.idCounter.toString()
+        val addLink: String = if (this.s.addLinkJournal) HABIT_LINK_JOURNAL else ""
         this.s.addError = ""
-        this.startPlanEdit(HabitPlanEditOp(this.s.idCounter, "add", newId, this.s.addName.trim(), normalizeDays(this.s.addDays), false))
+        this.startPlanEdit(HabitPlanEditOp(this.s.idCounter, "add", newId, this.s.addName.trim(), normalizeDays(this.s.addDays), false, addLink))
     }
 
     fun openEditForm(habit: HabitItem): Void {
@@ -773,6 +949,7 @@ class HabitDesk {
         this.s.editName = habit.name
         val openPeriod = getOpenPeriod(habit)
         this.s.editDays = if (openPeriod != null) normalizeDays(openPeriod.days) else [0, 1, 2, 3, 4, 5, 6]
+        this.s.editLinkJournal = openPeriod != null && normalizeHabitLink(openPeriod.link) == HABIT_LINK_JOURNAL
         this.s.editError = ""
     }
 
@@ -815,8 +992,9 @@ class HabitDesk {
             return
         }
         this.s.idCounter = this.s.idCounter + 1
+        val editLink: String = if (this.s.editLinkJournal) HABIT_LINK_JOURNAL else ""
         this.s.editError = ""
-        this.startPlanEdit(HabitPlanEditOp(this.s.idCounter, "edit", this.s.editHabitId, this.s.editName.trim(), normalizeDays(this.s.editDays), false))
+        this.startPlanEdit(HabitPlanEditOp(this.s.idCounter, "edit", this.s.editHabitId, this.s.editName.trim(), normalizeDays(this.s.editDays), false, editLink))
     }
 
     fun requestStopHabit(): Void {
@@ -893,9 +1071,9 @@ class HabitDesk {
                 this.setEditError(op, "Đã đủ tối đa 20 việc đang theo dõi.")
                 return
             }
-            nextPlan = addHabitToPlan(basePlan, op.habitId, op.name, op.days, today)
+            nextPlan = addHabitToPlan(basePlan, op.habitId, op.name, op.days, today, op.link)
         } else if (op.mode == "edit") {
-            nextPlan = updateHabitInPlan(basePlan, op.habitId, op.name, op.days, today)
+            nextPlan = updateHabitInPlan(basePlan, op.habitId, op.name, op.days, today, op.link)
         } else if (op.mode == "stop") {
             val tickedNow = op.tickedToday || this.isHabitTicked(today, op.habitId)
             nextPlan = stopHabitInPlan(basePlan, op.habitId, today, tickedNow)
@@ -1151,6 +1329,8 @@ class HabitDesk {
             this.handleLoadPlanResult(id.substring(16, id.length()), result)
         } else if (id.startsWith("habit-load-month:")) {
             this.handleLoadMonthResult(id.substring(17, id.length()), result)
+        } else if (id.startsWith("habit-load-done:")) {
+            this.handleLoadDoneResult(id.substring(16, id.length()), result)
         } else if (id.startsWith("habit-tick-write:")) {
             this.handleTickResult(id.substring(17, id.length()), false, result)
         } else if (id.startsWith("habit-tick-del:")) {

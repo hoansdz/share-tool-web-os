@@ -14,6 +14,12 @@ Theo dõi danh sách việc hằng ngày ở tab **Hôm nay** (tick việc trong
 - `lib/habit-views.atl`: giao diện tab **Hôm nay**.
 - `lib/ai.atl`: câu lệnh hệ thống và đọc câu trả lời của AI.
 - `lib/clock.atl`: giờ Việt Nam. `lib/views.atl`: ba tab Giao việc, Lịch của tôi, Chủ đề.
-- `shared/habits.atl`: kiểu dữ liệu, kiểm tra `plan.json` và logic lịch sử dùng chung cho app và schedule `habitRemind`.
+- `shared/habits.atl`: kiểu dữ liệu, kiểm tra `plan.json` (kể cả liên kết Nhật ký) và logic lịch sử dùng chung cho app và schedule `habitRemind`.
 - `shared/models.atl`: kiểu dữ liệu và luật kiểm tra, dùng chung cho app và schedule.
 - `schedule/`: ba việc chạy trên máy chủ (`assistantRemind`, `assistantTopic`, `habitRemind`).
+
+## Liên kết với Nhật ký
+
+- Ở tab **Hôm nay**, có thể bật **Tự tick khi viết xong Nhật ký** khi thêm hoặc sửa việc (hoặc bấm **Thêm việc Viết nhật ký** khi chưa có việc nào).
+- Trợ lý đọc dấu hoàn thành ở `shared/done/YYYY-MM/DD.txt` của ứng dụng Nhật ký (cần quyền `cloud.readShared`).
+- Ở tab **Chủ đề**, bấm **Viết về chủ đề này** để ghi chủ đề vào `shared/journal-topic.json` rồi mở ứng dụng Nhật ký.

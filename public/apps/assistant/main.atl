@@ -13,6 +13,13 @@
 @import("lib/habits")
 @import("lib/habit-views")
 
+@json
+class JournalTopicPayload(
+    val id: String,
+    val date: String,
+    val topic: String
+)
+
 class AssistantApp extends Application {
     var activeTab: String = rememberSaveable("activeTab", "today")
 
@@ -68,6 +75,9 @@ class AssistantApp extends Application {
     var topicLoadError: String = rememberSaveable("topicLoadError", "")
     var topicPendingFiles: Int = rememberSaveable("topicPendingFiles", 0)
     var topicDateReqSeq: Int = rememberSaveable("topicDateReqSeq", 0)
+    var topicSending: Bool = rememberSaveable("topicSending", false)
+    var topicSendSeq: Int = rememberSaveable("topicSendSeq", 0)
+    var topicSendError: String = rememberSaveable("topicSendError", "")
 
     constructor() {
         super()
@@ -97,6 +107,8 @@ class AssistantApp extends Application {
         this.topicsLoaded = false
         this.topicDatesLoading = false
         this.topicItemsLoading = false
+        this.topicSending = false
+        this.topicSendError = ""
         OsTimer.setInterval("habit_clock_tick", 600000)
         this.habits.boot()
         if (this.activeTab == "today") {
@@ -558,6 +570,28 @@ class AssistantApp extends Application {
         OsCloud.listAsync("topics-dir:" + seq.toString() + ":" + date, "topics/" + date)
     }
 
+    fun sendTopicToJournal(topic: TopicResult): Void {
+        if (this.topicSending) { return }
+        this.topicSending = true
+        this.topicSendError = ""
+        this.topicSendSeq = this.topicSendSeq + 1
+        val reqId = "t" + OsTime.now().toString() + "x" + this.topicSendSeq.toString()
+        val today = vnTodayWithDrift(this.habits.s.driftMinutes)
+        val topicText = truncateText(topic.title, 200)
+        val payload: Json = JournalTopicPayload(reqId, today, topicText)
+        OsCloud.writeTextAsync("topic-send", JOURNAL_TOPIC_PATH, payload.toString())
+    }
+
+    fun handleTopicSendResult(result: AsyncResult): Void {
+        this.topicSending = false
+        if (!result.ok) {
+            this.topicSendError = "Chưa gửi được chủ đề sang Nhật ký: " + result.error.trim()
+            return
+        }
+        this.topicSendError = ""
+        OsApp.open(JOURNAL_APP_ID)
+    }
+
     fun handleProposeResult(seqStr: String, result: AsyncResult): Void {
         // Bỏ qua kết quả cũ nếu người dùng đã gửi yêu cầu mới hơn.
         if (seqStr != this.proposeSeq.toString()) {
@@ -815,6 +849,8 @@ class AssistantApp extends Application {
             this.handleTopicsDirResult(id.substring(11, id.length()), result)
         } else if (id.startsWith("topics-file:")) {
             this.handleTopicsFileResult(id.substring(12, id.length()), result)
+        } else if (id == "topic-send") {
+            this.handleTopicSendResult(result)
         }
     }
 
@@ -844,6 +880,10 @@ class AssistantApp extends Application {
                     self.habits.openAddForm()
                     self.persistHabits()
                 },
+                onOpenAddJournal = {
+                    self.habits.openAddJournalForm()
+                    self.persistHabits()
+                },
                 onCancelAdd = {
                     self.habits.cancelAddForm()
                     self.persistHabits()
@@ -856,6 +896,13 @@ class AssistantApp extends Application {
                 onToggleAddDay = { d ->
                     self.habits.toggleAddDay(d)
                     self.persistHabits()
+                },
+                onAddLinkJournalChange = { enabled ->
+                    if (!self.habits.s.planSaving) {
+                        self.habits.s.addLinkJournal = enabled
+                        self.habits.changed = true
+                        self.persistHabits()
+                    }
                 },
                 onSubmitAdd = {
                     self.habits.submitAdd()
@@ -877,6 +924,13 @@ class AssistantApp extends Application {
                 onToggleEditDay = { d ->
                     self.habits.toggleEditDay(d)
                     self.persistHabits()
+                },
+                onEditLinkJournalChange = { enabled ->
+                    if (!self.habits.s.planSaving) {
+                        self.habits.s.editLinkJournal = enabled
+                        self.habits.changed = true
+                        self.persistHabits()
+                    }
                 },
                 onSubmitEdit = {
                     self.habits.submitEdit()
@@ -937,8 +991,11 @@ class AssistantApp extends Application {
                 this.topicDatesLoading,
                 this.topicItemsLoading,
                 this.topicLoadError,
+                this.topicSending,
+                this.topicSendError,
                 onRefresh = { self.loadTopicDates() },
-                onSelectDate = { d -> self.selectTopicDate(d) }
+                onSelectDate = { d -> self.selectTopicDate(d) },
+                onSendTopic = { t -> self.sendTopicToJournal(t) }
             )
             else -> buildAssignView(
                 this.requestText,

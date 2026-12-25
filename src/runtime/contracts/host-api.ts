@@ -205,6 +205,9 @@ export interface HostAPI {
     exists(path: string): boolean;
     delete(path: string): boolean;
     list(path: string): string;
+    readShared(appId: string, path: string): string;
+    existsShared(appId: string, path: string): boolean;
+    listShared(appId: string, path: string): string;
     size(path: string): number;
     copy(source: string, destination: string): boolean;
     move(source: string, destination: string): boolean;

@@ -5,12 +5,17 @@ val HABIT_PLAN_PATH: String = "habits/plan.json"
 val HABIT_CLOCK_PATH: String = "habits/clock.txt"
 val HABIT_MAX_ACTIVE: Int = 20
 val HABIT_MAX_NAME_LEN: Int = 80
+val JOURNAL_APP_ID: String = "journal"
+val HABIT_LINK_JOURNAL: String = "journal"
+val JOURNAL_DONE_PREFIX: String = "shared/done/"
+val JOURNAL_TOPIC_PATH: String = "shared/journal-topic.json"
 
 @json
 class HabitPeriod(
     val from: String,
     val to: String,
-    val days: Int[]
+    val days: Int[],
+    val link: String? = null
 )
 
 @json
@@ -62,6 +67,24 @@ fun habitTickFileName(date: String, habitId: String): String {
 
 fun habitTickPath(date: String, habitId: String): String {
     return habitTickFolder(date.substring(0, 7)) + "/" + habitTickFileName(date, habitId)
+}
+
+fun normalizeHabitLink(link: String?): String {
+    if (link == null) { return "" }
+    return link.trim()
+}
+
+fun isValidHabitLink(link: String?): Bool {
+    val clean = normalizeHabitLink(link)
+    return clean == "" || clean == HABIT_LINK_JOURNAL
+}
+
+fun journalDoneFolder(month: String): String {
+    return JOURNAL_DONE_PREFIX + month
+}
+
+fun journalDonePath(date: String): String {
+    return journalDoneFolder(date.substring(0, 7)) + "/" + date.substring(8, 10) + ".txt"
 }
 
 fun isValidHabitId(id: String): Bool {
@@ -152,6 +175,9 @@ fun validateHabitPlan(plan: HabitPlan): String {
             val daysErr = validateHabitDays(period.days)
             if (daysErr != "") {
                 return daysErr
+            }
+            if (!isValidHabitLink(period.link)) {
+                return "Liên kết theo dõi không hợp lệ."
             }
             var q: Int = p + 1
             while (q < habit.periods.size()) {
@@ -306,9 +332,85 @@ fun listContainsString(items: String[], target: String): Bool {
     return false
 }
 
-fun addHabitToPlan(plan: HabitPlan, id: String, rawName: String, days: Int[], today: String): HabitPlan {
+fun getPeriodForDate(habit: HabitItem, date: String): HabitPeriod? {
+    if (!isValidDateStr(date)) { return null }
+    var i: Int = 0
+    while (i < habit.periods.size()) {
+        val period = habit.periods[i]
+        val afterFrom = compareDates(date, period.from) >= 0
+        val beforeTo = period.to == "" || compareDates(date, period.to) <= 0
+        if (afterFrom && beforeTo) {
+            return period
+        }
+        i = i + 1
+    }
+    return null
+}
+
+fun isHabitLinkedOn(habit: HabitItem, date: String, linkName: String): Bool {
+    val period = getPeriodForDate(habit, date)
+    if (period == null) { return false }
+    return normalizeHabitLink(period.link) == linkName
+}
+
+fun hasHabitLink(plan: HabitPlan, linkName: String): Bool {
+    var i: Int = 0
+    while (i < plan.habits.size()) {
+        val habit = plan.habits[i]
+        var p: Int = 0
+        while (p < habit.periods.size()) {
+            if (normalizeHabitLink(habit.periods[p].link) == linkName) {
+                return true
+            }
+            p = p + 1
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fun isHabitDoneByJournal(habit: HabitItem, date: String, journalDoneDates: String[]): Bool {
+    return isHabitLinkedOn(habit, date, HABIT_LINK_JOURNAL) && listContainsString(journalDoneDates, date)
+}
+
+fun isHabitDoneOn(habit: HabitItem, date: String, tickedKeys: String[], journalDoneDates: String[]): Bool {
+    if (listContainsString(tickedKeys, habitTickKey(date, habit.id))) { return true }
+    return isHabitDoneByJournal(habit, date, journalDoneDates)
+}
+
+fun computeEffectiveTickedKeys(plan: HabitPlan, dates: String[], tickedKeys: String[], journalDoneDates: String[]): String[] {
+    var out: String[] = []
+    var k: Int = 0
+    while (k < tickedKeys.size()) {
+        out.add(tickedKeys[k])
+        k = k + 1
+    }
+    var d: Int = 0
+    while (d < dates.size()) {
+        val date = dates[d]
+        if (listContainsString(journalDoneDates, date)) {
+            var h: Int = 0
+            while (h < plan.habits.size()) {
+                val habit = plan.habits[h]
+                if (isHabitLinkedOn(habit, date, HABIT_LINK_JOURNAL)) {
+                    val key = habitTickKey(date, habit.id)
+                    if (!listContainsString(out, key)) {
+                        out.add(key)
+                    }
+                }
+                h = h + 1
+            }
+        }
+        d = d + 1
+    }
+    return out
+}
+
+fun addHabitToPlan(plan: HabitPlan, id: String, rawName: String, days: Int[], today: String, link: String? = null): HabitPlan {
     val cleanDays = normalizeDays(days)
-    val newHabit = HabitItem(id, rawName.trim(), [HabitPeriod(today, "", cleanDays)])
+    val cleanLink = normalizeHabitLink(link)
+    val storedLink: String? = if (cleanLink == "") null else cleanLink
+    val newHabit = HabitItem(id, rawName.trim(), [HabitPeriod(today, "", cleanDays, storedLink)])
     var next: Array<HabitItem> = []
     var i: Int = 0
     while (i < plan.habits.size()) {
@@ -331,10 +433,12 @@ fun sameDayList(a: Int[], b: Int[]): Bool {
     return true
 }
 
-// Đổi tên chỉ sửa name; đổi ngày đóng khoảng mở ở hôm qua và mở khoảng mới từ hôm nay.
-fun updateHabitInPlan(plan: HabitPlan, habitId: String, rawName: String, newDays: Int[], today: String): HabitPlan {
+// Đổi tên chỉ sửa name; đổi ngày hoặc đổi liên kết đóng khoảng mở ở hôm qua và mở khoảng mới từ hôm nay.
+fun updateHabitInPlan(plan: HabitPlan, habitId: String, rawName: String, newDays: Int[], today: String, newLink: String? = null): HabitPlan {
     val cleanName = rawName.trim()
     val cleanDays = normalizeDays(newDays)
+    val cleanLink = normalizeHabitLink(newLink)
+    val storedLink: String? = if (cleanLink == "") null else cleanLink
     val yesterday = prevHabitDate(today)
     var nextHabits: Array<HabitItem> = []
     var i: Int = 0
@@ -349,13 +453,14 @@ fun updateHabitInPlan(plan: HabitPlan, habitId: String, rawName: String, newDays
             while (p < h.periods.size()) {
                 val period = h.periods[p]
                 if (period.to == "") {
-                    if (sameDayList(period.days, cleanDays)) {
+                    val sameLink = normalizeHabitLink(period.link) == cleanLink
+                    if (sameDayList(period.days, cleanDays) && sameLink) {
                         nextPeriods.add(period)
                     } else if (compareDates(period.from, today) >= 0) {
-                        nextPeriods.add(HabitPeriod(today, "", cleanDays))
+                        nextPeriods.add(HabitPeriod(today, "", cleanDays, storedLink))
                     } else {
-                        nextPeriods.add(HabitPeriod(period.from, yesterday, period.days))
-                        nextPeriods.add(HabitPeriod(today, "", cleanDays))
+                        nextPeriods.add(HabitPeriod(period.from, yesterday, period.days, period.link))
+                        nextPeriods.add(HabitPeriod(today, "", cleanDays, storedLink))
                     }
                     replaced = true
                 } else {
@@ -364,7 +469,7 @@ fun updateHabitInPlan(plan: HabitPlan, habitId: String, rawName: String, newDays
                 p = p + 1
             }
             if (!replaced) {
-                nextPeriods.add(HabitPeriod(today, "", cleanDays))
+                nextPeriods.add(HabitPeriod(today, "", cleanDays, storedLink))
             }
             nextHabits.add(HabitItem(h.id, cleanName, nextPeriods))
         }
@@ -390,7 +495,7 @@ fun stopHabitInPlan(plan: HabitPlan, habitId: String, today: String, tickedToday
                 if (period.to == "") {
                     val lastDay = if (tickedToday) today else yesterday
                     if (compareDates(period.from, lastDay) <= 0) {
-                        nextPeriods.add(HabitPeriod(period.from, lastDay, period.days))
+                        nextPeriods.add(HabitPeriod(period.from, lastDay, period.days, period.link))
                     }
                 } else {
                     nextPeriods.add(period)

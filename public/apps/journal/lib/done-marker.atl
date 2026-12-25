@@ -1,0 +1,196 @@
+@import("os/cloud")
+@import("std/json")
+@import("shared/models")
+@import("lib/store")
+
+@json
+class DoneMarkerItem(
+    var date: String,
+    var known: String = "",
+    var desired: String = "",
+    var inFlight: String = "",
+    var attempts: Int = 0
+)
+
+fun doneMarkerPath(date: String): String {
+    if (!isValidDateStr(date)) { return "" }
+    val ym = date.substring(0, 7)
+    val dd = date.substring(8, 10)
+    return "shared/done/" + ym + "/" + dd + ".txt"
+}
+
+class DoneMarkerTracker {
+    var items: Array<DoneMarkerItem> = []
+    var changed: Bool = false
+
+    constructor() {}
+
+    fun reset(): Void {
+        this.items = []
+        this.changed = true
+    }
+
+    fun toText(): String {
+        val payload: String = Json.encodeToString(this.items)
+        return payload
+    }
+
+    fun restore(raw: String): Void {
+        if (raw.trim() == "") {
+            this.items = []
+            return
+        }
+        try {
+            this.items = Json.decodeArrayFromString<DoneMarkerItem>(raw)
+        } catch (e) {
+            this.items = []
+        }
+    }
+
+    fun findIndex(date: String): Int {
+        var i: Int = 0
+        while (i < this.items.size()) {
+            if (this.items[i].date == date) {
+                return i
+            }
+            i = i + 1
+        }
+        return -1
+    }
+
+    fun setItem(item: DoneMarkerItem): Void {
+        var out: Array<DoneMarkerItem> = []
+        var replaced = false
+        var i: Int = 0
+        while (i < this.items.size()) {
+            if (this.items[i].date == item.date) {
+                out.add(item)
+                replaced = true
+            } else {
+                out.add(this.items[i])
+            }
+            i = i + 1
+        }
+        if (!replaced) {
+            out.add(item)
+        }
+        this.items = out
+        this.changed = true
+    }
+
+    fun sendForItem(item: DoneMarkerItem): Void {
+        val path = doneMarkerPath(item.date)
+        if (path == "" || item.desired == "") { return }
+        item.inFlight = item.desired
+        this.setItem(item)
+        if (item.desired == "done") {
+            OsCloud.writeTextAsync("done-write:" + item.date, path, "1")
+        } else {
+            OsCloud.deleteAsync("done-delete:" + item.date, path)
+        }
+    }
+
+    fun sync(date: String, isDone: Bool): Void {
+        if (!isValidDateStr(date)) { return }
+        val target = if (isDone) "done" else "clear"
+        val idx = this.findIndex(date)
+        if (idx < 0) {
+            val fresh = DoneMarkerItem(date, "", target, "", 0)
+            this.sendForItem(fresh)
+            return
+        }
+
+        val item = this.items[idx]
+        val desiredChanged = item.desired != target
+        item.desired = target
+        if (desiredChanged) {
+            item.attempts = 0
+        }
+
+        if (item.inFlight != "") {
+            this.setItem(item)
+            return
+        }
+
+        if (item.known == target) {
+            item.attempts = 0
+            this.setItem(item)
+            return
+        }
+
+        this.setItem(item)
+        if (desiredChanged || item.attempts == 0) {
+            this.sendForItem(item)
+        }
+    }
+
+    fun onResult(id: String, result: AsyncResult): Void {
+        val isWrite = id.startsWith("done-write:")
+        val isDelete = id.startsWith("done-delete:")
+        if (!isWrite && !isDelete) { return }
+
+        val date = if (isWrite) id.substring(11, id.length()) else id.substring(12, id.length())
+        val action = if (isWrite) "done" else "clear"
+        val idx = this.findIndex(date)
+        if (idx < 0) { return }
+
+        val item = this.items[idx]
+        if (item.inFlight != action) {
+            return
+        }
+        item.inFlight = ""
+
+        val ok = if (isWrite) {
+            result.ok && result.text != "false"
+        } else {
+            val upperCode = result.code.trim().toUpperCase()
+            val missing = upperCode == "FILE_NOT_FOUND" || upperCode == "ENOENT" || isMissingErrorMessage(result.error)
+            (result.ok && result.text != "false") || missing
+        }
+
+        if (ok) {
+            item.known = action
+            item.attempts = 0
+            this.setItem(item)
+            if (item.desired != "" && item.desired != item.known) {
+                this.sendForItem(item)
+            }
+            return
+        }
+
+        item.attempts = item.attempts + 1
+        this.setItem(item)
+    }
+
+    fun tick(): Bool {
+        var started = false
+        var i: Int = 0
+        while (i < this.items.size()) {
+            val item = this.items[i]
+            if (item.inFlight == "" && item.desired != "" && item.desired != item.known && item.attempts < 5) {
+                this.sendForItem(item)
+                started = true
+            }
+            i = i + 1
+        }
+        return started
+    }
+
+    fun onFocus(): Bool {
+        var started = false
+        var i: Int = 0
+        while (i < this.items.size()) {
+            val item = this.items[i]
+            if (item.desired != "" && item.desired != item.known) {
+                item.attempts = 0
+                this.setItem(item)
+                if (item.inFlight == "") {
+                    this.sendForItem(item)
+                    started = true
+                }
+            }
+            i = i + 1
+        }
+        return started
+    }
+}

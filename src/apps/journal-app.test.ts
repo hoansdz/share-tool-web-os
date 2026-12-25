@@ -40,11 +40,14 @@ interface HarnessOptions {
   deviceIso?: string;
   serverClockUtc?: string;
   initialCloud?: Record<string, string | CloudRecord>;
+  initialSharedCloud?: Record<string, Record<string, string>>;
   initialData?: Record<string, string>;
   aiHandler?: (prompt: string, system: string, maxTokens: number) => string;
   aiRemaining?: number;
   cloudReadErrorPaths?: Set<string>;
   cloudWriteErrorPaths?: Set<string>;
+  cloudDeleteErrorPaths?: Set<string>;
+  sharedCloudReadErrorPaths?: Set<string>;
   cloudExistsErrorPaths?: Set<string>;
   dataWriteErrorPaths?: Set<string>;
   clockUnavailable?: boolean;
@@ -56,6 +59,7 @@ interface HarnessOptions {
 
 function createJournalHarness(options: HarnessOptions = {}) {
   const cloud = new Map<string, CloudRecord>();
+  const sharedCloud = new Map<string, string>();
   const kv = new Map<string, string>();
   const data = new Map<string, string>(Object.entries(options.initialData ?? {}));
   const state = new Map<string, string>();
@@ -68,8 +72,16 @@ function createJournalHarness(options: HarnessOptions = {}) {
   const aiCalls: Array<{ prompt: string; system: string; maxTokens: number; cloudSnapshot: Map<string, CloudRecord> }> = [];
   const readErrorPaths = options.cloudReadErrorPaths ?? new Set<string>();
   const writeErrorPaths = options.cloudWriteErrorPaths ?? new Set<string>();
+  const deleteErrorPaths = options.cloudDeleteErrorPaths ?? new Set<string>();
+  const sharedReadErrorPaths = options.sharedCloudReadErrorPaths ?? new Set<string>();
   const existsErrorPaths = options.cloudExistsErrorPaths ?? new Set<string>();
   const dataWriteErrorPaths = options.dataWriteErrorPaths ?? new Set<string>();
+
+  for (const [appId, files] of Object.entries(options.initialSharedCloud ?? {})) {
+    for (const [path, content] of Object.entries(files)) {
+      sharedCloud.set(`${appId}:${path}`, content);
+    }
+  }
 
   let dirtyFlag = false;
   let schemaJson = "";
@@ -254,8 +266,54 @@ function createJournalHarness(options: HarnessOptions = {}) {
       delete(path) {
         cloudCalls.push(`delete:${path}`);
         if (!inAsyncCall) syncCloudCalls.push(`delete:${path}`);
+        if (deleteErrorPaths.has(path)) {
+          throw new Error(`STORAGE_UNAVAILABLE: delete failed for ${path}`);
+        }
         cloud.delete(path);
         return true;
+      },
+      readShared(appId, path) {
+        const key = `${appId}:${path}`;
+        cloudCalls.push(`readShared:${key}`);
+        if (!inAsyncCall) syncCloudCalls.push(`readShared:${key}`);
+        if (!path.startsWith("shared/")) {
+          throw new Error(`PERMISSION_DENIED: ${path}`);
+        }
+        if (sharedReadErrorPaths.has(key)) {
+          throw new Error(`STORAGE_UNAVAILABLE: readShared failed for ${key}`);
+        }
+        const val = sharedCloud.get(key);
+        if (val === undefined) {
+          throw new Error(`FILE_NOT_FOUND: ${path}`);
+        }
+        return val;
+      },
+      existsShared(appId, path) {
+        const key = `${appId}:${path}`;
+        cloudCalls.push(`existsShared:${key}`);
+        if (!inAsyncCall) syncCloudCalls.push(`existsShared:${key}`);
+        if (!path.startsWith("shared/")) {
+          throw new Error(`PERMISSION_DENIED: ${path}`);
+        }
+        return sharedCloud.has(key);
+      },
+      listShared(appId, rawDir) {
+        cloudCalls.push(`listShared:${appId}:${rawDir}`);
+        if (!inAsyncCall) syncCloudCalls.push(`listShared:${appId}:${rawDir}`);
+        if (!rawDir.startsWith("shared/")) {
+          throw new Error(`PERMISSION_DENIED: ${rawDir}`);
+        }
+        const prefix = `${appId}:${rawDir.replace(/\/+$/g, "")}/`;
+        const items: Array<{ name: string; path: string; isDir: boolean; size: number; updatedAt: string }> = [];
+        for (const [k, content] of sharedCloud.entries()) {
+          if (!k.startsWith(prefix)) continue;
+          const fullPath = k.slice(appId.length + 1);
+          const rest = k.slice(prefix.length);
+          if (!rest.includes("/")) {
+            items.push({ name: rest, path: fullPath, isDir: false, size: content.length, updatedAt: serverClockUtc });
+          }
+        }
+        return JSON.stringify(items);
       },
       list(rawDir) {
         cloudCalls.push(`list:${rawDir}`);
@@ -460,6 +518,7 @@ function createJournalHarness(options: HarnessOptions = {}) {
     adapter,
     asyncHost,
     cloud,
+    sharedCloud,
     data,
     state,
     aiCalls,
@@ -476,6 +535,8 @@ function createJournalHarness(options: HarnessOptions = {}) {
     timerIds,
     readErrorPaths,
     writeErrorPaths,
+    deleteErrorPaths,
+    sharedReadErrorPaths,
     dataWriteErrorPaths,
     isDirty: () => dirtyFlag,
     getSchema,
@@ -1740,6 +1801,298 @@ describe("Bài học tuần (journal)", () => {
     h.cloud.set(LESSON, { content: lesson(), updatedAt: "2026-12-24T04:00:00.000Z" });
     await h.fireTimer("autosave_tick");
     expect(screen(h)).toContain("Why we sleep");
+    h.dispose();
+  });
+});
+
+describe("Dấu đã viết xong & Nhận chủ đề từ Trợ lý (journal)", () => {
+  const TODAY = "2026-12-24";
+  const MARKER_PATH = "shared/done/2026-12/24.txt";
+  const ENTRY_PATH = `entries/2026/${TODAY}.json`;
+  const TOPIC_KEY = "assistant:shared/journal-topic.json";
+
+  const makeEntry = (over: Record<string, unknown> = {}) => JSON.stringify({
+    date: TODAY,
+    topic: "",
+    text: wordsOf(22),
+    words: 22,
+    minWords: 20,
+    status: "draft",
+    revision: 1,
+    updatedAt: "2026-12-24 09:00",
+    completedAt: null,
+    review: null,
+    reviewStale: false,
+    ...over,
+  });
+
+  const makeTopic = (over: Record<string, unknown> = {}) => JSON.stringify({
+    id: "topic-1",
+    date: TODAY,
+    topic: "Một bài học hôm nay",
+    ...over,
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-24T04:00:00.000Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("writes done marker when completing and deletes it when reopening", async () => {
+    const h = createJournalHarness({
+      initialCloud: { "settings.json": JSON.stringify({ minWords: 20, reviewLanguage: "Tiếng Việt" }) },
+    });
+    await h.boot();
+
+    await h.dispatch("change", "journal.text", wordsOf(22));
+    await h.clickButtonByLabel("Hoàn thành");
+    expect(h.cloud.get(MARKER_PATH)?.content).toBe("1");
+
+    await h.clickButtonByLabel("Viết tiếp");
+    expect(h.cloud.has(MARKER_PATH)).toBe(false);
+    h.dispose();
+  });
+
+  it("deletes marker when reopening while the done marker write is still in flight", async () => {
+    const h = createJournalHarness({
+      initialCloud: {
+        "settings.json": JSON.stringify({ minWords: 20, reviewLanguage: "Tiếng Việt" }),
+        [ENTRY_PATH]: makeEntry({ status: "done", completedAt: "2026-12-24 09:00" }),
+      },
+    });
+    await h.boot(false);
+
+    // Manually deliver the cloud load for today so done-write starts without completing yet
+    const origStart = h.asyncHost.start.bind(h.asyncHost);
+    let releaseMarkerWrite: (() => void) | null = null;
+    const heldMarkerPromise = new Promise<void>((resolve) => {
+      releaseMarkerWrite = resolve;
+    });
+    h.asyncHost.start = (req) => {
+      if (req.id === `done-write:${TODAY}`) {
+        return origStart({
+          ...req,
+          call: async () => {
+            await heldMarkerPromise;
+            return req.call();
+          },
+        });
+      }
+      return origStart(req);
+    };
+
+    // Wait a couple ticks without resolving the marker write
+    await vi.runOnlyPendingTimersAsync();
+    await h.flushAsync(1);
+    await vi.advanceTimersByTimeAsync(100);
+
+    // Reopen while done-write is in flight (we use dispatch directly via adapter)
+    await h.adapter.dispatchEvent({ type: "click", nodeId: "journal.reopen", value: "" } as never);
+    // Wait until reopen saves entry as draft
+    await vi.advanceTimersByTimeAsync(100);
+
+    // Now release the in-flight done-write; tracker must immediately follow with done-delete
+    (releaseMarkerWrite as (() => void) | null)?.();
+    await h.flushAsync();
+
+    expect(h.cloud.has(MARKER_PATH)).toBe(false);
+    expect(h.cloudCalls.some((c) => c === `write:${MARKER_PATH}`)).toBe(true);
+    expect(h.cloudCalls.some((c) => c === `delete:${MARKER_PATH}`)).toBe(true);
+    h.dispose();
+  });
+
+  it("retries failed marker writes up to 5 times on autosave_tick without noisy notifications", async () => {
+    const h = createJournalHarness({
+      initialCloud: {
+        "settings.json": JSON.stringify({ minWords: 20, reviewLanguage: "Tiếng Việt" }),
+      },
+      cloudWriteErrorPaths: new Set([MARKER_PATH]),
+    });
+    await h.boot();
+
+    await h.dispatch("change", "journal.text", wordsOf(22));
+    await h.clickButtonByLabel("Hoàn thành");
+    expect(h.cloud.has(MARKER_PATH)).toBe(false);
+    const writesAfterComplete = h.cloudCalls.filter((c) => c === `write:${MARKER_PATH}`).length;
+    expect(writesAfterComplete).toBe(1);
+    const noticeCountBefore = h.notices.length;
+
+    // 5 autosave ticks: retries up to 5 total attempts (4 more retries)
+    for (let i = 0; i < 6; i++) {
+      await h.fireTimer("autosave_tick");
+    }
+    const writesAfterTicks = h.cloudCalls.filter((c) => c === `write:${MARKER_PATH}`).length;
+    expect(writesAfterTicks).toBe(5);
+    expect(h.notices.length).toBe(noticeCountBefore);
+
+    // Focus resets retry budget and succeeds once error clears
+    h.writeErrorPaths.clear();
+    await h.dispatch("focus", "");
+    expect(h.cloud.get(MARKER_PATH)?.content).toBe("1");
+    h.dispose();
+  });
+
+  it("does not send extra marker requests on draft autosave", async () => {
+    const h = createJournalHarness();
+    await h.boot();
+
+    const markerCallsBefore = h.cloudCalls.filter((c) => c.includes(MARKER_PATH)).length;
+    await h.dispatch("change", "journal.text", "Nháp thứ nhất");
+    await h.fireTimer("autosave_tick");
+    await h.dispatch("change", "journal.text", "Nháp thứ hai");
+    await h.fireTimer("autosave_tick");
+
+    const markerCallsAfter = h.cloudCalls.filter((c) => c.includes(MARKER_PATH)).length;
+    expect(markerCallsAfter).toBe(markerCallsBefore);
+    h.dispose();
+  });
+
+  it("reconciles done marker when loading an already-done entry from cloud", async () => {
+    const h = createJournalHarness({
+      initialCloud: {
+        [ENTRY_PATH]: makeEntry({ status: "done", completedAt: "2026-12-24 09:00" }),
+      },
+    });
+    await h.boot();
+    expect(h.cloud.get(MARKER_PATH)?.content).toBe("1");
+    h.dispose();
+  });
+
+  it("fills empty topic from assistant without replacing journal text and switches to Today tab", async () => {
+    const existingText = "Nội dung đang viết giữ nguyên";
+    const h = createJournalHarness({
+      initialCloud: {
+        [ENTRY_PATH]: makeEntry({ topic: "", text: existingText, words: 6 }),
+      },
+      initialSharedCloud: {
+        assistant: {
+          "shared/journal-topic.json": makeTopic({ topic: "  Chủ đề\n   từ trợ lý  " }),
+        },
+      },
+    });
+    await h.boot();
+
+    const topicNode = h.findNodes(h.getSchema().root, (n) => n.id === "journal.topic")[0] as { value?: string };
+    const textNode = h.findNodes(h.getSchema().root, (n) => n.id === "journal.text")[0] as { value?: string };
+    expect(topicNode.value).toBe("Chủ đề từ trợ lý");
+    expect(textNode.value).toBe(existingText);
+    expect(h.notices.some((n) => n.includes("Chủ đề") || n.includes("chủ đề"))).toBe(true);
+    h.dispose();
+  });
+
+  it("prompts when a different topic already exists and keeps text intact on either choice", async () => {
+    const existingText = "Bài viết không bị thay đổi";
+    const h = createJournalHarness({
+      initialCloud: {
+        [ENTRY_PATH]: makeEntry({ topic: "Chủ đề cũ", text: existingText, words: 6 }),
+      },
+      initialSharedCloud: {
+        assistant: {
+          "shared/journal-topic.json": makeTopic({ id: "topic-2", topic: "Chủ đề mới" }),
+        },
+      },
+    });
+    await h.boot();
+
+    const schemaJson = JSON.stringify(h.getSchema());
+    expect(schemaJson).toContain("Dùng chủ đề này");
+    expect(schemaJson).toContain("Giữ chủ đề cũ");
+
+    await h.clickButtonByLabel("Dùng chủ đề này");
+    const topicNode = h.findNodes(h.getSchema().root, (n) => n.id === "journal.topic")[0] as { value?: string };
+    const textNode = h.findNodes(h.getSchema().root, (n) => n.id === "journal.text")[0] as { value?: string };
+    expect(topicNode.value).toBe("Chủ đề mới");
+    expect(textNode.value).toBe(existingText);
+
+    // Next topic: choose to keep old topic
+    h.sharedCloud.set(TOPIC_KEY, makeTopic({ id: "topic-3", topic: "Chủ đề khác nữa" }));
+    await h.dispatch("focus", "");
+    await h.clickButtonByLabel("Giữ chủ đề cũ");
+    const topicAfterKeep = h.findNodes(h.getSchema().root, (n) => n.id === "journal.topic")[0] as { value?: string };
+    expect(topicAfterKeep.value).toBe("Chủ đề mới");
+    h.dispose();
+  });
+
+  it("ignores old date, already processed id, and corrupt JSON silently", async () => {
+    const hOld = createJournalHarness({
+      initialSharedCloud: {
+        assistant: {
+          "shared/journal-topic.json": makeTopic({ id: "old-1", date: "2026-12-23", topic: "Hôm qua" }),
+        },
+      },
+    });
+    await hOld.boot();
+    expect((hOld.findNodes(hOld.getSchema().root, (n) => n.id === "journal.topic")[0] as { value?: string }).value).toBe("");
+    hOld.dispose();
+
+    const hProcessed = createJournalHarness({
+      initialData: {
+        "topic-inbox.json": JSON.stringify({ ids: ["done-id"] }),
+      },
+      initialSharedCloud: {
+        assistant: {
+          "shared/journal-topic.json": makeTopic({ id: "done-id", topic: "Đã dùng" }),
+        },
+      },
+    });
+    await hProcessed.boot();
+    expect((hProcessed.findNodes(hProcessed.getSchema().root, (n) => n.id === "journal.topic")[0] as { value?: string }).value).toBe("");
+    hProcessed.dispose();
+
+    const hCorrupt = createJournalHarness({
+      initialSharedCloud: {
+        assistant: {
+          "shared/journal-topic.json": "{not valid json",
+        },
+      },
+    });
+    await hCorrupt.boot();
+    expect((hCorrupt.findNodes(hCorrupt.getSchema().root, (n) => n.id === "journal.topic")[0] as { value?: string }).value).toBe("");
+    hCorrupt.dispose();
+  });
+
+  it("shows dismissible notice card when entry is already done", async () => {
+    const h = createJournalHarness({
+      initialCloud: {
+        [ENTRY_PATH]: makeEntry({ status: "done", topic: "Đã xong", completedAt: "2026-12-24 09:00" }),
+      },
+      initialSharedCloud: {
+        assistant: {
+          "shared/journal-topic.json": makeTopic({ id: "topic-done", topic: "Chủ đề chiều" }),
+        },
+      },
+    });
+    await h.boot();
+
+    const json = JSON.stringify(h.getSchema());
+    expect(json).toContain("Hôm nay bạn đã viết xong. Mở lại bài nếu muốn viết về: Chủ đề chiều");
+    await h.clickButtonByLabel("Đóng");
+    expect(JSON.stringify(h.getSchema())).not.toContain("Hôm nay bạn đã viết xong. Mở lại bài nếu muốn viết về: Chủ đề chiều");
+    h.dispose();
+  });
+
+  it("holds topic that arrives before today entry finishes loading and applies it once loaded", async () => {
+    const h = createJournalHarness({
+      initialCloud: {
+        [ENTRY_PATH]: makeEntry({ topic: "", text: "Bài từ cloud", words: 3 }),
+      },
+      initialSharedCloud: {
+        assistant: {
+          "shared/journal-topic.json": makeTopic({ id: "early-1", topic: "Chủ đề đến sớm" }),
+        },
+      },
+    });
+    // Wait until boot finishes; even if topic-read finishes before today:<date>, it must wait and apply after load
+    await h.boot();
+
+    const topicNode = h.findNodes(h.getSchema().root, (n) => n.id === "journal.topic")[0] as { value?: string };
+    const textNode = h.findNodes(h.getSchema().root, (n) => n.id === "journal.text")[0] as { value?: string };
+    expect(topicNode.value).toBe("Chủ đề đến sớm");
+    expect(textNode.value).toBe("Bài từ cloud");
     h.dispose();
   });
 });

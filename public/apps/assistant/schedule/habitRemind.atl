@@ -34,18 +34,43 @@ if (input.version != 1) {
                 setOutput(date = date, status = "empty", notified = false)
             } else {
                 var pendingNames: String[] = []
+                var journalChecked = false
+                var journalDone = false
+                var journalUnknown = false
+                var unknownCount: Int = 0
                 var i: Int = 0
                 val limit = if (dueHabits.size() > HABIT_MAX_ACTIVE) HABIT_MAX_ACTIVE else dueHabits.size()
                 while (i < limit) {
                     val habit = dueHabits[i]
                     val tickPath = habitTickPath(date, habit.id)
                     if (!OsCloud.exists(tickPath)) {
-                        pendingNames.add(habit.name)
+                        if (isHabitLinkedOn(habit, date, HABIT_LINK_JOURNAL)) {
+                            if (!journalChecked) {
+                                journalChecked = true
+                                try {
+                                    journalDone = OsCloud.existsShared(JOURNAL_APP_ID, journalDonePath(date))
+                                } catch (e) {
+                                    journalUnknown = true
+                                    OsTask.log("Không kiểm tra được trạng thái Nhật ký: " + e.message)
+                                }
+                            }
+                            if (journalUnknown) {
+                                unknownCount = unknownCount + 1
+                            } else if (!journalDone) {
+                                pendingNames.add(habit.name)
+                            }
+                        } else {
+                            pendingNames.add(habit.name)
+                        }
                     }
                     i = i + 1
                 }
                 if (pendingNames.size() == 0) {
-                    setOutput(date = date, status = "done", notified = false)
+                    if (unknownCount > 0) {
+                        setOutput(date = date, status = "unknown", notified = false)
+                    } else {
+                        setOutput(date = date, status = "done", notified = false)
+                    }
                 } else {
                     val title = "Còn " + pendingNames.size().toString() + " việc chưa tick"
                     val body = buildHabitReminderBody(pendingNames)

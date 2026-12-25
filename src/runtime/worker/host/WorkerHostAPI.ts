@@ -130,6 +130,7 @@ export class WorkerHostAPI implements HostAPI {
       appId: options.manifest.id,
       canRead: Boolean(cloudPermission?.read),
       canWrite: Boolean(cloudPermission?.write),
+      canReadShared: Boolean(cloudPermission?.readShared),
       onWait,
     });
     this.ai = createAiHostBridge({

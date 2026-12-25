@@ -39,6 +39,7 @@ export const permissionsSchema = z
       .object({
         read: z.boolean().optional(),
         write: z.boolean().optional(),
+        readShared: z.boolean().optional(),
       })
       .strict()
       .optional(),

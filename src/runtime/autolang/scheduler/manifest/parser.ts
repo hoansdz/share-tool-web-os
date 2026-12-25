@@ -20,6 +20,7 @@ export const ALLOWED_PERMISSIONS = new Set<SchedulePermission>([
   "storage",
   "cloud.read",
   "cloud.write",
+  "cloud.readShared",
   "temp",
   "cache",
   "ai",

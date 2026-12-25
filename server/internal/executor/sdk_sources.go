@@ -196,6 +196,15 @@ fun __cloud_delete(path: String): Bool
 @native("__cloud_list")
 fun __cloud_list(path: String): String
 
+@native("__cloud_read_shared")
+fun __cloud_read_shared(appId: String, path: String): String
+
+@native("__cloud_exists_shared")
+fun __cloud_exists_shared(appId: String, path: String): Bool
+
+@native("__cloud_list_shared")
+fun __cloud_list_shared(appId: String, path: String): String
+
 @native("__cloud_size")
 fun __cloud_size(path: String): Int
 
@@ -266,6 +275,15 @@ class OsCloud {
     }
     static fun list(path: String = ""): String {
         return __cloud_list(path)
+    }
+    static fun readShared(appId: String, path: String): String {
+        return __cloud_read_shared(appId, path)
+    }
+    static fun existsShared(appId: String, path: String): Bool {
+        return __cloud_exists_shared(appId, path)
+    }
+    static fun listShared(appId: String, path: String): String {
+        return __cloud_list_shared(appId, path)
     }
     static fun size(path: String): Int {
         return __cloud_size(path)
@@ -453,20 +471,23 @@ func buildCloudNatives(call RPCCaller) map[string]any {
 		return def, nil
 	}
 	return map[string]any{
-		"__cloud_write_text":   func(p, c string) (bool, error) { return isTrue("writeText", p, c) },
-		"__cloud_read_text":    func(p string) (string, error) { return invoke("readText", p) },
-		"__cloud_write_base64": func(p, c string) (bool, error) { return isTrue("writeBase64", p, c) },
-		"__cloud_read_base64":  func(p string) (string, error) { return invoke("readBase64", p) },
-		"__cloud_exists":       func(p string) (bool, error) { return isTrue("exists", p) },
-		"__cloud_delete":       func(p string) (bool, error) { return isTrue("delete", p) },
-		"__cloud_list":         func(p string) (string, error) { return jsonList("list", p) },
-		"__cloud_size":         func(p string) (int64, error) { return integer(0, "size", p) },
-		"__cloud_copy":         func(src, dst string) (bool, error) { return isTrue("copy", src, dst) },
-		"__cloud_move":         func(src, dst string) (bool, error) { return isTrue("move", src, dst) },
-		"__cloud_get_usage":    func() (int64, error) { return integer(0, "getUsage") },
-		"__cloud_get_quota":    func() (int64, error) { return integer(0, "getQuota") },
-		"__cloud_set":          func(k, v string) (bool, error) { return isTrue("set", k, v, "string") },
-		"__cloud_get":          func(k, def string) (string, error) { return invoke("get", k, def) },
+		"__cloud_write_text":    func(p, c string) (bool, error) { return isTrue("writeText", p, c) },
+		"__cloud_read_text":     func(p string) (string, error) { return invoke("readText", p) },
+		"__cloud_write_base64":  func(p, c string) (bool, error) { return isTrue("writeBase64", p, c) },
+		"__cloud_read_base64":   func(p string) (string, error) { return invoke("readBase64", p) },
+		"__cloud_exists":        func(p string) (bool, error) { return isTrue("exists", p) },
+		"__cloud_delete":        func(p string) (bool, error) { return isTrue("delete", p) },
+		"__cloud_list":          func(p string) (string, error) { return jsonList("list", p) },
+		"__cloud_read_shared":   func(appID, p string) (string, error) { return invoke("readShared", appID, p) },
+		"__cloud_exists_shared": func(appID, p string) (bool, error) { return isTrue("existsShared", appID, p) },
+		"__cloud_list_shared":   func(appID, p string) (string, error) { return jsonList("listShared", appID, p) },
+		"__cloud_size":          func(p string) (int64, error) { return integer(0, "size", p) },
+		"__cloud_copy":          func(src, dst string) (bool, error) { return isTrue("copy", src, dst) },
+		"__cloud_move":          func(src, dst string) (bool, error) { return isTrue("move", src, dst) },
+		"__cloud_get_usage":     func() (int64, error) { return integer(0, "getUsage") },
+		"__cloud_get_quota":     func() (int64, error) { return integer(0, "getQuota") },
+		"__cloud_set":           func(k, v string) (bool, error) { return isTrue("set", k, v, "string") },
+		"__cloud_get":           func(k, def string) (string, error) { return invoke("get", k, def) },
 		"__cloud_set_int": func(k string, v int64) (bool, error) {
 			return isTrue("set", k, strconv.FormatInt(v, 10), "int")
 		},

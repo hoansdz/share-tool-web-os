@@ -5,8 +5,45 @@ export interface CloudHostBridgeOptions {
   appId: string;
   canRead: boolean;
   canWrite: boolean;
+  canReadShared?: boolean;
   gatewayBaseUrl?: string;
   onWait?: OnNetworkWait;
+}
+
+const SHARED_APP_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
+const ENCODED_TRAVERSAL_RE = /%2e|%2f/i;
+
+function normalizeSharedTarget(appId: string, path: string, allowRoot: boolean): { appId: string; path: string } {
+  const cleanAppId = String(appId ?? "");
+  if (!SHARED_APP_ID_RE.test(cleanAppId)) {
+    throw new Error("INVALID_PATH: Mã ứng dụng chia sẻ không hợp lệ.");
+  }
+  const rawPath = String(path ?? "");
+  if (!rawPath) {
+    throw new Error("INVALID_PATH: Đường dẫn chia sẻ không được để trống.");
+  }
+  if (rawPath.includes("\0") || rawPath.includes("\\")) {
+    throw new Error("INVALID_PATH: Đường dẫn chia sẻ chứa ký tự không hợp lệ.");
+  }
+  if (rawPath.startsWith("/")) {
+    throw new Error("INVALID_PATH: Không chấp nhận đường dẫn tuyệt đối.");
+  }
+  if (ENCODED_TRAVERSAL_RE.test(rawPath)) {
+    throw new Error("INVALID_PATH: Đường dẫn chia sẻ chứa chuỗi mã hóa không được phép.");
+  }
+  const normalized = allowRoot && rawPath.endsWith("/") ? rawPath.slice(0, -1) : rawPath;
+  if (!normalized) {
+    throw new Error("INVALID_PATH: Đường dẫn chia sẻ không hợp lệ.");
+  }
+  const segments = normalized.split("/");
+  if (segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
+    throw new Error("INVALID_PATH: Đường dẫn chia sẻ không hợp lệ.");
+  }
+  const inShared = normalized.startsWith("shared/") || (allowRoot && normalized === "shared");
+  if (!inShared) {
+    throw new Error("PERMISSION_DENIED: Chỉ đọc được thư mục shared/ của ứng dụng khác.");
+  }
+  return { appId: cleanAppId, path: normalized };
 }
 
 function assertOk(res: { ok: boolean; status: number; data: unknown }): void {
@@ -39,6 +76,11 @@ export function createCloudHostBridge(options: CloudHostBridgeOptions): NonNulla
   const requireWrite = () => {
     if (!options.canWrite) {
       throw new Error("PERMISSION_DENIED: Ứng dụng chưa được cấp quyền cloud.write.");
+    }
+  };
+  const requireReadShared = () => {
+    if (!options.canReadShared) {
+      throw new Error("PERMISSION_DENIED: Ứng dụng chưa được cấp quyền cloud.readShared.");
     }
   };
 
@@ -86,6 +128,39 @@ export function createCloudHostBridge(options: CloudHostBridgeOptions): NonNulla
     list(path) {
       requireRead();
       const res = callCloudApi("GET", `/files/list?appId=${appId}&path=${encodeURIComponent(path)}`);
+      assertOk(res);
+      return res.text || "[]";
+    },
+    readShared(targetAppId, path) {
+      requireReadShared();
+      const target = normalizeSharedTarget(targetAppId, path, false);
+      const res = callCloudApi(
+        "GET",
+        `/files?appId=${encodeURIComponent(target.appId)}&path=${encodeURIComponent(target.path)}&encoding=utf8`,
+      );
+      assertOk(res);
+      const data = res.data as { content?: string } | null;
+      return String(data?.content ?? "");
+    },
+    existsShared(targetAppId, path) {
+      requireReadShared();
+      const target = normalizeSharedTarget(targetAppId, path, false);
+      const res = callCloudApi(
+        "GET",
+        `/files/meta?appId=${encodeURIComponent(target.appId)}&path=${encodeURIComponent(target.path)}`,
+      );
+      if (res.status === 404) return false;
+      assertOk(res);
+      const data = res.data as { exists?: boolean } | null;
+      return Boolean(data?.exists);
+    },
+    listShared(targetAppId, path) {
+      requireReadShared();
+      const target = normalizeSharedTarget(targetAppId, path, true);
+      const res = callCloudApi(
+        "GET",
+        `/files/list?appId=${encodeURIComponent(target.appId)}&path=${encodeURIComponent(target.path)}`,
+      );
       assertOk(res);
       return res.text || "[]";
     },

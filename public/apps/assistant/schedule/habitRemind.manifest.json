@@ -26,7 +26,7 @@
     "onBusy": "queue",
     "retry": 2
   },
-  "permissions": ["cloud.read", "notify"],
+  "permissions": ["cloud.read", "cloud.readShared", "notify"],
   "test": {
     "input": {
       "version": 1,

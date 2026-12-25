@@ -1,0 +1,220 @@
+@import("os/cloud")
+@import("std/json")
+@import("shared/models")
+
+@json
+class TopicInboxPayload(
+    val id: String? = null,
+    val date: String? = null,
+    val topic: String? = null
+)
+
+@json
+class TopicItem(
+    val id: String,
+    val date: String,
+    val topic: String
+)
+
+@json
+class TopicInboxHistory(
+    val ids: String[] = []
+)
+
+@json
+class TopicInboxState(
+    var reading: Bool = false,
+    var pending: TopicItem? = null,
+    var prompt: TopicItem? = null,
+    var doneNoticeTopic: String = ""
+)
+
+fun emptyTopicInboxState(): TopicInboxState {
+    return TopicInboxState(false, null, null, "")
+}
+
+fun normalizeTopicText(raw: String): String {
+    var out = ""
+    var prevSpace = true
+    var outLen: Int = 0
+    val n = raw.length()
+    var i: Int = 0
+    while (i < n && outLen < 200) {
+        val ch = raw[i]
+        val isSpace = ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
+        if (isSpace) {
+            if (!prevSpace) {
+                out = out + " "
+                outLen = outLen + 1
+                prevSpace = true
+            }
+        } else {
+            out = out + ch.toString()
+            outLen = outLen + 1
+            prevSpace = false
+        }
+        i = i + 1
+    }
+    return out.trim()
+}
+
+fun readProcessedTopicIds(): String[] {
+    try {
+        if (!OsData.exists("topic-inbox.json")) { return [] }
+        val raw = OsData.readText("topic-inbox.json")
+        if (raw.trim() == "") { return [] }
+        val decoded = Json.decodeFromString<TopicInboxHistory>(raw)
+        return decoded.ids
+    } catch (e) {
+        return []
+    }
+}
+
+fun hasProcessedTopicId(id: String): Bool {
+    if (id == "") { return false }
+    val ids = readProcessedTopicIds()
+    var i: Int = 0
+    while (i < ids.size()) {
+        if (ids[i] == id) { return true }
+        i = i + 1
+    }
+    return false
+}
+
+fun markTopicIdProcessed(id: String): Void {
+    if (id == "") { return }
+    val existing = readProcessedTopicIds()
+    var out: String[] = []
+    var i: Int = 0
+    while (i < existing.size()) {
+        if (existing[i] != id) {
+            out.add(existing[i])
+        }
+        i = i + 1
+    }
+    out.add(id)
+
+    val cap = 50
+    var trimmed: String[] = []
+    val start = if (out.size() > cap) out.size() - cap else 0
+    var k: Int = start
+    while (k < out.size()) {
+        trimmed.add(out[k])
+        k = k + 1
+    }
+
+    try {
+        val history = TopicInboxHistory(trimmed)
+        val json: Json = history
+        OsData.writeText("topic-inbox.json", json.toString())
+    } catch (e) {
+        // Không ghi được kho cục bộ thì im lặng bỏ qua.
+    }
+}
+
+class TopicInbox {
+    var state: TopicInboxState = emptyTopicInboxState()
+    var changed: Bool = false
+
+    constructor() {}
+
+    fun resetForBoot(): Void {
+        this.state.reading = false
+        this.changed = true
+    }
+
+    fun toText(): String {
+        val json: Json = this.state
+        return json.toString()
+    }
+
+    fun restore(raw: String): Void {
+        if (raw.trim() == "") {
+            this.state = emptyTopicInboxState()
+            return
+        }
+        try {
+            this.state = Json.decodeFromString<TopicInboxState>(raw)
+        } catch (e) {
+            this.state = emptyTopicInboxState()
+        }
+    }
+
+    fun check(): Void {
+        if (this.state.reading) { return }
+        this.state.reading = true
+        this.changed = true
+        OsCloud.readSharedAsync("topic-read", "assistant", "shared/journal-topic.json")
+    }
+
+    fun onResult(result: AsyncResult, today: String): Bool {
+        this.state.reading = false
+        this.changed = true
+
+        if (!result.ok || result.text.trim() == "") {
+            return false
+        }
+
+        try {
+            val decoded = Json.decodeFromString<TopicInboxPayload>(result.text)
+            val rawId = decoded.id
+            val rawDate = decoded.date
+            val rawTopic = decoded.topic
+            val id = if (rawId != null) rawId.trim() else ""
+            val date = if (rawDate != null) rawDate.trim() else ""
+            val topic = normalizeTopicText(if (rawTopic != null) rawTopic else "")
+
+            if (id == "" || topic == "" || date == "" || !isValidDateStr(date)) {
+                return false
+            }
+            if (date != today) {
+                return false
+            }
+            if (hasProcessedTopicId(id)) {
+                return false
+            }
+
+            // Chủ đề mới đến sau thay thế chủ đề đang chờ hoặc thẻ hỏi cũ.
+            this.state.pending = TopicItem(id, date, topic)
+            this.state.prompt = null
+            this.changed = true
+            return true
+        } catch (e) {
+            return false
+        }
+    }
+
+    fun clearPending(): Void {
+        if (this.state.pending != null) {
+            this.state.pending = null
+            this.changed = true
+        }
+    }
+
+    fun clearPrompt(): Void {
+        if (this.state.prompt != null) {
+            this.state.prompt = null
+            this.changed = true
+        }
+    }
+
+    fun setPrompt(item: TopicItem): Void {
+        this.state.prompt = item
+        this.state.pending = null
+        this.changed = true
+    }
+
+    fun setDoneNotice(topic: String): Void {
+        this.state.doneNoticeTopic = topic
+        this.state.pending = null
+        this.state.prompt = null
+        this.changed = true
+    }
+
+    fun dismissDoneNotice(): Void {
+        if (this.state.doneNoticeTopic != "") {
+            this.state.doneNoticeTopic = ""
+            this.changed = true
+        }
+    }
+}

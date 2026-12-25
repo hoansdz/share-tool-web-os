@@ -90,6 +90,11 @@ async function runRemindJournal(options: RunOptions): Promise<RunResult> {
   taskNatives.__task_now_iso = () => new Date(nowMs).toISOString();
 
   const cloudBridge: HostAPI["cloud"] = {
+    readShared: (_appId, p) => {
+      throw new Error(`FILE_NOT_FOUND: ${p}`);
+    },
+    existsShared: () => false,
+    listShared: () => "[]",
     writeText: (p) => {
       cloudWrites.push(`writeText:${p}`);
       throw new Error("Schedule must not write to OsCloud");

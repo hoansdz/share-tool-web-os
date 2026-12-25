@@ -21,6 +21,7 @@ export type SchedulePermission =
   | "storage"
   | "cloud.read"
   | "cloud.write"
+  | "cloud.readShared"
   | "temp"
   | "cache"
   | "ai"

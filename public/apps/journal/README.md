@@ -4,7 +4,7 @@
 
 ## Cấu trúc
 
-- `manifest.json` — quyền `ui`, `notifications`, `cloud` (đọc/ghi), `ai`; không dùng `fs`, không mở `net`.
+- `manifest.json` — quyền `ui`, `notifications`, `cloud` (đọc/ghi/đọc chia sẻ `readShared`), `ai`; không dùng `fs`, không mở `net`.
 - `schedule/remindJournal.atl` và `schedule/remindJournal.manifest.json` — tác vụ lịch nhắc viết mỗi ngày (quyền `cloud.read`, `notify`, không bao giờ ghi vào `OsCloud`).
 - `shared/models.atl` — các lớp `@json` cho bài viết, nhận xét, tóm tắt ngày, cài đặt, bản nháp cục bộ, các đối tượng trạng thái tác vụ (`SaveOpState`, `ReviewOpState`, `ClockSyncState`, `RebuildOpState`, `DateNote`, `SchedulerTaskItem`) và các hàm tiện ích ngày/giờ/từ.
 - `schedule/weeklyLesson.atl` — soạn bài học tuần: đọc nguồn trên mạng bằng `OsHttp.getText`, gọi AI một lần để chọn và soạn, ghi `lessons/<thứ Hai>.json`, gửi thông báo. Link nguồn luôn lấy từ kết quả tải được, không lấy từ AI.
@@ -12,6 +12,8 @@
 - `shared/weekly.atl` — kiểu dữ liệu và hàm ngày dùng chung cho app và hai lịch trên.
 - `lib/weekly.atl` (`WeeklyDesk`) — tải bài học, lưu/nộp bài viết tuần, xử lý hai bản khác nhau, chấm bài, bật/tắt lịch, lịch sử.
 - `lib/weekly-views.atl` — màn hình **Bài học**.
+- `lib/done-marker.atl` (`DoneMarkerTracker`) — ghi/xóa dấu đã hoàn thành `shared/done/YYYY-MM/DD.txt` tuần tự theo ngày, không gửi lặp khi tự lưu nháp, thử lại tối đa 5 lần ở nhịp tự lưu và đặt lại khi quay lại app.
+- `lib/topic-inbox.atl` (`TopicInbox`) — đọc chủ đề chia sẻ từ Trợ lý qua `OsCloud.readSharedAsync("topic-read", "assistant", "shared/journal-topic.json")`, kiểm tra ngày/ID đã xử lý trong `OsData` (`topic-inbox.json`), điền vào ô chủ đề trống hoặc hỏi xác nhận khi đã có chủ đề khác.
 - `lib/clock.atl` — phân tích độ lệch giờ máy chủ từ kết quả `OsCloud.listAsync("")` sau khi ghi `clock.txt`; giữ độ lệch giờ gần nhất nếu mất kết nối; hàm `prevDateStr`.
 - `lib/store.atl` — đọc/ghi bản nháp cục bộ `OsData`, phân tích kết quả `readTextAsync` trực tiếp (không gọi `exists` trước), phân biệt tệp chưa có với lỗi đọc, bộ đệm bài viết gần đây và các hàm tính chuỗi ngày/thống kê.
 - `lib/review.atl` — tạo lời nhắc AI tách dữ liệu khỏi hướng dẫn, ánh xạ lỗi theo `result.code`, chuẩn hóa trường thiếu và kẹp điểm 0..9 theo bước 0.5.
@@ -54,3 +56,5 @@ Trong mục **Cài đặt**, thẻ **Nhắc viết mỗi ngày** đọc và lưu
 - `index.json` (chỉ mục đệm cho lịch và tiến bộ).
 - `settings.json` (số từ tối thiểu 20..2000, ngôn ngữ nhận xét `Tiếng Việt` / `English`).
 - `draft-<YYYY-MM-DD>.json` (bản nháp cục bộ trong `OsData`, ghi trước khi ghi đám mây và chỉ xóa sau khi đồng bộ khớp nội dung).
+- `shared/done/<YYYY-MM>/<DD>.txt` (dấu đã hoàn thành trên `OsCloud`, nội dung `"1"` khi bài `done`, xóa khi không còn `done`).
+- `topic-inbox.json` (danh sách ID chủ đề Trợ lý đã xử lý trong `OsData`).

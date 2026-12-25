@@ -4,4 +4,4 @@
 - `RunScheduleDialog.tsx`: Form chạy thử và lên lịch sinh tự động từ manifest input schema.
 - `StudioScheduleDashboard.tsx`: Dashboard quản lý tác vụ, lịch sử, nhật ký, kết quả và kết nối realtime SSE kèm fallback polling.
 - `StudioResourcesPanel.tsx`: Panel quản lý Cloud Storage, Cloud Variables (`webos_app_cloud_kv`), Cache (`/api/scheduler/v1/cache`) và Storage Usage qua `/api/cloud/*`, tự xóa dữ liệu cũ khi chuyển project.
-- `autocomplete.ts`: Autocomplete nhận diện ngữ cảnh file (`client`, `shared/`, `schedule/*.atl`, `schedule/libs/**/*.atl`), gợi ý `Scheduler`, `OsScheduler`, `OsTask`, `OsTemp`, `OsCache`, `OsCloud` kèm thông tin quyền.
+- `autocomplete.ts`: Autocomplete nhận diện ngữ cảnh file (`client`, `shared/`, `schedule/*.atl`, `schedule/libs/**/*.atl`), gợi ý `Scheduler`, `OsScheduler`, `OsTask`, `OsTemp`, `OsCache`, `OsCloud` (gồm `readShared`, `existsShared`, `listShared` với quyền `cloud.readShared`) kèm thông tin quyền.

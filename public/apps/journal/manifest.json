@@ -1,7 +1,7 @@
 {
   "id": "journal",
   "name": "Nhật ký",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "author": { "name": "WebOS Admin", "id": "a41439fe-3096-402b-873b-6c577daf454c" },
   "engine": "autolang",
   "entry": "main.atl",
@@ -13,7 +13,9 @@
     "lib/views.atl",
     "shared/weekly.atl",
     "lib/weekly.atl",
-    "lib/weekly-views.atl"
+    "lib/weekly-views.atl",
+    "lib/done-marker.atl",
+    "lib/topic-inbox.atl"
   ],
   "description": "Viết nhật ký mỗi ngày theo số từ tối thiểu, nhận xét, chấm điểm tham khảo và gợi ý viết lại. Mỗi tuần có một bài đọc mới để học từ và viết theo.",
   "icon": "notebook",
@@ -23,7 +25,7 @@
   "permissions": {
     "ui": true,
     "notifications": true,
-    "cloud": { "read": true, "write": true },
+    "cloud": { "read": true, "write": true, "readShared": true },
     "ai": true,
     "net": { "allowedOrigins": [] }
   },

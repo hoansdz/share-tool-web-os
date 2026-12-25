@@ -38,6 +38,8 @@ interface RunOptions {
   nowIso: string;
   input: Record<string, unknown>;
   cloud?: Record<string, string>;
+  sharedCloud?: Record<string, Record<string, string>>;
+  existsSharedHandler?: (appId: string, path: string) => boolean;
   aiAskJson?: (prompt: string, system: string, maxTokens: number) => string;
 }
 
@@ -46,8 +48,10 @@ interface RunResult {
   failedMessage: string | null;
   output: Record<string, unknown> | null;
   notifications: Array<{ title: string; body: string; key: string }>;
+  logs: string[];
   cloud: Map<string, string>;
   cloudWrites: string[];
+  existsSharedCalls: Array<{ appId: string; path: string }>;
   aiCalls: AiCall[];
 }
 
@@ -59,8 +63,14 @@ async function runSchedule(options: RunOptions): Promise<RunResult> {
   expect(entry).toBeDefined();
 
   const cloud = new Map<string, string>(Object.entries(options.cloud ?? {}));
+  const sharedCloud = new Map<string, Map<string, string>>();
+  for (const [appId, entries] of Object.entries(options.sharedCloud ?? {})) {
+    sharedCloud.set(appId, new Map(Object.entries(entries)));
+  }
   const kv = new Map<string, string>();
   const cloudWrites: string[] = [];
+  const existsSharedCalls: Array<{ appId: string; path: string }> = [];
+  const logs: string[] = [];
   const notifications: Array<{ title: string; body: string; key: string }> = [];
   const aiCalls: AiCall[] = [];
   let failedMessage: string | null = null;
@@ -81,7 +91,9 @@ async function runSchedule(options: RunOptions): Promise<RunResult> {
     getId: () => "task-1",
     getName: () => options.taskName ?? "a1",
     getRunId: () => "run-1",
-    log: () => undefined,
+    log: (msg) => {
+      logs.push(String(msg ?? ""));
+    },
     setMessage: () => undefined,
     setProgress: () => undefined,
     isCancelled: () => false,
@@ -157,7 +169,20 @@ async function runSchedule(options: RunOptions): Promise<RunResult> {
     has: (k) => kv.has(k),
     remove: (k) => kv.delete(k),
     keys: () => JSON.stringify(Array.from(kv.keys())),
-  };
+    readShared: (appId: string, p: string) => {
+      if (!p.startsWith("shared/")) throw new Error(`PERMISSION_DENIED: ${p}`);
+      const val = sharedCloud.get(appId)?.get(p);
+      if (val === undefined) throw new Error(`FILE_NOT_FOUND: ${p}`);
+      return val;
+    },
+    existsShared: (appId: string, p: string) => {
+      existsSharedCalls.push({ appId, path: p });
+      if (!p.startsWith("shared/")) throw new Error(`PERMISSION_DENIED: ${p}`);
+      if (options.existsSharedHandler) return options.existsSharedHandler(appId, p);
+      return sharedCloud.get(appId)?.has(p) ?? false;
+    },
+    listShared: () => "[]",
+  } as HostAPI["cloud"];
 
   const aiBridge: HostAPI["ai"] = {
     ask: () => {
@@ -206,8 +231,10 @@ async function runSchedule(options: RunOptions): Promise<RunResult> {
     failedMessage,
     output: rawOutputJson ? JSON.parse(rawOutputJson) : null,
     notifications,
+    logs,
     cloud,
     cloudWrites,
+    existsSharedCalls,
     aiCalls,
   };
 }
@@ -268,6 +295,9 @@ describe("Assistant schedules", () => {
     expect(topic.execution).toMatchObject({ maxTasks: 3, retry: 1, timeoutSeconds: 90 });
     expect(topic.test?.input).toBeDefined();
     expect(topic.test?.ai).toBeDefined();
+
+    const habitRemind = build.discovery.schedules.find((s) => s.name === "habitRemind")!.manifest!;
+    expect(habitRemind.permissions).toEqual(["cloud.read", "cloud.readShared", "notify"]);
   }, 30000);
 
   it("habitRemind notifies only about today's unticked habits and never writes", async () => {
@@ -299,6 +329,81 @@ describe("Assistant schedules", () => {
     // Runs after midnight: the evening it was for has passed.
     expect((await run({ "habits/plan.json": plan }, "2026-12-24T17:10:00.000Z")).output).toMatchObject({ status: "late" });
     expect((await run({ "habits/plan.json": "{broken" })).failedMessage).toContain("không đọc được");
+  }, 60000);
+
+  it("habitRemind checks journal link at most once, handles errors, and returns unknown when needed", async () => {
+    const linkedAndNormal = JSON.stringify({
+      version: 1,
+      habits: [
+        { id: "h1", name: "Viết nhật ký 1", periods: [{ from: "2026-12-01", to: "", days: [4], link: "journal" }] },
+        { id: "h2", name: "Viết nhật ký 2", periods: [{ from: "2026-12-01", to: "", days: [4], link: "journal" }] },
+        { id: "h3", name: "Đọc sách", periods: [{ from: "2026-12-01", to: "", days: [4] }] },
+      ],
+    });
+    const onlyLinked = JSON.stringify({
+      version: 1,
+      habits: [
+        { id: "h1", name: "Viết nhật ký", periods: [{ from: "2026-12-01", to: "", days: [4], link: "journal" }] },
+      ],
+    });
+
+    // Journal done mark exists -> linked habits done, only normal habit reminded, existsShared called once
+    const withMark = await runSchedule({
+      script: "habitRemind",
+      taskName: "daily",
+      nowIso: "2026-12-24T14:00:00.000Z",
+      input: { version: 1, time: "21:00" },
+      cloud: { "habits/plan.json": linkedAndNormal },
+      sharedCloud: { journal: { "shared/done/2026-12/24.txt": "1" } },
+    });
+    expect(withMark.runtimeError).toBeNull();
+    expect(withMark.existsSharedCalls).toEqual([{ appId: "journal", path: "shared/done/2026-12/24.txt" }]);
+    expect(withMark.output).toEqual({ date: "2026-12-24", status: "sent", notified: true });
+    expect(withMark.notifications[0].body).toBe("Đọc sách");
+
+    // Journal done mark missing -> both linked + normal reminded, existsShared still called once
+    const withoutMark = await runSchedule({
+      script: "habitRemind",
+      taskName: "daily",
+      nowIso: "2026-12-24T14:00:00.000Z",
+      input: { version: 1, time: "21:00" },
+      cloud: { "habits/plan.json": linkedAndNormal },
+    });
+    expect(withoutMark.existsSharedCalls).toHaveLength(1);
+    expect(withoutMark.output).toEqual({ date: "2026-12-24", status: "sent", notified: true });
+    expect(withoutMark.notifications[0].title).toBe("Còn 3 việc chưa tick");
+
+    // existsShared throws with normal habit -> skip linked, remind normal, log warning
+    const errWithNormal = await runSchedule({
+      script: "habitRemind",
+      taskName: "daily",
+      nowIso: "2026-12-24T14:00:00.000Z",
+      input: { version: 1, time: "21:00" },
+      cloud: { "habits/plan.json": linkedAndNormal },
+      existsSharedHandler: () => {
+        throw new Error("CLOUD_DOWN: lỗi đọc shared");
+      },
+    });
+    expect(errWithNormal.runtimeError).toBeNull();
+    expect(errWithNormal.existsSharedCalls).toHaveLength(1);
+    expect(errWithNormal.output).toEqual({ date: "2026-12-24", status: "sent", notified: true });
+    expect(errWithNormal.notifications[0].body).toBe("Đọc sách");
+    expect(errWithNormal.logs.some((l) => l.includes("Không kiểm tra được trạng thái Nhật ký"))).toBe(true);
+
+    // existsShared throws with only linked habit -> status unknown, notified false
+    const errOnlyLinked = await runSchedule({
+      script: "habitRemind",
+      taskName: "daily",
+      nowIso: "2026-12-24T14:00:00.000Z",
+      input: { version: 1, time: "21:00" },
+      cloud: { "habits/plan.json": onlyLinked },
+      existsSharedHandler: () => {
+        throw new Error("CLOUD_DOWN: lỗi đọc shared");
+      },
+    });
+    expect(errOnlyLinked.runtimeError).toBeNull();
+    expect(errOnlyLinked.output).toEqual({ date: "2026-12-24", status: "unknown", notified: false });
+    expect(errOnlyLinked.notifications).toEqual([]);
   }, 60000);
 
   it("remind sends once in window with expected key", async () => {

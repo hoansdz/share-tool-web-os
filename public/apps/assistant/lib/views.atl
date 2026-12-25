@@ -610,8 +610,11 @@ fun buildTopicsView(
     datesLoading: Bool,
     itemsLoading: Bool,
     error: String,
+    topicSending: Bool,
+    topicSendError: String,
     onRefresh: () -> Void,
-    onSelectDate: (String) -> Void
+    onSelectDate: (String) -> Void,
+    onSendTopic: (TopicResult) -> Void
 ): Widget {
     var nodes: Widget[] = [
         Row([
@@ -636,6 +639,14 @@ fun buildTopicsView(
             tone = Tone.ERROR,
             title = "Không tải được chủ đề",
             message = error
+        ))
+    }
+
+    if (topicSendError != "") {
+        nodes.add(Alert(
+            tone = Tone.ERROR,
+            title = "Chưa mở được Nhật ký",
+            message = topicSendError
         ))
     }
 
@@ -700,6 +711,18 @@ fun buildTopicsView(
                     qIdx = qIdx + 1
                 }
             }
+            val tRef = topic
+            children.add(Row([
+                Button(
+                    id = "assistant.topics.journal." + topic.taskName + "." + j.toString(),
+                    label = if (topicSending) "Đang mở..." else "Viết về chủ đề này",
+                    tone = ButtonTone.PRIMARY,
+                    size = ButtonSize.SM,
+                    disabled = topicSending,
+                    loading = topicSending,
+                    onClick = { onSendTopic(tRef) }
+                )
+            ], gap = 8))
             nodes.add(Card(
                 title = topic.title,
                 subtitle = formatDisplayDate(topic.date),

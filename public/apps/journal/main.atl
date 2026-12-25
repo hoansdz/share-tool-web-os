@@ -15,6 +15,8 @@
 @import("lib/views")
 @import("lib/weekly")
 @import("lib/weekly-views")
+@import("lib/done-marker")
+@import("lib/topic-inbox")
 
 class JournalApp extends Application {
     var activeView: String = rememberSaveable("activeView", "today")
@@ -94,6 +96,12 @@ class JournalApp extends Application {
 
     var weeklyJson: String = rememberSaveable("weeklyJson", "")
     val weekly: WeeklyDesk = WeeklyDesk()
+
+    var doneMarkersJson: String = rememberSaveable("doneMarkersJson", "")
+    val doneMarkers: DoneMarkerTracker = DoneMarkerTracker()
+
+    var topicInboxJson: String = rememberSaveable("topicInboxJson", "")
+    val topicInbox: TopicInbox = TopicInbox()
 
     var clockSync: ClockSyncState = emptyClockSync()
     var rebuildOp: RebuildOpState = emptyRebuildOp()
@@ -192,6 +200,12 @@ class JournalApp extends Application {
         if (this.weeklyJson != "") {
             this.weekly.restore(this.weeklyJson)
         }
+        if (this.doneMarkersJson != "") {
+            this.doneMarkers.restore(this.doneMarkersJson)
+        }
+        if (this.topicInboxJson != "") {
+            this.topicInbox.restore(this.topicInboxJson)
+        }
         if (this.rebuildOpJson != "") {
             try {
                 this.rebuildOp = Json.decodeFromString<RebuildOpState>(this.rebuildOpJson)
@@ -229,6 +243,14 @@ class JournalApp extends Application {
             this.weeklyJson = this.weekly.toText()
             this.weekly.changed = false
         }
+        if (this.doneMarkers.changed) {
+            this.doneMarkersJson = this.doneMarkers.toText()
+            this.doneMarkers.changed = false
+        }
+        if (this.topicInbox.changed) {
+            this.topicInboxJson = this.topicInbox.toText()
+            this.topicInbox.changed = false
+        }
     }
 
     fun withWeeklyHint(todayView: Widget): Widget {
@@ -246,6 +268,9 @@ class JournalApp extends Application {
     fun onFocus() {
         this.hydrateJsonFields()
         this.weekly.refreshMissing()
+        this.doneMarkers.onFocus()
+        this.topicInbox.check()
+        this.persistOpStates()
     }
 
     fun submitWeekly(): Void {
@@ -347,6 +372,9 @@ class JournalApp extends Application {
         OsCloud.readTextAsync("index", "index.json")
         this.startLoadToday(this.today)
         this.resetReminder()
+        this.doneMarkers.reset()
+        this.topicInbox.resetForBoot()
+        this.topicInbox.check()
         this.weekly.boot(this.today)
         if (this.activeView == "weekly") { this.weekly.openTab() }
         this.persistOpStates()
@@ -371,9 +399,11 @@ class JournalApp extends Application {
         this.hydrateJsonFields()
         if (id == "autosave_tick") {
             val diaryChanged = this.handleAutosaveTick()
+            val markerChanged = this.doneMarkers.tick()
+            val topicChanged = this.tryApplyPendingTopic()
             this.weekly.syncWeek(this.today)
             this.weekly.tick()
-            if (!diaryChanged && !this.weekly.changed) {
+            if (!diaryChanged && !markerChanged && !topicChanged && !this.weekly.changed) {
                 // Không có gì đổi: khỏi vẽ lại.
                 OsUi.skipRender()
                 return
@@ -395,6 +425,13 @@ class JournalApp extends Application {
             this.checkRollover()
             this.weekly.syncWeek(this.today)
             this.weekly.onResult(id, result, this.settings.reviewLanguage, this.nowLocalStr())
+        } else if (id.startsWith("done-write:") || id.startsWith("done-delete:")) {
+            this.doneMarkers.onResult(id, result)
+        } else if (id == "topic-read") {
+            this.checkRollover()
+            if (this.topicInbox.onResult(result, this.today)) {
+                this.tryApplyPendingTopic()
+            }
         } else if (id == "clock-write") {
             this.handleClockWriteResult(result)
         } else if (id == "clock-list") {
@@ -683,6 +720,8 @@ class JournalApp extends Application {
                 this.dirty = true
                 OsWindow.setDirty(true)
                 this.saveStateText = "Chưa lưu lên đám mây."
+                this.doneMarkers.sync(date, cloudEntry.status == "done")
+                this.tryApplyPendingTopic()
                 return
             }
 
@@ -691,6 +730,8 @@ class JournalApp extends Application {
             this.dirty = false
             OsWindow.setDirty(false)
             this.saveStateText = "Đã lưu trên đám mây."
+            this.doneMarkers.sync(date, cloudEntry.status == "done")
+            this.tryApplyPendingTopic()
             if (cloudEntry.status == "done" && !this.aiRemainingLoaded) {
                 OsAi.remainingAsync("review-remaining")
             }
@@ -715,6 +756,8 @@ class JournalApp extends Application {
             this.dirty = effectiveDraft.pending
             OsWindow.setDirty(this.dirty)
             this.saveStateText = "Chưa lưu lên đám mây."
+            this.doneMarkers.sync(date, false)
+            this.tryApplyPendingTopic()
             return
         }
 
@@ -725,6 +768,8 @@ class JournalApp extends Application {
         if (this.saveStateText != "Đã sang ngày mới, bài hôm qua đã khóa.") {
             this.saveStateText = "Chưa có bài viết hôm nay."
         }
+        this.doneMarkers.sync(date, false)
+        this.tryApplyPendingTopic()
     }
 
     fun handleSettingsLoadResult(result: AsyncResult): Void {
@@ -1260,6 +1305,7 @@ class JournalApp extends Application {
         this.cachedEntries = upsertCachedEntry(this.cachedEntries, saved, 20)
         removeLocalDraftIfMatch(date, saved.topic, saved.text)
         this.queueSummaryMerge(summaryFromEntry(saved))
+        this.doneMarkers.sync(op.date, saved.status == "done")
 
         if (op.kind == "past-upload" || op.kind == "past-keep-local") {
             this.pastConflictDates = removeDateFromList(this.pastConflictDates, date)
@@ -1311,6 +1357,101 @@ class JournalApp extends Application {
             nextCand.revision = saved.revision
             this.startSave(nextCand, saved.revision, op.nextKind)
         }
+        this.tryApplyPendingTopic()
+    }
+
+    fun isWaitingComplete(): Bool {
+        if (this.clockSync.active && this.clockSync.purpose == "complete") {
+            return true
+        }
+        val idx = this.findSaveOpIndex(this.today)
+        if (idx >= 0) {
+            val op = this.saveOps[idx]
+            if (op.kind == "complete" || op.nextKind == "complete") {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun tryApplyPendingTopic(): Bool {
+        this.checkRollover()
+        val pending = this.topicInbox.state.pending
+        if (pending == null) { return false }
+
+        if (this.today == "" || pending.date != this.today) {
+            this.topicInbox.clearPending()
+            return true
+        }
+
+        if (!this.todayLoaded || this.readError != "" || this.hasConflict || this.isWaitingComplete()) {
+            return false
+        }
+        if (this.currentEntry.date != this.today) {
+            return false
+        }
+
+        this.activeView = "today"
+        if (this.currentEntry.status == "done") {
+            markTopicIdProcessed(pending.id)
+            this.topicInbox.setDoneNotice(pending.topic)
+            return true
+        }
+
+        val currentTopic = this.currentEntry.topic.trim()
+        if (currentTopic == "") {
+            this.updateDraftField(pending.topic, this.currentEntry.text)
+            markTopicIdProcessed(pending.id)
+            this.topicInbox.clearPending()
+            this.topicInbox.clearPrompt()
+            Os.notify("Đã điền chủ đề từ Trợ lý.", Tone.INFO)
+            return true
+        }
+
+        if (normalizeTopicText(currentTopic) == pending.topic) {
+            markTopicIdProcessed(pending.id)
+            this.topicInbox.clearPending()
+            return true
+        }
+
+        this.topicInbox.setPrompt(pending)
+        return true
+    }
+
+    fun acceptPendingTopic(): Void {
+        this.checkRollover()
+        val prompt = this.topicInbox.state.prompt
+        if (prompt == null) { return }
+        if (this.today == "" || prompt.date != this.today) {
+            this.topicInbox.clearPrompt()
+            return
+        }
+        if (!this.todayLoaded || this.readError != "" || this.hasConflict || this.isWaitingComplete()) {
+            return
+        }
+        if (this.currentEntry.date != this.today) {
+            return
+        }
+        if (this.currentEntry.status == "done") {
+            markTopicIdProcessed(prompt.id)
+            this.topicInbox.setDoneNotice(prompt.topic)
+            return
+        }
+        this.updateDraftField(prompt.topic, this.currentEntry.text)
+        markTopicIdProcessed(prompt.id)
+        this.topicInbox.clearPrompt()
+        Os.notify("Đã đổi chủ đề từ Trợ lý.", Tone.INFO)
+    }
+
+    fun keepOldTopic(): Void {
+        val prompt = this.topicInbox.state.prompt
+        if (prompt == null) { return }
+        markTopicIdProcessed(prompt.id)
+        this.topicInbox.clearPrompt()
+    }
+
+    fun dismissDoneTopicNotice(): Void {
+        this.topicInbox.dismissDoneNotice()
     }
 
     fun completeToday(): Void {
@@ -1847,6 +1988,8 @@ class JournalApp extends Application {
         val selectedReviewLoading = this.reviewOp.active && this.reviewOp.targetDate == this.selectedDate
         val todayReviewError = getDateNote(this.reviewErrors, this.today)
         val selectedReviewError = getDateNote(this.reviewErrors, this.selectedDate)
+        val topicPrompt = this.topicInbox.state.prompt
+        val topicPromptText = if (topicPrompt != null) topicPrompt.topic else ""
 
         val navItems = [
             NavigationItem(id = "today", label = "Hôm nay", icon = Icons.NOTEBOOK),
@@ -1950,6 +2093,8 @@ class JournalApp extends Application {
                 this.isWritingInEditor(),
                 this.lateDate,
                 this.lateText,
+                topicPromptText,
+                this.topicInbox.state.doneNoticeTopic,
                 todayReviewError,
                 todayReviewLoading,
                 this.aiRemaining,
@@ -1957,6 +2102,9 @@ class JournalApp extends Application {
                 onTextChange = { v -> self.updateDraftField(self.currentEntry.topic, v) },
                 onWriteInEditor = { self.writeInEditor() },
                 onDismissLate = { self.dismissLateText() },
+                onAcceptTopic = { self.acceptPendingTopic() },
+                onKeepOldTopic = { self.keepOldTopic() },
+                onDismissTopicDone = { self.dismissDoneTopicNotice() },
                 onSave = { self.requestManualSave() },
                 onComplete = { self.completeToday() },
                 onReopen = { self.reopenToday() },

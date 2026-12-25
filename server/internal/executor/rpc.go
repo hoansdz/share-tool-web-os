@@ -501,6 +501,7 @@ func (s *RuntimeServices) handleCloudRPC(req ExecutionRequest, ownerID, projectI
 	}
 	needRead := func() bool { return hasPermission(req.Permissions, "cloud.read") }
 	needWrite := func() bool { return hasPermission(req.Permissions, "cloud.write") }
+	needReadShared := func() bool { return hasPermission(req.Permissions, "cloud.readShared") }
 
 	switch rpc.Method {
 	case "writeText":
@@ -559,6 +560,45 @@ func (s *RuntimeServices) handleCloudRPC(req ExecutionRequest, ownerID, projectI
 			return rpcErr(rpc.ID, "PERMISSION_DENIED: Thiếu quyền cloud.read")
 		}
 		raw, err := s.Cloud.List(ownerID, projectID, arg(0))
+		if err != nil {
+			return rpcErr(rpc.ID, err.Error())
+		}
+		return rpcOK(rpc.ID, raw)
+	case "readShared":
+		if !needReadShared() {
+			return rpcErr(rpc.ID, "PERMISSION_DENIED: Tác vụ chưa được cấp quyền cloud.readShared.")
+		}
+		targetAppID, targetPath, err := normalizeSharedCloudTarget(arg(0), arg(1), false)
+		if err != nil {
+			return rpcErr(rpc.ID, err.Error())
+		}
+		val, err := s.Cloud.ReadText(ownerID, targetAppID, targetPath)
+		if err != nil {
+			return rpcErr(rpc.ID, err.Error())
+		}
+		return rpcOK(rpc.ID, val)
+	case "existsShared":
+		if !needReadShared() {
+			return rpcErr(rpc.ID, "PERMISSION_DENIED: Tác vụ chưa được cấp quyền cloud.readShared.")
+		}
+		targetAppID, targetPath, err := normalizeSharedCloudTarget(arg(0), arg(1), false)
+		if err != nil {
+			return rpcErr(rpc.ID, err.Error())
+		}
+		ok, err := s.Cloud.Exists(ownerID, targetAppID, targetPath)
+		if err != nil {
+			return rpcErr(rpc.ID, err.Error())
+		}
+		return rpcOK(rpc.ID, strconv.FormatBool(ok))
+	case "listShared":
+		if !needReadShared() {
+			return rpcErr(rpc.ID, "PERMISSION_DENIED: Tác vụ chưa được cấp quyền cloud.readShared.")
+		}
+		targetAppID, targetPath, err := normalizeSharedCloudTarget(arg(0), arg(1), true)
+		if err != nil {
+			return rpcErr(rpc.ID, err.Error())
+		}
+		raw, err := s.Cloud.List(ownerID, targetAppID, targetPath)
 		if err != nil {
 			return rpcErr(rpc.ID, err.Error())
 		}
@@ -659,4 +699,59 @@ func (s *RuntimeServices) handleCloudRPC(req ExecutionRequest, ownerID, projectI
 	default:
 		return rpcErr(rpc.ID, "Phương thức OsCloud không hợp lệ: "+rpc.Method)
 	}
+}
+
+func isValidSharedAppID(appID string) bool {
+	if len(appID) < 2 || len(appID) > 64 {
+		return false
+	}
+	for i := 0; i < len(appID); i++ {
+		c := appID[i]
+		isLower := c >= 'a' && c <= 'z'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 {
+			if !isLower && !isDigit {
+				return false
+			}
+		} else if !isLower && !isDigit && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeSharedCloudTarget(appID, rawPath string, allowRoot bool) (string, string, error) {
+	if !isValidSharedAppID(appID) {
+		return "", "", errors.New("INVALID_PATH: Mã ứng dụng chia sẻ không hợp lệ.")
+	}
+	if rawPath == "" {
+		return "", "", errors.New("INVALID_PATH: Đường dẫn chia sẻ không được để trống.")
+	}
+	if strings.ContainsRune(rawPath, 0) || strings.Contains(rawPath, "\\") {
+		return "", "", errors.New("INVALID_PATH: Đường dẫn chia sẻ chứa ký tự không hợp lệ.")
+	}
+	if strings.HasPrefix(rawPath, "/") {
+		return "", "", errors.New("INVALID_PATH: Không chấp nhận đường dẫn tuyệt đối.")
+	}
+	lower := strings.ToLower(rawPath)
+	if strings.Contains(lower, "%2e") || strings.Contains(lower, "%2f") {
+		return "", "", errors.New("INVALID_PATH: Đường dẫn chia sẻ chứa chuỗi mã hóa không được phép.")
+	}
+	normalized := rawPath
+	if allowRoot && strings.HasSuffix(normalized, "/") {
+		normalized = normalized[:len(normalized)-1]
+	}
+	if normalized == "" {
+		return "", "", errors.New("INVALID_PATH: Đường dẫn chia sẻ không hợp lệ.")
+	}
+	for _, seg := range strings.Split(normalized, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", "", errors.New("INVALID_PATH: Đường dẫn chia sẻ không hợp lệ.")
+		}
+	}
+	inShared := strings.HasPrefix(normalized, "shared/") || (allowRoot && normalized == "shared")
+	if !inShared {
+		return "", "", errors.New("PERMISSION_DENIED: Chỉ đọc được thư mục shared/ của ứng dụng khác.")
+	}
+	return appID, normalized, nil
 }
