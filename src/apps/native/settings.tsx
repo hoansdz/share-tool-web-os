@@ -634,7 +634,7 @@ export function SettingsApp() {
               {exportProblems.length > 0 ? (
                 <div role="status" className="text-xs leading-relaxed text-slate-700">
                   <p className="font-medium">Tệp vừa xuất thiếu {exportProblems.length} mục:</p>
-                  <ul className="mt-1 max-h-40 list-disc overflow-auto break-words pl-4">
+                  <ul className="mt-1 max-h-40 list-disc os-scroll overflow-auto break-words pl-4">
                     {exportProblems.slice(0, 50).map((problem, index) => (
                       <li key={`${problem.path}-${index}`}>
                         {problem.path}: {problem.message}

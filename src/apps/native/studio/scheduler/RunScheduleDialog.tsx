@@ -115,7 +115,7 @@ export function RunScheduleDialog({
     >
       <form
         onSubmit={(e) => void handleSubmit(e)}
-        className="flex max-h-[85vh] w-full max-w-md flex-col gap-3 overflow-auto rounded-lg border border-[var(--os-line)] bg-[var(--os-card-bg)] p-4 text-xs text-[var(--os-fg)] shadow-xl"
+        className="flex max-h-[85vh] w-full max-w-md flex-col gap-3 os-scroll overflow-auto rounded-lg border border-[var(--os-line)] bg-[var(--os-card-bg)] p-4 text-xs text-[var(--os-fg)] shadow-xl"
       >
         <div className="flex items-center justify-between border-b border-[var(--os-line-soft)] pb-2">
           <h2 className="text-sm font-semibold">Chạy lịch chạy · {scriptName}</h2>

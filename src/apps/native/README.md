@@ -14,6 +14,7 @@ Mục Cài đặt đọc phiên bản WebOS từ trường `version` trong `pack
 
 ## Tệp tin
 
+- Tệp và thư mục có tên bắt đầu bằng dấu chấm được ẩn. Nút hình con mắt hoặc `Ctrl+H` hiện lại.
 - Tải lên nhận văn bản UTF-8 và UTF-16 (`src/lib/decode-text.ts`); bảng mã khác bị từ chối vì lưu lại sẽ hỏng chữ.
 - Chép hoặc chuyển thư mục bị lỗi giữa chừng thì phần đã chép được dọn đi, thư mục gốc giữ nguyên.
 - Dán nhiều lần tạo tên bản sao mới, không ghi đè. Lỗi tải lên được báo theo tệp. Phím `Delete` và `F2` tuân theo quyền giống các nút.

@@ -7,6 +7,11 @@
 - `manifest.json` — quyền `ui`, `notifications`, `cloud` (đọc/ghi), `ai`; không dùng `fs`, không mở `net`.
 - `schedule/remindJournal.atl` và `schedule/remindJournal.manifest.json` — tác vụ lịch nhắc viết mỗi ngày (quyền `cloud.read`, `notify`, không bao giờ ghi vào `OsCloud`).
 - `shared/models.atl` — các lớp `@json` cho bài viết, nhận xét, tóm tắt ngày, cài đặt, bản nháp cục bộ, các đối tượng trạng thái tác vụ (`SaveOpState`, `ReviewOpState`, `ClockSyncState`, `RebuildOpState`, `DateNote`, `SchedulerTaskItem`) và các hàm tiện ích ngày/giờ/từ.
+- `schedule/weeklyLesson.atl` — soạn bài học tuần: đọc nguồn trên mạng bằng `OsHttp.getText`, gọi AI một lần để chọn và soạn, ghi `lessons/<thứ Hai>.json`, gửi thông báo. Link nguồn luôn lấy từ kết quả tải được, không lấy từ AI.
+- `schedule/weeklyRemind.atl` — nhắc nếu bài viết tuần chưa nộp (chỉ đọc `OsCloud`).
+- `shared/weekly.atl` — kiểu dữ liệu và hàm ngày dùng chung cho app và hai lịch trên.
+- `lib/weekly.atl` (`WeeklyDesk`) — tải bài học, lưu/nộp bài viết tuần, xử lý hai bản khác nhau, chấm bài, bật/tắt lịch, lịch sử.
+- `lib/weekly-views.atl` — màn hình **Bài học**.
 - `lib/clock.atl` — phân tích độ lệch giờ máy chủ từ kết quả `OsCloud.listAsync("")` sau khi ghi `clock.txt`; giữ độ lệch giờ gần nhất nếu mất kết nối; hàm `prevDateStr`.
 - `lib/store.atl` — đọc/ghi bản nháp cục bộ `OsData`, phân tích kết quả `readTextAsync` trực tiếp (không gọi `exists` trước), phân biệt tệp chưa có với lỗi đọc, bộ đệm bài viết gần đây và các hàm tính chuỗi ngày/thống kê.
 - `lib/review.atl` — tạo lời nhắc AI tách dữ liệu khỏi hướng dẫn, ánh xạ lỗi theo `result.code`, chuẩn hóa trường thiếu và kẹp điểm 0..9 theo bước 0.5.
@@ -22,6 +27,16 @@
 ## Viết trong Editor
 
 Nút **Viết trong Editor** gọi `OsIntent.editText("write:<ngày>", ...)`; ô viết trong Nhật ký chỉ đọc cho tới khi bấm Xong hoặc Huỷ ở Editor. Bài trả về sau khi ngày đó đã khóa không được ghi vào nhật ký mà nằm trong `late.json` (`OsData`) và hiện thành thẻ chỉ đọc để chép lại.
+
+## Bài học tuần
+
+- Tuần tính từ thứ Hai, theo giờ máy chủ. Bài viết tuần tách riêng với nhật ký hằng ngày, viết lúc nào trong tuần cũng được và khóa hết Chủ nhật; tuần chưa nộp là **Bỏ lỡ**, không viết bù.
+- Một công tắc bật cả hai lịch tên `weekly`: soạn bài 7:00 thứ Hai, nhắc 9:00 thứ Bảy. Cần triển khai Schedule của Nhật ký từ App Studio một lần trước.
+- **Soạn bài tuần này** chạy `weeklyLesson` ngay (tác vụ tên `now`) khi tuần chưa có bài.
+- Không tìm được bài trên mạng thì AI tự chọn chủ đề; `sourceUrl` để trống và màn hình ghi rõ **Không lấy từ mạng**.
+- Nộp bài lưu `done` trước rồi mới gọi AI chấm. AI báo đã dùng từ/cấu trúc nào thì app chỉ tin khi câu trích có thật trong bài.
+- Số từ tối thiểu và chủ đề yêu thích lưu ở `lesson-settings.json`, áp dụng từ bài kế tiếp.
+- Khoảng hai lượt AI mỗi tuần (soạn và chấm).
 
 ## Nhắc viết mỗi ngày
 

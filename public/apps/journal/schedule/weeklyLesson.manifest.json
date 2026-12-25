@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "description": "Tải bài đọc tiếng Anh hằng tuần, nhờ AI soạn bài học và bài viết, lưu kho đám mây và gửi thông báo.",
+  "input": {
+    "type": "object",
+    "required": ["time"],
+    "properties": {
+      "time": { "type": "string", "description": "Giờ chạy theo định dạng HH:mm (giờ Việt Nam)" }
+    }
+  },
+  "output": {
+    "type": "object",
+    "required": ["week", "status", "source", "notified"],
+    "properties": {
+      "week": { "type": "string" },
+      "status": { "type": "string" },
+      "source": { "type": "string" },
+      "notified": { "type": "boolean" }
+    }
+  },
+  "execution": {
+    "maxTasks": 2,
+    "maxConcurrent": 1,
+    "timeoutSeconds": 150,
+    "onDuplicate": "returnExisting",
+    "onBusy": "queue",
+    "retry": 2
+  },
+  "permissions": ["network", "ai", "notify", "cloud.read", "cloud.write"],
+  "test": {
+    "input": { "time": "07:00" },
+    "ai": {
+      "pick": "C1",
+      "title": "Small Daily Habits That Last",
+      "summary": "Building lasting habits does not require huge changes overnight. Researchers note that small, repeatable actions linked to an existing daily routine are easier to keep. For example, reading two pages after morning coffee or taking a ten-minute walk after lunch lowers the mental effort needed to start. Over several weeks, these modest steps accumulate into noticeable progress in health, learning, or focus. The key is consistency rather than perfection: missing one day is normal as long as you return to the habit the next day.",
+      "summaryVi": "Xây dựng thói quen bền vững không đòi hỏi thay đổi lớn ngay lập tức. Những hành động nhỏ gắn với lịch sinh hoạt sẵn có sẽ dễ duy trì hơn theo thời gian. Điều quan trọng nhất là sự đều đặn thay vì cầu toàn.",
+      "vocabulary": [
+        { "word": "lasting", "meaning": "bền vững, lâu dài", "example": "She built a lasting friendship with her neighbor." },
+        { "word": "repeatable", "meaning": "có thể lặp lại", "example": "Choose a repeatable study plan for busy weeks." },
+        { "word": "routine", "meaning": "lịch sinh hoạt hằng ngày", "example": "My evening routine starts with herbal tea." },
+        { "word": "effort", "meaning": "nỗ lực, công sức", "example": "Short checklists reduce the effort of packing." },
+        { "word": "modest", "meaning": "khiêm tốn, vừa phải", "example": "Even modest savings help in emergencies." },
+        { "word": "accumulate", "meaning": "tích lũy dần", "example": "Daily practice helps new words accumulate quickly." },
+        { "word": "noticeable", "meaning": "dễ nhận thấy", "example": "There is a noticeable drop in noise at night." },
+        { "word": "consistency", "meaning": "sự đều đặn, nhất quán", "example": "Consistency matters more than long study marathons." }
+      ],
+      "structures": [
+        { "pattern": "does not require + noun", "meaning": "không đòi hỏi điều gì", "example": "Learning to cook does not require expensive tools." },
+        { "pattern": "linked to + noun", "meaning": "gắn liền với", "example": "Better mood is often linked to regular sleep." },
+        { "pattern": "as long as + clause", "meaning": "miễn là", "example": "You can join us as long as you finish early." }
+      ],
+      "prompt": "Write about one small habit you want to build or keep this month. Explain how you will link it to your daily routine and what helps you stay consistent. Write at least 150 words.",
+      "promptVi": "Hãy viết về một thói quen nhỏ bạn muốn xây dựng hoặc duy trì trong tháng này. Giải thích cách bạn gắn nó vào sinh hoạt hằng ngày và điều gì giúp bạn giữ sự đều đặn. Viết ít nhất 150 từ.",
+      "nextKeywords": ["urban gardening", "sleep science", "public libraries"]
+    }
+  }
+}

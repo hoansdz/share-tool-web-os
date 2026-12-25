@@ -284,6 +284,18 @@ func (s *RuntimeServices) handleHttpRPC(req ExecutionRequest, rpc *RPCRequest) R
 		return ""
 	}
 	switch rpc.Method {
+	case "getText":
+		timeoutSec, _ := strconv.Atoi(arg(1))
+		maxBytes, _ := strconv.ParseInt(arg(3), 10, 64)
+		resp := client.Do(context.Background(), httpguard.Options{
+			Method:          "GET",
+			URL:             arg(0),
+			TimeoutSeconds:  timeoutSec,
+			FollowRedirects: arg(2) == "true",
+			MaxBytes:        maxBytes,
+			IncludeBody:     true,
+		})
+		return rpcOK(rpc.ID, httpguard.MarshalResponse(resp))
 	case "request":
 		timeoutSec := httpguard.DefaultTimeoutSeconds
 		if raw := arg(2); raw != "" {

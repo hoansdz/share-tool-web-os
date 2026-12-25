@@ -420,16 +420,18 @@ export function Launcher() {
                           {entry.subtitle}
                         </span>
                       </span>
-                      <span
-                        className={cn(
-                          "shrink-0 rounded-full border px-2 py-0.5 text-[10px]",
-                          isSelected
-                            ? "border-white/40 bg-white/20 text-white"
-                            : "border-[var(--os-line)] bg-[var(--os-card-bg)] text-[var(--os-muted)]",
-                        )}
-                      >
-                        {entry.badge}
-                      </span>
+                      {entry.kind !== "app" ? (
+                        <span
+                          className={cn(
+                            "shrink-0 rounded-full border px-2 py-0.5 text-[10px]",
+                            isSelected
+                              ? "border-white/40 bg-white/20 text-white"
+                              : "border-[var(--os-line)] bg-[var(--os-card-bg)] text-[var(--os-muted)]",
+                          )}
+                        >
+                          {entry.badge}
+                        </span>
+                      ) : null}
                     </button>
                     {removable ? (
                       <button

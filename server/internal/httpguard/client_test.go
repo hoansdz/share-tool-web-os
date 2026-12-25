@@ -95,3 +95,39 @@ func TestGuardedRequestControlledFixture(t *testing.T) {
 		t.Fatalf("expected 302 without following redirects, got %+v", redirRes)
 	}
 }
+
+func TestIncludeBodyReturnsBoundedText(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/image" {
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("PNG"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
+		_, _ = w.Write([]byte("bài học"))
+	}))
+	defer ts.Close()
+	c := NewClient()
+	c.AllowPrivateHosts = true
+	get := func(path string, max int64, body bool) Response {
+		return c.Do(context.Background(), Options{Method: "GET", URL: ts.URL + path, TimeoutSeconds: 5, MaxBytes: max, IncludeBody: body})
+	}
+
+	if r := get("/feed", 1024, true); !r.OK || r.Body != "bài học" || r.Truncated {
+		t.Fatalf("expected full text body, got %+v", r)
+	}
+	// Exactly the limit is complete, not truncated.
+	if r := get("/feed", int64(len("bài học")), true); r.Body != "bài học" || r.Truncated {
+		t.Fatalf("expected complete body at the limit, got %+v", r)
+	}
+	// Cutting inside "à" must not leave a broken character.
+	if r := get("/feed", 2, true); r.Body != "b" || !r.Truncated {
+		t.Fatalf("expected a valid truncated body, got %+v", r)
+	}
+	if r := get("/image", 1024, true); r.OK || r.Body != "" || r.ErrorType != "UNSUPPORTED_CONTENT" {
+		t.Fatalf("expected binary content refused, got %+v", r)
+	}
+	if r := get("/feed", 1024, false); r.Body != "" {
+		t.Fatalf("expected no body unless asked, got %+v", r)
+	}
+}

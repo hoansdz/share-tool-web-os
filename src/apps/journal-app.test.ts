@@ -1541,3 +1541,203 @@ describe("Nhật ký (journal) Autolang app", () => {
     h.dispose();
   });
 });
+
+describe("Bài học tuần (journal)", () => {
+  // 2026-12-24 là thứ Năm; tuần bắt đầu thứ Hai 2026-12-21.
+  const WEEK = "2026-12-21";
+  const LESSON = `lessons/${WEEK}.json`;
+  const WRITING = `weekly/${WEEK}.json`;
+  const lesson = (over: Record<string, unknown> = {}) => JSON.stringify({
+    version: 1, week: WEEK, generatedAt: "2026-12-21T00:00:00Z", title: "Why we sleep",
+    summary: "Sleep keeps the brain healthy.", summaryVi: "Ngủ giúp não khỏe.",
+    sourceName: "NPR", sourceTitle: "Why we sleep", sourceUrl: "https://www.npr.org/sleep",
+    vocabulary: [{ id: "v1", word: "restore", meaning: "phục hồi", example: "Sleep restores energy." }],
+    structures: [{ id: "s1", pattern: "Not only ... but also ...", meaning: "không chỉ mà còn", example: "" }],
+    prompt: "Describe your sleep habits.", promptVi: "Tả thói quen ngủ.", minWords: 50, nextKeywords: ["sleep"], ...over,
+  });
+  const writing = (over: Record<string, unknown> = {}) => JSON.stringify({
+    version: 1, week: WEEK, text: "cloud text", words: 2, minWords: 50, status: "draft", revision: 3,
+    updatedAt: "2026-12-22T10:00:00", completedAt: null, review: null, lessonUse: [], title: "Why we sleep", ...over,
+  });
+  const open = async (options: HarnessOptions = {}) => {
+    const h = createJournalHarness({ ...options, initialCloud: { [LESSON]: lesson(), ...options.initialCloud } });
+    await h.boot();
+    await h.dispatch("click", "journal.nav", "weekly");
+    return h;
+  };
+  type Harness = Awaited<ReturnType<typeof open>>;
+  const screen = (h: Harness) => JSON.stringify(h.getSchema());
+  const node = (h: Harness, id: string) =>
+    h.findNodes(h.getSchema().root, (n) => n.id === id)[0] as unknown as Record<string, unknown> | undefined;
+  const saved = (h: Harness, path = WRITING) => JSON.parse(h.cloud.get(path)!.content);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-24T04:00:00.000Z"));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("shows the lesson with its real source, and says so when the topic is not from the web", async () => {
+    const h = await open();
+    expect(screen(h)).toContain("https://www.npr.org/sleep");
+    expect(screen(h)).toContain("restore");
+    expect(screen(h)).not.toContain("Không lấy từ mạng");
+    h.dispose();
+
+    const offline = await open({ initialCloud: { [LESSON]: lesson({ sourceUrl: "", sourceName: "" }) } });
+    expect(screen(offline)).toContain("Không lấy từ mạng");
+    expect(screen(offline)).not.toContain("Đọc bài gốc");
+    offline.dispose();
+  });
+
+  it("submits only with enough words, then grades and verifies lesson use against the text", async () => {
+    const h = await open({
+      aiHandler: () => JSON.stringify({
+        score: 6.5, summary: "Khá tốt",
+        lessonUse: [
+          { id: "v1", used: true, correct: true, evidence: "restore", note: "Đúng" },
+          { id: "s1", used: true, correct: true, evidence: "not only fast but also cheap", note: "" },
+        ],
+      }),
+    });
+    await h.dispatch("change", "journal.weekly.text", wordsOf(10));
+    expect(node(h, "journal.weekly.submit")?.disabled).toBe(true);
+
+    await h.dispatch("change", "journal.weekly.text", `restore ${wordsOf(60)}`);
+    await h.dispatch("click", "journal.weekly.submit");
+    expect(h.aiCalls).toHaveLength(1);
+    expect(JSON.parse(h.aiCalls[0].cloudSnapshot.get(WRITING)!.content).status).toBe("done");
+    const result = saved(h);
+    expect(result.review.score).toBe(6.5);
+    expect(result.lessonUse).toEqual([
+      expect.objectContaining({ id: "v1", used: true, correct: true }),
+      expect.objectContaining({ id: "s1", used: false, correct: false }),
+    ]);
+    expect(node(h, "journal.weekly.text")?.readOnly).toBe(true);
+    expect(node(h, "journal.weekly.submit")).toBeUndefined();
+    expect(h.cloud.has("entries/2026/2026-12-24.json")).toBe(false);
+    h.dispose();
+  });
+
+  it("keeps the submitted text and allows a retry when grading fails", async () => {
+    const h = await open({ aiHandler: () => { throw new Error("AI_UNAVAILABLE: down"); } });
+    await h.dispatch("change", "journal.weekly.text", wordsOf(60));
+    await h.dispatch("click", "journal.weekly.submit");
+    expect(saved(h)).toMatchObject({ status: "done", text: wordsOf(60), review: null });
+    h.setAiHandler(() => JSON.stringify({ score: 5, summary: "Ổn" }));
+    await h.clickButtonByLabel("Nhận xét lại");
+    expect(saved(h).review.score).toBe(5);
+    h.dispose();
+  });
+
+  it("locks the week after Sunday and refuses a submit that crosses midnight", async () => {
+    const h = await open();
+    await h.dispatch("change", "journal.weekly.text", wordsOf(60));
+    vi.setSystemTime(new Date("2026-12-27T17:00:30.000Z"));
+    h.setServerClockUtc("2026-12-27T17:00:30.000Z");
+    await h.dispatch("click", "journal.weekly.submit");
+    expect(h.aiCalls).toHaveLength(0);
+    expect(saved(h)).toMatchObject({ status: "draft", text: wordsOf(60) });
+    expect(screen(h)).toContain("Tuần này chưa có bài học");
+    await h.dispatch("click", "journal.weekly.history");
+    expect(screen(h)).toContain("Bỏ lỡ");
+    await h.dispatch("click", `journal.weekly.open.${WEEK}`);
+    expect(screen(h)).toContain("Tuần này đã khóa");
+    expect(node(h, "journal.weekly.write")).toBeUndefined();
+    await h.dispatch("change", "journal.weekly.text", "late");
+    expect(saved(h).text).toBe(wordsOf(60));
+    h.dispose();
+  });
+
+  it("autosaves, restores a local draft, and never overwrites a newer cloud copy silently", async () => {
+    const h = await open({ initialCloud: { [WRITING]: writing() } });
+    await h.dispatch("change", "journal.weekly.text", "my text");
+    h.cloud.set(WRITING, { content: writing({ text: "other device", revision: 4 }), updatedAt: "2026-12-24T04:00:00.000Z" });
+    await h.fireTimer("autosave_tick");
+    expect(saved(h).text).toBe("other device");
+    expect(screen(h)).toContain("Có hai bản khác nhau");
+    await h.dispatch("click", "journal.weekly.keepMine");
+    expect(saved(h)).toMatchObject({ text: "my text", revision: 5 });
+    expect(h.data.has(`weekly-draft-${WEEK}.json`)).toBe(false);
+    h.dispose();
+
+    const again = await open({
+      initialCloud: { [WRITING]: writing() },
+      initialData: {
+        [`weekly-draft-${WEEK}.json`]: JSON.stringify({ date: WEEK, topic: "", text: "offline text", baseRevision: 3, pending: true, updatedAt: "" }),
+      },
+    });
+    expect(node(again, "journal.weekly.text")?.value).toBe("offline text");
+    expect(screen(again)).not.toContain("Có hai bản khác nhau");
+    again.dispose();
+  });
+
+  it("keeps unsaved text when the week is reopened before the save finishes", async () => {
+    const h = await open();
+    await h.dispatch("click", "journal.weekly.history");
+    await h.dispatch("change", "journal.weekly.text", "half written", false);
+    await h.fireTimer("autosave_tick", false);
+    await h.dispatch("click", "journal.nav", "weekly", false);
+    await h.flushAsync();
+    expect(node(h, "journal.weekly.text")?.value).toBe("half written");
+    expect(saved(h).text).toBe("half written");
+    h.dispose();
+  });
+
+  it("offers this week's lesson on the Today screen until it is submitted, and finds a late lesson on focus", async () => {
+    const h = createJournalHarness();
+    await h.boot();
+    expect(node(h, "journal.weekly.hint")).toBeUndefined();
+    h.cloud.set(LESSON, { content: lesson(), updatedAt: "2026-12-24T04:00:00.000Z" });
+    await h.dispatch("focus", "");
+    await h.dispatch("click", "journal.weekly.hint");
+    expect(node(h, "journal.weekly.submit")).toBeDefined();
+    h.dispose();
+
+    const done = createJournalHarness({ initialCloud: { [LESSON]: lesson(), [WRITING]: writing({ status: "done" }) } });
+    await done.boot();
+    expect(node(done, "journal.weekly.hint")).toBeUndefined();
+    done.dispose();
+  });
+
+  it("writes through the Editor", async () => {
+    const h = await open();
+    await h.dispatch("click", "journal.weekly.write");
+    expect(JSON.parse(h.intents[0].data)).toMatchObject({ title: "Why we sleep", minWords: 50 });
+    expect(node(h, "journal.weekly.text")?.readOnly).toBe(true);
+    await h.settleIntent({ ok: true, text: "from editor", error: "", code: "" });
+    expect(node(h, "journal.weekly.text")?.value).toBe("from editor");
+    h.dispose();
+  });
+
+  it("turns both weekly schedules on and off", async () => {
+    const h = await open();
+    expect(node(h, "journal.weekly.auto")?.checked).toBe(false);
+    await h.dispatch("change", "journal.weekly.auto", "1");
+    const started = h.schedulerCalls.filter((c) => c.op.startsWith("execute"));
+    expect(started.map((c) => [c.script, c.taskName])).toEqual([["weeklyLesson", "weekly"], ["weeklyRemind", "weekly"]]);
+    expect(started[0].triggerJson).toContain("0 7 * * 1");
+    expect(started[1].triggerJson).toContain("0 9 * * 6");
+    expect(started[0].triggerJson).toContain("Asia/Ho_Chi_Minh");
+    expect(node(h, "journal.weekly.auto")?.checked).toBe(true);
+    await h.dispatch("change", "journal.weekly.auto", "0");
+    expect(h.schedulerCalls.filter((c) => c.op === "delete").map((c) => c.script)).toEqual(["weeklyLesson", "weeklyRemind"]);
+    expect(node(h, "journal.weekly.auto")?.checked).toBe(false);
+    h.dispose();
+  });
+
+  it("composes on demand and picks the lesson up when the server has written it", async () => {
+    const h = createJournalHarness();
+    await h.boot();
+    await h.dispatch("click", "journal.nav", "weekly");
+    await h.dispatch("click", "journal.weekly.compose");
+    const start = h.schedulerCalls.find((c) => c.op.startsWith("execute"));
+    expect(start).toMatchObject({ script: "weeklyLesson", taskName: "now" });
+    h.cloud.set(LESSON, { content: lesson(), updatedAt: "2026-12-24T04:00:00.000Z" });
+    await h.fireTimer("autosave_tick");
+    expect(screen(h)).toContain("Why we sleep");
+    h.dispose();
+  });
+});

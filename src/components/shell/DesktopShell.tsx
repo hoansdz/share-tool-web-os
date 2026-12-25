@@ -7,7 +7,7 @@ import { isMobileViewport } from "@/lib/mobile-support";
 import { isValidAppId } from "@/lib/push";
 import { useMediaQuery } from "@/lib/use-media-query";
 import type { UserRole } from "@/lib/permissions";
-import { bootstrapShell, minimizeAllWindows, openApp, shutdownAll } from "@/runtime/shell/app-host-manager";
+import { bootstrapShell, minimizeAllWindows, openApp, requestCloseApp, shutdownAll } from "@/runtime/shell/app-host-manager";
 import { Launcher } from "@/components/launcher/Launcher";
 import { useAuthStore } from "@/store/auth-store";
 import { accentHex, useSettingsStore } from "@/store/settings-store";
@@ -125,6 +125,12 @@ function Shell({ initialUser }: { initialUser: InitialUserPayload | null }) {
       } else if (event.altKey && event.key.toLowerCase() === "m") {
         event.preventDefault();
         minimizeAllWindows();
+      } else if (event.altKey && event.key.toLowerCase() === "q") {
+        const activeId = useShellStore.getState().activeId;
+        if (activeId) {
+          event.preventDefault();
+          if (!event.repeat) requestCloseApp(activeId);
+        }
       } else if (event.altKey && event.key === "ArrowLeft") {
         const activeId = useShellStore.getState().activeId;
         if (activeId) {

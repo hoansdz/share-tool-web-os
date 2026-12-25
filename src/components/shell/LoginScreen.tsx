@@ -84,7 +84,7 @@ function LoginForm({ failed }: { failed: boolean }) {
 
   const input = "mt-1.5 w-full rounded-xl border border-slate-300 bg-white/85 px-3 py-2.5 text-base outline-none focus:ring-2 focus:ring-blue-500";
   return (
-    <main className="os-desktop-bg grid h-dvh place-items-center overflow-auto p-5 text-slate-900">
+    <main className="os-desktop-bg grid h-dvh place-items-center os-scroll overflow-auto p-5 text-slate-900">
       <form method="post" onSubmit={submit} className="relative w-full max-w-sm space-y-5 rounded-3xl border border-white bg-white/65 p-7 text-sm shadow-xl shadow-indigo-950/10 backdrop-blur-xl">
         <div className="flex items-center gap-2 font-semibold"><Command aria-hidden className="size-7 rounded-lg bg-blue-600 p-1 text-white" />WebOS</div>
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>

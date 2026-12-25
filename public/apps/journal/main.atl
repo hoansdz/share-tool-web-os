@@ -13,6 +13,8 @@
 @import("lib/store")
 @import("lib/review")
 @import("lib/views")
+@import("lib/weekly")
+@import("lib/weekly-views")
 
 class JournalApp extends Application {
     var activeView: String = rememberSaveable("activeView", "today")
@@ -89,6 +91,9 @@ class JournalApp extends Application {
 
     var lateDate: String = rememberSaveable("lateDate", "")
     var lateText: String = rememberSaveable("lateText", "")
+
+    var weeklyJson: String = rememberSaveable("weeklyJson", "")
+    val weekly: WeeklyDesk = WeeklyDesk()
 
     var clockSync: ClockSyncState = emptyClockSync()
     var rebuildOp: RebuildOpState = emptyRebuildOp()
@@ -184,6 +189,9 @@ class JournalApp extends Application {
                 this.clockSync = emptyClockSync()
             }
         }
+        if (this.weeklyJson != "") {
+            this.weekly.restore(this.weeklyJson)
+        }
         if (this.rebuildOpJson != "") {
             try {
                 this.rebuildOp = Json.decodeFromString<RebuildOpState>(this.rebuildOpJson)
@@ -217,6 +225,32 @@ class JournalApp extends Application {
         this.rebuildOpJson = rb.toString()
         val rv: Json = this.reviewOp
         this.reviewOpJson = rv.toString()
+        if (this.weekly.changed) {
+            this.weeklyJson = this.weekly.toText()
+            this.weekly.changed = false
+        }
+    }
+
+    fun withWeeklyHint(todayView: Widget): Widget {
+        val self = this
+        val nodes = buildWeeklyHint(this.weekly, onOpen = {
+            self.activeView = "weekly"
+            self.weekly.openTab()
+        })
+        if (nodes.size() == 0) { return todayView }
+        nodes.add(todayView)
+        return Column(nodes, gap = 12)
+    }
+
+    @override
+    fun onFocus() {
+        this.hydrateJsonFields()
+        this.weekly.refreshMissing()
+    }
+
+    fun submitWeekly(): Void {
+        this.weekly.waitClock()
+        this.startClockSync("tick")
     }
 
     fun findSaveOpIndex(date: String): Int {
@@ -313,6 +347,8 @@ class JournalApp extends Application {
         OsCloud.readTextAsync("index", "index.json")
         this.startLoadToday(this.today)
         this.resetReminder()
+        this.weekly.boot(this.today)
+        if (this.activeView == "weekly") { this.weekly.openTab() }
         this.persistOpStates()
     }
 
@@ -334,7 +370,10 @@ class JournalApp extends Application {
     fun onTimer(id: String) {
         this.hydrateJsonFields()
         if (id == "autosave_tick") {
-            if (!this.handleAutosaveTick()) {
+            val diaryChanged = this.handleAutosaveTick()
+            this.weekly.syncWeek(this.today)
+            this.weekly.tick()
+            if (!diaryChanged && !this.weekly.changed) {
                 // Không có gì đổi: khỏi vẽ lại.
                 OsUi.skipRender()
                 return
@@ -352,7 +391,11 @@ class JournalApp extends Application {
     @override
     fun onAsyncResult(id: String, result: AsyncResult) {
         this.hydrateJsonFields()
-        if (id == "clock-write") {
+        if (id.startsWith("weekly-")) {
+            this.checkRollover()
+            this.weekly.syncWeek(this.today)
+            this.weekly.onResult(id, result, this.settings.reviewLanguage, this.nowLocalStr())
+        } else if (id == "clock-write") {
             this.handleClockWriteResult(result)
         } else if (id == "clock-list") {
             this.handleClockListResult(result)
@@ -398,6 +441,10 @@ class JournalApp extends Application {
             this.handleRemindEnableResult(result)
         } else if (id == "remind-delete") {
             this.handleRemindDeleteResult(result)
+        }
+        if (id.startsWith("clock-") && !this.clockSync.active) {
+            this.weekly.syncWeek(this.today)
+            this.weekly.onClock(this.nowLocalStr())
         }
         this.persistSettings()
         this.persistCurrentEntry()
@@ -1803,12 +1850,14 @@ class JournalApp extends Application {
 
         val navItems = [
             NavigationItem(id = "today", label = "Hôm nay", icon = Icons.NOTEBOOK),
+            NavigationItem(id = "weekly", label = "Bài học", icon = Icons.BOOK),
             NavigationItem(id = "calendar", label = "Lịch", icon = Icons.CALENDAR),
             NavigationItem(id = "progress", label = "Tiến bộ", icon = Icons.ACTIVITY),
             NavigationItem(id = "settings", label = "Cài đặt", icon = Icons.SETTINGS)
         ]
 
         val body: Widget = when (this.activeView) {
+            "weekly" -> buildWeeklyView(this.weekly, onSubmit = { self.submitWeekly() })
             "calendar" -> buildCalendarView(
                 this.today,
                 this.calendarMonth,
@@ -1885,7 +1934,7 @@ class JournalApp extends Application {
                 onSaveReminder = { self.saveReminder() },
                 onRetryLoadReminder = { self.loadReminder() }
             )
-            else -> buildTodayView(
+            else -> self.withWeeklyHint(buildTodayView(
                 this.today,
                 this.clockNote,
                 this.currentEntry,
@@ -1918,7 +1967,7 @@ class JournalApp extends Application {
                 onUseCloud = { self.resolveUseCloud() },
                 onKeepLocal = { self.resolveKeepLocal() },
                 onRetryReview = { self.startReview(self.currentEntry) }
-            )
+            ))
         }
 
         val widget = AdaptiveScaffold(
@@ -1933,6 +1982,7 @@ class JournalApp extends Application {
                 if (id == "settings" && !self.remindLoaded && !self.remindLoading) {
                     self.loadReminder()
                 }
+                if (id == "weekly") { self.weekly.openTab() }
             }
         )
         this.persistOpStates()

@@ -5,7 +5,7 @@
   "author": { "name": "WebOS Team" },
   "engine": "autolang",
   "entry": "main.atl",
-  "description": "Gọi API ảo qua OsNet.fetch — không có mạng thật, dễ thay bằng API thật.",
+  "description": "Thử gọi API với dữ liệu mẫu, không cần kết nối mạng.",
   "icon": "plug",
   "multiInstance": true,
   "supportsMobile": true,

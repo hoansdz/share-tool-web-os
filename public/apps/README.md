@@ -41,6 +41,7 @@ App chỉ hiển thị/mở được trên điện thoại khi manifest khai bá
 - Quyền: `ui`, `notifications`, `cloud: { read: true, write: true }`, `ai: true`; không dùng `fs`, không mở `net`.
 - Cấu trúc: `shared/models.atl`, `lib/clock.atl` (giờ máy chủ từ `clock.txt`), `lib/store.atl` (lưu `OsCloud` + bản nháp cục bộ `OsData` + kiểm tra xung đột `revision` + dựng lại `index.json`), `lib/review.atl` (`OsAi.askJsonAsync` tối đa 1 lần mỗi lượt bấm, chuẩn hóa trường thiếu và điểm 0..9 bước 0.5), `lib/views.atl` (**Hôm nay**, **Lịch**, **Tiến bộ**, **Cài đặt**), `main.atl`.
 - Khóa bài theo ngày (chỉ sửa được hôm nay theo giờ máy chủ, chuyển ngày hai chiều không trộn bài cũ sang ngày mới), giữ độ lệch giờ gần nhất khi mất kết nối, xử lý xung đột phiên bản cả ngày hiện tại lẫn bản nháp ngày cũ mà không ghi đè cưỡng bức, và gọi đám mây lẫn AI ở nền (`*Async` + `onAsyncResult`), có gói `journal.webos-project.json`.
+- Bài học tuần: lịch `weeklyLesson` soạn bài từ nguồn thật, `weeklyRemind` nhắc cuối tuần; tuần không viết ghi là Bỏ lỡ, không làm bù.
 - Bật `keepAlive`: app giữ nguyên chương trình giữa các sự kiện và gọi thẳng callback.
 
 ## App 5 — `assistant` (Trợ lý đặt lịch)

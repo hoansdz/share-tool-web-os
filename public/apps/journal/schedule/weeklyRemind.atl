@@ -1,0 +1,67 @@
+@import("std/json")
+@import("os/notify")
+@import("shared/models")
+@import("shared/weekly")
+
+@json
+class WritingSnapshot(
+    val text: String? = null,
+    val status: String? = null
+)
+
+val input = getInput()
+val targetMinutes: Int = parseTimeMinutes(input.time)
+
+if (targetMinutes < 0) {
+    OsTask.fail("Giờ nhắc không hợp lệ (cần định dạng HH:mm): " + input.time)
+} else {
+    val vnOffsetMs: Int = 25200000
+    val dayMs: Int = 86400000
+    val localMs: Int = OsTask.now() + vnOffsetMs
+    val epochDay: Int = if (localMs >= 0) localMs / dayMs else (localMs - dayMs + 1) / dayMs
+    val date: String = epochDayToDateStr(epochDay)
+    val week: String = weekKeyOf(date)
+    val msInDay: Int = localMs - epochDay * dayMs
+    val localMinutes: Int = msInDay / 60000
+
+    if (localMinutes < targetMinutes) {
+        setOutput(week = week, status = "late", notified = false)
+    } else if (!OsCloud.exists(lessonPath(week))) {
+        setOutput(week = week, status = "no_lesson", notified = false)
+    } else {
+        // Không bọc try/catch để lỗi đọc hoặc giải mã làm tác vụ thất bại và được thử lại.
+        val rawLesson: String = OsCloud.readText(lessonPath(week))
+        val lesson: WeeklyLesson = Json.decodeFromString<WeeklyLesson>(rawLesson)
+        val minWords: Int = clampLessonMinWords(lesson.minWords)
+        val wPath: String = writingPath(week)
+        val key: String = "journal-weekly-" + week
+        val missingTitle: String = "Bạn chưa viết bài tuần này"
+        val missingBody: String = "Còn đến hết Chủ nhật. Sang thứ Hai bài sẽ khóa."
+
+        if (!OsCloud.exists(wPath)) {
+            val notified: Bool = OsNotify.send(missingTitle, missingBody, key)
+            setOutput(week = week, status = "missing", notified = notified)
+        } else {
+            val rawWriting: String = OsCloud.readText(wPath)
+            val writing: WritingSnapshot = Json.decodeFromString<WritingSnapshot>(rawWriting)
+            val wStatus: String = writing.status ?: ""
+            val wText: String = writing.text ?: ""
+
+            if (wStatus == "done") {
+                setOutput(week = week, status = "done", notified = false)
+            } else if (wText.trim() == "") {
+                val notified: Bool = OsNotify.send(missingTitle, missingBody, key)
+                setOutput(week = week, status = "missing", notified = notified)
+            } else {
+                val remaining: Int = minWords - countLessonWords(wText)
+                val body: String = if (remaining > 0) {
+                    "Còn thiếu " + remaining.toString() + " từ. Hạn cuối là hết Chủ nhật."
+                } else {
+                    "Bài đã đủ số từ, mở Nhật ký và bấm Nộp bài trước hết Chủ nhật nhé."
+                }
+                val notified: Bool = OsNotify.send("Bài viết tuần này chưa xong", body, key)
+                setOutput(week = week, status = "draft", notified = notified)
+            }
+        }
+    }
+}

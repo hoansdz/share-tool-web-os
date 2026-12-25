@@ -1,0 +1,162 @@
+@import("std/json")
+@import("shared/models")
+
+@json
+class LessonWord(
+    val id: String,
+    val word: String,
+    val meaning: String,
+    val example: String
+)
+
+@json
+class LessonStructure(
+    val id: String,
+    val pattern: String,
+    val meaning: String,
+    val example: String
+)
+
+/** Bài học của một tuần. Chỉ lịch trên máy chủ ghi tệp này; ứng dụng chỉ đọc. */
+@json
+class WeeklyLesson(
+    val version: Int,
+    val week: String,
+    val generatedAt: String,
+    val title: String,
+    val summary: String,
+    val summaryVi: String,
+    val sourceName: String,
+    val sourceTitle: String,
+    val sourceUrl: String,
+    val vocabulary: Array<LessonWord>,
+    val structures: Array<LessonStructure>,
+    val prompt: String,
+    val promptVi: String,
+    val minWords: Int,
+    val nextKeywords: String[]
+)
+
+@json
+class LessonUse(
+    val id: String,
+    val used: Bool,
+    val correct: Bool,
+    val evidence: String,
+    val note: String
+)
+
+/** Bài viết của một tuần. Chỉ ứng dụng ghi tệp này; lịch nhắc chỉ đọc. */
+@json
+class WeeklyWriting(
+    var version: Int,
+    var week: String,
+    var text: String,
+    var words: Int,
+    var minWords: Int,
+    var status: String,
+    var revision: Int,
+    var updatedAt: String,
+    var completedAt: String? = null,
+    var review: Review? = null,
+    var lessonUse: Array<LessonUse> = [],
+    var title: String = ""
+)
+
+@json
+class LessonSettings(
+    val minWords: Int,
+    val interests: String
+)
+
+@json
+class RawLessonWord(
+    val word: String? = null,
+    val meaning: String? = null,
+    val example: String? = null
+)
+
+@json
+class RawLessonStructure(
+    val pattern: String? = null,
+    val meaning: String? = null,
+    val example: String? = null
+)
+
+@json
+class RawLesson(
+    val pick: String? = null,
+    val title: String? = null,
+    val summary: String? = null,
+    val summaryVi: String? = null,
+    val vocabulary: Array<RawLessonWord>? = null,
+    val structures: Array<RawLessonStructure>? = null,
+    val prompt: String? = null,
+    val promptVi: String? = null,
+    val nextKeywords: String[]? = null
+)
+
+fun defaultLessonSettings(): LessonSettings {
+    return LessonSettings(150, "")
+}
+
+fun clampLessonMinWords(value: Int): Int {
+    if (value < 50) { return 50 }
+    if (value > 1000) { return 1000 }
+    return value
+}
+
+/** Ngày thứ Hai của tuần chứa `date`. Ngày 1970-01-01 là thứ Năm. */
+fun weekKeyOf(date: String): String {
+    val day: Int = dateToEpochDay(date)
+    return epochDayToDateStr(day - (day + 3) % 7)
+}
+
+fun weekEndOf(week: String): String {
+    return epochDayToDateStr(dateToEpochDay(week) + 6)
+}
+
+fun lessonPath(week: String): String {
+    return "lessons/" + week + ".json"
+}
+
+fun writingPath(week: String): String {
+    return "weekly/" + week + ".json"
+}
+
+fun lessonSettingsPath(): String {
+    return "lesson-settings.json"
+}
+
+fun isWordLetter(ch: Char): Bool {
+    val s: String = ch.toString()
+    // Chữ có dấu cũng đổi được hoa/thường, còn số và dấu câu thì không.
+    return s.toLowerCase() != s.toUpperCase()
+}
+
+/** Đếm từ có ít nhất một chữ cái, để dấu câu và con số đứng riêng không được tính. */
+fun countLessonWords(text: String): Int {
+    var count: Int = 0
+    var hasLetter: Bool = false
+    var i: Int = 0
+    val total: Int = text.length()
+    while (i < total) {
+        val ch: Char = text[i]
+        if (isWhitespaceChar(ch)) {
+            if (hasLetter) { count = count + 1 }
+            hasLetter = false
+        } else if (!hasLetter && isWordLetter(ch)) {
+            hasLetter = true
+        }
+        i = i + 1
+    }
+    if (hasLetter) { count = count + 1 }
+    return count
+}
+
+/** "open" khi tuần còn viết được; hết Chủ nhật chỉ còn "done" hoặc "missed". */
+fun weeklyStatusFor(week: String, currentWeek: String, status: String): String {
+    if (status == "done") { return "done" }
+    if (compareDates(week, currentWeek) < 0) { return "missed" }
+    return "open"
+}

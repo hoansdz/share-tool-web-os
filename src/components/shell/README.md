@@ -25,7 +25,9 @@ Thanh tài khoản hiển thị tên của phiên Supabase hoặc “Thiết b�
 
 - Kéo cửa sổ chỉ ở `.os-drag-handle` (title bar) — không cho kéo từ nội dung app.
 - Nút traffic light `stopPropagation` ở `pointerDown` để không kích hoạt kéo; `Minus` thu nhỏ, `Square` phóng to, `X` đóng.
-- Cửa sổ inactive vẫn có thể đóng/focus; đèn chuyển xám để phân biệt active/inactive.
+- Cửa sổ inactive vẫn có thể đóng/focus; đèn chuyển xám, tên trên thanh tiêu đề mờ đi và bóng đổ nhẹ hơn để phân biệt active/inactive (`data-active` trong `globals.css`).
+- `Alt+Q` đóng cửa sổ đang dùng, vẫn hỏi lại nếu còn thay đổi chưa lưu.
+- Danh sách xổ xuống trên trình duyệt hỗ trợ `appearance: base-select` dùng kiểu của WebOS; điện thoại giữ bảng chọn của máy.
 - Desktop là nơi khởi chạy chính: double-click, `Enter` hoặc `Space` trên icon mở app; click đơn chỉ chọn, click nền bỏ chọn. Phím mũi tên di chuyển chọn và tiêu điểm tới icon gần nhất theo hình học; `Home`/`End` nhảy tới icon đầu/cuối; `Delete` gọi `requestUninstallApp()` cho ứng dụng không phải mặc định (có hộp thoại xác nhận và kiểm tra quyền gỡ ứng dụng). Roving `tabIndex` chỉ giữ `tabIndex=0` trên icon đang chọn (hoặc icon đầu tiên).
 - Dock không liệt kê mọi app: chỉ giữ launcher, app đã ghim và app đang chạy. Ghim/bỏ ghim từ menu chuột phải của icon desktop/dock hoặc trang Ứng dụng trong Cài đặt.
 - Chuột phải: nền desktop (launcher, Terminal, ẩn/hiện widget/icon, chế độ gọn, Cài đặt), icon desktop (Mở/Ghim/Đóng), dock (Mở/Thu nhỏ/Ghim/Đóng), title bar (Thu nhỏ/Phóng to/Đóng). Nội dung app giữ menu native của trình duyệt để phục vụ sửa văn bản.

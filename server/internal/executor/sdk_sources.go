@@ -502,6 +502,9 @@ const OsHttpServerSDKSource = `
 @native("__http_request")
 fun __http_request(method: String, url: String, timeoutSeconds: Int, followRedirects: Bool, maxBytes: Int): String
 
+@native("__http_get_text")
+fun __http_get_text(url: String, timeoutSeconds: Int, followRedirects: Bool, maxBytes: Int): String
+
 @no_constructor
 class OsHttp {
     static fun get(url: String, timeoutSeconds: Int = 15, followRedirects: Bool = false): String {
@@ -509,6 +512,14 @@ class OsHttp {
     }
     static fun head(url: String, timeoutSeconds: Int = 15, followRedirects: Bool = false): String {
         return __http_request("HEAD", url, timeoutSeconds, followRedirects, 0)
+    }
+    static fun getText(
+        url: String,
+        timeoutSeconds: Int = 15,
+        followRedirects: Bool = false,
+        maxBytes: Int = 65536
+    ): String {
+        return __http_get_text(url, timeoutSeconds, followRedirects, maxBytes)
     }
     static fun request(
         method: String,
@@ -524,6 +535,26 @@ class OsHttp {
 
 func buildHttpNatives(call RPCCaller, onFail func(string)) map[string]any {
 	return map[string]any{
+		"__http_get_text": func(targetURL string, timeoutSeconds int64, followRedirects bool, maxBytes int64) string {
+			if call == nil {
+				msg := "PERMISSION_DENIED: Dịch vụ OsHttp chưa được kết nối"
+				onFail(msg)
+				return `{"ok":false,"statusCode":0,"durationMs":0,"errorType":"PERMISSION_DENIED","error":"` + msg + `","body":"","truncated":false}`
+			}
+			val, err := call(
+				"http",
+				"getText",
+				targetURL,
+				strconv.FormatInt(timeoutSeconds, 10),
+				strconv.FormatBool(followRedirects),
+				strconv.FormatInt(maxBytes, 10),
+			)
+			if err != nil {
+				onFail(err.Error())
+				return `{"ok":false,"statusCode":0,"durationMs":0,"errorType":"PERMISSION_DENIED","error":"Yêu cầu HTTP bị từ chối","body":"","truncated":false}`
+			}
+			return val
+		},
 		"__http_request": func(method, targetURL string, timeoutSeconds int64, followRedirects bool, maxBytes int64) string {
 			if call == nil {
 				msg := "PERMISSION_DENIED: Dịch vụ OsHttp chưa được kết nối"

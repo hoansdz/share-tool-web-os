@@ -7,6 +7,8 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   Cloud,
   FileCode2,
   FileImage,
@@ -57,6 +59,17 @@ const PLACES = [
 const QUICK_ACCESS_KEY_PREFIX = "webos:quick-access:";
 const DEFAULT_PLACE_PATHS = new Set(PLACES.map((place) => place.path));
 const PLACE_LABELS = new Map(PLACES.map((place) => [place.path, place.label]));
+
+const SHOW_HIDDEN_KEY = "webos.files.show-hidden";
+
+function readShowHidden(): boolean {
+  if (typeof localStorage === "undefined") return false;
+  try {
+    return localStorage.getItem(SHOW_HIDDEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 function loadQuickAccess(userId: string): string[] {
   if (typeof localStorage === "undefined") return [];
@@ -126,6 +139,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortKey>("name");
   const [ascending, setAscending] = useState(true);
+  const [showHidden, setShowHidden] = useState(readShowHidden);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [confirmDelete, setConfirmDelete] = useState<FsEntry | null>(null);
   const [openWithEntry, setOpenWithEntry] = useState<FsEntry | null>(null);
@@ -239,9 +253,27 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
     };
   }, [auth.user.id, cwd, load]);
 
+  const listed = useMemo(
+    () => (showHidden ? entries : entries.filter((entry) => !entry.name.startsWith("."))),
+    [entries, showHidden],
+  );
+  const hiddenCount = useMemo(() => entries.filter((entry) => entry.name.startsWith(".")).length, [entries]);
+
+  const toggleHidden = useCallback(() => {
+    const next = !showHidden;
+    setShowHidden(next);
+    // A row that is about to disappear must not stay the target of copy, cut or delete.
+    if (!next) setSelected((path) => (path && basename(path).startsWith(".") ? null : path));
+    try {
+      localStorage.setItem(SHOW_HIDDEN_KEY, next ? "1" : "0");
+    } catch {
+      // Storage can be blocked; the choice then lasts until the window closes.
+    }
+  }, [showHidden]);
+
   const visible = useMemo(() => {
     const needle = foldSearchText(query.trim());
-    const list = needle ? entries.filter((entry) => foldSearchText(entry.name).includes(needle)) : [...entries];
+    const list = needle ? listed.filter((entry) => foldSearchText(entry.name).includes(needle)) : [...listed];
     const direction = ascending ? 1 : -1;
     list.sort((a, b) => {
       if (a.kind !== b.kind) return a.kind === "dir" ? -1 : 1;
@@ -250,7 +282,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
       return a.name.localeCompare(b.name, "vi") * direction;
     });
     return list;
-  }, [ascending, entries, query, sort]);
+  }, [ascending, listed, query, sort]);
 
   const selectedEntry = entries.find((entry) => entry.path === selected) ?? null;
 
@@ -621,13 +653,15 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.shiftKey || event.altKey || !(event.ctrlKey || event.metaKey)) return;
-      if (event.key.toLowerCase() !== "l" || useShellStore.getState().activeId !== instanceId) return;
+      const key = event.key.toLowerCase();
+      if ((key !== "l" && key !== "h") || useShellStore.getState().activeId !== instanceId) return;
       event.preventDefault();
-      openPathEditor();
+      if (key === "l") openPathEditor();
+      else toggleHidden();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [instanceId, openPathEditor]);
+  }, [instanceId, openPathEditor, toggleHidden]);
 
   const breadcrumbSegments = useMemo(() => {
     const parts = displayPath(cwd)
@@ -736,6 +770,13 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
               onClick={() => void osFs.syncWithSupabaseUsers().catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))}
             >
               <Cloud className="size-4" aria-hidden />
+            </ToolButton>
+            <ToolButton
+              title={showHidden ? "Ẩn tệp ẩn (Ctrl+H)" : "Hiện tệp ẩn (Ctrl+H)"}
+              active={showHidden}
+              onClick={toggleHidden}
+            >
+              {showHidden ? <Eye className="size-3.5" aria-hidden /> : <EyeOff className="size-3.5" aria-hidden />}
             </ToolButton>
             <span className="mx-auto" />
             <ToolButton
@@ -890,7 +931,13 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
               <EmptyState
                 icon={<Folder className="size-5" aria-hidden />}
                 title={query ? "Không khớp tệp nào" : "Thư mục trống"}
-                hint={query ? "Xoá bộ lọc để xem tất cả." : "Tạo tệp hoặc thư mục mới bằng thanh công cụ."}
+                hint={
+                  query
+                    ? "Xoá bộ lọc để xem tất cả."
+                    : !showHidden && hiddenCount > 0
+                      ? `Có ${hiddenCount} mục ẩn, bấm Ctrl+H để hiện.`
+                      : "Tạo tệp hoặc thư mục mới bằng thanh công cụ."
+                }
               />
             ) : (
               <ul role="listbox" aria-label="Danh sách tệp" className="divide-y divide-[var(--os-line-soft)]">

@@ -126,6 +126,7 @@ export const MenuBar = memo(function MenuBar() {
         id: "sign-out",
         label: "Đăng xuất",
         icon: LogOut,
+        danger: true,
         separatorBefore: true,
         async onSelect() {
           await unsubscribeThisDeviceBestEffort(2000);

@@ -1,0 +1,332 @@
+@import("ui/navigation")
+@import("ui/forms")
+@import("ui/data")
+@import("ui/overlay")
+@import("shared/models")
+@import("shared/weekly")
+@import("lib/views")
+@import("lib/weekly")
+
+fun shortDate(date: String): String {
+    val full = formatDisplayDate(date)
+    return if (full.length() >= 5) full.substring(0, 5) else full
+}
+
+fun weekRangeText(week: String): String {
+    return shortDate(week) + " - " + formatDisplayDate(weekEndOf(week))
+}
+
+fun weekBadge(status: String): Widget {
+    return when (status) {
+        "done" -> Badge("Đã nộp", tone = Tone.INFO)
+        "missed" -> Badge("Bỏ lỡ", tone = Tone.ERROR)
+        "open" -> Badge("Đang mở", tone = Tone.WARN)
+        "loading" -> Badge("Đang tải", tone = Tone.INFO)
+        else -> Badge("Chưa đọc được", tone = Tone.WARN)
+    }
+}
+
+fun usageBadge(desk: WeeklyDesk, id: String): Widget {
+    val use = findLessonUse(desk.s.writing.lessonUse, id)
+    if (use == null) { return Badge("Chưa chấm", tone = Tone.INFO) }
+    if (!use.used) { return Badge("Chưa dùng", tone = Tone.WARN) }
+    if (!use.correct) { return Badge("Dùng chưa đúng", tone = Tone.ERROR) }
+    return Badge("Đã dùng", tone = Tone.INFO)
+}
+
+fun lessonItemRow(desk: WeeklyDesk, id: String, name: String, meaning: String, example: String): Widget {
+    val reviewed = desk.s.writing.review != null
+    val head: Widget[] = [Text(name, modifier = Modifier(fill = 1, fontWeight = "semibold"))]
+    if (reviewed) { head.add(usageBadge(desk, id)) }
+    val lines: Widget[] = [Row(head, gap = 8), Text(meaning)]
+    if (example != "") { lines.add(Muted(example)) }
+    if (reviewed) {
+        val use = findLessonUse(desk.s.writing.lessonUse, id)
+        if (use != null && use.note != "") { lines.add(Muted("Nhận xét: " + use.note)) }
+    }
+    return Column(lines, gap = 2)
+}
+
+fun buildLessonCards(desk: WeeklyDesk, lesson: WeeklyLesson): Widget[] {
+    val source: Widget = if (lesson.sourceUrl != "") {
+        Row([
+            Muted("Nguồn: " + lesson.sourceName),
+            Link("Đọc bài gốc", lesson.sourceUrl, external = true)
+        ], gap = 8)
+    } else {
+        Alert(tone = Tone.WARN, title = "Không lấy từ mạng", message = "Tuần này chưa tìm được bài phù hợp, chủ đề và phần đọc do AI tự soạn.")
+    }
+
+    var words: Widget[] = []
+    var i: Int = 0
+    while (i < lesson.vocabulary.size()) {
+        val item = lesson.vocabulary[i]
+        if (i > 0) { words.add(Divider()) }
+        words.add(lessonItemRow(desk, item.id, item.word, item.meaning, item.example))
+        i = i + 1
+    }
+    var patterns: Widget[] = []
+    i = 0
+    while (i < lesson.structures.size()) {
+        val item = lesson.structures[i]
+        if (i > 0) { patterns.add(Divider()) }
+        patterns.add(lessonItemRow(desk, item.id, item.pattern, item.meaning, item.example))
+        i = i + 1
+    }
+
+    val reading: Widget[] = [Text(lesson.summary)]
+    if (lesson.summaryVi != "") {
+        reading.add(Collapsible("Tóm tắt tiếng Việt", [Text(lesson.summaryVi)], defaultOpen = false))
+    }
+    reading.add(source)
+
+    return [
+        Card(title = lesson.title, subtitle = "Bài đọc", children = reading),
+        Collapsible("Từ vựng nên dùng", words, defaultOpen = true, subtitle = lesson.vocabulary.size().toString() + " từ"),
+        Collapsible("Cấu trúc câu nên dùng", patterns, defaultOpen = true, subtitle = lesson.structures.size().toString() + " cấu trúc")
+    ]
+}
+
+fun buildWritingCard(desk: WeeklyDesk, lesson: WeeklyLesson, onSubmit: () -> Void): Widget {
+    val status = desk.status()
+    val minWords = desk.minWords()
+    val words = desk.s.writing.words
+    val shortage = minWords - words
+    val ratioRaw = words.toDouble() / minWords.toDouble()
+    val inEditor = desk.isWritingInEditor()
+    val submitting = desk.isSubmitting() || desk.s.waitingClock
+
+    val nodes: Widget[] = [Text(lesson.prompt)]
+    if (lesson.promptVi != "") { nodes.add(Muted(lesson.promptVi)) }
+
+    if (status == "missed") {
+        nodes.add(Alert(tone = Tone.WARN, title = "Tuần này đã khóa", message = "Bài chưa nộp trước hết Chủ nhật nên được tính là bỏ lỡ, không viết bù."))
+        if (desk.s.writing.text == "") { return Card(title = "Bài viết tuần", children = nodes) }
+    }
+
+    nodes.add(TextArea(
+        id = "journal.weekly.text",
+        label = "Bài viết của bạn",
+        value = desk.s.writing.text,
+        rows = 12,
+        placeholder = "Viết bằng tiếng Anh, thử dùng các từ và cấu trúc ở trên...",
+        readOnly = !desk.canEdit() || inEditor || submitting,
+        onChange = { v -> desk.setText(v, OsTime.local()) }
+    ))
+    nodes.add(Column([
+        Row([
+            Text(words.toString() + " / " + minWords.toString() + " từ", modifier = Modifier(fill = 1)),
+            Muted(if (shortage > 0) "Còn thiếu " + shortage.toString() + " từ" else "Đã đủ số từ")
+        ], gap = 8),
+        Progress(value = if (ratioRaw > 1.0) 1.0 else ratioRaw)
+    ], gap = 4))
+
+    if (status == "open") {
+        nodes.add(Row([
+            Button(
+                id = "journal.weekly.write",
+                label = if (inEditor) "Mở lại Editor" else "Viết bài",
+                tone = if (shortage > 0) ButtonTone.PRIMARY else ButtonTone.SECONDARY,
+                disabled = !desk.canEdit() || desk.s.conflictJson != "",
+                onClick = { desk.writeInEditor() }
+            ),
+            Button(
+                id = "journal.weekly.save",
+                label = "Lưu",
+                tone = ButtonTone.SECONDARY,
+                loading = desk.s.saving && !submitting,
+                disabled = !desk.canEdit() || !desk.s.dirty || desk.s.saving || desk.s.conflictJson != "",
+                onClick = { desk.startSave("save") }
+            ),
+            Button(
+                id = "journal.weekly.submit",
+                label = "Nộp bài",
+                tone = if (shortage > 0) ButtonTone.SECONDARY else ButtonTone.PRIMARY,
+                loading = submitting,
+                disabled = shortage > 0 || !desk.canEdit() || inEditor || submitting || desk.s.conflictJson != "",
+                onClick = onSubmit
+            )
+        ], gap = 8))
+        if (inEditor) {
+            nodes.add(Muted("Bạn đang viết trong Editor. Bấm Xong ở đó để đưa bài về đây."))
+        } else {
+            nodes.add(Muted("Nộp xong bài sẽ khóa và được chấm. Hạn cuối: hết Chủ nhật " + formatDisplayDate(weekEndOf(desk.s.viewWeek)) + "."))
+        }
+    }
+    if (desk.s.saveNote != "") { nodes.add(Muted(desk.s.saveNote)) }
+    return Card(title = "Bài viết tuần", children = nodes)
+}
+
+fun buildAutoCard(desk: WeeklyDesk): Widget {
+    val on = desk.s.autoLesson == "on" && desk.s.autoRemind == "on"
+    val partial = !on && (desk.s.autoLesson == "on" || desk.s.autoRemind == "on")
+    val busy = desk.s.autoPending > 0
+    val nodes: Widget[] = [
+        Switch(
+            id = "journal.weekly.auto",
+            label = "Tự soạn bài mới 7:00 thứ Hai, nhắc 9:00 thứ Bảy nếu chưa nộp",
+            checked = on,
+            onChange = { value -> desk.setAuto(value) }
+        )
+    ]
+    if (busy) { nodes.add(Muted("Đang hỏi máy chủ lịch...")) }
+    if (partial && !busy) { nodes.add(Muted("Mới bật được một trong hai lịch. Bật công tắc để thêm lịch còn thiếu.")) }
+    if (desk.s.autoNote != "") {
+        nodes.add(Alert(tone = Tone.WARN, title = "Chưa dùng được lịch tự động", message = desk.s.autoNote))
+        nodes.add(Row([Button(label = "Thử lại", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, disabled = busy, onClick = { desk.loadAuto() })], gap = 8))
+    }
+    nodes.add(Divider())
+    nodes.add(Input(
+        id = "journal.weekly.interests",
+        label = "Chủ đề bạn thích",
+        value = desk.s.interests,
+        placeholder = "Ví dụ: công nghệ, sức khỏe, du lịch",
+        onChange = { v -> desk.setInterests(v) }
+    ))
+    nodes.add(Input(
+        id = "journal.weekly.minWords",
+        label = "Số từ tối thiểu (50 - 1000)",
+        value = desk.s.minWordsInput,
+        onChange = { v -> desk.setMinWordsInput(v) }
+    ))
+    nodes.add(Row([
+        Button(id = "journal.weekly.saveSettings", label = "Lưu cài đặt", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, loading = desk.s.settingsSaving, disabled = desk.s.settingsSaving, onClick = { desk.saveSettings() })
+    ], gap = 8))
+    if (desk.s.settingsNote != "") { nodes.add(Muted(desk.s.settingsNote)) }
+    return Collapsible("Lịch tự động và cài đặt", nodes, defaultOpen = !on && !busy, subtitle = if (on) "Đang bật" else "")
+}
+
+fun buildHistoryCard(desk: WeeklyDesk): Widget {
+    if (desk.s.historyState == "") {
+        return Card(title = "Các tuần trước", children = [
+            Row([Button(id = "journal.weekly.history", label = "Xem các tuần trước", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { desk.loadHistory() })], gap = 8)
+        ])
+    }
+    if (desk.s.historyState == "loading") {
+        return Card(title = "Các tuần trước", children = [Skeleton(variant = "text", lines = 3)])
+    }
+    if (desk.s.historyState == "error") {
+        return Card(title = "Các tuần trước", children = [
+            Muted("Chưa tải được danh sách."),
+            Row([Button(label = "Thử lại", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { desk.loadHistory() })], gap = 8)
+        ])
+    }
+    val rows: Widget[] = []
+    var i: Int = 0
+    while (i < desk.s.history.size()) {
+        rows.add(historyRow(desk, desk.s.history[i]))
+        i = i + 1
+    }
+    if (rows.size() == 0) { rows.add(Muted("Chưa có tuần nào trước đó.")) }
+    return Card(title = "Các tuần trước", children = rows)
+}
+
+fun historyRow(desk: WeeklyDesk, row: WeekRow): Widget {
+    val week = row.week
+    var detail = if (row.title != "") row.title else "Tuần này không có bài viết"
+    if (row.status == "loading") { detail = "Đang tải..." }
+    if (row.status == "unknown") { detail = "Chưa đọc được bài viết" }
+    if (row.words > 0) { detail = detail + " · " + row.words.toString() + " từ" }
+    if (row.score >= 0.0) { detail = detail + " · " + formatScoreText(row.score) + " điểm" }
+    return Row([
+        Column([Text(weekRangeText(week)), Muted(detail)], gap = 2, modifier = Modifier(fill = 1)),
+        weekBadge(row.status),
+        Button(id = "journal.weekly.open." + week, label = "Xem", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { desk.openWeek(week) })
+    ], gap = 8)
+}
+
+/** Lời nhắc trên màn hình Hôm nay khi bài tuần chưa nộp. */
+fun buildWeeklyHint(desk: WeeklyDesk, onOpen: () -> Void): Widget[] {
+    val lesson = desk.s.lesson
+    if (lesson == null || desk.s.viewWeek != desk.s.currentWeek || desk.s.writingState != "ready" || desk.status() != "open") { return [] }
+    return [Card(title = "Bài học tuần này", subtitle = lesson.title, children = [
+        Row([
+            Muted("Nộp trước hết " + formatDisplayDate(weekEndOf(desk.s.currentWeek)), modifier = Modifier(fill = 1)),
+            Button(id = "journal.weekly.hint", label = "Xem bài", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = onOpen)
+        ], gap = 8)
+    ])]
+}
+
+fun buildWeeklyView(desk: WeeklyDesk, onSubmit: () -> Void): Widget {
+    val state = desk.s
+    val lesson = state.lesson
+    val isCurrent = state.viewWeek == state.currentWeek
+    val nodes: Widget[] = [
+        Row([
+            Column([
+                Title(if (isCurrent) "Bài học tuần này" else "Bài học tuần cũ", level = 1),
+                Muted(weekRangeText(state.viewWeek))
+            ], gap = 2, modifier = Modifier(fill = 1)),
+            weekBadge(if (state.writingState == "ready") desk.status() else if (state.writingState == "loading") "loading" else "unknown")
+        ], gap = 8)
+    ]
+    if (!isCurrent) {
+        nodes.add(Row([Button(id = "journal.weekly.back", label = "Về tuần này", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { desk.openWeek(desk.s.currentWeek) })], gap = 8))
+    }
+
+    if (state.leftover != "") {
+        nodes.add(Card(
+            title = "Bản viết chưa đưa vào bài",
+            subtitle = "Bài đã khóa nên bản này chỉ nằm trên máy. Hãy chép lại nếu bạn cần.",
+            children = [
+                TextArea(id = "journal.weekly.leftover", label = "Nội dung", value = state.leftover, rows = 6, readOnly = true, onChange = { v -> }),
+                Row([Button(id = "journal.weekly.dismiss", label = "Bỏ bản này", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { desk.dismissLeftover() })], gap = 8)
+            ]
+        ))
+    }
+    if (state.conflictJson != "") {
+        nodes.add(Card(
+            title = "Có hai bản khác nhau",
+            subtitle = "Bản trên đám mây được viết ở thiết bị khác. Chọn bản bạn muốn giữ.",
+            children = [Row([
+                Button(id = "journal.weekly.useCloud", label = "Dùng bản trên đám mây", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { desk.useCloud() }),
+                Button(id = "journal.weekly.keepMine", label = "Giữ bản đang viết", tone = ButtonTone.PRIMARY, size = ButtonSize.SM, onClick = { desk.keepMine() })
+            ], gap = 8)]
+        ))
+    }
+    if (state.writingState == "error") {
+        nodes.add(Alert(tone = Tone.WARN, title = "Chưa tải được bài viết", message = state.writingError))
+        nodes.add(Row([Button(label = "Tải lại", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { desk.reload() })], gap = 8))
+    }
+
+    if (lesson != null) {
+        for (card in buildLessonCards(desk, lesson)) { nodes.add(card) }
+        nodes.add(buildWritingCard(desk, lesson, onSubmit))
+        if (state.writing.status == "done" && !desk.isSubmitting()) {
+            nodes.add(buildReviewSection(
+                state.writing.review,
+                false,
+                state.reviewError,
+                state.reviewLoading,
+                -1,
+                true,
+                false,
+                { desk.requestReview() },
+                { }
+            ))
+        }
+    } else if (state.lessonState == "loading") {
+        nodes.add(Card(title = "Bài đọc", children = [Skeleton(variant = "text", lines = 5)]))
+    } else if (state.lessonState == "error") {
+        nodes.add(Alert(tone = Tone.ERROR, title = "Chưa tải được bài học", message = state.lessonError))
+        nodes.add(Row([Button(id = "journal.weekly.reload", label = "Thử lại", tone = ButtonTone.SECONDARY, onClick = { desk.reload() })], gap = 8))
+    } else {
+        val intro: Widget[] = [
+            Text(if (isCurrent) "Tuần này chưa có bài học." else "Tuần này không có bài học."),
+            Muted("Máy chủ tìm bài đọc trên mạng, AI chọn một bài và soạn từ vựng, cấu trúc, đề viết cho bạn.")
+        ]
+        if (isCurrent) {
+            intro.add(Row([
+                Button(id = "journal.weekly.compose", label = "Soạn bài tuần này", tone = ButtonTone.PRIMARY, loading = state.composing, disabled = state.composing, onClick = { desk.compose() }),
+                Button(id = "journal.weekly.reload", label = "Làm mới", tone = ButtonTone.SECONDARY, onClick = { desk.reload() })
+            ], gap = 8))
+        }
+        if (state.composing) { intro.add(Muted("Đang soạn, thường mất một đến hai phút. Bạn có thể đóng app, bài xong sẽ có thông báo.")) }
+        if (state.composeNote != "") { intro.add(Alert(tone = Tone.WARN, title = "Chưa có bài", message = state.composeNote)) }
+        nodes.add(Card(title = "Bài đọc", children = intro))
+    }
+
+    nodes.add(buildAutoCard(desk))
+    nodes.add(buildHistoryCard(desk))
+    return Column(nodes, gap = 12)
+}

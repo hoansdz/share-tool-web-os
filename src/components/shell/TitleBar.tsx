@@ -107,13 +107,10 @@ export const TitleBar = memo(function TitleBar({
       }}
       onContextMenu={openWindowMenu}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2 pr-2">
+      <div className={cn("flex min-w-0 flex-1 items-center gap-2 pr-2", !active && "opacity-55")}>
         <AppIcon icon={icon} accent={accent} className="size-4 shrink-0 rounded-[4px]" />
         <span
-          className={cn(
-            "truncate text-[12px] font-semibold tracking-tight",
-            active ? "text-[var(--os-fg)]" : "text-[var(--os-muted)]",
-          )}
+          className="truncate text-[12px] font-semibold tracking-tight text-[var(--os-fg)]"
         >
           {displayTitle}
         </span>

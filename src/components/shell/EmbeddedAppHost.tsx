@@ -30,7 +30,7 @@ class EmbeddedErrorBoundary extends Component<EmbeddedErrorBoundaryProps, Embedd
   render(): ReactNode {
     if (!this.state.error) return this.props.children;
     return (
-      <div className="flex h-full flex-col items-start gap-2 overflow-auto p-4 text-xs text-[#9f1239]">
+      <div className="flex h-full flex-col items-start gap-2 os-scroll overflow-auto p-4 text-xs text-[#9f1239]">
         <div className="font-semibold">Giao diện xem trước gặp lỗi khi kết xuất</div>
         <pre className="w-full whitespace-pre-wrap break-words rounded-md border border-[#fb7185]/30 bg-[#fff1f2] p-2 font-mono text-[11px]">
           {this.state.error.message}

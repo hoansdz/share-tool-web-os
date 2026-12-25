@@ -29,6 +29,8 @@ type Options struct {
 	TimeoutSeconds  int    `json:"timeoutSeconds,omitempty"`
 	FollowRedirects bool   `json:"followRedirects,omitempty"`
 	MaxBytes        int64  `json:"maxBytes,omitempty"`
+	// IncludeBody returns up to MaxBytes of a text response; binary types are never returned.
+	IncludeBody bool `json:"includeBody,omitempty"`
 	// AllowPrivateHosts is strictly for controlled unit tests using httptest.Server.
 	// It is never exposed through RPC arguments or Autolang scripts.
 	AllowPrivateHosts bool `json:"-"`
@@ -46,6 +48,8 @@ type Response struct {
 	Headers       map[string]string `json:"headers,omitempty"`
 	ErrorType     string            `json:"errorType"`
 	Error         string            `json:"error"`
+	Body          string            `json:"body,omitempty"`
+	Truncated     bool              `json:"truncated,omitempty"`
 }
 
 // Client executes SSRF-guarded HTTP GET/HEAD requests on the Scheduler server.
@@ -193,8 +197,35 @@ func (c *Client) Do(ctx context.Context, opts Options) Response {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	// Drain up to maxBytes so body size is bounded and never stored in memory.
-	readBytes, _ := io.Copy(io.Discard, io.LimitReader(resp.Body, maxBytes))
+	var body string
+	var truncated bool
+	var readBytes int64
+	if opts.IncludeBody {
+		if !isTextContentType(resp.Header.Get("Content-Type")) {
+			return Response{
+				StatusCode: resp.StatusCode,
+				StatusText: resp.Status,
+				DurationMs: durationMs,
+				ErrorType:  "UNSUPPORTED_CONTENT",
+				Error:      "Nội dung trả về không phải văn bản",
+			}
+		}
+		// One extra byte tells a body that ends exactly at the limit from one that was cut.
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+		if readErr != nil {
+			errType, errMsg := classifyError(reqCtx, readErr)
+			return Response{StatusCode: resp.StatusCode, DurationMs: durationMs, ErrorType: errType, Error: errMsg}
+		}
+		if int64(len(raw)) > maxBytes {
+			raw = raw[:maxBytes]
+			truncated = true
+		}
+		body = strings.ToValidUTF8(string(raw), "")
+		readBytes = int64(len(raw))
+	} else {
+		// Drain up to maxBytes so body size is bounded and never stored in memory.
+		readBytes, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBytes))
+	}
 	contentLen := resp.ContentLength
 	if contentLen < 0 {
 		contentLen = readBytes
@@ -228,7 +259,15 @@ func (c *Client) Do(ctx context.Context, opts Options) Response {
 		Headers:       selectedHeaders,
 		ErrorType:     "",
 		Error:         "",
+		Body:          body,
+		Truncated:     truncated,
 	}
+}
+
+func isTextContentType(contentType string) bool {
+	kind, _, _ := strings.Cut(strings.ToLower(contentType), ";")
+	kind = strings.TrimSpace(kind)
+	return strings.HasPrefix(kind, "text/") || strings.HasSuffix(kind, "json") || strings.HasSuffix(kind, "xml")
 }
 
 // MarshalResponse serializes a Response to compact JSON string.

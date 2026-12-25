@@ -241,7 +241,7 @@ export function StudioResourcesPanel({ projectId }: StudioResourcesPanelProps) {
       )}
 
       {tab === "files" && (
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto">
+        <div className="flex min-h-0 flex-1 flex-col gap-2 os-scroll overflow-auto">
           {files.length === 0 && !loading && !error && (
             <div className="py-6 text-center text-muted-foreground">Chưa có tệp nào trên Cloud Storage.</div>
           )}
@@ -275,7 +275,7 @@ export function StudioResourcesPanel({ projectId }: StudioResourcesPanelProps) {
           {previewText && (
             <div className="mt-2 rounded border border-border bg-muted/40 p-2">
               <div className="mb-1 font-medium">{previewText.path}</div>
-              <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[11px]">
+              <pre className="max-h-40 os-scroll overflow-auto whitespace-pre-wrap font-mono text-[11px]">
                 {previewText.content}
               </pre>
             </div>
@@ -284,7 +284,7 @@ export function StudioResourcesPanel({ projectId }: StudioResourcesPanelProps) {
       )}
 
       {tab === "variables" && (
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto">
+        <div className="flex min-h-0 flex-1 flex-col gap-2 os-scroll overflow-auto">
           <div className="flex flex-wrap items-center gap-1.5">
             <input
               type="text"
@@ -347,7 +347,7 @@ export function StudioResourcesPanel({ projectId }: StudioResourcesPanelProps) {
       )}
 
       {tab === "cache" && (
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto">
+        <div className="flex min-h-0 flex-1 flex-col gap-2 os-scroll overflow-auto">
           <div className="flex items-center justify-between text-muted-foreground">
             <span>
               {cacheUsage

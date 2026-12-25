@@ -209,13 +209,13 @@ function entryJson(status: string, text: string, minWords = 80, date = "2026-12-
 }
 
 describe("Journal remindJournal schedule", () => {
-  it("builds with exactly remindJournal and permissions [cloud.read, notify]", async () => {
+  it("builds remindJournal with permissions [cloud.read, notify]", async () => {
     const files = loadJournalFiles();
     const build = await buildProjectSchedules(files);
     expect(build.diagnostics, JSON.stringify(build.diagnostics, null, 2)).toEqual([]);
     expect(build.ok).toBe(true);
-    expect(build.discovery.schedules.map((s) => s.name)).toEqual(["remindJournal"]);
-    const manifest = build.discovery.schedules[0].manifest!;
+    const remind = build.discovery.schedules.find((s) => s.name === "remindJournal");
+    const manifest = remind!.manifest!;
     expect(manifest.permissions).toEqual(["cloud.read", "notify"]);
     expect(manifest.execution).toMatchObject({
       maxTasks: 1,
