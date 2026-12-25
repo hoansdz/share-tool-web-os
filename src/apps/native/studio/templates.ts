@@ -1017,10 +1017,10 @@ class CalculatorApp extends Application {
                 val baseMs = OsTime.now()
                 var idx: Int = 0
                 for (line in savedHist.split("\\n")) {
-                    val eqIdx = line.indexOf(" = ")
-                    if (eqIdx > 0) {
-                        val ePart = line.substring(0, eqIdx)
-                        val rPart = line.substring(eqIdx + 3, line.length())
+                    val eqParts = line.split(" = ")
+                    if (eqParts.size() > 1 && eqParts[0] != "") {
+                        val ePart = eqParts[0]
+                        val rPart = line.substring(ePart.length() + 3, line.length())
                         val hid = "mig-" + idx.toString()
                         val item = CalcHistoryItem(hid, ePart, rPart, "Cơ bản", OsTime.local(), baseMs - idx * 1000)
                         val itemJson: Json = item

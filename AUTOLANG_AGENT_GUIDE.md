@@ -287,6 +287,8 @@ Các quy tắc dưới đây đã kiểm chứng trên `autolang-compiler` 0.0.3
 
 ---
 
+- **Không trộn `indexOf`/`lastIndexOf` với `substring`/`s[i]` trên chữ ngoài ASCII**: hai hàm đầu trả vị trí theo byte UTF-8, còn `substring`, `s[i]` và `length()` tính theo ký tự. Với tiếng Việt, `“ ”` hay `–`, vị trí bị lệch: cắt sai chuỗi, thậm chí lặp vô hạn trong `while`. Dùng `split`, `replace` (thay mọi chỗ khớp), `contains`, `startsWith`, `endsWith`. Chỉ dùng `indexOf` khi chắc chắn chuỗi là ASCII.
+
 ## 6. Quy trình kiểm tra & Giao tiếp công cụ (MCP / HTTP / CLI)
 
 ### 6.1. Điểm kiểm tra biên dịch HTTP trong WebOS (`/api/autolang/compile-all`)

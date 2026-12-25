@@ -501,6 +501,32 @@ describe("Journal weekly schedules", () => {
     expect(res.notifications[0].body).toContain("Tuần này chưa tìm được bài trên mạng, chủ đề do AI chọn.");
   }, 30000);
 
+  it("reads pages with non-ASCII text and repeated spaces from both sources", async () => {
+    const filler = "Phở – a “noodle soup” – is eaten  in   Hà Nội\n\nand many   other cities, often for breakfast. ";
+    const item = (n: number) =>
+      `<item><title><![CDATA[Café  culture – part ${n}]]></title><description>Why cafés  matter &amp; how “slow” mornings <b>help</b> people – a story with enough detail to write about.</description><link>https://www.npr.org/story-${n}?ft=1&amp;f=2</link></item>`;
+    const res = await runSchedule({
+      script: "weeklyLesson",
+      nowIso: "2026-12-21T00:00:00.000Z",
+      input: { time: "07:00" },
+      httpGetText: (url) =>
+        url.includes("simple.wikipedia.org")
+          ? httpOk(wikiJson([{ title: "Phở", extract: filler.repeat(20), fullurl: "https://simple.wikipedia.org/wiki/Ph%E1%BB%9F" }]))
+          : httpOk(`<rss><channel><title>NPR – “Science”</title>${item(1)}${item(2)}</channel></rss>`),
+      aiAskJson: () => JSON.stringify(validAiLesson({ pick: "C3" })),
+    });
+
+    expect(res.runtimeError).toBeNull();
+    const prompt = res.aiCalls[0].prompt;
+    expect(prompt).toContain("[C1] (Wikipedia (Simple English)) Phở\nPhở – a “noodle soup” – is eaten in Hà Nội and many other cities");
+    expect(prompt).toContain(
+      "[C2] (NPR) Café culture – part 1\nWhy cafés matter & how “slow” mornings help people – a story with enough detail to write about.",
+    );
+    const saved = JSON.parse(res.cloud.get("lessons/2026-12-21.json")!);
+    expect(saved.sourceTitle).toBe("Café culture – part 2");
+    expect(saved.sourceUrl).toBe("https://www.npr.org/story-2");
+  }, 30000);
+
   it("does not retry fetching during trial run", async () => {
     const res = await runSchedule({
       script: "weeklyLesson",

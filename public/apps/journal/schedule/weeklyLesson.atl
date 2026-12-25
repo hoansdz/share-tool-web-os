@@ -115,80 +115,59 @@ fun encodeSpaces(raw: String): String {
     return out
 }
 
-fun replaceAllLiteral(text: String, needle: String, replacement: String): String {
-    if (needle == "") { return text }
-    var out: String = ""
-    var pos: Int = 0
-    val nLen: Int = needle.length()
-    var found: Int = text.indexOf(needle, pos)
-    while (found >= 0) {
-        out = out + text.substring(pos, found) + replacement
-        pos = found + nLen
-        found = text.indexOf(needle, pos)
-    }
-    if (pos == 0) { return text }
-    return out + text.substring(pos, text.length())
+// indexOf trả vị trí theo byte còn substring cắt theo ký tự, nên với chữ ngoài ASCII
+// hai hàm này lệch nhau. Mọi bước tách chuỗi ở đây chỉ dùng split và replace.
+fun textBefore(text: String, marker: String): String {
+    val parts: String[] = text.split(marker)
+    if (parts.length() == 0) { return "" }
+    return parts[0]
+}
+
+fun textAfter(text: String, marker: String): String {
+    val from: Int = textBefore(text, marker).length() + marker.length()
+    if (from >= text.length()) { return "" }
+    return text.substring(from, text.length())
 }
 
 fun stripCdata(raw: String): String {
-    var s: String = raw.trim()
+    val s: String = raw.trim()
     val startTag: String = "<![CDATA["
-    val endTag: String = "]]>"
-    if (s.startsWith(startTag)) {
-        val closeIdx: Int = s.indexOf(endTag)
-        if (closeIdx >= startTag.length()) {
-            s = s.substring(startTag.length(), closeIdx)
-        } else {
-            s = s.substring(startTag.length(), s.length())
-        }
-    }
-    return s.trim()
+    if (!s.startsWith(startTag)) { return s }
+    return textBefore(textAfter(s, startTag), "]]>").trim()
 }
 
 fun decodeHtmlEntities(raw: String): String {
     var s: String = raw
-    s = replaceAllLiteral(s, "&lt;", "<")
-    s = replaceAllLiteral(s, "&gt;", ">")
-    s = replaceAllLiteral(s, "&quot;", "\"")
-    s = replaceAllLiteral(s, "&#39;", "'")
-    s = replaceAllLiteral(s, "&apos;", "'")
+    s = s.replace("&lt;", "<")
+    s = s.replace("&gt;", ">")
+    s = s.replace("&quot;", "\"")
+    s = s.replace("&#39;", "'")
+    s = s.replace("&apos;", "'")
     // Giải mã &amp; sau cùng để tránh giải mã kép kiểu &amp;lt; thành <.
-    s = replaceAllLiteral(s, "&amp;", "&")
+    s = s.replace("&amp;", "&")
     return s
 }
 
 fun stripHtmlTags(raw: String): String {
+    val parts: String[] = raw.split("<")
     var out: String = ""
-    var pos: Int = 0
-    val total: Int = raw.length()
-    while (pos < total) {
-        val openIdx: Int = raw.indexOf("<", pos)
-        if (openIdx < 0) {
-            out = out + raw.substring(pos, total)
-            pos = total
-        } else {
-            if (openIdx > pos) {
-                out = out + raw.substring(pos, openIdx)
-            }
-            val closeIdx: Int = raw.indexOf(">", openIdx + 1)
-            if (closeIdx < 0) {
-                pos = total
-            } else {
-                out = out + " "
-                pos = closeIdx + 1
-            }
+    var i: Int = 0
+    while (i < parts.length()) {
+        val part: String = parts[i]
+        if (i == 0) {
+            out = part
+        } else if (part.contains(">")) {
+            out = out + " " + textAfter(part, ">")
         }
+        i = i + 1
     }
     return out
 }
 
 fun normalizeWhitespace(raw: String): String {
-    var s: String = replaceAllLiteral(raw, "\r", " ")
-    s = replaceAllLiteral(s, "\n", " ")
-    s = replaceAllLiteral(s, "\t", " ")
-    var out: String = s.trim()
-    while (out.indexOf("  ") >= 0) {
-        out = replaceAllLiteral(out, "  ", " ")
+    var out: String = raw.replace("\r", " ").replace("\n", " ").replace("\t", " ").trim()
+    while (out.contains("  ")) {
+        out = out.replace("  ", " ")
     }
     return out
 }
@@ -201,38 +180,27 @@ fun cleanText(raw: String): String {
 }
 
 fun extractTagValue(block: String, tagName: String): String {
-    val openPrefix: String = "<" + tagName
     val closeTag: String = "</" + tagName + ">"
-    var searchFrom: Int = 0
-    while (searchFrom < block.length()) {
-        val startIdx: Int = block.indexOf(openPrefix, searchFrom)
-        if (startIdx < 0) { return "" }
-        val afterName: Int = startIdx + openPrefix.length()
-        if (afterName >= block.length()) { return "" }
-        val boundary: Char = block[afterName]
-        if (boundary == '>' || boundary == ' ' || boundary == '\t' || boundary == '\n' || boundary == '\r' || boundary == '/') {
-            val openEnd: Int = block.indexOf(">", afterName)
-            if (openEnd < 0) { return "" }
-            if (block[openEnd - 1] == '/') {
-                searchFrom = openEnd + 1
-            } else {
-                val closeIdx: Int = block.indexOf(closeTag, openEnd + 1)
-                if (closeIdx < 0) { return "" }
-                return block.substring(openEnd + 1, closeIdx)
+    val parts: String[] = block.split("<" + tagName)
+    var i: Int = 1
+    while (i < parts.length()) {
+        val part: String = parts[i]
+        if (part.length() > 0 && part.contains(">")) {
+            val boundary: Char = part[0]
+            if (boundary == '>' || boundary == ' ' || boundary == '\t' || boundary == '\n' || boundary == '\r' || boundary == '/') {
+                if (!textBefore(part, ">").endsWith("/")) {
+                    if (!part.contains(closeTag)) { return "" }
+                    return textBefore(textAfter(part, ">"), closeTag)
+                }
             }
-        } else {
-            searchFrom = afterName
         }
+        i = i + 1
     }
     return ""
 }
 
 fun stripUrlQuery(url: String): String {
-    val qIdx: Int = url.indexOf("?")
-    if (qIdx >= 0) {
-        return url.substring(0, qIdx).trim()
-    }
-    return url.trim()
+    return textBefore(url, "?").trim()
 }
 
 fun loadSettings(): LessonSettings {
@@ -367,17 +335,14 @@ fun fetchNprRss(candidates: Array<Candidate>, seenUrls: String[], seenTitles: St
         val body: String = resp.body ?: ""
         if (body.trim() == "") { return }
 
-        var pos: Int = 0
-        var count: Int = 0
-        while (count < 6 && candidates.length() < 12) {
-            val itemStart: Int = body.indexOf("<item", pos)
-            if (itemStart < 0) { break }
-            val openEnd: Int = body.indexOf(">", itemStart + 5)
-            if (openEnd < 0) { break }
-            val itemEnd: Int = body.indexOf("</item>", openEnd + 1)
-            if (itemEnd < 0) { break }
+        val parts: String[] = body.split("<item")
+        var index: Int = 1
+        while (index < parts.length() && index <= 6 && candidates.length() < 12) {
+            val part: String = parts[index]
+            index = index + 1
+            if (!part.contains("</item>")) { break }
 
-            val itemBlock: String = body.substring(openEnd + 1, itemEnd)
+            val itemBlock: String = textBefore(textAfter(part, ">"), "</item>")
             val title: String = cleanText(extractTagValue(itemBlock, "title"))
             val desc: String = cleanText(extractTagValue(itemBlock, "description"))
             val rawLink: String = decodeHtmlEntities(stripCdata(extractTagValue(itemBlock, "link")))
@@ -393,8 +358,6 @@ fun fetchNprRss(candidates: Array<Candidate>, seenUrls: String[], seenTitles: St
                 desc,
                 "https://www.npr.org/"
             )
-            count = count + 1
-            pos = itemEnd + 7
         }
     } catch (e) {
         OsTask.log("Bỏ qua nguồn NPR RSS: " + e.message)
