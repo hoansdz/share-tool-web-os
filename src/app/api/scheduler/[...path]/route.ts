@@ -108,12 +108,13 @@ async function proxyRequest(
       console.warn(`[scheduler-proxy] 503 ${routeLabel}: missing SCHEDULER_OWNER_ID or auth client`);
       return jsonNoStore({ error: "Scheduler owner not configured" }, 503);
     }
-    const { data, error } = await client.auth.getUser();
-    if (error || !data.user) {
+    // Checks the token's signature here instead of asking the Auth server on every request.
+    const { data, error } = await client.auth.getClaims();
+    if (error || !data?.claims.sub) {
       console.warn(`[scheduler-proxy] 401 ${routeLabel}: sign in required`);
       return jsonNoStore({ error: "Sign in required" }, 401);
     }
-    if (data.user.id !== owner) {
+    if (data.claims.sub !== owner) {
       console.warn(`[scheduler-proxy] 403 ${routeLabel}: user does not match SCHEDULER_OWNER_ID`);
       return jsonNoStore({ error: "Forbidden" }, 403);
     }

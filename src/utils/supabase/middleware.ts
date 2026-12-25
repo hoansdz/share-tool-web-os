@@ -38,7 +38,9 @@ export async function updateSession(request: NextRequest) {
   });
 
   try {
-    await supabase.auth.getUser();
+    // Refreshes an expiring session, then checks the token's signature locally. It runs on
+    // every request, so it must not ask the Auth server each time like getUser() does.
+    await supabase.auth.getClaims();
   } catch {
     /* keep shell responsive even if upstream auth is temporarily unreachable */
   }

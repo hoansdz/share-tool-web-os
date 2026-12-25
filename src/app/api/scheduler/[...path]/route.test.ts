@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const mockGetUser = vi.fn();
+const mockGetClaims = vi.fn();
 vi.mock("@/utils/supabase/server", () => ({
   createClient: async () => ({
     auth: {
-      getUser: mockGetUser,
+      getClaims: mockGetClaims,
     },
   }),
 }));
@@ -34,13 +34,13 @@ describe("/api/scheduler/[...path] notify proxy", () => {
     vi.stubEnv("SCHEDULER_BASE_URL", "https://scheduler.example");
     vi.stubEnv("SCHEDULER_API_TOKEN", "secret-token");
     vi.stubEnv("SCHEDULER_OWNER_ID", ownerId);
-    mockGetUser.mockResolvedValue({ data: { user: { id: ownerId } }, error: null });
+    mockGetClaims.mockResolvedValue({ data: { claims: { sub: ownerId } }, error: null });
   });
 
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
-    mockGetUser.mockReset();
+    mockGetClaims.mockReset();
   });
 
   it("allows only listed method/path pairs under v1/notify", async () => {
@@ -133,12 +133,12 @@ describe("/api/scheduler/[...path] notify proxy", () => {
   });
 
   it("returns private, no-store on auth and upstream errors", async () => {
-    mockGetUser.mockResolvedValue({ data: { user: null }, error: null });
+    mockGetClaims.mockResolvedValue({ data: null, error: null });
     const unauth = await GET(makeReq("v1/notify/config"), makeCtx("v1/notify/config"));
     expect(unauth.status).toBe(401);
     expect(unauth.headers.get("cache-control")).toBe("private, no-store");
 
-    mockGetUser.mockResolvedValue({ data: { user: { id: "other-user" } }, error: null });
+    mockGetClaims.mockResolvedValue({ data: { claims: { sub: "other-user" } }, error: null });
     const forbidden = await GET(makeReq("v1/notify/config"), makeCtx("v1/notify/config"));
     expect(forbidden.status).toBe(403);
     expect(forbidden.headers.get("cache-control")).toBe("private, no-store");

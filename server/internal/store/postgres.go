@@ -460,7 +460,7 @@ func (p *PostgresStore) CreateTask(in CreateTaskInput) (*TaskSummary, bool, erro
 			onDup = script.Manifest.Execution.OnDuplicate
 		}
 		if onDup == "returnExisting" {
-			sum, ok := p.getTaskTx(tx, in.OwnerID, existingID)
+			sum, ok := getTask(tx, in.OwnerID, existingID)
 			if ok {
 				return sum, true, nil
 			}
@@ -528,25 +528,37 @@ func (p *PostgresStore) CreateTask(in CreateTaskInput) (*TaskSummary, bool, erro
 		}
 	}
 
-	sum, _ := p.getTaskTx(tx, in.OwnerID, taskID)
+	sum, _ := getTask(tx, in.OwnerID, taskID)
 	if err := tx.Commit(); err != nil {
 		return nil, false, err
 	}
 	return sum, false, nil
 }
 
-func (p *PostgresStore) getTaskTx(tx *sql.Tx, ownerID, taskID string) (*TaskSummary, bool) {
+// taskSummarySelect reads each task together with its latest run, so listing tasks costs
+// one round trip however many tasks there are.
+const taskSummarySelect = `SELECT t.id, t.project_id, t.script_name, t.task_name, t.deployment_id, t.enabled, t.trigger_type,
+		t.next_run_at, t.created_at, t.updated_at, t.input::text, t.trigger_config::text,
+		r.id, r.status, r.progress, r.message, r.error, r.attempt
+	 FROM scheduler_tasks t
+	 LEFT JOIN LATERAL (
+		SELECT id, status, progress, message, error, attempt
+		FROM scheduler_runs WHERE task_id=t.id ORDER BY created_at DESC LIMIT 1
+	 ) r ON TRUE`
+
+func scanTaskSummary(row interface{ Scan(dest ...any) error }) (*TaskSummary, error) {
 	var sum TaskSummary
 	var nextRun sql.NullTime
 	var createdAt, updatedAt time.Time
 	var inputRaw, triggerRaw sql.NullString
-	err := tx.QueryRow(
-		`SELECT id, project_id, script_name, task_name, deployment_id, enabled, trigger_type, next_run_at, created_at, updated_at, input::text, trigger_config::text
-		 FROM scheduler_tasks WHERE id=$1 AND owner_id=$2`,
-		taskID, ownerID,
-	).Scan(&sum.ID, &sum.ProjectID, &sum.ScriptName, &sum.TaskName, &sum.DeploymentID, &sum.Enabled, &sum.TriggerType, &nextRun, &createdAt, &updatedAt, &inputRaw, &triggerRaw)
-	if err != nil {
-		return nil, false
+	var runID, status, msg, errText sql.NullString
+	var progress, attempt sql.NullInt64
+	if err := row.Scan(
+		&sum.ID, &sum.ProjectID, &sum.ScriptName, &sum.TaskName, &sum.DeploymentID, &sum.Enabled, &sum.TriggerType,
+		&nextRun, &createdAt, &updatedAt, &inputRaw, &triggerRaw,
+		&runID, &status, &progress, &msg, &errText, &attempt,
+	); err != nil {
+		return nil, err
 	}
 	if inputRaw.Valid {
 		_ = json.Unmarshal([]byte(inputRaw.String), &sum.Input)
@@ -564,72 +576,55 @@ func (p *PostgresStore) getTaskTx(tx *sql.Tx, ownerID, taskID string) (*TaskSumm
 		v := nextRun.Time.UTC().Format(time.RFC3339)
 		sum.NextRunAt = &v
 	}
-	var runID, status, msg string
-	var errText sql.NullString
-	var progress, attempt int
-	if err := tx.QueryRow(
-		`SELECT id, status, progress, message, error, attempt
-		 FROM scheduler_runs WHERE task_id=$1 ORDER BY created_at DESC LIMIT 1`,
-		taskID,
-	).Scan(&runID, &status, &progress, &msg, &errText, &attempt); err == nil {
-		sum.RunID = runID
-		sum.Status = RunStatus(status)
-		sum.Progress = progress
-		sum.Message = msg
-		sum.Attempt = attempt
-		if errText.Valid {
-			sum.Error = errText.String
-		}
+	if runID.Valid {
+		sum.RunID = runID.String
+		sum.Status = RunStatus(status.String)
+		sum.Progress = int(progress.Int64)
+		sum.Message = msg.String
+		sum.Attempt = int(attempt.Int64)
+		sum.Error = errText.String
 	}
-	return &sum, true
+	return &sum, nil
+}
+
+// getTask reads one task from the pool or from inside a transaction.
+func getTask(q interface {
+	QueryRow(query string, args ...any) *sql.Row
+}, ownerID, taskID string) (*TaskSummary, bool) {
+	sum, err := scanTaskSummary(q.QueryRow(taskSummarySelect+` WHERE t.id=$1 AND t.owner_id=$2`, taskID, ownerID))
+	return sum, err == nil
 }
 
 func (p *PostgresStore) ListTasks(ownerID, projectID, scriptName string, status RunStatus) []*TaskSummary {
-	query := `SELECT id FROM scheduler_tasks WHERE owner_id=$1`
+	query := taskSummarySelect + ` WHERE t.owner_id=$1`
 	args := []any{ownerID}
-	idx := 2
 	if projectID != "" {
-		query += fmt.Sprintf(" AND project_id=$%d", idx)
 		args = append(args, projectID)
-		idx++
+		query += fmt.Sprintf(" AND t.project_id=$%d", len(args))
 	}
 	if scriptName != "" {
-		query += fmt.Sprintf(" AND script_name=$%d", idx)
 		args = append(args, scriptName)
+		query += fmt.Sprintf(" AND t.script_name=$%d", len(args))
 	}
-	query += " ORDER BY created_at DESC"
+	query += " ORDER BY t.created_at DESC"
+	out := make([]*TaskSummary, 0)
 	rows, err := p.db.Query(query, args...)
 	if err != nil {
-		return []*TaskSummary{}
+		return out
 	}
 	defer rows.Close()
-
-	ids := make([]string, 0)
 	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
+		sum, err := scanTaskSummary(rows)
+		if err != nil || (status != "" && sum.Status != status) {
+			continue
 		}
-	}
-	out := make([]*TaskSummary, 0, len(ids))
-	for _, id := range ids {
-		if sum, ok := p.GetTask(ownerID, id); ok {
-			if status != "" && sum.Status != status {
-				continue
-			}
-			out = append(out, sum)
-		}
+		out = append(out, sum)
 	}
 	return out
 }
 
 func (p *PostgresStore) GetTask(ownerID, taskID string) (*TaskSummary, bool) {
-	tx, err := p.db.Begin()
-	if err != nil {
-		return nil, false
-	}
-	defer func() { _ = tx.Rollback() }()
-	return p.getTaskTx(tx, ownerID, taskID)
+	return getTask(p.db, ownerID, taskID)
 }
 
 func (p *PostgresStore) DeleteTask(ownerID, taskID string) bool {
@@ -679,7 +674,7 @@ func (p *PostgresStore) CancelTask(ownerID, taskID string) (*TaskSummary, bool) 
 		taskID,
 	)
 	_, _ = tx.Exec(`UPDATE scheduler_tasks SET updated_at=NOW() WHERE id=$1`, taskID)
-	sum, ok := p.getTaskTx(tx, ownerID, taskID)
+	sum, ok := getTask(tx, ownerID, taskID)
 	_ = tx.Commit()
 	return sum, ok
 }
@@ -718,7 +713,7 @@ func (p *PostgresStore) RestartTask(ownerID, taskID string) (*TaskSummary, error
 		return nil, err
 	}
 	_, _ = tx.Exec(`UPDATE scheduler_tasks SET updated_at=NOW() WHERE id=$1`, taskID)
-	sum, _ := p.getTaskTx(tx, ownerID, taskID)
+	sum, _ := getTask(tx, ownerID, taskID)
 	return sum, tx.Commit()
 }
 
@@ -752,7 +747,7 @@ func (p *PostgresStore) SetTaskEnabled(ownerID, taskID string, enabled bool) (*T
 	); err != nil {
 		return nil, false
 	}
-	sum, ok := p.getTaskTx(tx, ownerID, taskID)
+	sum, ok := getTask(tx, ownerID, taskID)
 	if !ok || tx.Commit() != nil {
 		return nil, false
 	}

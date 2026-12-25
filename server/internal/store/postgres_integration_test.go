@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -379,6 +380,23 @@ func runSharedBehaviorSuite(t *testing.T, st Store, label string) {
 		}
 		queued := start("keep", "queued")
 		dropped := start("drop", "queued")
+
+		// A list must say exactly what reading each task one by one says.
+		listed := st.ListTasks("u-rep", "p-rep", "", "")
+		if len(listed) != 3 {
+			t.Fatalf("listed %d tasks, want 3", len(listed))
+		}
+		for _, task := range listed {
+			if one, ok := st.GetTask("u-rep", task.ID); !ok || task.RunID == "" || !reflect.DeepEqual(one, task) {
+				t.Fatalf("list and single read differ:\nlist=%+v\nread=%+v", task, one)
+			}
+		}
+		if got := st.ListTasks("u-rep", "p-rep", "keep", StatusCompleted); len(got) != 1 || got[0].RunID != done.RunID {
+			t.Fatalf("filter by script and status: %+v", got)
+		}
+		if got := st.ListTasks("someone-else", "", "", ""); len(got) != 0 {
+			t.Fatalf("listed another owner's tasks: %+v", got)
+		}
 
 		v2 := deploy(map[string]string{"keep": "v2"})
 		if v2.Version != v1.Version+1 {
