@@ -1635,8 +1635,10 @@ describe("Bài học tuần (journal)", () => {
   it("locks the week after Sunday and refuses a submit that crosses midnight", async () => {
     const h = await open();
     await h.dispatch("change", "journal.weekly.text", wordsOf(60));
-    vi.setSystemTime(new Date("2026-12-27T17:00:30.000Z"));
-    h.setServerClockUtc("2026-12-27T17:00:30.000Z");
+    // The app counts days in the device time zone, so use local midnight (CI runs in UTC).
+    const monday = new Date(2026, 11, 28, 0, 0, 30);
+    vi.setSystemTime(monday);
+    h.setServerClockUtc(monday.toISOString());
     await h.dispatch("click", "journal.weekly.submit");
     expect(h.aiCalls).toHaveLength(0);
     expect(saved(h)).toMatchObject({ status: "draft", text: wordsOf(60) });
