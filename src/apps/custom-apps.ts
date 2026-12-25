@@ -23,6 +23,17 @@ export interface ProjectNode {
   children?: ProjectNode[];
 }
 
+/**
+ * A save removes the folder and writes it back file by file, so a load in between would run
+ * half a package. Loads share the lock, saves and removals hold it alone, in every open tab.
+ * Never nest these calls for one app: the inner one would wait for the outer one forever.
+ */
+function withAppLock<T>(appId: string, mode: LockMode, run: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (!locks) return run();
+  return locks.request(`webos-app:${osFs.getUserScope()}:${appId}`, { mode }, run) as Promise<T>;
+}
+
 async function ensureDirRecursive(targetDir: string): Promise<void> {
   const segments = targetDir.split("/").filter(Boolean);
   let current = "";
@@ -177,7 +188,14 @@ export async function listInvalidApps(): Promise<{ name: string; reason: string 
   return invalid;
 }
 
-export async function loadCustomApp(
+export function loadCustomApp(
+  appId: string,
+  options?: { strict?: boolean },
+): Promise<CustomAppPackage | null> {
+  return withAppLock(appId, "shared", () => readCustomApp(appId, options));
+}
+
+async function readCustomApp(
   appId: string,
   options?: { strict?: boolean },
 ): Promise<CustomAppPackage | null> {
@@ -212,6 +230,15 @@ export async function saveCustomApp(
   if (manifest.engine === "native") {
     throw new Error("Ứng dụng tùy chỉnh chỉ hỗ trợ engine quickjs hoặc autolang");
   }
+  return withAppLock(manifest.id, "exclusive", () => writeCustomApp(manifest, source, extraFiles, options));
+}
+
+async function writeCustomApp(
+  manifest: ToolManifest,
+  source: string,
+  extraFiles: Record<string, string>,
+  options?: { replace?: boolean; templateHash?: string; source?: string },
+): Promise<ToolManifest> {
   const dir = joinPath(CUSTOM_APPS_DIR, manifest.id);
   if (options?.replace && (await osFs.exists(dir))) {
     await osFs.remove(dir, { recursive: true });
@@ -244,8 +271,8 @@ export async function saveCustomApp(
 
 export async function removeCustomApp(appId: string): Promise<void> {
   const dir = joinPath(CUSTOM_APPS_DIR, appId);
-  if (await osFs.exists(dir)) {
-    await osFs.remove(dir, { recursive: true });
-  }
+  await withAppLock(appId, "exclusive", async () => {
+    if (await osFs.exists(dir)) await osFs.remove(dir, { recursive: true });
+  });
   await removeInstall(appId, osFs.getUserScope());
 }

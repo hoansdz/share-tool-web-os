@@ -21,6 +21,7 @@ API:
 - `nativeManifest(descriptor)` — manifest tin cậy cho app native.
 - `loadManifest(appId)` — validate + kiểm tra `manifest.id === appId`.
 - `loadApp(appId)` — trả `{ manifest, source }`.
+- `loadCustomApp` / `saveCustomApp` / `removeCustomApp` (`custom-apps.ts`) — dùng chung một khóa Web Locks theo người dùng và app: mở app giữa lúc cập nhật sẽ chờ ghi xong, kể cả khi tab khác đang ghi. Không gọi lồng các hàm này cho cùng một app.
 
 `fetch` dùng `cache: "no-store"`; PWA dùng NetworkFirst cho /apps/ và dùng bản lưu khi mất mạng. Không giữ cache mã nguồn theo phiên.
 
