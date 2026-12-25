@@ -33,7 +33,7 @@ interface AiCall {
 }
 
 interface RunOptions {
-  script: "assistantRemind" | "assistantTopic";
+  script: "assistantRemind" | "assistantTopic" | "habitRemind";
   taskName?: string;
   nowIso: string;
   input: Record<string, unknown>;
@@ -184,6 +184,7 @@ async function runSchedule(options: RunOptions): Promise<RunResult> {
     },
   });
   compiler.registerBuiltInLibrary("shared/models", files["shared/models.atl"], { autoImport: false });
+  compiler.registerBuiltInLibrary("shared/habits", files["shared/habits.atl"], { autoImport: false });
 
   try {
     const compiled = await compiler.compile(entry!.sourcePath, entry!.source);
@@ -248,14 +249,14 @@ function savedTopicJson(date: string, taskName: string, title: string, summary =
 }
 
 describe("Assistant schedules", () => {
-  it("builds both assistantRemind and assistantTopic with expected manifests", async () => {
+  it("builds every schedule with expected manifests", async () => {
     const files = loadAssistantScheduleFiles();
     const build = await buildProjectSchedules(files);
     expect(build.diagnostics, JSON.stringify(build.diagnostics, null, 2)).toEqual([]);
     expect(build.ok).toBe(true);
 
     const names = build.discovery.schedules.map((s) => s.name).sort();
-    expect(names).toEqual(["assistantRemind", "assistantTopic"]);
+    expect(names).toEqual(["assistantRemind", "assistantTopic", "habitRemind"]);
 
     const remind = build.discovery.schedules.find((s) => s.name === "assistantRemind")!.manifest!;
     expect(remind.permissions).toEqual(["notify"]);
@@ -268,6 +269,37 @@ describe("Assistant schedules", () => {
     expect(topic.test?.input).toBeDefined();
     expect(topic.test?.ai).toBeDefined();
   }, 30000);
+
+  it("habitRemind notifies only about today's unticked habits and never writes", async () => {
+    const plan = JSON.stringify({
+      version: 1,
+      habits: [
+        { id: "h1", name: "Đọc sách", periods: [{ from: "2026-12-01", to: "", days: [4] }] },
+        { id: "h2", name: "Chạy bộ", periods: [{ from: "2026-12-01", to: "", days: [4] }] },
+        { id: "h3", name: "Đã ngừng", periods: [{ from: "2026-12-01", to: "2026-12-23", days: [0, 1, 2, 3, 4, 5, 6] }] },
+      ],
+    });
+    // 2026-12-24 (Thursday) 14:00 UTC = 21:00 VN
+    const run = (cloud: Record<string, string>, nowIso = "2026-12-24T14:00:00.000Z") =>
+      runSchedule({ script: "habitRemind", taskName: "daily", nowIso, input: { version: 1, time: "21:00" }, cloud });
+
+    const oneLeft = await run({ "habits/plan.json": plan, "habits/ticks/2026-12/24-h1.txt": "1" });
+    expect(oneLeft.runtimeError).toBeNull();
+    expect(oneLeft.output).toEqual({ date: "2026-12-24", status: "sent", notified: true });
+    expect(oneLeft.notifications).toEqual([{ title: "Còn 1 việc chưa tick", body: "Chạy bộ", key: "habit-2026-12-24" }]);
+    expect(oneLeft.cloudWrites).toEqual([]);
+
+    const done = await run({
+      "habits/plan.json": plan,
+      "habits/ticks/2026-12/24-h1.txt": "1",
+      "habits/ticks/2026-12/24-h2.txt": "1",
+    });
+    expect(done.output).toMatchObject({ status: "done", notified: false });
+    expect((await run({})).output).toMatchObject({ status: "empty", notified: false });
+    // Runs after midnight: the evening it was for has passed.
+    expect((await run({ "habits/plan.json": plan }, "2026-12-24T17:10:00.000Z")).output).toMatchObject({ status: "late" });
+    expect((await run({ "habits/plan.json": "{broken" })).failedMessage).toContain("không đọc được");
+  }, 60000);
 
   it("remind sends once in window with expected key", async () => {
     // 2026-12-24 (Thursday, weekday 4) 01:15 UTC = 08:15 VN

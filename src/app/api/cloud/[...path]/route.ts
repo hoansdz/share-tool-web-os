@@ -12,6 +12,12 @@ const DEFAULT_MAX_FILE_MB = 20;
 const PG_PERMISSION_DENIED = "42501";
 const APP_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
 
+/** Only a real 404 means "no file": apps create a fresh file on FILE_NOT_FOUND, so an outage must not look like one. */
+function isMissingObject(error: unknown): boolean {
+  const { code, status, statusCode } = error as { code?: string; status?: number; statusCode?: string };
+  return code === "NoSuchKey" || status === 404 || String(statusCode) === "404";
+}
+
 function getCloudConfig() {
   const bucket = (process.env.WEBOS_CLOUD_BUCKET || DEFAULT_BUCKET).trim();
   const quotaMb = Number(process.env.WEBOS_CLOUD_QUOTA_MB || DEFAULT_QUOTA_MB);
@@ -240,6 +246,9 @@ export async function GET(
       const encoding = req.nextUrl.searchParams.get("encoding") === "base64" ? "base64" : "utf8";
       const storagePath = `${userId}/${appId}/${encodeStoragePath(rel)}`;
       const { data, error } = await client.storage.from(bucket).download(storagePath);
+      if (error && !isMissingObject(error)) {
+        return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${error.message}` }, { status: 503 });
+      }
       if (error || !data) {
         return NextResponse.json({ error: "FILE_NOT_FOUND: Không tìm thấy tệp trên Cloud." }, { status: 404 });
       }

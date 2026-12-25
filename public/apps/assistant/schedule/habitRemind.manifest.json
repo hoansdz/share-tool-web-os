@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "description": "Gửi thông báo nhắc buổi tối nếu còn việc hằng ngày chưa tick trong ứng dụng Trợ lý.",
+  "input": {
+    "type": "object",
+    "required": ["version", "time"],
+    "properties": {
+      "version": { "type": "integer", "description": "Phiên bản cấu trúc đầu vào" },
+      "time": { "type": "string", "description": "Giờ nhắc theo định dạng HH:mm (giờ Việt Nam)" }
+    }
+  },
+  "output": {
+    "type": "object",
+    "required": ["date", "status", "notified"],
+    "properties": {
+      "date": { "type": "string" },
+      "status": { "type": "string" },
+      "notified": { "type": "boolean" }
+    }
+  },
+  "execution": {
+    "maxTasks": 1,
+    "maxConcurrent": 1,
+    "timeoutSeconds": 30,
+    "onDuplicate": "returnExisting",
+    "onBusy": "queue",
+    "retry": 2
+  },
+  "permissions": ["cloud.read", "notify"],
+  "test": {
+    "input": {
+      "version": 1,
+      "time": "00:00"
+    }
+  }
+}

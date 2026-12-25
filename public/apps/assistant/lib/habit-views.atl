@@ -1,0 +1,452 @@
+@import("ui/navigation")
+@import("ui/forms")
+@import("ui/data")
+@import("ui/overlay")
+@import("shared/models")
+@import("shared/habits")
+@import("lib/clock")
+@import("lib/habits")
+
+fun habitDayChipLabel(day: Int): String {
+    return when (day) {
+        1 -> "T2"
+        2 -> "T3"
+        3 -> "T4"
+        4 -> "T5"
+        5 -> "T6"
+        6 -> "T7"
+        0 -> "CN"
+        else -> ""
+    }
+}
+
+fun buildHabitDayChips(idPrefix: String, selectedDays: Int[], disabled: Bool, onToggle: (Int) -> Void): Widget {
+    val order: Int[] = [1, 2, 3, 4, 5, 6, 0]
+    var chips: Widget[] = []
+    var i: Int = 0
+    while (i < order.size()) {
+        val d = order[i]
+        val isSel = containsInt(selectedDays, d)
+        chips.add(Button(
+            id = idPrefix + "." + d.toString(),
+            label = habitDayChipLabel(d),
+            tone = if (isSel) ButtonTone.PRIMARY else ButtonTone.OUTLINE,
+            size = ButtonSize.SM,
+            disabled = disabled,
+            onClick = { onToggle(d) }
+        ))
+        i = i + 1
+    }
+    return Wrap(chips, gap = 6)
+}
+
+fun buildHabitCell(cell: HabitCell): Widget {
+    val symbol = when (cell.status) {
+        "done" -> "✓"
+        "missed" -> "✕"
+        "open" -> "○"
+        else -> "·"
+    }
+    val bg = when (cell.status) {
+        "done" -> Theme.SUCCESS
+        "missed" -> Theme.DANGER
+        "open" -> Theme.ACCENT
+        else -> Theme.SURFACE
+    }
+    val fg = when (cell.status) {
+        "done", "missed", "open" -> "#ffffff"
+        else -> Theme.TEXT_MUTED
+    }
+    return Box(
+        [Center([Text(symbol, modifier = Modifier(fontSize = 11, fontWeight = "bold", color = fg))])],
+        modifier = Modifier(
+            width = 22,
+            height = 22,
+            rounded = 4,
+            background = bg,
+            border = 1,
+            borderColor = Theme.BORDER
+        )
+    )
+}
+
+fun buildHabitRowStats(habit: HabitItem, dates: String[], today: String, tickedKeys: String[]): HabitRowStats {
+    var cells: Array<HabitCell> = []
+    var doneCount: Int = 0
+    var dueCount: Int = 0
+    var i: Int = 0
+    while (i < dates.size()) {
+        val d = dates[i]
+        val ticked = listContainsString(tickedKeys, habitTickKey(d, habit.id))
+        val due = isHabitDueOn(habit, d)
+        var status = "not_due"
+        if (ticked) {
+            status = "done"
+            doneCount = doneCount + 1
+            dueCount = dueCount + 1
+        } else if (due) {
+            if (d == today) {
+                status = "open"
+            } else {
+                status = "missed"
+                dueCount = dueCount + 1
+            }
+        }
+        cells.add(HabitCell(d, status))
+        i = i + 1
+    }
+    return HabitRowStats(habit, cells, doneCount, dueCount)
+}
+
+// Việc đã tick vẫn hiện hôm nay dù vừa đổi ngày, để còn bỏ tick được.
+fun getHabitsForToday(plan: HabitPlan, today: String, tickedKeys: String[]): Array<HabitItem> {
+    var out: Array<HabitItem> = []
+    var i: Int = 0
+    while (i < plan.habits.size()) {
+        val habit = plan.habits[i]
+        if (isHabitDueOn(habit, today) || listContainsString(tickedKeys, habitTickKey(today, habit.id))) {
+            out.add(habit)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fun buildHabitReminderCard(
+    s: HabitState,
+    onToggle: (Bool) -> Void,
+    onTimeChange: (String) -> Void,
+    onSave: () -> Void,
+    onRetry: () -> Void
+): Widget {
+    var children: Widget[] = []
+    if (s.remindLoading && !s.remindLoaded) {
+        children.add(Skeleton(lines = 2))
+    } else if (s.remindLoadError != "") {
+        children.add(Alert(tone = Tone.ERROR, title = "Chưa tải được lịch nhắc", message = s.remindLoadError))
+        children.add(Button(id = "habit.remind.retry", label = "Tải lại", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = onRetry))
+    } else {
+        children.add(Switch(
+            id = "habit.remind.enabled",
+            label = "Nhắc buổi tối nếu chưa tick hết",
+            checked = s.remindEnabled,
+            onChange = onToggle
+        ))
+        children.add(TimePicker(
+            id = "habit.remind.time",
+            label = "Giờ nhắc (giờ Việt Nam)",
+            value = s.remindTime,
+            onChange = onTimeChange
+        ))
+        if (s.remindNotice != "") {
+            children.add(Alert(
+                tone = if (s.remindNoticeIsError) Tone.ERROR else Tone.INFO,
+                title = if (s.remindNoticeIsError) "Không lưu được" else "Lịch nhắc",
+                message = s.remindNotice
+            ))
+        }
+        children.add(Row([
+            Button(
+                id = "habit.remind.save",
+                label = if (s.remindSaving) "Đang lưu..." else "Lưu",
+                tone = ButtonTone.PRIMARY,
+                size = ButtonSize.SM,
+                disabled = s.remindSaving,
+                loading = s.remindSaving,
+                onClick = onSave
+            )
+        ], gap = 8))
+    }
+    return Card(title = "Nhắc buổi tối", children = children)
+}
+
+fun buildTodayView(
+    desk: HabitDesk,
+    onRefresh: () -> Void,
+    onToggleTick: (String, Bool) -> Void,
+    onOpenAdd: () -> Void,
+    onCancelAdd: () -> Void,
+    onAddNameChange: (String) -> Void,
+    onToggleAddDay: (Int) -> Void,
+    onSubmitAdd: () -> Void,
+    onOpenEdit: (HabitItem) -> Void,
+    onCancelEdit: () -> Void,
+    onEditNameChange: (String) -> Void,
+    onToggleEditDay: (Int) -> Void,
+    onSubmitEdit: () -> Void,
+    onRequestStop: () -> Void,
+    onConfirmStop: () -> Void,
+    onCancelStop: () -> Void,
+    onRemindToggle: (Bool) -> Void,
+    onRemindTimeChange: (String) -> Void,
+    onRemindSave: () -> Void,
+    onRemindRetry: () -> Void
+): Widget {
+    val s = desk.s
+    val today = if (s.screenDate != "") s.screenDate else vnTodayWithDrift(s.driftMinutes)
+    val weekdayText = vnWeekdayText(today)
+    val displayDate = formatDisplayDate(today)
+    val headerText = if (weekdayText != "") weekdayText + ", " + displayDate else displayDate
+
+    var children: Widget[] = []
+
+    children.add(Row([
+        Column([
+            Title("Hôm nay", level = 1),
+            Muted(headerText)
+        ], gap = 2, modifier = Modifier(fill = 1)),
+        Button(
+            id = "habit.refresh",
+            label = "Tải lại",
+            tone = ButtonTone.OUTLINE,
+            size = ButtonSize.SM,
+            disabled = s.loading || s.clockSyncActive,
+            onClick = onRefresh
+        ),
+        Button(
+            id = "habit.add.open",
+            label = "Thêm việc",
+            tone = ButtonTone.PRIMARY,
+            size = ButtonSize.SM,
+            disabled = s.planSaving,
+            onClick = onOpenAdd
+        )
+    ], gap = 8))
+
+    if (s.clockNote != "") {
+        children.add(Muted(s.clockNote))
+    }
+
+    if (s.notice != "") {
+        children.add(Alert(
+            tone = if (s.noticeIsError) Tone.ERROR else Tone.INFO,
+            title = if (s.noticeIsError) "Thông báo" else "Đã cập nhật",
+            message = s.notice
+        ))
+    }
+
+    if (s.loading && !s.loaded) {
+        children.add(Card(title = "Việc cần làm hôm nay", children = [Skeleton(lines = 4)]))
+    } else if (s.loadError != "") {
+        children.add(Card(title = "Không tải được dữ liệu", children = [
+            Alert(tone = Tone.ERROR, title = "Đã xảy ra lỗi", message = s.loadError),
+            Button(id = "habit.error.retry", label = "Tải lại", tone = ButtonTone.PRIMARY, size = ButtonSize.SM, onClick = onRefresh)
+        ]))
+    } else {
+        val plan = desk.getPlan()
+        val dueToday = getHabitsForToday(plan, today, s.tickedKeys)
+        var doneToday: Int = 0
+        var i: Int = 0
+        while (i < dueToday.size()) {
+            if (desk.isHabitTicked(today, dueToday[i].id)) {
+                doneToday = doneToday + 1
+            }
+            i = i + 1
+        }
+
+        // Kiểm tra việc bỏ lỡ hôm qua từ dữ liệu đã tải thành công.
+        val yesterday = prevHabitDate(today)
+        val dueYesterday = getHabitsDueOn(plan, yesterday)
+        var missedYesterdayNames: String[] = []
+        var y: Int = 0
+        while (y < dueYesterday.size()) {
+            val yh = dueYesterday[y]
+            if (!desk.isHabitTicked(yesterday, yh.id)) {
+                missedYesterdayNames.add(yh.name)
+            }
+            y = y + 1
+        }
+        if (missedYesterdayNames.size() > 0) {
+            var missedText = ""
+            var m: Int = 0
+            while (m < missedYesterdayNames.size()) {
+                if (m > 0) { missedText = missedText + ", " }
+                missedText = missedText + missedYesterdayNames[m]
+                m = m + 1
+            }
+            children.add(Alert(
+                tone = Tone.WARN,
+                title = "Hôm qua",
+                message = "Bỏ lỡ: " + missedText + "."
+            ))
+        }
+
+        var todayRows: Widget[] = []
+        if (dueToday.size() == 0) {
+            val activeHabits = getActiveHabits(plan)
+            if (activeHabits.size() == 0) {
+                todayRows.add(Muted("Chưa có việc nào. Bấm Thêm việc để bắt đầu."))
+            } else {
+                todayRows.add(Muted("Hôm nay không có việc cần làm."))
+            }
+        } else {
+            todayRows.add(Text("Đã xong " + doneToday.toString() + "/" + dueToday.size().toString() + " việc", modifier = Modifier(fontWeight = "bold")))
+            var j: Int = 0
+            while (j < dueToday.size()) {
+                val habit = dueToday[j]
+                val checked = desk.isHabitTicked(today, habit.id)
+                val saving = desk.isHabitSaving(habit.id)
+                val hid = habit.id
+                var rowItems: Widget[] = [
+                    Checkbox(
+                        id = "habit.tick." + hid,
+                        label = habit.name,
+                        checked = checked,
+                        onChange = { nextChecked -> onToggleTick(hid, nextChecked) }
+                    )
+                ]
+                if (saving) {
+                    rowItems.add(Muted("Đang lưu"))
+                }
+                todayRows.add(Row(rowItems, gap = 8))
+                j = j + 1
+            }
+        }
+        children.add(Card(title = "Việc cần làm hôm nay", children = todayRows))
+
+        val activeList = getActiveHabits(plan)
+        if (activeList.size() > 0) {
+            val dates14 = lastNDates(today, 14)
+            var historyRows: Widget[] = [
+                Muted("✓ Đã làm   ✕ Bỏ lỡ   ○ Hôm nay chưa làm   · Không đến lịch")
+            ]
+            var a: Int = 0
+            while (a < activeList.size()) {
+                val habit = activeList[a]
+                val stats = buildHabitRowStats(habit, dates14, today, s.tickedKeys)
+                // One group per week, so a phone shows two full rows of seven.
+                var weekRows: Widget[] = []
+                var week: Widget[] = []
+                var c: Int = 0
+                while (c < stats.cells.size()) {
+                    week.add(buildHabitCell(stats.cells[c]))
+                    c = c + 1
+                    if (c % 7 == 0) {
+                        weekRows.add(Row(week, gap = 4))
+                        week = []
+                    }
+                }
+                val hRef = habit
+                historyRows.add(Column([
+                    Row([
+                        Text(habit.name, modifier = Modifier(fontWeight = "bold", fill = 1)),
+                        Muted("Đã làm " + stats.doneCount.toString() + "/" + stats.dueCount.toString()),
+                        Button(
+                            id = "habit.edit." + habit.id,
+                            label = "Sửa",
+                            tone = ButtonTone.GHOST,
+                            size = ButtonSize.SM,
+                            disabled = s.planSaving,
+                            onClick = { onOpenEdit(hRef) }
+                        )
+                    ], gap = 8),
+                    Wrap(weekRows, gap = 4)
+                ], gap = 4))
+                a = a + 1
+            }
+            children.add(Card(title = "14 ngày qua", children = historyRows))
+        }
+    }
+
+    if (s.addOpen) {
+        var addChildren: Widget[] = [
+            Input(
+                id = "habit.add.name",
+                label = "Tên việc",
+                value = s.addName,
+                placeholder = "Ví dụ: Đọc sách 20 phút",
+                maxLength = HABIT_MAX_NAME_LEN,
+                disabled = s.planSaving,
+                onChange = onAddNameChange
+            ),
+            Column([
+                Muted("Ngày thực hiện"),
+                buildHabitDayChips("habit.add.day", s.addDays, s.planSaving, onToggleAddDay)
+            ], gap = 4)
+        ]
+        if (s.addError != "") {
+            addChildren.add(Alert(tone = Tone.ERROR, title = "Chưa thêm được", message = s.addError))
+        }
+        addChildren.add(Row([
+            Button(
+                id = "habit.add.submit",
+                label = if (s.planSaving) "Đang lưu..." else "Thêm",
+                tone = ButtonTone.PRIMARY,
+                disabled = s.planSaving,
+                loading = s.planSaving,
+                onClick = onSubmitAdd
+            ),
+            Button(
+                id = "habit.add.cancel",
+                label = "Hủy",
+                tone = ButtonTone.OUTLINE,
+                disabled = s.planSaving,
+                onClick = onCancelAdd
+            )
+        ], gap = 8))
+        children.add(Modal(title = "Thêm việc", open = true, children = addChildren, closeId = "habit.add.close", onClose = onCancelAdd, maxWidth = 460))
+    }
+
+    if (s.editOpen && !s.stopConfirmOpen) {
+        var editChildren: Widget[] = [
+            Input(
+                id = "habit.edit.name",
+                label = "Tên việc",
+                value = s.editName,
+                maxLength = HABIT_MAX_NAME_LEN,
+                disabled = s.planSaving,
+                onChange = onEditNameChange
+            ),
+            Column([
+                Muted("Ngày thực hiện"),
+                buildHabitDayChips("habit.edit.day", s.editDays, s.planSaving, onToggleEditDay)
+            ], gap = 4)
+        ]
+        if (s.editError != "") {
+            editChildren.add(Alert(tone = Tone.ERROR, title = "Chưa lưu được", message = s.editError))
+        }
+        editChildren.add(Row([
+            Button(
+                id = "habit.edit.submit",
+                label = if (s.planSaving) "Đang lưu..." else "Lưu thay đổi",
+                tone = ButtonTone.PRIMARY,
+                disabled = s.planSaving,
+                loading = s.planSaving,
+                onClick = onSubmitEdit
+            ),
+            Button(
+                id = "habit.edit.cancel",
+                label = "Đóng",
+                tone = ButtonTone.OUTLINE,
+                disabled = s.planSaving,
+                onClick = onCancelEdit
+            ),
+            Spacer(modifier = Modifier(fill = 1)),
+            Button(
+                id = "habit.edit.stop",
+                label = "Ngừng theo dõi",
+                tone = ButtonTone.DANGER,
+                disabled = s.planSaving,
+                onClick = onRequestStop
+            )
+        ], gap = 8))
+        children.add(Modal(title = "Sửa việc", open = true, children = editChildren, closeId = "habit.edit.close", onClose = onCancelEdit, maxWidth = 460))
+    }
+
+    children.add(buildHabitReminderCard(s, onRemindToggle, onRemindTimeChange, onRemindSave, onRemindRetry))
+
+    children.add(ConfirmDialog(
+        open = s.stopConfirmOpen,
+        title = "Ngừng theo dõi việc này?",
+        message = "Bạn muốn ngừng theo dõi \"" + s.stopConfirmName + "\"? Lịch sử các ngày trước vẫn được giữ lại.",
+        confirmLabel = "Ngừng theo dõi",
+        cancelLabel = "Hủy",
+        danger = true,
+        confirmId = "habit.stop.confirm",
+        cancelId = "habit.stop.cancel",
+        onConfirm = onConfirmStop,
+        onCancel = onCancelStop
+    ))
+
+    return Column(children, gap = 12)
+}

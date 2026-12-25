@@ -6,12 +6,19 @@
 @import("ui/overlay")
 @import("std/json")
 @import("shared/models")
+@import("shared/habits")
 @import("lib/clock")
 @import("lib/ai")
 @import("lib/views")
+@import("lib/habits")
+@import("lib/habit-views")
 
 class AssistantApp extends Application {
-    var activeTab: String = rememberSaveable("activeTab", "assign")
+    var activeTab: String = rememberSaveable("activeTab", "today")
+
+    var habitStateJson: String = rememberSaveable("habitStateJson", "")
+    val habits: HabitDesk = HabitDesk()
+    var habitsHydrated: Bool = false
 
     // Trạng thái tab Giao việc
     var requestText: String = rememberSaveable("requestText", "")
@@ -66,8 +73,22 @@ class AssistantApp extends Application {
         super()
     }
 
+    fun hydrateHabits(): Void {
+        if (this.habitsHydrated) { return }
+        this.habitsHydrated = true
+        this.habits.restore(this.habitStateJson)
+    }
+
+    fun persistHabits(): Void {
+        if (this.habits.changed) {
+            this.habitStateJson = this.habits.toText()
+            this.habits.changed = false
+        }
+    }
+
     @override
     fun onCreate() {
+        this.hydrateHabits()
         OsWindow.setTitle("Trợ lý")
         // Yêu cầu đang chờ của lần mở trước không còn hợp lệ.
         this.aiPending = false
@@ -76,9 +97,32 @@ class AssistantApp extends Application {
         this.topicsLoaded = false
         this.topicDatesLoading = false
         this.topicItemsLoading = false
+        OsTimer.setInterval("habit_clock_tick", 600000)
+        this.habits.boot()
+        if (this.activeTab == "today") {
+            this.habits.openTab()
+        }
         this.loadSchedules()
         if (this.activeTab == "topics") {
             this.loadTopicDates()
+        }
+        this.persistHabits()
+    }
+
+    @override
+    fun onFocus() {
+        this.hydrateHabits()
+        this.habits.onFocus()
+        this.persistHabits()
+    }
+
+    @override
+    fun onTimer(id: String) {
+        this.hydrateHabits()
+        if (id == "habit_clock_tick") {
+            this.habits.onClockTick()
+            this.persistHabits()
+            OsUi.skipRender()
         }
     }
 
@@ -747,6 +791,12 @@ class AssistantApp extends Application {
 
     @override
     fun onAsyncResult(id: String, result: AsyncResult) {
+        this.hydrateHabits()
+        if (id.startsWith("habit-")) {
+            this.habits.onResult(id, result)
+            this.persistHabits()
+            return
+        }
         if (id.startsWith("propose:")) {
             this.handleProposeResult(id.substring(8, id.length()), result)
         } else if (id == "create") {
@@ -770,14 +820,101 @@ class AssistantApp extends Application {
 
     @override
     fun onBuild(): Widget {
+        this.hydrateHabits()
         val self = this
         val navItems = [
+            NavigationItem(id = "today", label = "Hôm nay", icon = Icons.CHECK_CIRCLE),
             NavigationItem(id = "assign", label = "Giao việc", icon = Icons.SPARKLES),
             NavigationItem(id = "list", label = "Lịch của tôi", icon = Icons.CALENDAR),
             NavigationItem(id = "topics", label = "Chủ đề", icon = Icons.BOOK)
         ]
 
         val body: Widget = when (this.activeTab) {
+            "today" -> buildTodayView(
+                this.habits,
+                onRefresh = {
+                    self.habits.refresh()
+                    self.persistHabits()
+                },
+                onToggleTick = { hid, checked ->
+                    self.habits.toggleTick(hid, checked)
+                    self.persistHabits()
+                },
+                onOpenAdd = {
+                    self.habits.openAddForm()
+                    self.persistHabits()
+                },
+                onCancelAdd = {
+                    self.habits.cancelAddForm()
+                    self.persistHabits()
+                },
+                onAddNameChange = { v ->
+                    self.habits.s.addName = v
+                    self.habits.changed = true
+                    self.persistHabits()
+                },
+                onToggleAddDay = { d ->
+                    self.habits.toggleAddDay(d)
+                    self.persistHabits()
+                },
+                onSubmitAdd = {
+                    self.habits.submitAdd()
+                    self.persistHabits()
+                },
+                onOpenEdit = { h ->
+                    self.habits.openEditForm(h)
+                    self.persistHabits()
+                },
+                onCancelEdit = {
+                    self.habits.cancelEditForm()
+                    self.persistHabits()
+                },
+                onEditNameChange = { v ->
+                    self.habits.s.editName = v
+                    self.habits.changed = true
+                    self.persistHabits()
+                },
+                onToggleEditDay = { d ->
+                    self.habits.toggleEditDay(d)
+                    self.persistHabits()
+                },
+                onSubmitEdit = {
+                    self.habits.submitEdit()
+                    self.persistHabits()
+                },
+                onRequestStop = {
+                    self.habits.requestStopHabit()
+                    self.persistHabits()
+                },
+                onConfirmStop = {
+                    self.habits.confirmStopHabit()
+                    self.persistHabits()
+                },
+                onCancelStop = {
+                    self.habits.cancelStopHabit()
+                    self.persistHabits()
+                },
+                onRemindToggle = { enabled ->
+                    self.habits.s.remindEnabled = enabled
+                    self.habits.s.remindDirty = true
+                    self.habits.changed = true
+                    self.persistHabits()
+                },
+                onRemindTimeChange = { v ->
+                    self.habits.s.remindTime = v
+                    self.habits.s.remindDirty = true
+                    self.habits.changed = true
+                    self.persistHabits()
+                },
+                onRemindSave = {
+                    self.habits.saveReminder()
+                    self.persistHabits()
+                },
+                onRemindRetry = {
+                    self.habits.loadReminder()
+                    self.persistHabits()
+                }
+            )
             "list" -> buildListView(
                 this.allTasks(),
                 this.remindListLoading || this.topicListLoading,
@@ -887,7 +1024,10 @@ class AssistantApp extends Application {
             body = body,
             onSelect = { id ->
                 self.activeTab = id
-                if (id == "list") {
+                if (id == "today") {
+                    self.habits.openTab()
+                    self.persistHabits()
+                } else if (id == "list") {
                     self.loadSchedules()
                 } else if (id == "topics" && !self.topicsLoaded) {
                     self.loadTopicDates()

@@ -3,7 +3,7 @@
 | File | Vai trò |
 | --- | --- |
 | `generate-icons.mjs` | Sinh `public/icons/icon-192.png`, `icon-512.png`, `icon-maskable.png` |
-| `sync-public-bundles.mjs` | Đồng bộ `*.webos-project.json` với mã trong `public/apps/<id>/` và ghi bản phát hành vào `public/apps/bundle-history.json`; `--check` chỉ kiểm tra |
+| `sync-public-bundles.mjs` | Đồng bộ `*.webos-project.json` với mã trong `public/apps/<id>/` (tự thêm tệp mới) và ghi bản phát hành vào `public/apps/bundle-history.json`; `--check` chỉ kiểm tra |
 | `webos-mcp.mjs` | Cầu nối stdio MCP JSON-RPC 2.0 chuyển tiếp tới `POST /api/mcp` và tùy chọn gắn công cụ trình duyệt |
 | `webos-worker.mjs` | Worker tiến trình cô lập phục vụ `compile`, `partial` (mã viết dở), `preview` và MCP Runtime Inspector |
 | `webos-browser.mjs` | Công cụ MCP chạy Chromium cục bộ cho `capture_screenshot` và `run_browser_tests` |

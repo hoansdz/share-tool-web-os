@@ -1,0 +1,58 @@
+@import("std/json")
+@import("os/notify")
+@import("shared/models")
+@import("shared/habits")
+
+val input = getInput()
+val targetMinutes: Int = parseTimeMinutes(input.time)
+
+if (input.version != 1) {
+    OsTask.fail("Phiên bản cấu hình lịch không được hỗ trợ.")
+} else if (targetMinutes < 0) {
+    OsTask.fail("Giờ nhắc không hợp lệ (cần định dạng HH:mm): " + input.time)
+} else {
+    val vnOffsetMs: Int = 25200000
+    val dayMs: Int = 86400000
+    val localMs: Int = OsTask.now() + vnOffsetMs
+    val epochDay: Int = if (localMs >= 0) localMs / dayMs else (localMs - dayMs + 1) / dayMs
+    val date: String = epochDayToDateStr(epochDay)
+    val msInDay: Int = localMs - epochDay * dayMs
+    val localMinutes: Int = msInDay / 60000
+
+    if (localMinutes < targetMinutes) {
+        setOutput(date = date, status = "late", notified = false)
+    } else if (!OsCloud.exists(HABIT_PLAN_PATH)) {
+        setOutput(date = date, status = "empty", notified = false)
+    } else {
+        val rawPlan: String = OsCloud.readText(HABIT_PLAN_PATH)
+        val plan: HabitPlan? = parseHabitPlan(rawPlan)
+        if (plan == null) {
+            OsTask.fail("Tệp kế hoạch việc hằng ngày không đọc được.")
+        } else {
+            val dueHabits = getHabitsDueOn(plan, date)
+            if (dueHabits.size() == 0) {
+                setOutput(date = date, status = "empty", notified = false)
+            } else {
+                var pendingNames: String[] = []
+                var i: Int = 0
+                val limit = if (dueHabits.size() > HABIT_MAX_ACTIVE) HABIT_MAX_ACTIVE else dueHabits.size()
+                while (i < limit) {
+                    val habit = dueHabits[i]
+                    val tickPath = habitTickPath(date, habit.id)
+                    if (!OsCloud.exists(tickPath)) {
+                        pendingNames.add(habit.name)
+                    }
+                    i = i + 1
+                }
+                if (pendingNames.size() == 0) {
+                    setOutput(date = date, status = "done", notified = false)
+                } else {
+                    val title = "Còn " + pendingNames.size().toString() + " việc chưa tick"
+                    val body = buildHabitReminderBody(pendingNames)
+                    val notified: Bool = OsNotify.send(title, body, "habit-" + date)
+                    setOutput(date = date, status = "sent", notified = notified)
+                }
+            }
+        }
+    }
+}

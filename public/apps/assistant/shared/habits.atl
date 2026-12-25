@@ -1,0 +1,423 @@
+@import("std/json")
+@import("shared/models")
+
+val HABIT_PLAN_PATH: String = "habits/plan.json"
+val HABIT_CLOCK_PATH: String = "habits/clock.txt"
+val HABIT_MAX_ACTIVE: Int = 20
+val HABIT_MAX_NAME_LEN: Int = 80
+
+@json
+class HabitPeriod(
+    val from: String,
+    val to: String,
+    val days: Int[]
+)
+
+@json
+class HabitItem(
+    val id: String,
+    val name: String,
+    val periods: Array<HabitPeriod>
+)
+
+@json
+class HabitPlan(
+    val version: Int,
+    val habits: Array<HabitItem>
+)
+
+class HabitMonthInfo(
+    val month: String,
+    val dates: String[]
+)
+
+class HabitCell(
+    val date: String,
+    val status: String
+)
+
+class HabitRowStats(
+    val habit: HabitItem,
+    val cells: Array<HabitCell>,
+    val doneCount: Int,
+    val dueCount: Int
+)
+
+fun emptyHabitPlan(): HabitPlan {
+    return HabitPlan(1, [])
+}
+
+fun encodeHabitPlan(plan: HabitPlan): String {
+    val json: Json = plan
+    return json.toString()
+}
+
+fun habitTickFolder(month: String): String {
+    return "habits/ticks/" + month
+}
+
+fun habitTickFileName(date: String, habitId: String): String {
+    return date.substring(8, 10) + "-" + habitId + ".txt"
+}
+
+fun habitTickPath(date: String, habitId: String): String {
+    return habitTickFolder(date.substring(0, 7)) + "/" + habitTickFileName(date, habitId)
+}
+
+fun isValidHabitId(id: String): Bool {
+    if (id.length() == 0 || id.length() > 64) { return false }
+    var i: Int = 0
+    while (i < id.length()) {
+        val ch = id[i]
+        val isLower = ch >= 'a' && ch <= 'z'
+        val isDigit = ch >= '0' && ch <= '9'
+        if (!isLower && !isDigit) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fun validateHabitDays(days: Int[]): String {
+    if (days.size() == 0) {
+        return "Chọn ít nhất một ngày trong tuần."
+    }
+    var i: Int = 0
+    while (i < days.size()) {
+        val d = days[i]
+        if (d < 0 || d > 6) {
+            return "Thứ trong tuần không hợp lệ."
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fun validateHabitName(rawName: String): String {
+    val name = rawName.trim()
+    if (name == "") {
+        return "Vui lòng nhập tên việc."
+    }
+    if (name.length() > HABIT_MAX_NAME_LEN) {
+        return "Tên việc tối đa 80 ký tự."
+    }
+    return ""
+}
+
+fun periodsOverlap(a: HabitPeriod, b: HabitPeriod): Bool {
+    if (a.to != "" && compareDates(a.to, b.from) < 0) { return false }
+    if (b.to != "" && compareDates(b.to, a.from) < 0) { return false }
+    return true
+}
+
+// Kiểm tra toàn bộ cấu trúc plan.json để app và schedule dùng chung một luật.
+fun validateHabitPlan(plan: HabitPlan): String {
+    if (plan.version != 1) {
+        return "Phiên bản danh sách việc không được hỗ trợ."
+    }
+    var seenIds: String[] = []
+    var i: Int = 0
+    while (i < plan.habits.size()) {
+        val habit = plan.habits[i]
+        if (!isValidHabitId(habit.id)) {
+            return "Mã việc không hợp lệ."
+        }
+        var s: Int = 0
+        while (s < seenIds.size()) {
+            if (seenIds[s] == habit.id) {
+                return "Mã việc bị trùng."
+            }
+            s = s + 1
+        }
+        seenIds.add(habit.id)
+
+        val nameErr = validateHabitName(habit.name)
+        if (nameErr != "") {
+            return nameErr
+        }
+
+        var p: Int = 0
+        while (p < habit.periods.size()) {
+            val period = habit.periods[p]
+            if (!isValidDateStr(period.from)) {
+                return "Ngày bắt đầu không hợp lệ."
+            }
+            if (period.to != "") {
+                if (!isValidDateStr(period.to)) {
+                    return "Ngày kết thúc không hợp lệ."
+                }
+                if (compareDates(period.from, period.to) > 0) {
+                    return "Khoảng thời gian theo dõi không hợp lệ."
+                }
+            }
+            val daysErr = validateHabitDays(period.days)
+            if (daysErr != "") {
+                return daysErr
+            }
+            var q: Int = p + 1
+            while (q < habit.periods.size()) {
+                if (periodsOverlap(period, habit.periods[q])) {
+                    return "Các khoảng thời gian theo dõi bị chồng lấn."
+                }
+                q = q + 1
+            }
+            p = p + 1
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fun parseHabitPlan(raw: String): HabitPlan? {
+    val trimmed = raw.trim()
+    if (trimmed == "") { return null }
+    try {
+        val plan = Json.decodeFromString<HabitPlan>(trimmed)
+        if (validateHabitPlan(plan) != "") { return null }
+        return plan
+    } catch (e) {
+        return null
+    }
+}
+
+fun isHabitActive(habit: HabitItem): Bool {
+    var i: Int = 0
+    while (i < habit.periods.size()) {
+        if (habit.periods[i].to == "") { return true }
+        i = i + 1
+    }
+    return false
+}
+
+fun countActiveHabits(plan: HabitPlan): Int {
+    var count: Int = 0
+    var i: Int = 0
+    while (i < plan.habits.size()) {
+        if (isHabitActive(plan.habits[i])) {
+            count = count + 1
+        }
+        i = i + 1
+    }
+    return count
+}
+
+fun getActiveHabits(plan: HabitPlan): Array<HabitItem> {
+    var out: Array<HabitItem> = []
+    var i: Int = 0
+    while (i < plan.habits.size()) {
+        if (isHabitActive(plan.habits[i])) {
+            out.add(plan.habits[i])
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fun getOpenPeriod(habit: HabitItem): HabitPeriod? {
+    var i: Int = 0
+    while (i < habit.periods.size()) {
+        if (habit.periods[i].to == "") {
+            return habit.periods[i]
+        }
+        i = i + 1
+    }
+    return null
+}
+
+fun isHabitDueOn(habit: HabitItem, date: String): Bool {
+    if (!isValidDateStr(date)) { return false }
+    val wd = weekdayOf(date)
+    var i: Int = 0
+    while (i < habit.periods.size()) {
+        val period = habit.periods[i]
+        val afterFrom = compareDates(date, period.from) >= 0
+        val beforeTo = period.to == "" || compareDates(date, period.to) <= 0
+        if (afterFrom && beforeTo && containsInt(period.days, wd)) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fun getHabitsDueOn(plan: HabitPlan, date: String): Array<HabitItem> {
+    var out: Array<HabitItem> = []
+    var i: Int = 0
+    while (i < plan.habits.size()) {
+        if (isHabitDueOn(plan.habits[i], date)) {
+            out.add(plan.habits[i])
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fun prevHabitDate(date: String): String {
+    if (!isValidDateStr(date)) { return date }
+    return epochDayToDateStr(dateToEpochDay(date) - 1)
+}
+
+fun lastNDates(today: String, count: Int): String[] {
+    var out: String[] = []
+    if (!isValidDateStr(today) || count <= 0) { return out }
+    val endDay = dateToEpochDay(today)
+    var d: Int = endDay - count + 1
+    while (d <= endDay) {
+        out.add(epochDayToDateStr(d))
+        d = d + 1
+    }
+    return out
+}
+
+fun monthsForDates(dates: String[]): String[] {
+    var out: String[] = []
+    var i: Int = 0
+    while (i < dates.size()) {
+        val d = dates[i]
+        if (d.length() >= 7) {
+            val m = d.substring(0, 7)
+            var found = false
+            var j: Int = 0
+            while (j < out.size()) {
+                if (out[j] == m) {
+                    found = true
+                    break
+                }
+                j = j + 1
+            }
+            if (!found) {
+                out.add(m)
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fun habitTickKey(date: String, habitId: String): String {
+    return date + "|" + habitId
+}
+
+fun listContainsString(items: String[], target: String): Bool {
+    var i: Int = 0
+    while (i < items.size()) {
+        if (items[i] == target) { return true }
+        i = i + 1
+    }
+    return false
+}
+
+fun addHabitToPlan(plan: HabitPlan, id: String, rawName: String, days: Int[], today: String): HabitPlan {
+    val cleanDays = normalizeDays(days)
+    val newHabit = HabitItem(id, rawName.trim(), [HabitPeriod(today, "", cleanDays)])
+    var next: Array<HabitItem> = []
+    var i: Int = 0
+    while (i < plan.habits.size()) {
+        next.add(plan.habits[i])
+        i = i + 1
+    }
+    next.add(newHabit)
+    return HabitPlan(1, next)
+}
+
+fun sameDayList(a: Int[], b: Int[]): Bool {
+    val na = normalizeDays(a)
+    val nb = normalizeDays(b)
+    if (na.size() != nb.size()) { return false }
+    var i: Int = 0
+    while (i < na.size()) {
+        if (na[i] != nb[i]) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+// Đổi tên chỉ sửa name; đổi ngày đóng khoảng mở ở hôm qua và mở khoảng mới từ hôm nay.
+fun updateHabitInPlan(plan: HabitPlan, habitId: String, rawName: String, newDays: Int[], today: String): HabitPlan {
+    val cleanName = rawName.trim()
+    val cleanDays = normalizeDays(newDays)
+    val yesterday = prevHabitDate(today)
+    var nextHabits: Array<HabitItem> = []
+    var i: Int = 0
+    while (i < plan.habits.size()) {
+        val h = plan.habits[i]
+        if (h.id != habitId) {
+            nextHabits.add(h)
+        } else {
+            var nextPeriods: Array<HabitPeriod> = []
+            var replaced = false
+            var p: Int = 0
+            while (p < h.periods.size()) {
+                val period = h.periods[p]
+                if (period.to == "") {
+                    if (sameDayList(period.days, cleanDays)) {
+                        nextPeriods.add(period)
+                    } else if (compareDates(period.from, today) >= 0) {
+                        nextPeriods.add(HabitPeriod(today, "", cleanDays))
+                    } else {
+                        nextPeriods.add(HabitPeriod(period.from, yesterday, period.days))
+                        nextPeriods.add(HabitPeriod(today, "", cleanDays))
+                    }
+                    replaced = true
+                } else {
+                    nextPeriods.add(period)
+                }
+                p = p + 1
+            }
+            if (!replaced) {
+                nextPeriods.add(HabitPeriod(today, "", cleanDays))
+            }
+            nextHabits.add(HabitItem(h.id, cleanName, nextPeriods))
+        }
+        i = i + 1
+    }
+    return HabitPlan(1, nextHabits)
+}
+
+// Ngừng theo dõi: đã tick hôm nay thì đóng tại hôm nay, chưa tick thì đóng ở hôm qua (khoảng mở từ hôm nay thì bỏ luôn).
+fun stopHabitInPlan(plan: HabitPlan, habitId: String, today: String, tickedToday: Bool): HabitPlan {
+    val yesterday = prevHabitDate(today)
+    var nextHabits: Array<HabitItem> = []
+    var i: Int = 0
+    while (i < plan.habits.size()) {
+        val h = plan.habits[i]
+        if (h.id != habitId) {
+            nextHabits.add(h)
+        } else {
+            var nextPeriods: Array<HabitPeriod> = []
+            var p: Int = 0
+            while (p < h.periods.size()) {
+                val period = h.periods[p]
+                if (period.to == "") {
+                    val lastDay = if (tickedToday) today else yesterday
+                    if (compareDates(period.from, lastDay) <= 0) {
+                        nextPeriods.add(HabitPeriod(period.from, lastDay, period.days))
+                    }
+                } else {
+                    nextPeriods.add(period)
+                }
+                p = p + 1
+            }
+            if (nextPeriods.size() > 0) {
+                nextHabits.add(HabitItem(h.id, h.name, nextPeriods))
+            }
+        }
+        i = i + 1
+    }
+    return HabitPlan(1, nextHabits)
+}
+
+fun buildHabitReminderBody(pendingNames: String[]): String {
+    var body = ""
+    var i: Int = 0
+    val limit = if (pendingNames.size() > 3) 3 else pendingNames.size()
+    while (i < limit) {
+        if (i > 0) { body = body + ", " }
+        body = body + pendingNames[i]
+        i = i + 1
+    }
+    if (pendingNames.size() > 3) {
+        val rest = pendingNames.size() - 3
+        body = body + " và " + rest.toString() + " việc khác"
+    }
+    return body
+}

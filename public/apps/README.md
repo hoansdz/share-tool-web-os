@@ -51,7 +51,9 @@ App chỉ hiển thị/mở được trên điện thoại khi manifest khai bá
 - AI chỉ chọn trong hai loại việc có sẵn, không viết code chạy trên máy chủ: `schedule/assistantRemind.atl` (gửi thông báo nhắc, tối đa 20 lịch) và `schedule/assistantTopic.atl` (nhờ AI tìm chủ đề, lưu `topics/<ngày>/<taskName>.json` rồi báo, tối đa 3 lịch).
 - Câu lệnh hệ thống nằm ở `proposalSystemPrompt` trong `lib/ai.atl`; đổi quy tắc ở đây thì sửa cả `validateJob` trong `shared/models.atl` và `src/apps/assistant-app.test.ts`.
 - `taskName` được chốt lúc mở form và giữ nguyên khi thử lại, nên bấm lại sau lỗi mạng không tạo lịch trùng. Danh sách lịch luôn đọc từ máy chủ.
-- Hai schedule phải được triển khai từ App Studio một lần; loại `topic` và nút **Đề xuất lịch** cần máy chủ có `AI_API_KEY`.
+- Tab **Hôm nay** (mặc định): danh sách việc ở `habits/plan.json`, mỗi lần tick là một tệp `habits/ticks/<YYYY-MM>/<DD>-<mã việc>.txt` nên hai máy không ghi đè nhau. Ngày lấy theo giờ máy chủ, chỉ tick được hôm nay; ngày đến lịch mà không có tệp tick thì tự tính là bỏ lỡ. `schedule/habitRemind.atl` chỉ đọc dữ liệu và báo buổi tối nếu còn việc chưa tick.
+- Chỉ mã lỗi `FILE_NOT_FOUND` mới coi là chưa có danh sách; lỗi khác thì không ghi, để không mất dữ liệu.
+- Ba schedule phải được triển khai từ App Studio một lần; loại `topic` và nút **Đề xuất lịch** cần máy chủ có `AI_API_KEY`.
 
 ## Viết app mới — checklist
 

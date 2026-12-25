@@ -30,6 +30,16 @@ function normalizeEol(text) {
   return String(text).replace(/\r\n/g, "\n");
 }
 
+/** Every source file that belongs in the bundle; the manifest and the bundle itself are stored separately. */
+function listSourceFiles(appDir) {
+  return fs
+    .readdirSync(appDir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(appDir, path.join(entry.parentPath, entry.name)).replaceAll("\\", "/"))
+    .filter((rel) => rel !== "manifest.json" && !rel.endsWith(".webos-project.json"))
+    .sort();
+}
+
 function run() {
   if (!fs.existsSync(appsRoot)) {
     console.log("public/apps does not exist; nothing to sync.");
@@ -65,16 +75,16 @@ function run() {
         }
       }
 
-      // Sync every file declared inside bundle.files
+      // Sync files already in the bundle and add new ones found on disk
       const files = bundle.files && typeof bundle.files === "object" ? bundle.files : {};
-      for (const relPath of Object.keys(files)) {
+      for (const relPath of new Set([...Object.keys(files), ...listSourceFiles(appDir)])) {
         const diskPath = path.join(appDir, relPath);
         if (!fs.existsSync(diskPath)) {
           drifted.push(`${relPath} (missing on disk)`);
           continue;
         }
         const diskText = normalizeEol(fs.readFileSync(diskPath, "utf8"));
-        const bundleText = normalizeEol(files[relPath]);
+        const bundleText = relPath in files ? normalizeEol(files[relPath]) : null;
         if (diskText !== bundleText) {
           drifted.push(relPath);
           files[relPath] = diskText;

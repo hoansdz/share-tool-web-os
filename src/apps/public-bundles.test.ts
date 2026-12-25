@@ -32,6 +32,12 @@ describe("public/apps bundle sync", () => {
           }
         }
 
+        for (const file of fs.readdirSync(appDir, { recursive: true, withFileTypes: true })) {
+          const relPath = path.relative(appDir, path.join(file.parentPath, file.name)).replaceAll("\\", "/");
+          if (!file.isFile() || relPath === "manifest.json" || relPath.endsWith(".webos-project.json")) continue;
+          if (!(relPath in (bundle.files ?? {}))) outOfSync.push(`${entry.name}/${bundleName}: ${relPath} (not in bundle)`);
+        }
+
         for (const [relPath, bundleContent] of Object.entries(bundle.files ?? {})) {
           const diskPath = path.join(appDir, relPath);
           if (!fs.existsSync(diskPath)) {

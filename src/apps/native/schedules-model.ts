@@ -14,6 +14,7 @@ const SHORT_SCRIPT_TITLES: Record<string, string> = {
   "journal:weeklyRemind": "Nhắc nộp bài tuần",
   "assistant:assistantRemind": "Nhắc việc",
   "assistant:assistantTopic": "Tìm chủ đề đọc",
+  "assistant:habitRemind": "Nhắc tick việc hằng ngày",
   "uptime-monitor:checkMonitor": "Kiểm tra trang web",
   "uptime-monitor:cleanupHistory": "Dọn lịch sử",
 };

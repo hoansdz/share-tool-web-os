@@ -1,15 +1,18 @@
 {
   "id": "assistant",
   "name": "Trợ lý",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": { "name": "WebOS Admin", "id": "a41439fe-3096-402b-873b-6c577daf454c" },
   "engine": "autolang",
   "entry": "main.atl",
   "modules": [
     "shared/models.atl",
+    "shared/habits.atl",
     "lib/clock.atl",
     "lib/ai.atl",
-    "lib/views.atl"
+    "lib/views.atl",
+    "lib/habits.atl",
+    "lib/habit-views.atl"
   ],
   "description": "Giao việc bằng ngôn ngữ tự nhiên để đặt lịch nhắc việc và tìm chủ đề đọc mỗi ngày.",
   "icon": "calendar",

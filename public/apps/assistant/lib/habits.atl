@@ -1,0 +1,1172 @@
+@import("os/cloud")
+@import("std/json")
+@import("shared/models")
+@import("shared/habits")
+@import("lib/clock")
+
+@json
+class HabitCloudEntry(
+    val name: String? = null,
+    val path: String? = null,
+    val isDir: Bool? = null,
+    val updatedAt: String? = null
+)
+
+@json
+class HabitSchedulerTaskItem(
+    val taskName: String? = null,
+    val enabled: Bool? = null,
+    val nextRunAt: String? = null,
+    val triggerConfig: Json? = null,
+    val input: Json? = null
+)
+
+@json
+class HabitSchedulerInputRaw(
+    val time: String? = null
+)
+
+@json
+class HabitTickOp(
+    val habitId: String,
+    val date: String,
+    val targetDone: Bool,
+    val prevDone: Bool
+)
+
+@json
+class HabitTickQueued(
+    val habitId: String,
+    val date: String,
+    val wantDone: Bool
+)
+
+@json
+class HabitPlanEditOp(
+    val seq: Int,
+    val mode: String,
+    val habitId: String,
+    val name: String,
+    val days: Int[],
+    val tickedToday: Bool
+)
+
+@json
+class HabitState(
+    var driftMinutes: Int = 0,
+    var usingDeviceClock: Bool = false,
+    var clockNote: String = "",
+    var clockSyncActive: Bool = false,
+    var clockSyncPhase: String = "",
+    var clockSyncReload: Bool = false,
+
+    var loadGen: Int = 0,
+    var loadDate: String = "",
+    var screenDate: String = "",
+    var loading: Bool = false,
+    var loaded: Bool = false,
+    var loadError: String = "",
+    var planLoadedForGen: Bool = false,
+    var planJson: String = "",
+    var monthsExpected: String[] = [],
+    var monthsDone: String[] = [],
+    var monthErrors: Bool = false,
+    var monthErrorText: String = "",
+
+    var tickedKeys: String[] = [],
+    var loadedTickedKeys: String[] = [],
+    var pendingTicks: Array<HabitTickOp> = [],
+    var queuedTicks: Array<HabitTickQueued> = [],
+
+    var notice: String = "",
+    var noticeIsError: Bool = false,
+
+    var idCounter: Int = 0,
+    var planSaving: Bool = false,
+    var pendingEdit: HabitPlanEditOp? = null,
+
+    var addOpen: Bool = false,
+    var addName: String = "",
+    var addDays: Int[] = [0, 1, 2, 3, 4, 5, 6],
+    var addError: String = "",
+
+    var editOpen: Bool = false,
+    var editHabitId: String = "",
+    var editName: String = "",
+    var editDays: Int[] = [0, 1, 2, 3, 4, 5, 6],
+    var editError: String = "",
+
+    var stopConfirmOpen: Bool = false,
+    var stopConfirmId: String = "",
+    var stopConfirmName: String = "",
+
+    var remindLoaded: Bool = false,
+    var remindLoading: Bool = false,
+    var remindSaving: Bool = false,
+    var remindLoadError: String = "",
+    var remindNotice: String = "",
+    var remindNoticeIsError: Bool = false,
+    var remindEnabled: Bool = false,
+    var remindTime: String = "21:00",
+    var remindDirty: Bool = false,
+    var remindTaskExists: Bool = false,
+    var remindTaskDisabled: Bool = false,
+    var remindKnownEnabled: Bool = false,
+    var remindKnownTime: String = "21:00",
+    var remindPendingTime: String = "",
+    var remindPendingEnable: Bool = false,
+    var remindPendingRecreate: Bool = false
+)
+
+fun emptyHabitState(): HabitState {
+    return HabitState()
+}
+
+fun isMissingHabitCloud(code: String, rawError: String): Bool {
+    val c = code.trim().toUpperCase()
+    if (c == "FILE_NOT_FOUND" || c == "NOT_FOUND" || c == "ENOENT") { return true }
+    val lower = rawError.trim().toLowerCase()
+    return lower.contains("not found") || lower.contains("file_not_found") || lower.contains("không tìm thấy")
+}
+
+// Chỉ mã FILE_NOT_FOUND mới nghĩa là chưa có danh sách; lỗi khác mà coi là trống thì lần lưu sau sẽ ghi đè mất.
+fun isMissingHabitPlan(result: AsyncResult): Bool {
+    return result.code.trim().toUpperCase() == "FILE_NOT_FOUND"
+}
+
+fun formatHabitScheduleError(rawError: String): String {
+    val trimmed = rawError.trim()
+    val lower = trimmed.toLowerCase()
+    if (lower.contains("không tìm thấy schedule")) {
+        return "Lịch chưa được triển khai. Mở Trợ lý trong App Studio và bấm Triển khai Schedule lên máy chủ một lần."
+    }
+    if (lower.contains("maxtasks") || lower.contains("đã đủ số lượng") || lower.contains("giới hạn số lượng")) {
+        return "Đã đủ số lịch cho loại việc này, hãy xóa bớt."
+    }
+    if (trimmed != "") { return trimmed }
+    return "Không thực hiện được thao tác với máy chủ lịch."
+}
+
+// Quy đổi ISO có múi giờ về phút UTC tính từ epoch, không phụ thuộc múi giờ thiết bị.
+fun isoToUtcEpochMinutes(iso: String): Int? {
+    val s = iso.trim()
+    if (s.length() < 16) { return null }
+    val datePart = s.substring(0, 10)
+    if (!isValidDateStr(datePart)) { return null }
+    val sep = s[10]
+    if ((sep != 'T' && sep != ' ') || s[13] != ':') { return null }
+    val baseMinutes = parseTimeMinutes(s.substring(11, 16))
+    if (baseMinutes < 0) { return null }
+
+    var offsetMinutes: Int = 0
+    val tzStart = s.length() - 6
+    if (tzStart >= 16) {
+        val sign = s[tzStart]
+        if ((sign == '+' || sign == '-') && s[tzStart + 3] == ':') {
+            val tzAbs = parseTimeMinutes(s.substring(tzStart + 1, s.length()))
+            if (tzAbs >= 0) {
+                offsetMinutes = if (sign == '+') tzAbs else -tzAbs
+            }
+        }
+    }
+    return dateToEpochDay(datePart) * 1440 + baseMinutes - offsetMinutes
+}
+
+fun vnTodayWithDrift(driftMinutes: Int): String {
+    val utcMin = isoToUtcEpochMinutes(OsTime.iso())
+    if (utcMin == null) { return vnToday() }
+    val vnTotal = utcMin + driftMinutes + 420
+    val vnDay = if (vnTotal >= 0) vnTotal / 1440 else (vnTotal - 1439) / 1440
+    return epochDayToDateStr(vnDay)
+}
+
+fun extractHabitClockUpdatedAt(listJson: String): String {
+    try {
+        val items = Json.decodeArrayFromString<HabitCloudEntry>(listJson)
+        var i: Int = 0
+        while (i < items.size()) {
+            val item = items[i]
+            val itemName = item.name
+            val itemPath = item.path
+            val matches = (itemName != null && itemName == "clock.txt") || (itemPath != null && itemPath == HABIT_CLOCK_PATH)
+            if (matches) {
+                val ts = item.updatedAt
+                if (ts != null && ts.trim() != "") {
+                    return ts.trim()
+                }
+            }
+            i = i + 1
+        }
+        return ""
+    } catch (e) {
+        return ""
+    }
+}
+
+fun resolveHabitDrift(listJson: String, lastDriftMinutes: Int): Int? {
+    val serverUtc = extractHabitClockUpdatedAt(listJson)
+    val serverMin = isoToUtcEpochMinutes(serverUtc)
+    val deviceMin = isoToUtcEpochMinutes(OsTime.iso())
+    if (serverMin == null || deviceMin == null) {
+        return null
+    }
+    val rawDrift = serverMin - deviceMin
+    if (rawDrift >= -2 && rawDrift <= 2) {
+        return 0
+    }
+    return rawDrift
+}
+
+fun removeStringFromList(items: String[], target: String): String[] {
+    var out: String[] = []
+    var i: Int = 0
+    while (i < items.size()) {
+        if (items[i] != target) {
+            out.add(items[i])
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fun addUniqueString(items: String[], target: String): String[] {
+    if (listContainsString(items, target)) { return items }
+    var out: String[] = []
+    var i: Int = 0
+    while (i < items.size()) {
+        out.add(items[i])
+        i = i + 1
+    }
+    out.add(target)
+    return out
+}
+
+fun extractTickKeysFromMonthList(month: String, listJson: String, plan: HabitPlan, dates: String[]): String[] {
+    var out: String[] = []
+    val trimmed = listJson.trim()
+    if (trimmed == "") { return out }
+    val entries = Json.decodeArrayFromString<HabitCloudEntry>(trimmed)
+    var i: Int = 0
+    while (i < entries.size()) {
+        val entry = entries[i]
+        val isDir = entry.isDir != null && entry.isDir
+        if (!isDir) {
+            val rawName = entry.name
+            val entryName = if (rawName != null) rawName.trim() else ""
+            val rawPath = entry.path
+            val entryPath = if (rawPath != null) rawPath.trim() else ""
+            var d: Int = 0
+            while (d < dates.size()) {
+                val date = dates[d]
+                if (date.length() >= 7 && date.substring(0, 7) == month) {
+                    var h: Int = 0
+                    while (h < plan.habits.size()) {
+                        val habit = plan.habits[h]
+                        val expectedName = habitTickFileName(date, habit.id)
+                        val expectedPath = habitTickPath(date, habit.id)
+                        if (entryName == expectedName || entryPath == expectedPath) {
+                            out = addUniqueString(out, habitTickKey(date, habit.id))
+                        }
+                        h = h + 1
+                    }
+                }
+                d = d + 1
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+class HabitDesk {
+    var s: HabitState = emptyHabitState()
+    var changed: Bool = true
+
+    constructor() { }
+
+    fun toText(): String {
+        val json: Json = this.s
+        return json.toString()
+    }
+
+    fun restore(raw: String): Void {
+        if (raw == "") {
+            this.s = emptyHabitState()
+            this.changed = false
+            return
+        }
+        try {
+            this.s = Json.decodeFromString<HabitState>(raw)
+            this.changed = false
+        } catch (e) {
+            this.s = emptyHabitState()
+            this.changed = true
+        }
+    }
+
+    fun boot(): Void {
+        this.changed = true
+        // Yêu cầu đang chờ của lần mở trước không còn hợp lệ.
+        this.s.clockSyncActive = false
+        this.s.clockSyncPhase = ""
+        this.s.clockSyncReload = false
+        this.s.loading = false
+        this.s.pendingTicks = []
+        this.s.queuedTicks = []
+        this.s.planSaving = false
+        this.s.pendingEdit = null
+        this.s.remindLoading = false
+        this.s.remindSaving = false
+        this.s.remindPendingEnable = false
+        this.s.remindPendingRecreate = false
+        this.s.screenDate = vnTodayWithDrift(this.s.driftMinutes)
+        this.startClockSync(true)
+    }
+
+    fun openTab(): Void {
+        this.changed = true
+        if (!this.s.remindLoaded && !this.s.remindLoading) {
+            this.loadReminder()
+        }
+        if (!this.s.loaded && !this.s.loading && !this.s.clockSyncActive) {
+            this.startClockSync(true)
+        }
+    }
+
+    fun onFocus(): Void {
+        this.changed = true
+        val nowDate = vnTodayWithDrift(this.s.driftMinutes)
+        val dateChanged = this.s.screenDate != "" && nowDate != this.s.screenDate
+        this.startClockSync(dateChanged)
+    }
+
+    fun onClockTick(): Void {
+        this.changed = true
+        val nowDate = vnTodayWithDrift(this.s.driftMinutes)
+        val dateChanged = this.s.screenDate != "" && nowDate != this.s.screenDate
+        this.startClockSync(dateChanged)
+    }
+
+    fun refresh(): Void {
+        this.changed = true
+        this.s.notice = ""
+        this.s.noticeIsError = false
+        this.startClockSync(true)
+    }
+
+    fun startClockSync(reloadAfter: Bool): Void {
+        if (this.s.clockSyncActive) {
+            if (reloadAfter) {
+                this.s.clockSyncReload = true
+            }
+            return
+        }
+        this.changed = true
+        this.s.clockSyncActive = true
+        this.s.clockSyncPhase = "writing"
+        this.s.clockSyncReload = reloadAfter
+        if (reloadAfter && !this.s.loaded) {
+            this.s.loading = true
+            this.s.loadError = ""
+        }
+        OsCloud.writeTextAsync("habit-clock-write", HABIT_CLOCK_PATH, "sync")
+    }
+
+    fun handleClockWriteResult(result: AsyncResult): Void {
+        if (!result.ok) {
+            val shouldReload = this.s.clockSyncReload
+            this.s.clockSyncActive = false
+            this.s.clockSyncPhase = ""
+            this.s.clockSyncReload = false
+            this.s.usingDeviceClock = true
+            this.s.clockNote = "Không kết nối được giờ máy chủ, đang tạm dùng độ lệch giờ gần nhất."
+            if (shouldReload || !this.s.loaded) {
+                this.startLoad()
+            }
+            return
+        }
+        this.s.clockSyncPhase = "listing"
+        OsCloud.listAsync("habit-clock-list", "habits")
+    }
+
+    fun handleClockListResult(result: AsyncResult): Void {
+        val shouldReload = this.s.clockSyncReload
+        this.s.clockSyncActive = false
+        this.s.clockSyncPhase = ""
+        this.s.clockSyncReload = false
+        val previousDate = this.s.screenDate
+
+        if (!result.ok) {
+            this.s.usingDeviceClock = true
+            this.s.clockNote = "Không đọc được giờ máy chủ, đang tạm dùng độ lệch giờ gần nhất."
+        } else {
+            val resolved = resolveHabitDrift(result.text, this.s.driftMinutes)
+            if (resolved == null) {
+                this.s.usingDeviceClock = true
+                this.s.clockNote = "Không phân tích được giờ máy chủ, đang tạm dùng độ lệch giờ gần nhất."
+            } else {
+                this.s.driftMinutes = resolved
+                this.s.usingDeviceClock = false
+                this.s.clockNote = ""
+            }
+        }
+
+        val currentDate = vnTodayWithDrift(this.s.driftMinutes)
+        val dateChanged = previousDate != "" && currentDate != previousDate
+        if (shouldReload || dateChanged || !this.s.loaded) {
+            this.startLoad()
+        }
+    }
+
+    fun startLoad(): Void {
+        this.changed = true
+        this.s.loadGen = this.s.loadGen + 1
+        val gen = this.s.loadGen
+        val today = vnTodayWithDrift(this.s.driftMinutes)
+        this.s.loadDate = today
+        this.s.screenDate = today
+        this.s.loading = true
+        this.s.loaded = false
+        this.s.loadError = ""
+        this.s.planLoadedForGen = false
+        this.s.monthsExpected = []
+        this.s.monthsDone = []
+        this.s.monthErrors = false
+        this.s.monthErrorText = ""
+        this.s.loadedTickedKeys = []
+        OsCloud.readTextAsync("habit-load-plan:" + gen.toString(), HABIT_PLAN_PATH)
+    }
+
+    fun getPlan(): HabitPlan {
+        if (this.s.planJson == "") { return emptyHabitPlan() }
+        val parsed = parseHabitPlan(this.s.planJson)
+        if (parsed == null) { return emptyHabitPlan() }
+        return parsed
+    }
+
+    fun setPlan(plan: HabitPlan): Void {
+        this.s.planJson = encodeHabitPlan(plan)
+    }
+
+    fun handleLoadPlanResult(genStr: String, result: AsyncResult): Void {
+        if (genStr != this.s.loadGen.toString()) { return }
+        if (!result.ok) {
+            if (!isMissingHabitPlan(result)) {
+                this.s.loading = false
+                this.s.loaded = false
+                this.s.loadError = "Không tải được danh sách việc: " + result.error.trim()
+                return
+            }
+            this.setPlan(emptyHabitPlan())
+        } else {
+            val parsed = parseHabitPlan(result.text)
+            if (parsed == null) {
+                this.s.loading = false
+                this.s.loaded = false
+                this.s.loadError = "Tệp danh sách việc không đọc được."
+                return
+            }
+            this.setPlan(parsed)
+        }
+
+        this.s.planLoadedForGen = true
+        val dates = lastNDates(this.s.loadDate, 14)
+        val months = monthsForDates(dates)
+        this.s.monthsExpected = months
+        this.s.monthsDone = []
+        this.s.loadedTickedKeys = []
+        if (months.size() == 0) {
+            this.finishLoad()
+            return
+        }
+        var i: Int = 0
+        while (i < months.size()) {
+            val m = months[i]
+            OsCloud.listAsync("habit-load-month:" + genStr + ":" + m, habitTickFolder(m))
+            i = i + 1
+        }
+    }
+
+    fun handleLoadMonthResult(rest: String, result: AsyncResult): Void {
+        val parts = rest.split(":")
+        if (parts.size() < 2) { return }
+        val genStr = parts[0]
+        val month = parts[1]
+        if (genStr != this.s.loadGen.toString()) { return }
+
+        if (!result.ok && !isMissingHabitCloud(result.code, result.error)) {
+            this.s.monthErrors = true
+            this.s.monthErrorText = "Không tải được dấu tick tháng " + month + ": " + result.error.trim()
+        } else if (result.ok) {
+            try {
+                val dates = lastNDates(this.s.loadDate, 14)
+                val plan = this.getPlan()
+                val found = extractTickKeysFromMonthList(month, result.text, plan, dates)
+                var merged = this.s.loadedTickedKeys
+                var i: Int = 0
+                while (i < found.size()) {
+                    merged = addUniqueString(merged, found[i])
+                    i = i + 1
+                }
+                this.s.loadedTickedKeys = merged
+            } catch (e) {
+                this.s.monthErrors = true
+                this.s.monthErrorText = "Dữ liệu dấu tick tháng " + month + " không đọc được."
+            }
+        }
+
+        this.s.monthsDone = addUniqueString(this.s.monthsDone, month)
+        if (this.s.monthsDone.size() >= this.s.monthsExpected.size()) {
+            this.finishLoad()
+        }
+    }
+
+    // Kết quả list đến khi đang lưu tick thì giữ nguyên trạng thái đang chờ của việc đó.
+    fun finishLoad(): Void {
+        this.s.loading = false
+        if (this.s.monthErrors) {
+            this.s.loaded = false
+            this.s.loadError = this.s.monthErrorText
+            return
+        }
+        var merged = this.s.loadedTickedKeys
+        var i: Int = 0
+        while (i < this.s.pendingTicks.size()) {
+            val op = this.s.pendingTicks[i]
+            val key = habitTickKey(op.date, op.habitId)
+            merged = if (op.targetDone) addUniqueString(merged, key) else removeStringFromList(merged, key)
+            i = i + 1
+        }
+        var q: Int = 0
+        while (q < this.s.queuedTicks.size()) {
+            val qItem = this.s.queuedTicks[q]
+            val qKey = habitTickKey(qItem.date, qItem.habitId)
+            merged = if (qItem.wantDone) addUniqueString(merged, qKey) else removeStringFromList(merged, qKey)
+            q = q + 1
+        }
+        this.s.tickedKeys = merged
+        this.s.loaded = true
+        this.s.loadError = ""
+    }
+
+    fun isHabitTicked(date: String, habitId: String): Bool {
+        return listContainsString(this.s.tickedKeys, habitTickKey(date, habitId))
+    }
+
+    fun findPendingTick(habitId: String): HabitTickOp? {
+        var i: Int = 0
+        while (i < this.s.pendingTicks.size()) {
+            if (this.s.pendingTicks[i].habitId == habitId) {
+                return this.s.pendingTicks[i]
+            }
+            i = i + 1
+        }
+        return null
+    }
+
+    fun findQueuedTick(habitId: String): HabitTickQueued? {
+        var i: Int = 0
+        while (i < this.s.queuedTicks.size()) {
+            if (this.s.queuedTicks[i].habitId == habitId) {
+                return this.s.queuedTicks[i]
+            }
+            i = i + 1
+        }
+        return null
+    }
+
+    fun isHabitSaving(habitId: String): Bool {
+        return this.findPendingTick(habitId) != null || this.findQueuedTick(habitId) != null
+    }
+
+    fun removePendingTick(habitId: String): Void {
+        var out: Array<HabitTickOp> = []
+        var i: Int = 0
+        while (i < this.s.pendingTicks.size()) {
+            if (this.s.pendingTicks[i].habitId != habitId) {
+                out.add(this.s.pendingTicks[i])
+            }
+            i = i + 1
+        }
+        this.s.pendingTicks = out
+    }
+
+    fun setQueuedTick(habitId: String, date: String, wantDone: Bool): Void {
+        var out: Array<HabitTickQueued> = []
+        var replaced = false
+        var i: Int = 0
+        while (i < this.s.queuedTicks.size()) {
+            if (this.s.queuedTicks[i].habitId == habitId) {
+                out.add(HabitTickQueued(habitId, date, wantDone))
+                replaced = true
+            } else {
+                out.add(this.s.queuedTicks[i])
+            }
+            i = i + 1
+        }
+        if (!replaced) {
+            out.add(HabitTickQueued(habitId, date, wantDone))
+        }
+        this.s.queuedTicks = out
+    }
+
+    fun removeQueuedTick(habitId: String): Void {
+        var out: Array<HabitTickQueued> = []
+        var i: Int = 0
+        while (i < this.s.queuedTicks.size()) {
+            if (this.s.queuedTicks[i].habitId != habitId) {
+                out.add(this.s.queuedTicks[i])
+            }
+            i = i + 1
+        }
+        this.s.queuedTicks = out
+    }
+
+    fun toggleTick(habitId: String, wantDone: Bool): Void {
+        this.changed = true
+        val tapDate = vnTodayWithDrift(this.s.driftMinutes)
+        if (this.s.screenDate != "" && tapDate != this.s.screenDate) {
+            this.s.notice = "Đã sang ngày mới, danh sách vừa được làm mới."
+            this.s.noticeIsError = true
+            this.startLoad()
+            return
+        }
+        if (!this.s.loaded || this.s.loadError != "") { return }
+        this.s.notice = ""
+        this.s.noticeIsError = false
+        val key = habitTickKey(tapDate, habitId)
+        val prevDone = listContainsString(this.s.tickedKeys, key)
+        this.s.tickedKeys = if (wantDone) addUniqueString(this.s.tickedKeys, key) else removeStringFromList(this.s.tickedKeys, key)
+
+        val inFlight = this.findPendingTick(habitId)
+        if (inFlight != null) {
+            this.setQueuedTick(habitId, tapDate, wantDone)
+            return
+        }
+        this.sendTickOp(habitId, tapDate, wantDone, prevDone)
+    }
+
+    fun sendTickOp(habitId: String, date: String, targetDone: Bool, prevDone: Bool): Void {
+        var next: Array<HabitTickOp> = []
+        var i: Int = 0
+        while (i < this.s.pendingTicks.size()) {
+            if (this.s.pendingTicks[i].habitId != habitId) {
+                next.add(this.s.pendingTicks[i])
+            }
+            i = i + 1
+        }
+        next.add(HabitTickOp(habitId, date, targetDone, prevDone))
+        this.s.pendingTicks = next
+        val path = habitTickPath(date, habitId)
+        if (targetDone) {
+            OsCloud.writeTextAsync("habit-tick-write:" + habitId + ":" + date, path, "1")
+        } else {
+            OsCloud.deleteAsync("habit-tick-del:" + habitId + ":" + date, path)
+        }
+    }
+
+    fun handleTickResult(rest: String, isDelete: Bool, result: AsyncResult): Void {
+        val parts = rest.split(":")
+        if (parts.size() < 2) { return }
+        val habitId = parts[0]
+        val date = parts[1]
+        val op = this.findPendingTick(habitId)
+        val queued = this.findQueuedTick(habitId)
+        this.removePendingTick(habitId)
+
+        val missingDeleteOk = isDelete && isMissingHabitCloud(result.code, result.error)
+        val ok = result.ok || missingDeleteOk
+        val key = habitTickKey(date, habitId)
+
+        if (ok) {
+            this.s.loadedTickedKeys = if (op != null && op.targetDone) addUniqueString(this.s.loadedTickedKeys, key) else removeStringFromList(this.s.loadedTickedKeys, key)
+        }
+        // Danh sách tháng đang tải có thể được chụp trước khi tick này lưu xong nên phải tải lại.
+        val reloadAfter = ok && this.s.loading && this.s.planLoadedForGen
+
+        if (queued != null) {
+            this.removeQueuedTick(habitId)
+            val completedDone = if (ok && op != null) op.targetDone else (if (op != null) op.prevDone else false)
+            val sameDate = queued.date == date
+            if (!sameDate || queued.wantDone != completedDone) {
+                val prevQueued = if (sameDate) completedDone else !queued.wantDone
+                this.sendTickOp(habitId, queued.date, queued.wantDone, prevQueued)
+                if (reloadAfter) { this.startLoad() }
+                return
+            }
+            this.s.tickedKeys = if (completedDone) addUniqueString(this.s.tickedKeys, habitTickKey(queued.date, habitId)) else removeStringFromList(this.s.tickedKeys, habitTickKey(queued.date, habitId))
+            if (!ok) {
+                this.s.notice = "Không lưu được trạng thái tick: " + result.error.trim()
+                this.s.noticeIsError = true
+            }
+            if (reloadAfter) { this.startLoad() }
+            return
+        }
+
+        if (reloadAfter) { this.startLoad() }
+        if (!ok) {
+            val prevDone = if (op != null) op.prevDone else false
+            this.s.tickedKeys = if (prevDone) addUniqueString(this.s.tickedKeys, key) else removeStringFromList(this.s.tickedKeys, key)
+            this.s.notice = "Không lưu được trạng thái tick: " + result.error.trim()
+            this.s.noticeIsError = true
+        }
+    }
+
+    fun openAddForm(): Void {
+        if (this.s.planSaving) { return }
+        this.changed = true
+        this.s.addOpen = true
+        this.s.addName = ""
+        this.s.addDays = [0, 1, 2, 3, 4, 5, 6]
+        this.s.addError = ""
+    }
+
+    fun cancelAddForm(): Void {
+        if (this.s.planSaving) { return }
+        this.changed = true
+        this.s.addOpen = false
+        this.s.addError = ""
+    }
+
+    fun toggleAddDay(day: Int): Void {
+        if (this.s.planSaving) { return }
+        this.changed = true
+        var exists = false
+        var out: Int[] = []
+        var i: Int = 0
+        while (i < this.s.addDays.size()) {
+            if (this.s.addDays[i] == day) {
+                exists = true
+            } else {
+                out.add(this.s.addDays[i])
+            }
+            i = i + 1
+        }
+        if (!exists) { out.add(day) }
+        this.s.addDays = normalizeDays(out)
+    }
+
+    fun submitAdd(): Void {
+        if (this.s.planSaving) { return }
+        this.changed = true
+        val nameErr = validateHabitName(this.s.addName)
+        if (nameErr != "") {
+            this.s.addError = nameErr
+            return
+        }
+        val daysErr = validateHabitDays(this.s.addDays)
+        if (daysErr != "") {
+            this.s.addError = daysErr
+            return
+        }
+        this.s.idCounter = this.s.idCounter + 1
+        val newId = "h" + OsTime.now().toString() + "x" + this.s.idCounter.toString()
+        this.s.addError = ""
+        this.startPlanEdit(HabitPlanEditOp(this.s.idCounter, "add", newId, this.s.addName.trim(), normalizeDays(this.s.addDays), false))
+    }
+
+    fun openEditForm(habit: HabitItem): Void {
+        if (this.s.planSaving) { return }
+        this.changed = true
+        this.s.editOpen = true
+        this.s.editHabitId = habit.id
+        this.s.editName = habit.name
+        val openPeriod = getOpenPeriod(habit)
+        this.s.editDays = if (openPeriod != null) normalizeDays(openPeriod.days) else [0, 1, 2, 3, 4, 5, 6]
+        this.s.editError = ""
+    }
+
+    fun cancelEditForm(): Void {
+        if (this.s.planSaving) { return }
+        this.changed = true
+        this.s.editOpen = false
+        this.s.editError = ""
+    }
+
+    fun toggleEditDay(day: Int): Void {
+        if (this.s.planSaving) { return }
+        this.changed = true
+        var exists = false
+        var out: Int[] = []
+        var i: Int = 0
+        while (i < this.s.editDays.size()) {
+            if (this.s.editDays[i] == day) {
+                exists = true
+            } else {
+                out.add(this.s.editDays[i])
+            }
+            i = i + 1
+        }
+        if (!exists) { out.add(day) }
+        this.s.editDays = normalizeDays(out)
+    }
+
+    fun submitEdit(): Void {
+        if (this.s.planSaving || !this.s.editOpen) { return }
+        this.changed = true
+        val nameErr = validateHabitName(this.s.editName)
+        if (nameErr != "") {
+            this.s.editError = nameErr
+            return
+        }
+        val daysErr = validateHabitDays(this.s.editDays)
+        if (daysErr != "") {
+            this.s.editError = daysErr
+            return
+        }
+        this.s.idCounter = this.s.idCounter + 1
+        this.s.editError = ""
+        this.startPlanEdit(HabitPlanEditOp(this.s.idCounter, "edit", this.s.editHabitId, this.s.editName.trim(), normalizeDays(this.s.editDays), false))
+    }
+
+    fun requestStopHabit(): Void {
+        if (this.s.planSaving || !this.s.editOpen) { return }
+        this.changed = true
+        this.s.stopConfirmOpen = true
+        this.s.stopConfirmId = this.s.editHabitId
+        this.s.stopConfirmName = this.s.editName.trim()
+    }
+
+    fun cancelStopHabit(): Void {
+        this.changed = true
+        this.s.stopConfirmOpen = false
+        this.s.stopConfirmId = ""
+        this.s.stopConfirmName = ""
+    }
+
+    fun confirmStopHabit(): Void {
+        if (this.s.planSaving || this.s.stopConfirmId == "") { return }
+        this.changed = true
+        val id = this.s.stopConfirmId
+        val name = this.s.stopConfirmName
+        this.s.stopConfirmOpen = false
+        this.s.stopConfirmId = ""
+        this.s.stopConfirmName = ""
+        val today = vnTodayWithDrift(this.s.driftMinutes)
+        val tickedToday = this.isHabitTicked(today, id)
+        this.s.idCounter = this.s.idCounter + 1
+        this.startPlanEdit(HabitPlanEditOp(this.s.idCounter, "stop", id, name, [], tickedToday))
+    }
+
+    fun startPlanEdit(op: HabitPlanEditOp): Void {
+        this.s.planSaving = true
+        this.s.pendingEdit = op
+        OsCloud.readTextAsync("habit-edit-read:" + op.seq.toString(), HABIT_PLAN_PATH)
+    }
+
+    fun setEditError(op: HabitPlanEditOp, message: String): Void {
+        if (op.mode == "add") {
+            this.s.addError = message
+        } else {
+            this.s.editError = message
+        }
+    }
+
+    fun handleEditReadResult(seqStr: String, result: AsyncResult): Void {
+        val op = this.s.pendingEdit
+        if (op == null || seqStr != op.seq.toString()) { return }
+        var basePlan = emptyHabitPlan()
+        if (!result.ok) {
+            if (!isMissingHabitPlan(result)) {
+                this.s.planSaving = false
+                this.s.pendingEdit = null
+                this.setEditError(op, "Không đọc được danh sách việc để lưu: " + result.error.trim())
+                return
+            }
+        } else {
+            val parsed = parseHabitPlan(result.text)
+            if (parsed == null) {
+                this.s.planSaving = false
+                this.s.pendingEdit = null
+                this.setEditError(op, "Tệp danh sách việc không đọc được, chưa ghi đè.")
+                return
+            }
+            basePlan = parsed
+        }
+
+        val today = vnTodayWithDrift(this.s.driftMinutes)
+        var nextPlan = basePlan
+        if (op.mode == "add") {
+            if (countActiveHabits(basePlan) >= HABIT_MAX_ACTIVE) {
+                this.s.planSaving = false
+                this.s.pendingEdit = null
+                this.setEditError(op, "Đã đủ tối đa 20 việc đang theo dõi.")
+                return
+            }
+            nextPlan = addHabitToPlan(basePlan, op.habitId, op.name, op.days, today)
+        } else if (op.mode == "edit") {
+            nextPlan = updateHabitInPlan(basePlan, op.habitId, op.name, op.days, today)
+        } else if (op.mode == "stop") {
+            val tickedNow = op.tickedToday || this.isHabitTicked(today, op.habitId)
+            nextPlan = stopHabitInPlan(basePlan, op.habitId, today, tickedNow)
+        }
+
+        val valErr = validateHabitPlan(nextPlan)
+        if (valErr != "") {
+            this.s.planSaving = false
+            this.s.pendingEdit = null
+            this.setEditError(op, valErr)
+            return
+        }
+
+        val encoded = encodeHabitPlan(nextPlan)
+        OsCloud.writeTextAsync("habit-edit-write:" + op.seq.toString(), HABIT_PLAN_PATH, encoded)
+    }
+
+    fun handleEditWriteResult(seqStr: String, result: AsyncResult): Void {
+        val op = this.s.pendingEdit
+        if (op == null || seqStr != op.seq.toString()) { return }
+        this.s.planSaving = false
+        this.s.pendingEdit = null
+        if (!result.ok) {
+            this.setEditError(op, "Chưa lưu được thay đổi: " + result.error.trim())
+            return
+        }
+        if (op.mode == "add") {
+            this.s.addOpen = false
+            this.s.addName = ""
+            this.s.addError = ""
+        } else if (op.mode == "edit" || op.mode == "stop") {
+            this.s.editOpen = false
+            this.s.editError = ""
+        }
+        this.s.notice = ""
+        this.s.noticeIsError = false
+        this.startLoad()
+    }
+
+    fun loadReminder(): Void {
+        this.changed = true
+        this.s.remindLoading = true
+        this.s.remindLoadError = ""
+        OsScheduler.listAsync("habit-remind-list", "habitRemind")
+    }
+
+    fun handleRemindListResult(result: AsyncResult): Void {
+        this.s.remindLoading = false
+        if (!result.ok) {
+            this.s.remindLoadError = "Chưa đọc được lịch nhắc: " + formatHabitScheduleError(result.error)
+            return
+        }
+        this.s.remindLoadError = ""
+        var tasks: Array<HabitSchedulerTaskItem> = []
+        try {
+            val trimmed = result.text.trim()
+            if (trimmed != "") {
+                tasks = Json.decodeArrayFromString<HabitSchedulerTaskItem>(trimmed)
+            }
+        } catch (e) {
+            this.s.remindLoadError = "Chưa đọc được lịch nhắc: dữ liệu lịch không hợp lệ."
+            return
+        }
+
+        var found: HabitSchedulerTaskItem? = null
+        var i: Int = 0
+        while (i < tasks.size()) {
+            val item = tasks[i]
+            val name = item.taskName
+            if (name != null && name == "daily") {
+                found = item
+                break
+            }
+            i = i + 1
+        }
+
+        if (found != null) {
+            this.s.remindTaskExists = true
+            val isEnabled = found.enabled != null && found.enabled
+            this.s.remindTaskDisabled = !isEnabled
+            this.s.remindKnownEnabled = isEnabled
+            var knownTime = ""
+            val rawInput = found.input
+            if (rawInput != null) {
+                try {
+                    val parsedIn = Json.decodeFromString<HabitSchedulerInputRaw>(rawInput.toString())
+                    val t = parsedIn.time
+                    if (t != null && parseTimeMinutes(t) >= 0) {
+                        knownTime = t.trim()
+                    }
+                } catch (e) {
+                    // Bỏ qua nếu input không đọc được.
+                }
+            }
+            if (knownTime == "") {
+                val nextRun = found.nextRunAt
+                if (nextRun != null) {
+                    knownTime = utcIsoToVnTime(nextRun)
+                }
+            }
+            if (knownTime != "") {
+                this.s.remindKnownTime = knownTime
+            }
+            if (!this.s.remindDirty) {
+                this.s.remindEnabled = isEnabled
+                if (knownTime != "") {
+                    this.s.remindTime = knownTime
+                }
+            }
+        } else {
+            this.s.remindTaskExists = false
+            this.s.remindTaskDisabled = false
+            this.s.remindKnownEnabled = false
+            if (!this.s.remindDirty) {
+                this.s.remindEnabled = false
+            }
+        }
+        this.s.remindLoaded = true
+    }
+
+    fun startCreateReminder(cleanTime: String): Void {
+        val mins = parseTimeMinutes(cleanTime)
+        val hh = mins / 60
+        val mm = mins - hh * 60
+        val cronExpr = mm.toString() + " " + hh.toString() + " * * *"
+        this.s.remindPendingEnable = this.s.remindTaskExists && this.s.remindTaskDisabled
+        Scheduler.habitRemind(version = 1, time = cleanTime, taskName = "daily")
+            .cron(cronExpr, "Asia/Ho_Chi_Minh")
+            .autoDelete(false)
+            .startAsync("habit-remind-save")
+    }
+
+    fun saveReminder(): Void {
+        if (this.s.remindSaving) { return }
+        this.changed = true
+        if (this.s.remindEnabled) {
+            val mins = parseTimeMinutes(this.s.remindTime)
+            if (mins < 0) {
+                this.s.remindNotice = "Giờ nhắc không hợp lệ. Vui lòng chọn theo định dạng HH:mm."
+                this.s.remindNoticeIsError = true
+                return
+            }
+            val hh = mins / 60
+            val mm = mins - hh * 60
+            val cleanTime = padTwo(hh) + ":" + padTwo(mm)
+            this.s.remindTime = cleanTime
+            this.s.remindPendingTime = cleanTime
+            this.s.remindSaving = true
+            this.s.remindNotice = ""
+            this.s.remindNoticeIsError = false
+            // Khi lịch đã tồn tại và đổi giờ: xóa trước, đợi trả lời rồi mới tạo lại.
+            if (this.s.remindTaskExists && this.s.remindKnownTime != cleanTime) {
+                this.s.remindPendingRecreate = true
+                OsScheduler.deleteAsync("habit-remind-delete", "habitRemind", "daily")
+                return
+            }
+            this.s.remindPendingRecreate = false
+            this.startCreateReminder(cleanTime)
+        } else {
+            if (!this.s.remindTaskExists) {
+                this.s.remindDirty = false
+                this.s.remindKnownEnabled = false
+                this.s.remindNotice = "Đã tắt nhắc."
+                this.s.remindNoticeIsError = false
+                return
+            }
+            this.s.remindSaving = true
+            this.s.remindPendingRecreate = false
+            this.s.remindNotice = ""
+            this.s.remindNoticeIsError = false
+            OsScheduler.deleteAsync("habit-remind-delete", "habitRemind", "daily")
+        }
+    }
+
+    fun handleRemindSaveResult(result: AsyncResult): Void {
+        if (!result.ok) {
+            this.s.remindSaving = false
+            this.s.remindPendingEnable = false
+            this.s.remindEnabled = this.s.remindKnownEnabled
+            this.s.remindTime = this.s.remindKnownTime
+            this.s.remindDirty = false
+            this.s.remindNotice = formatHabitScheduleError(result.error)
+            this.s.remindNoticeIsError = true
+            return
+        }
+        if (this.s.remindPendingEnable) {
+            this.s.remindPendingEnable = false
+            OsScheduler.enableAsync("habit-remind-enable", "habitRemind", "daily")
+            return
+        }
+        this.s.remindSaving = false
+        this.markReminderOn()
+    }
+
+    fun handleRemindEnableResult(result: AsyncResult): Void {
+        this.s.remindSaving = false
+        if (!result.ok) {
+            this.s.remindTaskExists = true
+            this.s.remindTaskDisabled = true
+            this.s.remindEnabled = this.s.remindKnownEnabled
+            this.s.remindTime = this.s.remindKnownTime
+            this.s.remindDirty = false
+            this.s.remindNotice = formatHabitScheduleError(result.error)
+            this.s.remindNoticeIsError = true
+            return
+        }
+        this.markReminderOn()
+    }
+
+    fun markReminderOn(): Void {
+        this.s.remindTaskExists = true
+        this.s.remindTaskDisabled = false
+        this.s.remindKnownEnabled = true
+        this.s.remindKnownTime = this.s.remindPendingTime
+        this.s.remindDirty = !this.s.remindEnabled || this.s.remindTime != this.s.remindPendingTime
+        this.s.remindNotice = "Đã bật nhắc lúc " + this.s.remindPendingTime + " mỗi ngày."
+        this.s.remindNoticeIsError = false
+    }
+
+    fun handleRemindDeleteResult(result: AsyncResult): Void {
+        val missing = isMissingHabitCloud(result.code, result.error)
+        if (!result.ok && !missing) {
+            this.s.remindSaving = false
+            this.s.remindPendingRecreate = false
+            this.s.remindEnabled = this.s.remindKnownEnabled
+            this.s.remindTime = this.s.remindKnownTime
+            this.s.remindDirty = false
+            this.s.remindNotice = formatHabitScheduleError(result.error)
+            this.s.remindNoticeIsError = true
+            return
+        }
+        this.s.remindTaskExists = false
+        this.s.remindTaskDisabled = false
+        this.s.remindKnownEnabled = false
+        if (this.s.remindPendingRecreate) {
+            this.s.remindPendingRecreate = false
+            this.startCreateReminder(this.s.remindPendingTime)
+            return
+        }
+        this.s.remindSaving = false
+        this.s.remindDirty = false
+        this.s.remindNotice = "Đã tắt nhắc."
+        this.s.remindNoticeIsError = false
+    }
+
+    fun onResult(id: String, result: AsyncResult): Void {
+        this.changed = true
+        if (id == "habit-clock-write") {
+            this.handleClockWriteResult(result)
+        } else if (id == "habit-clock-list") {
+            this.handleClockListResult(result)
+        } else if (id.startsWith("habit-load-plan:")) {
+            this.handleLoadPlanResult(id.substring(16, id.length()), result)
+        } else if (id.startsWith("habit-load-month:")) {
+            this.handleLoadMonthResult(id.substring(17, id.length()), result)
+        } else if (id.startsWith("habit-tick-write:")) {
+            this.handleTickResult(id.substring(17, id.length()), false, result)
+        } else if (id.startsWith("habit-tick-del:")) {
+            this.handleTickResult(id.substring(15, id.length()), true, result)
+        } else if (id.startsWith("habit-edit-read:")) {
+            this.handleEditReadResult(id.substring(16, id.length()), result)
+        } else if (id.startsWith("habit-edit-write:")) {
+            this.handleEditWriteResult(id.substring(17, id.length()), result)
+        } else if (id == "habit-remind-list") {
+            this.handleRemindListResult(result)
+        } else if (id == "habit-remind-save") {
+            this.handleRemindSaveResult(result)
+        } else if (id == "habit-remind-enable") {
+            this.handleRemindEnableResult(result)
+        } else if (id == "habit-remind-delete") {
+            this.handleRemindDeleteResult(result)
+        }
+    }
+}
