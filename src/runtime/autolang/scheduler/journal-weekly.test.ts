@@ -373,7 +373,7 @@ describe("Journal weekly schedules", () => {
     expect(build.ok).toBe(true);
 
     const names = build.discovery.schedules.map((s) => s.name).sort();
-    expect(names).toEqual(["remindJournal", "weeklyLesson", "weeklyRemind"]);
+    expect(names).toEqual(["practiceDaily", "remindJournal", "weeklyLesson", "weeklyRemind"]);
 
     const lesson = build.discovery.schedules.find((s) => s.name === "weeklyLesson")!.manifest!;
     expect(lesson.permissions).toEqual(["network", "ai", "notify", "cloud.read", "cloud.write"]);

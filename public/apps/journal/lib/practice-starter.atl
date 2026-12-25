@@ -1,0 +1,146 @@
+@import("std/json")
+@import("shared/practice")
+
+/** Đề có sẵn để luyện ngay khi chưa có đề AI. Nội dung tự soạn, không lấy từ đề thi thật. */
+fun starterQuestion(id: String, tag: String, text: String, options: String[], answer: Int, explain: String, evidence: String): PracticeQuestion {
+    return PracticeQuestion(id, tag, text, options, answer, explain, evidence)
+}
+
+fun starterP51(): PracticeSet {
+    val questions: Array<PracticeQuestion> = [
+        starterQuestion("starter-p5-1-q1", "wordform", "The marketing team will make a ____ on the new logo by Friday.", ["decide", "decision", "decisive", "decisively"], 1, "Sau mạo từ \"a\" cần danh từ: make a decision nghĩa là đưa ra quyết định.", ""),
+        starterQuestion("starter-p5-1-q2", "wordform", "All visitors must show ____ at the front desk before entering the laboratory.", ["identify", "identified", "identifiable", "identification"], 3, "Sau động từ show cần danh từ làm tân ngữ: identification là giấy tờ tùy thân.", ""),
+        starterQuestion("starter-p5-1-q3", "verb", "The invoices ____ by the accounting department every Monday.", ["are checked", "check", "checking", "have checked"], 0, "Hóa đơn được kiểm tra (có \"by\") nên dùng bị động; \"every Monday\" là việc lặp lại nên dùng hiện tại đơn.", ""),
+        starterQuestion("starter-p5-1-q4", "verb", "Employees are encouraged ____ their travel plans early.", ["submit", "submitting", "to submit", "submitted"], 2, "Cấu trúc be encouraged to do something: được khuyến khích làm gì.", ""),
+        starterQuestion("starter-p5-1-q5", "preposition", "The flight was delayed ____ heavy fog.", ["because", "although", "despite", "because of"], 3, "Sau chỗ trống là cụm danh từ nên dùng because of; because phải đi với một mệnh đề.", ""),
+        starterQuestion("starter-p5-1-q6", "conjunction", "____ the budget was small, the event attracted over five hundred guests.", ["Although", "Despite", "Because", "Unless"], 0, "Hai ý trái ngược và sau chỗ trống là mệnh đề nên dùng although; despite đi với cụm danh từ.", ""),
+        starterQuestion("starter-p5-1-q7", "conjunction", "Both the printer ____ the scanner will be replaced next week.", ["or", "nor", "and", "but"], 2, "Cặp liên từ both … and …: cả hai đều.", ""),
+        starterQuestion("starter-p5-1-q8", "pronoun", "The interns completed the survey by ____.", ["them", "themselves", "their", "they"], 1, "\"By themselves\" nghĩa là tự mình làm; chủ ngữ số nhiều nên dùng themselves.", ""),
+        starterQuestion("starter-p5-1-q9", "pronoun", "Ms. Vo asked the supplier to call ____ before delivering the furniture.", ["she", "hers", "her", "herself"], 2, "Sau động từ call cần tân ngữ: her chỉ bà Vo.", ""),
+        starterQuestion("starter-p5-1-q10", "vocab", "Please ____ the attached file before the training session.", ["apply", "arrive", "belong", "review"], 3, "Review là xem lại, đi được với tân ngữ là tệp đính kèm.", "")
+    ]
+    return PracticeSet(1, "starter-p5-1", "p5", "", "starter", null, questions)
+}
+
+fun starterP52(): PracticeSet {
+    val questions: Array<PracticeQuestion> = [
+        starterQuestion("starter-p5-2-q1", "wordform", "Ms. Tran responded ____ to every question from the clients.", ["polite", "politeness", "politely", "politer"], 2, "Cần trạng từ bổ nghĩa cho động từ responded: trả lời một cách lịch sự.", ""),
+        starterQuestion("starter-p5-2-q2", "wordform", "Sales have risen ____ since the store changed its opening hours.", ["steady", "steadily", "steadiness", "steadied"], 1, "Cần trạng từ bổ nghĩa cho động từ have risen: tăng đều đặn.", ""),
+        starterQuestion("starter-p5-2-q3", "verb", "By the time the manager arrived, the technicians ____ the printer.", ["repair", "will repair", "are repairing", "had repaired"], 3, "Việc sửa xong trước khi quản lý đến (quá khứ) nên dùng quá khứ hoàn thành.", ""),
+        starterQuestion("starter-p5-2-q4", "preposition", "The conference room is available ____ 2 P.M. and 4 P.M.", ["among", "between", "during", "within"], 1, "\"Between … and …\" dùng cho khoảng giữa hai mốc giờ.", ""),
+        starterQuestion("starter-p5-2-q5", "preposition", "Ms. Lee has worked at the firm ____ more than ten years.", ["since", "from", "for", "at"], 2, "\"For\" đi với khoảng thời gian; \"since\" đi với mốc bắt đầu.", ""),
+        starterQuestion("starter-p5-2-q6", "conjunction", "You can pay online ____ at the service counter on the first floor.", ["but", "nor", "so", "or"], 3, "Câu nêu hai cách trả tiền để chọn nên dùng or.", ""),
+        starterQuestion("starter-p5-2-q7", "conjunction", "Please call the help desk ____ you have trouble logging in.", ["if", "unless", "so that", "although"], 0, "Đây là điều kiện: hãy gọi nếu gặp khó khăn khi đăng nhập.", ""),
+        starterQuestion("starter-p5-2-q8", "pronoun", "Applicants ____ live outside the city may interview by phone.", ["which", "whose", "whom", "who"], 3, "Đại từ quan hệ chỉ người và làm chủ ngữ của live nên dùng who.", ""),
+        starterQuestion("starter-p5-2-q9", "vocab", "The restaurant offers a ten percent ____ to customers who book online.", ["discount", "account", "amount", "invoice"], 0, "Discount là giảm giá; account là tài khoản, amount là số lượng, invoice là hóa đơn.", ""),
+        starterQuestion("starter-p5-2-q10", "vocab", "The warranty ____ all repairs for two years after purchase.", ["invites", "hires", "covers", "borrows"], 2, "Bảo hành \"covers\" nghĩa là chi trả, bao gồm việc sửa chữa.", "")
+    ]
+    return PracticeSet(1, "starter-p5-2", "p5", "", "starter", null, questions)
+}
+
+fun starterP53(): PracticeSet {
+    val questions: Array<PracticeQuestion> = [
+        starterQuestion("starter-p5-3-q1", "wordform", "The new software is highly ____, so staff can finish reports in half the time.", ["efficient", "efficiency", "efficiently", "efficiencies"], 0, "Sau \"is\" và trạng từ \"highly\" cần tính từ: efficient nghĩa là hiệu quả.", ""),
+        starterQuestion("starter-p5-3-q2", "verb", "The company ____ a new branch in Da Nang last month.", ["opens", "has opened", "opened", "will open"], 2, "\"Last month\" là thời điểm đã qua nên dùng quá khứ đơn, không dùng hiện tại hoàn thành.", ""),
+        starterQuestion("starter-p5-3-q3", "verb", "If the shipment arrives on time, we ____ the display tomorrow morning.", ["finished", "will finish", "had finished", "finishing"], 1, "Câu điều kiện loại 1: mệnh đề if ở hiện tại đơn, mệnh đề chính dùng will.", ""),
+        starterQuestion("starter-p5-3-q4", "preposition", "Please return the signed contract ____ Thursday at the latest.", ["by", "until", "for", "since"], 0, "\"By\" chỉ hạn chót; \"until\" chỉ việc kéo dài đến một thời điểm.", ""),
+        starterQuestion("starter-p5-3-q5", "preposition", "____ addition to free parking, the hotel offers a shuttle to the airport.", ["On", "In", "With", "By"], 1, "Cụm cố định in addition to nghĩa là ngoài ra, bên cạnh.", ""),
+        starterQuestion("starter-p5-3-q6", "conjunction", "The package will not be shipped ____ payment has been received.", ["while", "until", "during", "whereas"], 1, "\"Not … until\" nghĩa là chưa gửi cho đến khi nhận được tiền.", ""),
+        starterQuestion("starter-p5-3-q7", "pronoun", "Mr. Pham reviewed the report and sent ____ comments to the team.", ["he", "him", "his", "himself"], 2, "Trước danh từ comments cần tính từ sở hữu: his.", ""),
+        starterQuestion("starter-p5-3-q8", "pronoun", "Our prices are lower than ____ of our competitors.", ["those", "that", "them", "this"], 0, "\"Those\" thay cho danh từ số nhiều prices để khỏi lặp lại.", ""),
+        starterQuestion("starter-p5-3-q9", "vocab", "Due to a technical problem, the meeting has been ____ until next Monday.", ["replied", "postponed", "reminded", "attended"], 1, "Postponed là bị hoãn, hợp với \"until next Monday\".", ""),
+        starterQuestion("starter-p5-3-q10", "vocab", "The position requires strong communication ____.", ["skills", "receipts", "branches", "deadlines"], 0, "Communication skills là kỹ năng giao tiếp.", "")
+    ]
+    return PracticeSet(1, "starter-p5-3", "p5", "", "starter", null, questions)
+}
+
+fun starterP61(): PracticeSet {
+    val questions: Array<PracticeQuestion> = [
+        starterQuestion("starter-p6-1-q1", "verb", "Chỗ trống (1)", ["replaced", "will replace", "have replaced", "replacing"], 1, "Việc sửa diễn ra vào tuần sau nên dùng thì tương lai.", ""),
+        starterQuestion("starter-p6-1-q2", "wordform", "Chỗ trống (2)", ["temporary", "temporaries", "temporariness", "temporarily"], 3, "Cần trạng từ bổ nghĩa cho động từ use: dùng tạm thời.", ""),
+        starterQuestion("starter-p6-1-q3", "sentence", "Chỗ trống (3)", ["The new restaurant serves lunch daily.", "Several employees joined the firm in May.", "It has a microwave and enough seating for everyone.", "The meeting lasted almost two hours."], 2, "Câu trước nói về bếp tầng năm; đại từ it chỉ căn bếp đó và mô tả thêm.", ""),
+        starterQuestion("starter-p6-1-q4", "preposition", "Chỗ trống (4)", ["by", "since", "among", "into"], 0, "By chỉ hạn chót: trước 5 giờ chiều thứ Sáu.", "")
+    ]
+    return PracticeSet(1, "starter-p6-1", "p6", "", "starter", PracticePassage("notice", "Kitchen Repairs", "To: All staff\nFrom: Office Management\n\nThe kitchen on the third floor will be closed for repairs from Monday to Wednesday next week. During this time, workers (1) ____ the sink and the lighting. Staff may use the kitchen on the fifth floor (2) ____. (3) ____ Please remove any food from the third-floor refrigerator (4) ____ 5 P.M. on Friday."), questions)
+}
+
+fun starterP62(): PracticeSet {
+    val questions: Array<PracticeQuestion> = [
+        starterQuestion("starter-p6-2-q1", "vocab", "Chỗ trống (1)", ["stock", "sight", "breath", "town"], 0, "Out of stock nghĩa là hết hàng, hợp với việc tuần sau mới có thêm ghế.", ""),
+        starterQuestion("starter-p6-2-q2", "conjunction", "Chỗ trống (2)", ["Unless", "So", "If", "But"], 2, "Đây là điều kiện: nếu không muốn đợi thì có thể nhận màu đen.", ""),
+        starterQuestion("starter-p6-2-q3", "sentence", "Chỗ trống (3)", ["Our store is closed on national holidays.", "Please let us know which option you would like.", "The chairs were delivered this morning.", "We are looking for a new sales manager."], 1, "Email vừa nêu hai cách giải quyết, nên câu tiếp theo hỏi khách chọn cách nào.", ""),
+        starterQuestion("starter-p6-2-q4", "pronoun", "Chỗ trống (4)", ["you", "yours", "yourself", "your"], 3, "Trước danh từ patience cần tính từ sở hữu your.", "")
+    ]
+    return PracticeSet(1, "starter-p6-2", "p6", "", "starter", PracticePassage("email", "Your Chair Order", "Dear Mr. Harris,\n\nThank you for your order of twelve office chairs. Unfortunately, the gray model is currently out of (1) ____. We expect to receive more chairs next week. (2) ____ you prefer not to wait, we can send the same model in black today. (3) ____ We apologize for the delay and appreciate (4) ____ patience.\n\nSincerely,\nMia Grant\nBright Office Supplies"), questions)
+}
+
+fun starterP63(): PracticeSet {
+    val questions: Array<PracticeQuestion> = [
+        starterQuestion("starter-p6-3-q1", "vocab", "Chỗ trống (1)", ["suitable", "absent", "grateful", "expired"], 0, "Suitable for nghĩa là phù hợp với đối tượng nào đó.", ""),
+        starterQuestion("starter-p6-3-q2", "wordform", "Chỗ trống (2)", ["experience", "experienced", "experiences", "experiencing"], 1, "Trước danh từ instructor cần tính từ: experienced là có kinh nghiệm.", ""),
+        starterQuestion("starter-p6-3-q3", "sentence", "Chỗ trống (3)", ["The library was painted last year.", "Parking fees have increased.", "Many people read the newspaper.", "Seating is limited to fifteen people."], 3, "Câu sau nói về việc giữ chỗ, nên trước đó là thông tin số chỗ có hạn.", ""),
+        starterQuestion("starter-p6-3-q4", "conjunction", "Chỗ trống (4)", ["nor", "but", "or", "yet"], 2, "Có hai cách giữ chỗ để chọn nên dùng or.", "")
+    ]
+    return PracticeSet(1, "starter-p6-3", "p6", "", "starter", PracticePassage("notice", "Free Computer Classes", "Riverside Library is offering free computer classes this spring. The classes are (1) ____ for adults who have little experience with technology. Each session lasts ninety minutes and is taught by an (2) ____ instructor. (3) ____ To reserve a seat, visit the information desk (4) ____ complete the form on our Web site."), questions)
+}
+
+fun starterP71(): PracticeSet {
+    val questions: Array<PracticeQuestion> = [
+        starterQuestion("starter-p7-1-q1", "main", "Why was the email written?", ["To invite staff to a client meeting", "To announce a new time for a training session", "To introduce a new handbook", "To request feedback on a trainer"], 1, "Câu đầu báo buổi đào tạo được chuyển sang thứ Sáu; các ý khác chỉ là chi tiết.", "The product training planned for Thursday morning has been moved to Friday, March 14, at 9:30 A.M."),
+        starterQuestion("starter-p7-1-q2", "detail", "What should participants bring?", ["A handbook", "A signed form", "A laptop", "A lunch"], 2, "Email yêu cầu mang laptop; sổ tay và bữa trưa đã có sẵn.", "Please bring your laptop, as you will practice using our customer database."),
+        starterQuestion("starter-p7-1-q3", "inference", "What is most likely true about Mr. Ortega?", ["He is a new employee", "He designed the database", "He is on vacation", "He also works with clients"], 3, "Ông phải dự cuộc họp gấp với khách hàng, nên có thể suy ra ông cũng làm việc với khách.", "Our trainer, Mr. Ortega, has to attend an urgent client meeting on Thursday."),
+        starterQuestion("starter-p7-1-q4", "synonym", "The word \"light\" in \"a light lunch\" is closest in meaning to", ["bright", "small", "pale", "simple to carry"], 1, "Light lunch là bữa trưa nhẹ, tức là ít món; không phải sáng hay nhạt màu.", "Coffee and a light lunch will be provided.")
+    ]
+    return PracticeSet(1, "starter-p7-1", "p7", "", "starter", PracticePassage("email", "Change to Thursday's Training", "From: Laura Kim, Human Resources\nTo: New sales staff\n\nThe product training planned for Thursday morning has been moved to Friday, March 14, at 9:30 A.M. Our trainer, Mr. Ortega, has to attend an urgent client meeting on Thursday. The session will still take place in Room 204 and will last about three hours.\n\nPlease bring your laptop, as you will practice using our customer database. Printed handbooks will be waiting for you in the room, so there is no need to download anything in advance. Coffee and a light lunch will be provided.\n\nIf you cannot attend on Friday, please let me know by Wednesday afternoon. A recording will be available, but those who watch it must also complete a short online quiz."), questions)
+}
+
+fun starterP72(): PracticeSet {
+    val questions: Array<PracticeQuestion> = [
+        starterQuestion("starter-p7-2-q1", "main", "What is being advertised?", ["A bicycle repair shop", "A sports competition", "A bicycle rental service", "A clothing store"], 2, "Cả bài nói về giá thuê, trạm và cách đặt xe đạp.", "Greenway Bicycle Rentals has more than two hundred bicycles at six stations along the river."),
+        starterQuestion("starter-p7-2-q2", "detail", "What must a group do to receive a discount?", ["Reserve in advance", "Take a guided tour", "Pay in cash", "Rent for a full day"], 0, "Nhóm từ tám người được giảm khi đặt trước ít nhất hai ngày.", "Groups of eight or more receive fifteen percent off when they book at least two days ahead."),
+        starterQuestion("starter-p7-2-q3", "inference", "What is suggested about the business in winter?", ["It offers longer tours", "It closes completely", "It sells used bicycles", "It operates fewer locations"], 3, "Mùa đông chỉ còn một trạm mở cửa, tức là ít địa điểm hơn chứ không đóng hẳn.", "In winter, only the Central Station location remains open."),
+        starterQuestion("starter-p7-2-q4", "synonym", "The word \"fee\" in \"a small additional fee\" is closest in meaning to", ["reward", "charge", "ticket", "salary"], 1, "Fee và charge đều là khoản tiền phải trả cho dịch vụ.", "Our guides can also lead a two-hour tour of the old harbor for a small additional fee.")
+    ]
+    return PracticeSet(1, "starter-p7-2", "p7", "", "starter", PracticePassage("advertisement", "Greenway Bicycle Rentals", "Explore the city on two wheels! Greenway Bicycle Rentals has more than two hundred bicycles at six stations along the river. Rentals start at five dollars an hour, and a full day costs only twenty dollars. Helmets and locks are included at no extra charge.\n\nPlanning a trip with friends or coworkers? Groups of eight or more receive fifteen percent off when they book at least two days ahead. Our guides can also lead a two-hour tour of the old harbor for a small additional fee.\n\nAll stations are open daily from 7 A.M. to 8 P.M. between April and October. In winter, only the Central Station location remains open. Return your bicycle to any open station, whichever is most convenient for you. Reserve on our Web site or simply stop by."), questions)
+}
+
+fun starterP73(): PracticeSet {
+    val questions: Array<PracticeQuestion> = [
+        starterQuestion("starter-p7-3-q1", "main", "What are the writers mainly discussing?", ["Preparing for an event", "Repairing a truck", "Choosing a printing company", "Designing a lobby"], 0, "Áp phích, đồ ăn và thẻ tên đều là việc chuẩn bị cho buổi mở cửa thứ Bảy.", "Have the posters for Saturday's open house arrived?"),
+        starterQuestion("starter-p7-3-q2", "detail", "Why have the posters not arrived?", ["The design was changed", "The address was wrong", "The order was too large", "A vehicle had a problem"], 3, "Xe tải của công ty in bị hỏng.", "The printing company said the truck broke down, so they will come tomorrow morning."),
+        starterQuestion("starter-p7-3-q3", "inference", "At 10:07, what does Mr. Cho most likely mean by \"That's cutting it close\"?", ["He wants smaller posters", "He is worried about having little time", "The entrances are too narrow", "He wants to cancel the order"], 1, "Cutting it close nghĩa là sát giờ quá; câu sau nói cần thời gian để treo áp phích.", "We need time to hang them in the lobby and near both entrances."),
+        starterQuestion("starter-p7-3-q4", "inference", "When will the open house most likely begin?", ["At 10 A.M.", "At 11 A.M.", "At noon", "At 2 P.M."], 2, "Đồ ăn đến lúc 11 giờ, trước giờ mở cửa một tiếng, nên mở cửa lúc 12 giờ trưa.", "The caterer will deliver everything at 11 A.M. on Saturday, an hour before the doors open.")
+    ]
+    return PracticeSet(1, "starter-p7-3", "p7", "", "starter", PracticePassage("chat", "Saturday's Open House", "Daniel Cho (10:04): Hi, Priya. Have the posters for Saturday's open house arrived?\n\nPriya Nair (10:06): Not yet. The printing company said the truck broke down, so they will come tomorrow morning.\n\nDaniel Cho (10:07): That's cutting it close. We need time to hang them in the lobby and near both entrances.\n\nPriya Nair (10:09): I know. I asked Marcus to help us, and he is free after 2 P.M. tomorrow.\n\nDaniel Cho (10:10): Great. What about the refreshments?\n\nPriya Nair (10:12): I ordered sandwiches and fruit for eighty people. The caterer will deliver everything at 11 A.M. on Saturday, an hour before the doors open.\n\nDaniel Cho (10:13): Perfect. I'll print the visitor name tags this afternoon. Could you send me the final guest list?\n\nPriya Nair (10:15): Sure. You'll have it in ten minutes."), questions)
+}
+
+fun starterP74(): PracticeSet {
+    val questions: Array<PracticeQuestion> = [
+        starterQuestion("starter-p7-4-q1", "main", "What is the article mainly about?", ["How a small business expanded", "How to decorate a cake", "A computer science course", "The closing of a neighborhood shop"], 0, "Bài kể tiệm bánh nhỏ lớn lên nhờ bán hàng trên mạng.", "Today, Delgado's Oven ships cookies and cakes to homes across the country."),
+        starterQuestion("starter-p7-4-q2", "detail", "Who created the online store?", ["A customer", "One of the new assistants", "A family member", "A local company"], 2, "Con trai của bà Delgado làm cửa hàng trên mạng, tức là người trong nhà.", "Ms. Delgado hired two assistants and asked her son, a computer science student, to build an online store."),
+        starterQuestion("starter-p7-4-q3", "inference", "What is suggested about Ms. Delgado?", ["She plans to move to another city", "She values contact with local customers", "She no longer makes wedding cakes", "She studied computer science"], 1, "Bà vẫn thích chào hàng xóm mỗi sáng nên không đóng tiệm cũ.", "\"I still enjoy greeting my neighbors every morning,\" she said."),
+        starterQuestion("starter-p7-4-q4", "insert", "In which of the positions marked [1], [2], [3], and [4] does the following sentence best belong? \"The clip was viewed nearly a million times.\"", ["[1]", "[2]", "[3]", "[4]"], 2, "\"The clip\" nhắc lại video vừa nói ở câu trước, và câu sau kể kết quả trong một tuần.", "The change began three years ago, when a customer posted a video of Ms. Delgado decorating a wedding cake.")
+    ]
+    return PracticeSet(1, "starter-p7-4", "p7", "", "starter", PracticePassage("article", "Local Bakery Grows Online", "When Rosa Delgado opened her bakery ten years ago, she sold bread to about forty customers a day. [1] Today, Delgado's Oven ships cookies and cakes to homes across the country. [2]\n\nThe change began three years ago, when a customer posted a video of Ms. Delgado decorating a wedding cake. [3] Within a week, the shop had received over six hundred messages. Ms. Delgado hired two assistants and asked her son, a computer science student, to build an online store.\n\nOnline orders now bring in more than half of the bakery's income. [4] Even so, Ms. Delgado has no plans to close the original shop. \"I still enjoy greeting my neighbors every morning,\" she said. A second kitchen is expected to open in June."), questions)
+}
+
+fun starterSetIds(kind: String): String[] {
+    if (kind == "p5") { return ["starter-p5-1", "starter-p5-2", "starter-p5-3"] }
+    if (kind == "p6") { return ["starter-p6-1", "starter-p6-2", "starter-p6-3"] }
+    if (kind == "p7") { return ["starter-p7-1", "starter-p7-2", "starter-p7-3", "starter-p7-4"] }
+    return []
+}
+
+fun starterSet(id: String): PracticeSet? {
+    if (id == "starter-p5-1") { return starterP51() }
+    if (id == "starter-p5-2") { return starterP52() }
+    if (id == "starter-p5-3") { return starterP53() }
+    if (id == "starter-p6-1") { return starterP61() }
+    if (id == "starter-p6-2") { return starterP62() }
+    if (id == "starter-p6-3") { return starterP63() }
+    if (id == "starter-p7-1") { return starterP71() }
+    if (id == "starter-p7-2") { return starterP72() }
+    if (id == "starter-p7-3") { return starterP73() }
+    if (id == "starter-p7-4") { return starterP74() }
+    return null
+}

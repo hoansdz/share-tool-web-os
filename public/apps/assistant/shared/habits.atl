@@ -7,7 +7,11 @@ val HABIT_MAX_ACTIVE: Int = 20
 val HABIT_MAX_NAME_LEN: Int = 80
 val JOURNAL_APP_ID: String = "journal"
 val HABIT_LINK_JOURNAL: String = "journal"
+val HABIT_LINK_PRACTICE: String = "practice"
+val HABIT_LINK_KINDS: String[] = [HABIT_LINK_JOURNAL, HABIT_LINK_PRACTICE]
+val HABIT_LINK_OPTIONS: String[] = ["Không", "Nhật ký hôm nay", "Bài luyện TOEIC"]
 val JOURNAL_DONE_PREFIX: String = "shared/done/"
+val JOURNAL_PRACTICE_DONE_PREFIX: String = "shared/practice-done/"
 val JOURNAL_TOPIC_PATH: String = "shared/journal-topic.json"
 
 @json
@@ -76,15 +80,75 @@ fun normalizeHabitLink(link: String?): String {
 
 fun isValidHabitLink(link: String?): Bool {
     val clean = normalizeHabitLink(link)
-    return clean == "" || clean == HABIT_LINK_JOURNAL
+    return clean == "" || listContainsString(HABIT_LINK_KINDS, clean)
+}
+
+fun habitLinkPrefix(linkKind: String): String {
+    return when (linkKind) {
+        HABIT_LINK_JOURNAL -> JOURNAL_DONE_PREFIX
+        HABIT_LINK_PRACTICE -> JOURNAL_PRACTICE_DONE_PREFIX
+        else -> ""
+    }
+}
+
+fun habitLinkFolder(linkKind: String, month: String): String {
+    val prefix = habitLinkPrefix(linkKind)
+    if (prefix == "") { return "" }
+    return prefix + month
+}
+
+fun habitLinkPath(linkKind: String, date: String): String {
+    val folder = habitLinkFolder(linkKind, date.substring(0, 7))
+    if (folder == "") { return "" }
+    return folder + "/" + date.substring(8, 10) + ".txt"
+}
+
+fun habitLinkLabel(linkKind: String): String {
+    return when (linkKind) {
+        HABIT_LINK_JOURNAL -> "Nhật ký hôm nay"
+        HABIT_LINK_PRACTICE -> "Bài luyện TOEIC"
+        else -> "Không"
+    }
+}
+
+fun habitLinkFromLabel(label: String): String {
+    return when (label) {
+        "Nhật ký hôm nay" -> HABIT_LINK_JOURNAL
+        "Bài luyện TOEIC" -> HABIT_LINK_PRACTICE
+        else -> ""
+    }
+}
+
+fun habitLinkDisplayName(linkKind: String): String {
+    return when (linkKind) {
+        HABIT_LINK_JOURNAL -> "Nhật ký"
+        HABIT_LINK_PRACTICE -> "bài luyện TOEIC"
+        else -> ""
+    }
+}
+
+fun habitLinkAutoTickHint(linkKind: String): String {
+    return when (linkKind) {
+        HABIT_LINK_JOURNAL -> "Tự tick khi viết xong Nhật ký"
+        HABIT_LINK_PRACTICE -> "Tự tick khi làm xong bài luyện TOEIC trong Nhật ký"
+        else -> ""
+    }
+}
+
+fun habitLinkDoneHint(linkKind: String): String {
+    return when (linkKind) {
+        HABIT_LINK_JOURNAL -> "Tự tick từ Nhật ký"
+        HABIT_LINK_PRACTICE -> "Tự tick từ bài luyện TOEIC"
+        else -> ""
+    }
 }
 
 fun journalDoneFolder(month: String): String {
-    return JOURNAL_DONE_PREFIX + month
+    return habitLinkFolder(HABIT_LINK_JOURNAL, month)
 }
 
 fun journalDonePath(date: String): String {
-    return journalDoneFolder(date.substring(0, 7)) + "/" + date.substring(8, 10) + ".txt"
+    return habitLinkPath(HABIT_LINK_JOURNAL, date)
 }
 
 fun isValidHabitId(id: String): Bool {
@@ -369,16 +433,30 @@ fun hasHabitLink(plan: HabitPlan, linkName: String): Bool {
     return false
 }
 
+fun habitLinkedDoneKind(habit: HabitItem, date: String, journalDoneDates: String[], practiceDoneDates: String[]): String {
+    if (isHabitLinkedOn(habit, date, HABIT_LINK_JOURNAL) && listContainsString(journalDoneDates, date)) {
+        return HABIT_LINK_JOURNAL
+    }
+    if (isHabitLinkedOn(habit, date, HABIT_LINK_PRACTICE) && listContainsString(practiceDoneDates, date)) {
+        return HABIT_LINK_PRACTICE
+    }
+    return ""
+}
+
+fun isHabitDoneByLink(habit: HabitItem, date: String, journalDoneDates: String[], practiceDoneDates: String[]): Bool {
+    return habitLinkedDoneKind(habit, date, journalDoneDates, practiceDoneDates) != ""
+}
+
 fun isHabitDoneByJournal(habit: HabitItem, date: String, journalDoneDates: String[]): Bool {
     return isHabitLinkedOn(habit, date, HABIT_LINK_JOURNAL) && listContainsString(journalDoneDates, date)
 }
 
-fun isHabitDoneOn(habit: HabitItem, date: String, tickedKeys: String[], journalDoneDates: String[]): Bool {
+fun isHabitDoneOn(habit: HabitItem, date: String, tickedKeys: String[], journalDoneDates: String[], practiceDoneDates: String[]): Bool {
     if (listContainsString(tickedKeys, habitTickKey(date, habit.id))) { return true }
-    return isHabitDoneByJournal(habit, date, journalDoneDates)
+    return isHabitDoneByLink(habit, date, journalDoneDates, practiceDoneDates)
 }
 
-fun computeEffectiveTickedKeys(plan: HabitPlan, dates: String[], tickedKeys: String[], journalDoneDates: String[]): String[] {
+fun computeEffectiveTickedKeys(plan: HabitPlan, dates: String[], tickedKeys: String[], journalDoneDates: String[], practiceDoneDates: String[]): String[] {
     var out: String[] = []
     var k: Int = 0
     while (k < tickedKeys.size()) {
@@ -388,11 +466,15 @@ fun computeEffectiveTickedKeys(plan: HabitPlan, dates: String[], tickedKeys: Str
     var d: Int = 0
     while (d < dates.size()) {
         val date = dates[d]
-        if (listContainsString(journalDoneDates, date)) {
+        val journalDone = listContainsString(journalDoneDates, date)
+        val practiceDone = listContainsString(practiceDoneDates, date)
+        if (journalDone || practiceDone) {
             var h: Int = 0
             while (h < plan.habits.size()) {
                 val habit = plan.habits[h]
-                if (isHabitLinkedOn(habit, date, HABIT_LINK_JOURNAL)) {
+                val doneByJournal = journalDone && isHabitLinkedOn(habit, date, HABIT_LINK_JOURNAL)
+                val doneByPractice = practiceDone && isHabitLinkedOn(habit, date, HABIT_LINK_PRACTICE)
+                if (doneByJournal || doneByPractice) {
                     val key = habitTickKey(date, habit.id)
                     if (!listContainsString(out, key)) {
                         out.add(key)

@@ -1,6 +1,7 @@
 @import("os/cloud")
 @import("std/json")
 @import("shared/models")
+@import("shared/practice")
 @import("lib/store")
 
 @json
@@ -22,8 +23,20 @@ fun doneMarkerPath(date: String): String {
 class DoneMarkerTracker {
     var items: Array<DoneMarkerItem> = []
     var changed: Bool = false
+    var idPrefix: String = "done"
+    var pathKind: String = "journal"
 
     constructor() {}
+
+    fun configure(prefix: String, kind: String): Void {
+        if (prefix != "") { this.idPrefix = prefix }
+        if (kind != "") { this.pathKind = kind }
+    }
+
+    fun resolvePath(date: String): String {
+        if (this.pathKind == "practice") { return practiceDonePath(date) }
+        return doneMarkerPath(date)
+    }
 
     fun reset(): Void {
         this.items = []
@@ -79,14 +92,14 @@ class DoneMarkerTracker {
     }
 
     fun sendForItem(item: DoneMarkerItem): Void {
-        val path = doneMarkerPath(item.date)
+        val path = this.resolvePath(item.date)
         if (path == "" || item.desired == "") { return }
         item.inFlight = item.desired
         this.setItem(item)
         if (item.desired == "done") {
-            OsCloud.writeTextAsync("done-write:" + item.date, path, "1")
+            OsCloud.writeTextAsync(this.idPrefix + "-write:" + item.date, path, "1")
         } else {
-            OsCloud.deleteAsync("done-delete:" + item.date, path)
+            OsCloud.deleteAsync(this.idPrefix + "-delete:" + item.date, path)
         }
     }
 
@@ -125,11 +138,13 @@ class DoneMarkerTracker {
     }
 
     fun onResult(id: String, result: AsyncResult): Void {
-        val isWrite = id.startsWith("done-write:")
-        val isDelete = id.startsWith("done-delete:")
+        val writePrefix = this.idPrefix + "-write:"
+        val deletePrefix = this.idPrefix + "-delete:"
+        val isWrite = id.startsWith(writePrefix)
+        val isDelete = id.startsWith(deletePrefix)
         if (!isWrite && !isDelete) { return }
 
-        val date = if (isWrite) id.substring(11, id.length()) else id.substring(12, id.length())
+        val date = if (isWrite) id.substring(writePrefix.length(), id.length()) else id.substring(deletePrefix.length(), id.length())
         val action = if (isWrite) "done" else "clear"
         val idx = this.findIndex(date)
         if (idx < 0) { return }

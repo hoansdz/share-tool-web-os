@@ -12,7 +12,12 @@
 - `shared/weekly.atl` — kiểu dữ liệu và hàm ngày dùng chung cho app và hai lịch trên.
 - `lib/weekly.atl` (`WeeklyDesk`) — tải bài học, lưu/nộp bài viết tuần, xử lý hai bản khác nhau, chấm bài, bật/tắt lịch, lịch sử.
 - `lib/weekly-views.atl` — màn hình **Bài học**.
-- `lib/done-marker.atl` (`DoneMarkerTracker`) — ghi/xóa dấu đã hoàn thành `shared/done/YYYY-MM/DD.txt` tuần tự theo ngày, không gửi lặp khi tự lưu nháp, thử lại tối đa 5 lần ở nhịp tự lưu và đặt lại khi quay lại app.
+- `lib/done-marker.atl` (`DoneMarkerTracker`) — ghi/xóa dấu đã hoàn thành (`shared/done/YYYY-MM/DD.txt` cho nhật ký hoặc `shared/practice-done/YYYY-MM/DD.txt` cho luyện tập) tuần tự theo ngày, không gửi lặp khi tự lưu nháp, thử lại tối đa 5 lần ở nhịp tự lưu và đặt lại khi quay lại app.
+- `shared/practice.atl` — kiểu dữ liệu, đường dẫn và hàm ngày/kế hoạch dùng chung cho màn hình **Luyện tập** và lịch `practiceDaily`.
+- `lib/practice-starter.atl` — bộ đề có sẵn (Part 5/6/7) chỉ dựng khi cần.
+- `lib/practice-core.atl` — hàm thuần cho áp dụng sự kiện tiến độ, lịch ôn câu sai (+1/+3/+7/loại), chọn câu theo dạng, tốc độ đọc lướt và thống kê 20 câu gần nhất theo dạng.
+- `lib/practice.atl` (`PracticeDesk`) — quản lý lượt luyện tập, lưu phiên trong `OsData` (`practice-session.json`), hàng đợi đồng bộ (`practice-pending.json`), ghi `practice/state.json` an toàn (không ghi đè khi tệp lỗi), hẹn giờ lướt Part 7, nhờ AI soạn thêm và bật/tắt lịch tự động.
+- `lib/practice-views.atl` — màn hình **Luyện tập** và lời nhắc trên màn hình **Hôm nay**.
 - `lib/topic-inbox.atl` (`TopicInbox`) — đọc chủ đề chia sẻ từ Trợ lý qua `OsCloud.readSharedAsync("topic-read", "assistant", "shared/journal-topic.json")`, kiểm tra ngày/ID đã xử lý trong `OsData` (`topic-inbox.json`), điền vào ô chủ đề trống hoặc hỏi xác nhận khi đã có chủ đề khác.
 - `lib/clock.atl` — phân tích độ lệch giờ máy chủ từ kết quả `OsCloud.listAsync("")` sau khi ghi `clock.txt`; giữ độ lệch giờ gần nhất nếu mất kết nối; hàm `prevDateStr`.
 - `lib/store.atl` — đọc/ghi bản nháp cục bộ `OsData`, phân tích kết quả `readTextAsync` trực tiếp (không gọi `exists` trước), phân biệt tệp chưa có với lỗi đọc, bộ đệm bài viết gần đây và các hàm tính chuỗi ngày/thống kê.
@@ -57,4 +62,8 @@ Trong mục **Cài đặt**, thẻ **Nhắc viết mỗi ngày** đọc và lưu
 - `settings.json` (số từ tối thiểu 20..2000, ngôn ngữ nhận xét `Tiếng Việt` / `English`).
 - `draft-<YYYY-MM-DD>.json` (bản nháp cục bộ trong `OsData`, ghi trước khi ghi đám mây và chỉ xóa sau khi đồng bộ khớp nội dung).
 - `shared/done/<YYYY-MM>/<DD>.txt` (dấu đã hoàn thành trên `OsCloud`, nội dung `"1"` khi bài `done`, xóa khi không còn `done`).
+- `shared/practice-done/<YYYY-MM>/<DD>.txt` (dấu đã luyện tập hôm nay trên `OsCloud`, nội dung `"1"`).
+- `practice/sets/<YYYY-MM-DD>-<kind>-<n>.json` (bộ đề luyện tập do lịch ghi, app chỉ đọc).
+- `practice/state.json` (tiến độ luyện tập, chỉ app ghi).
+- `practice-session.json`, `practice-pending.json`, `practice-progress.json` (lưu phiên, hàng đợi sự kiện và bản đệm tiến độ trong `OsData`).
 - `topic-inbox.json` (danh sách ID chủ đề Trợ lý đã xử lý trong `OsData`).

@@ -1299,7 +1299,8 @@ describe("Trợ lý (assistant) liên kết Nhật ký", () => {
     await h.clickButtonByLabel("Thêm việc Viết nhật ký");
     const schema = JSON.stringify(h.getSchema());
     expect(schema).toContain("Viết nhật ký");
-    expect(schema).toContain("Tự tick khi viết xong Nhật ký");
+    expect(schema).toContain("Nhật ký hôm nay");
+    expect(schema).toContain("Bài luyện TOEIC");
 
     await h.clickButtonByLabel("Thêm");
     const saved = JSON.parse(h.cloud.get("habits/plan.json") ?? "{}");
@@ -1324,7 +1325,7 @@ describe("Trợ lý (assistant) liên kết Nhật ký", () => {
     await h.boot();
 
     await h.dispatch("click", "habit.edit.h1x1", "");
-    await h.dispatch("change", "habit.edit.linkJournal", "1");
+    await h.dispatch("change", "habit.edit.link", "Nhật ký hôm nay");
     await h.clickButtonByLabel("Lưu thay đổi");
 
     const saved = JSON.parse(h.cloud.get("habits/plan.json") ?? "{}");
@@ -1332,6 +1333,85 @@ describe("Trợ lý (assistant) liên kết Nhật ký", () => {
       { from: "2026-12-20", to: "2026-12-23", days: [0, 1, 2, 3, 4, 5, 6], link: null },
       { from: "2026-12-24", to: "", days: [0, 1, 2, 3, 4, 5, 6], link: "journal" },
     ]);
+    h.dispose();
+  });
+
+  it("supports practice link via select, auto-ticks from shared/practice-done, and only reads used folders", async () => {
+    const h = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": samplePlan([
+          { id: "h1x1", name: "Đọc sách", periods: [{ from: "2026-12-24", to: "", days: [0, 1, 2, 3, 4, 5, 6] }] },
+        ]),
+      },
+    });
+    await h.boot();
+    expect(h.sharedOps).toEqual([]);
+
+    await h.clickButtonByLabel("Thêm việc");
+    await h.dispatch("change", "habit.add.name", "Luyện TOEIC");
+    await h.dispatch("change", "habit.add.link", "Bài luyện TOEIC");
+    await h.clickButtonByLabel("Thêm");
+
+    const saved = JSON.parse(h.cloud.get("habits/plan.json") ?? "{}");
+    const practiceHabit = saved.habits[1];
+    expect(practiceHabit.name).toBe("Luyện TOEIC");
+    expect(practiceHabit.periods[0].link).toBe("practice");
+
+    // After saving, only shared/practice-done should be read, not shared/done
+    expect(h.sharedOps.some((o) => o.path.startsWith("shared/practice-done/"))).toBe(true);
+    expect(h.sharedOps.some((o) => o.path.startsWith("shared/done/"))).toBe(false);
+    expect(JSON.stringify(h.getSchema())).toContain("Tự tick khi làm xong bài luyện TOEIC trong Nhật ký");
+    h.dispose();
+
+    const hDone = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": samplePlan([
+          { id: "h1x1", name: "Luyện TOEIC", periods: [{ from: "2026-12-24", to: "", days: [0, 1, 2, 3, 4, 5, 6], link: "practice" }] },
+        ]),
+      },
+      initialSharedCloud: {
+        journal: {
+          "shared/practice-done/2026-12/24.txt": "1",
+        },
+      },
+    });
+    await hDone.boot();
+    const text = JSON.stringify(hDone.getSchema());
+    expect(text).toContain("Đã xong 1/1 việc");
+    expect(text).toContain("Tự tick từ bài luyện TOEIC");
+    expect(hDone.sharedOps.some((o) => o.path.startsWith("shared/done/"))).toBe(false);
+
+    // Locked checkbox must not write/delete manual tick
+    await hDone.dispatch("change", "habit.tick.h1x1", "0");
+    expect(hDone.cloud.has("habits/ticks/2026-12/24-h1x1.txt")).toBe(false);
+    hDone.dispose();
+  });
+
+  it("isolates read failures between journal and practice sources", async () => {
+    const h = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": samplePlan([
+          { id: "h1x1", name: "Viết nhật ký", periods: [{ from: "2026-12-24", to: "", days: [0, 1, 2, 3, 4, 5, 6], link: "journal" }] },
+          { id: "h1x2", name: "Luyện TOEIC", periods: [{ from: "2026-12-24", to: "", days: [0, 1, 2, 3, 4, 5, 6], link: "practice" }] },
+        ]),
+      },
+      initialSharedCloud: {
+        journal: {
+          "shared/done/2026-12/24.txt": "1",
+          "shared/practice-done/2026-12/24.txt": "1",
+        },
+      },
+      sharedListHandler: (_appId, dir) => {
+        if (dir.startsWith("shared/done/")) throw new Error("CLOUD_DOWN: lỗi journal");
+        return null;
+      },
+    });
+    await h.boot();
+    const text = JSON.stringify(h.getSchema());
+    expect(text).toContain("Chưa đọc được trạng thái Nhật ký");
+    expect(text).not.toContain("Chưa đọc được trạng thái bài luyện TOEIC");
+    expect(text).toContain("Tự tick từ bài luyện TOEIC");
+    expect(text).toContain("Đã xong 1/2 việc");
     h.dispose();
   });
 

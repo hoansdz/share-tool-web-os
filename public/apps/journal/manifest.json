@@ -1,7 +1,7 @@
 {
   "id": "journal",
   "name": "Nhật ký",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "author": { "name": "WebOS Admin", "id": "a41439fe-3096-402b-873b-6c577daf454c" },
   "engine": "autolang",
   "entry": "main.atl",
@@ -14,6 +14,11 @@
     "shared/weekly.atl",
     "lib/weekly.atl",
     "lib/weekly-views.atl",
+    "shared/practice.atl",
+    "lib/practice-starter.atl",
+    "lib/practice-core.atl",
+    "lib/practice.atl",
+    "lib/practice-views.atl",
     "lib/done-marker.atl",
     "lib/topic-inbox.atl"
   ],

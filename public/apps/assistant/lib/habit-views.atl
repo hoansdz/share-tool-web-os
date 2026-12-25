@@ -169,13 +169,13 @@ fun buildTodayView(
     onCancelAdd: () -> Void,
     onAddNameChange: (String) -> Void,
     onToggleAddDay: (Int) -> Void,
-    onAddLinkJournalChange: (Bool) -> Void,
+    onAddLinkChange: (String) -> Void,
     onSubmitAdd: () -> Void,
     onOpenEdit: (HabitItem) -> Void,
     onCancelEdit: () -> Void,
     onEditNameChange: (String) -> Void,
     onToggleEditDay: (Int) -> Void,
-    onEditLinkJournalChange: (Bool) -> Void,
+    onEditLinkChange: (String) -> Void,
     onSubmitEdit: () -> Void,
     onRequestStop: () -> Void,
     onConfirmStop: () -> Void,
@@ -220,12 +220,18 @@ fun buildTodayView(
         children.add(Muted(s.clockNote))
     }
 
-    if (s.journalDoneError != "") {
-        children.add(Alert(
-            tone = Tone.WARN,
-            title = "Nhật ký",
-            message = s.journalDoneError
-        ))
+    var lk: Int = 0
+    while (lk < HABIT_LINK_KINDS.size()) {
+        val linkKind = HABIT_LINK_KINDS[lk]
+        val errText = desk.linkError(linkKind)
+        if (errText != "") {
+            children.add(Alert(
+                tone = Tone.WARN,
+                title = habitLinkDisplayName(linkKind),
+                message = errText
+            ))
+        }
+        lk = lk + 1
     }
 
     if (s.notice != "") {
@@ -307,8 +313,10 @@ fun buildTodayView(
             var j: Int = 0
             while (j < dueToday.size()) {
                 val habit = dueToday[j]
-                val doneByJournal = desk.isHabitDoneViaJournal(habit, today)
-                val linkedToday = isHabitLinkedOn(habit, today, HABIT_LINK_JOURNAL)
+                val doneKind = desk.habitDoneLinkKind(habit, today)
+                val doneByLink = doneKind != ""
+                val periodToday = getPeriodForDate(habit, today)
+                val linkKindToday = normalizeHabitLink(if (periodToday != null) periodToday.link else null)
                 val checked = desk.isHabitTicked(today, habit.id)
                 val saving = desk.isHabitSaving(habit.id)
                 val hid = habit.id
@@ -317,24 +325,24 @@ fun buildTodayView(
                         id = "habit.tick." + hid,
                         label = habit.name,
                         checked = checked,
-                        modifier = if (doneByJournal) Modifier(disabled = true) else "",
+                        modifier = if (doneByLink) Modifier(disabled = true) else "",
                         onChange = { nextChecked ->
-                            if (!doneByJournal) { onToggleTick(hid, nextChecked) }
+                            if (!doneByLink) { onToggleTick(hid, nextChecked) }
                         }
                     )
                 ]
                 if (saving) {
                     rowItems.add(Muted("Đang lưu"))
                 }
-                if (doneByJournal) {
+                if (doneByLink) {
                     todayRows.add(Column([
                         Row(rowItems, gap = 8),
-                        Muted("Tự tick từ Nhật ký")
+                        Muted(habitLinkDoneHint(doneKind))
                     ], gap = 2))
-                } else if (linkedToday) {
+                } else if (linkKindToday != "") {
                     todayRows.add(Column([
                         Row(rowItems, gap = 8),
-                        Muted("Tự tick khi viết xong Nhật ký")
+                        Muted(habitLinkAutoTickHint(linkKindToday))
                     ], gap = 2))
                 } else {
                     todayRows.add(Row(rowItems, gap = 8))
@@ -402,11 +410,12 @@ fun buildTodayView(
                 Muted("Ngày thực hiện"),
                 buildHabitDayChips("habit.add.day", s.addDays, s.planSaving, onToggleAddDay)
             ], gap = 4),
-            Switch(
-                id = "habit.add.linkJournal",
-                label = "Tự tick khi viết xong Nhật ký",
-                checked = s.addLinkJournal,
-                onChange = onAddLinkJournalChange
+            Select(
+                id = "habit.add.link",
+                label = "Tự tick từ Nhật ký",
+                value = habitLinkLabel(normalizeHabitLink(s.addLink)),
+                options = HABIT_LINK_OPTIONS,
+                onChange = onAddLinkChange
             )
         ]
         if (s.addError != "") {
@@ -446,11 +455,12 @@ fun buildTodayView(
                 Muted("Ngày thực hiện"),
                 buildHabitDayChips("habit.edit.day", s.editDays, s.planSaving, onToggleEditDay)
             ], gap = 4),
-            Switch(
-                id = "habit.edit.linkJournal",
-                label = "Tự tick khi viết xong Nhật ký",
-                checked = s.editLinkJournal,
-                onChange = onEditLinkJournalChange
+            Select(
+                id = "habit.edit.link",
+                label = "Tự tick từ Nhật ký",
+                value = habitLinkLabel(normalizeHabitLink(s.editLink)),
+                options = HABIT_LINK_OPTIONS,
+                onChange = onEditLinkChange
             )
         ]
         if (s.editError != "") {

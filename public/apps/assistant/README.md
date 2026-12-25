@@ -20,6 +20,9 @@ Theo dõi danh sách việc hằng ngày ở tab **Hôm nay** (tick việc trong
 
 ## Liên kết với Nhật ký
 
-- Ở tab **Hôm nay**, có thể bật **Tự tick khi viết xong Nhật ký** khi thêm hoặc sửa việc (hoặc bấm **Thêm việc Viết nhật ký** khi chưa có việc nào).
-- Trợ lý đọc dấu hoàn thành ở `shared/done/YYYY-MM/DD.txt` của ứng dụng Nhật ký (cần quyền `cloud.readShared`).
+- Ở tab **Hôm nay**, khi thêm hoặc sửa việc có thể chọn tự tick theo một trong ba lựa chọn: **Không**, **Nhật ký hôm nay** (`journal`), hoặc **Bài luyện TOEIC** (`practice` — nhãn "Tự tick khi làm xong bài luyện TOEIC trong Nhật ký"). Mỗi việc gắn tối đa một liên kết.
+- Trợ lý chỉ đọc thư mục tương ứng khi có việc dùng liên kết đó, qua quyền `cloud.readShared`:
+  - `shared/done/YYYY-MM/DD.txt` cho **Nhật ký hôm nay**.
+  - `shared/practice-done/YYYY-MM/DD.txt` cho **Bài luyện TOEIC**.
+- Lỗi đọc một nguồn không ảnh hưởng nguồn còn lại; trong `habitRemind`, mỗi nguồn được kiểm tra tối đa một lần và dấu không đọc được được xem là chưa rõ (`unknown`).
 - Ở tab **Chủ đề**, bấm **Viết về chủ đề này** để ghi chủ đề vào `shared/journal-topic.json` rồi mở ứng dụng Nhật ký.

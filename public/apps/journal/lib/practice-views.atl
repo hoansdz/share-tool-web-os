@@ -1,0 +1,455 @@
+@import("ui/navigation")
+@import("ui/forms")
+@import("ui/data")
+@import("ui/overlay")
+@import("shared/models")
+@import("shared/practice")
+@import("lib/practice-core")
+@import("lib/practice")
+
+fun buildPracticeHint(desk: PracticeDesk, onOpen: () -> Void): Widget[] {
+    if (desk.s.today == "" || desk.isTodayDone()) { return [] }
+    return [Card(title = "Luyện tập hôm nay", children = [
+        Row([
+            Muted("Luyện tập hôm nay: chưa làm", modifier = Modifier(fill = 1)),
+            Button(id = "practice.hint", label = "Luyện tập", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = onOpen)
+        ], gap = 8)
+    ])]
+}
+
+fun buildPracticePassageCard(passage: PracticePassage): Widget {
+    val subtitle = if (passage.docType != "") passage.docType else "Đoạn văn"
+    return Card(title = passage.title, subtitle = subtitle, children = [
+        Text(passage.text)
+    ])
+}
+
+fun buildPracticeQuestionCard(desk: PracticeDesk, ses: PracticeSession, item: PracticeSessionItem): Widget {
+    val q = item.question
+    val nodes: Widget[] = [
+        Row([
+            Badge(practiceTagLabel(q.tag), tone = Tone.INFO),
+            Muted("Câu " + (ses.index + 1).toString() + " / " + ses.items.size().toString(), modifier = Modifier(fill = 1))
+        ], gap = 8),
+        Text(q.text, modifier = Modifier(fontWeight = "semibold"))
+    ]
+
+    if (ses.flaggedCurrent) {
+        nodes.add(Alert(tone = Tone.WARN, title = "Đã loại câu này", message = "Câu này không tính điểm và sẽ không xuất hiện lại."))
+    } else {
+        var i: Int = 0
+        while (i < 4 && i < q.options.size()) {
+            val optIdx = i
+            val label = optionLetter(i) + ". " + q.options[i]
+            val tone = if (!ses.answeredCurrent) {
+                ButtonTone.SECONDARY
+            } else if (i == q.answer) {
+                ButtonTone.PRIMARY
+            } else if (i == ses.chosenOption && !ses.currentCorrect) {
+                ButtonTone.DANGER
+            } else {
+                ButtonTone.GHOST
+            }
+            nodes.add(Button(
+                id = "practice.option." + i.toString(),
+                label = label,
+                tone = tone,
+                disabled = ses.answeredCurrent,
+                modifier = Modifier(fillMaxWidth = true),
+                onClick = { desk.answerOption(optIdx) }
+            ))
+            i = i + 1
+        }
+    }
+
+    if (ses.answeredCurrent && !ses.flaggedCurrent) {
+        val statusTitle = if (ses.currentCorrect) "Đúng" else "Chưa đúng"
+        val statusTone = if (ses.currentCorrect) Tone.INFO else Tone.ERROR
+        val correctText = "Đáp án đúng: " + optionLetter(q.answer) + ". " + q.options[q.answer]
+        nodes.add(Alert(tone = statusTone, title = statusTitle, message = correctText))
+        if (q.explain != "") {
+            nodes.add(Text("Giải thích: " + q.explain))
+        }
+        if (q.evidence != "") {
+            nodes.add(Muted("Dẫn chứng: \"" + q.evidence + "\""))
+        }
+    }
+
+    val actions: Widget[] = []
+    if (!ses.flaggedCurrent) {
+        actions.add(Button(
+            id = "practice.flag",
+            label = "Câu này sai",
+            tone = ButtonTone.GHOST,
+            size = ButtonSize.SM,
+            onClick = { desk.flagCurrent() }
+        ))
+    }
+    if (ses.answeredCurrent || ses.flaggedCurrent) {
+        val nextLabel = if (ses.index + 1 >= ses.items.size()) "Xem kết quả" else "Câu tiếp"
+        actions.add(Button(
+            id = "practice.next",
+            label = nextLabel,
+            tone = ButtonTone.PRIMARY,
+            onClick = { desk.nextQuestion() }
+        ))
+    }
+    if (actions.size() > 0) {
+        nodes.add(Row(actions, gap = 8))
+    }
+
+    return Card(title = practiceKindLabel(item.kind), children = nodes)
+}
+
+fun buildPracticeResultView(desk: PracticeDesk, ses: PracticeSession): Widget {
+    val total = countNonFlaggedResults(ses.results, ses.flaggedIds)
+    val correct = countCorrectResults(ses.results, ses.flaggedIds)
+    val pct = if (total > 0) (correct * 100) / total else 0
+
+    val summaryNodes: Widget[] = [
+        Title("Kết quả lượt luyện", level = 2),
+        Text("Đúng " + correct.toString() + " / " + total.toString() + " câu (" + pct.toString() + "%)")
+    ]
+    if (ses.flaggedIds.size() > 0) {
+        summaryNodes.add(Muted("Đã loại " + ses.flaggedIds.size().toString() + " câu bị đánh dấu sai."))
+    }
+    if (ses.mode != "review" && ses.kind == "p7") {
+        if (ses.skimPressedDone) {
+            if (ses.skimIgnored) {
+                summaryNodes.add(Muted("Tốc độ lướt: lướt quá nhanh, không tính"))
+            } else if (ses.skimWpm > 0) {
+                summaryNodes.add(Text("Tốc độ lướt: " + ses.skimWpm.toString() + " từ/phút · Độ chính xác: " + pct.toString() + "%"))
+            }
+        }
+        if (ses.passageElapsedSec > 0) {
+            summaryNodes.add(Muted("Thời gian đọc và làm phần còn lại: " + ses.passageElapsedSec.toString() + " giây"))
+        }
+    }
+
+    var wrongNodes: Widget[] = []
+    var wrongCount: Int = 0
+    var i: Int = 0
+    while (i < ses.results.size()) {
+        val r = ses.results[i]
+        if (!r.correct && !isIdInList(ses.flaggedIds, r.question.id)) {
+            wrongCount = wrongCount + 1
+            if (wrongNodes.size() > 0) { wrongNodes.add(Divider()) }
+            val lines: Widget[] = [
+                Text(r.question.text, modifier = Modifier(fontWeight = "semibold")),
+                Muted("Đáp án đúng: " + optionLetter(r.question.answer) + ". " + r.question.options[r.question.answer])
+            ]
+            if (r.question.explain != "") { lines.add(Text(r.question.explain)) }
+            if (r.question.evidence != "") { lines.add(Muted("Dẫn chứng: \"" + r.question.evidence + "\"")) }
+            wrongNodes.add(Column(lines, gap = 2))
+        }
+        i = i + 1
+    }
+
+    val actions: Widget[] = [
+        Button(id = "practice.backHome", label = "Về Luyện tập", tone = ButtonTone.PRIMARY, onClick = { desk.backToHome() })
+    ]
+    if (wrongCount > 0) {
+        actions.add(Button(id = "practice.reviewSessionWrong", label = "Ôn câu sai của lượt này", tone = ButtonTone.SECONDARY, onClick = { desk.reviewSessionWrong() }))
+    }
+
+    val root: Widget[] = [
+        Card(title = "Hoàn thành", children = summaryNodes)
+    ]
+    if (wrongCount > 0) {
+        root.add(Card(title = "Câu làm chưa đúng (" + wrongCount.toString() + ")", children = wrongNodes))
+    }
+    root.add(Row(actions, gap = 8))
+    return Column(root, gap = 12)
+}
+
+fun buildPracticeSessionView(desk: PracticeDesk, ses: PracticeSession): Widget {
+    if (ses.phase == "result" || ses.finished) {
+        return buildPracticeResultView(desk, ses)
+    }
+
+    val head = Row([
+        Title(practiceKindLabel(ses.kind), level = 2, modifier = Modifier(fill = 1)),
+        Button(id = "practice.stop", label = "Dừng", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { desk.stopSession() })
+    ], gap = 8)
+
+    if (ses.phase == "skim-intro") {
+        val intro = Card(title = "Đọc lướt Part 7", children = [
+            Text("Bạn có " + ses.skimLimitSec.toString() + " giây để đọc lướt đoạn văn tìm ý chính."),
+            Muted("Hết giờ hoặc bấm Đọc xong, đoạn văn sẽ ẩn đi để trả lời câu hỏi ý chính."),
+            Row([
+                Button(id = "practice.skimStart", label = "Bắt đầu lướt", tone = ButtonTone.PRIMARY, onClick = { desk.startSkim() })
+            ], gap = 8)
+        ])
+        return Column([head, intro], gap = 12)
+    }
+
+    if (ses.phase == "skim") {
+        val passage = ses.items[0].passage
+        val bar = Card(title = "Còn " + ses.skimRemainingSec.toString() + " giây", children = [
+            Progress(value = ses.skimRemainingSec.toDouble() / ses.skimLimitSec.toDouble()),
+            Row([
+                Button(id = "practice.skimDone", label = "Đọc xong", tone = ButtonTone.PRIMARY, onClick = { desk.finishSkim() })
+            ], gap = 8)
+        ])
+        val nodes: Widget[] = [head, bar]
+        if (passage != null) { nodes.add(buildPracticePassageCard(passage)) }
+        return Column(nodes, gap = 12)
+    }
+
+    val item = ses.items[ses.index]
+    val nodes: Widget[] = [head]
+    val passage = item.passage
+    if (ses.phase == "skim-main") {
+        // Hide passage while answering main idea question
+        nodes.add(buildPracticeQuestionCard(desk, ses, item))
+    } else if (item.kind == "p6") {
+        // p6: passage above the question
+        if (passage != null) { nodes.add(buildPracticePassageCard(passage)) }
+        nodes.add(buildPracticeQuestionCard(desk, ses, item))
+    } else if (item.kind == "p7") {
+        // p7 remaining questions or review item: question above passage
+        nodes.add(buildPracticeQuestionCard(desk, ses, item))
+        if (passage != null) { nodes.add(buildPracticePassageCard(passage)) }
+    } else {
+        nodes.add(buildPracticeQuestionCard(desk, ses, item))
+    }
+    return Column(nodes, gap = 12)
+}
+
+fun buildPracticeTodayCard(desk: PracticeDesk, progress: PracticeProgress): Widget {
+    val today = desk.s.today
+    val plan = practicePlanFor(today)
+    if (plan.size() == 0) {
+        val due = countDueReview(progress.review, today)
+        return Card(title = "Bài hôm nay", subtitle = "Chủ nhật · Ôn câu sai trong tuần", children = [
+            Row([
+                Text(if (due > 0) "Còn " + due.toString() + " câu cần ôn." else "Đã ôn xong câu đến hạn.", modifier = Modifier(fill = 1)),
+                Badge(if (due == 0) "Đã xong" else "Chưa xong", tone = if (due == 0) Tone.INFO else Tone.WARN)
+            ], gap = 8),
+            Row([
+                Button(id = "practice.todayReview", label = "Ôn câu đến hạn", tone = ButtonTone.PRIMARY, disabled = due == 0, onClick = { desk.startReview(true) })
+            ], gap = 8)
+        ])
+    }
+
+    val slots = resolveTodaySlots(today, desk.s.aiSetIds, progress.doneSets, progress.eventIds)
+    val rows: Widget[] = []
+    var i: Int = 0
+    while (i < slots.size()) {
+        val slot = slots[i]
+        val setId = slot.setId
+        val isStarter = slot.isStarter
+        if (i > 0) { rows.add(Divider()) }
+        val meta = if (isStarter) "Đề có sẵn" else "Đề AI"
+        rows.add(Row([
+            Column([
+                Text(practiceKindLabel(slot.kind)),
+                Muted(meta)
+            ], gap = 2, modifier = Modifier(fill = 1)),
+            Badge(if (slot.done) "Đã xong" else "Chưa làm", tone = if (slot.done) Tone.INFO else Tone.WARN),
+            Button(
+                id = "practice.today." + i.toString(),
+                label = if (slot.done) "Làm lại" else "Bắt đầu",
+                tone = if (slot.done) ButtonTone.SECONDARY else ButtonTone.PRIMARY,
+                size = ButtonSize.SM,
+                onClick = { desk.startSetById(setId, isStarter) }
+            )
+        ], gap = 8))
+        i = i + 1
+    }
+    return Card(title = "Bài hôm nay", children = rows)
+}
+
+fun buildPracticeTagCard(desk: PracticeDesk): Widget {
+    val kind = desk.s.selectedKind
+    val tags = practiceTags(kind)
+    val options: String[] = ["Tất cả dạng"]
+    var i: Int = 0
+    while (i < tags.size()) {
+        options.add(practiceTagLabel(tags[i]))
+        i = i + 1
+    }
+    val selectedLabel = if (desk.s.selectedTag == "") "Tất cả dạng" else practiceTagLabel(desk.s.selectedTag)
+
+    val nodes: Widget[] = [
+        SegmentedControl(
+            id = "practice.kind",
+            options = ["Part 5", "Part 6", "Part 7"],
+            value = when (kind) {
+                "p6" -> "Part 6"
+                "p7" -> "Part 7"
+                else -> "Part 5"
+            },
+            onChange = { label ->
+                val nextKind = when (label) {
+                    "Part 6" -> "p6"
+                    "Part 7" -> "p7"
+                    else -> "p5"
+                }
+                desk.selectKind(nextKind)
+            }
+        ),
+        Select(
+            id = "practice.tag",
+            label = "Dạng câu",
+            value = selectedLabel,
+            options = options,
+            onChange = { label ->
+                var chosen = ""
+                var j: Int = 0
+                while (j < tags.size()) {
+                    if (practiceTagLabel(tags[j]) == label) {
+                        chosen = tags[j]
+                        break
+                    }
+                    j = j + 1
+                }
+                desk.selectTag(chosen)
+            }
+        ),
+        Row([
+            Button(
+                id = "practice.startTag",
+                label = "Bắt đầu",
+                tone = ButtonTone.PRIMARY,
+                loading = desk.s.tagLoading,
+                disabled = desk.s.tagLoading,
+                onClick = { desk.startTagPractice(false) }
+            )
+        ], gap = 8)
+    ]
+
+    if (desk.s.tagLoading) {
+        nodes.add(Muted("Đang tải các đề gần nhất..."))
+    }
+    if (desk.s.tagAllAnswered) {
+        nodes.add(Alert(tone = Tone.INFO, title = "Đã làm hết", message = "Bạn đã trả lời hết câu hỏi của dạng này."))
+        nodes.add(Row([
+            Button(id = "practice.retryTag", label = "Làm lại", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { desk.startTagPractice(true) })
+        ], gap = 8))
+    } else if (desk.s.tagEmptyNote != "") {
+        nodes.add(Muted(desk.s.tagEmptyNote))
+    }
+
+    return Card(title = "Tự ôn", subtitle = "Chọn phần và dạng câu, làm bất cứ lúc nào", children = nodes)
+}
+
+fun buildPracticeReviewCard(desk: PracticeDesk, progress: PracticeProgress): Widget {
+    val due = countDueReview(progress.review, desk.s.today)
+    val total = progress.review.size()
+    return Card(title = "Ôn câu sai", children = [
+        Row([
+            Text("Đến hạn hôm nay: " + due.toString(), modifier = Modifier(fill = 1)),
+            Muted("Tổng cộng: " + total.toString())
+        ], gap = 8),
+        Row([
+            Button(id = "practice.reviewDue", label = "Ôn câu đến hạn", tone = ButtonTone.PRIMARY, disabled = due == 0, onClick = { desk.startReview(true) }),
+            Button(id = "practice.reviewAll", label = "Ôn tất cả", tone = ButtonTone.SECONDARY, disabled = total == 0, onClick = { desk.startReview(false) })
+        ], gap = 8)
+    ])
+}
+
+fun buildPracticeComposeCard(desk: PracticeDesk): Widget {
+    val partName = when (desk.s.selectedKind) {
+        "p6" -> "Part 6"
+        "p7" -> "Part 7"
+        else -> "Part 5"
+    }
+    val tagText = if (desk.s.selectedTag == "") "tất cả dạng" else practiceTagLabel(desk.s.selectedTag)
+    val nodes: Widget[] = [
+        Text("Soạn thêm một bộ đề " + partName + " (" + tagText + "). Tốn 2 lượt AI."),
+        Row([
+            Button(
+                id = "practice.compose",
+                label = "Soạn thêm",
+                tone = ButtonTone.SECONDARY,
+                loading = desk.s.composing,
+                disabled = desk.s.composing,
+                onClick = { desk.compose() }
+            )
+        ], gap = 8)
+    ]
+    if (desk.s.composing) {
+        nodes.add(Muted("Đang nhờ AI soạn đề, vui lòng chờ một lúc..."))
+    }
+    if (desk.s.composeNote != "") {
+        val isOk = desk.s.composeNote.contains("Đã có đề mới")
+        nodes.add(Alert(tone = if (isOk) Tone.INFO else Tone.WARN, title = if (isOk) "Hoàn tất" else "Thông báo", message = desk.s.composeNote))
+    }
+    nodes.add(Divider())
+    val autoOn = desk.s.autoState == "on"
+    nodes.add(Switch(
+        id = "practice.auto",
+        label = "Soạn đề mới mỗi sáng (5:30, Thứ 2 đến Thứ 7, khoảng 2–4 lượt AI mỗi ngày)",
+        checked = autoOn,
+        onChange = { checked -> desk.setAuto(checked) }
+    ))
+    if (desk.s.autoPending) {
+        nodes.add(Muted("Đang cập nhật lịch..."))
+    }
+    if (desk.s.autoNote != "") {
+        nodes.add(Alert(tone = Tone.WARN, title = "Chưa dùng được lịch tự động", message = desk.s.autoNote))
+        nodes.add(Row([
+            Button(id = "practice.autoRetry", label = "Thử lại", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, disabled = desk.s.autoPending, onClick = { desk.loadAuto() })
+        ], gap = 8))
+    }
+    return Card(title = "Nhờ AI soạn thêm", children = nodes)
+}
+
+fun buildPracticeStatsCard(progress: PracticeProgress): Widget {
+    val rows = computeTagStatRows(progress.stats)
+    if (rows.size() == 0) {
+        return Card(title = "Tiến bộ theo dạng", children = [
+            Muted("Chưa có kết quả luyện tập.")
+        ])
+    }
+    val nodes: Widget[] = []
+    var i: Int = 0
+    while (i < rows.size()) {
+        val r = rows[i]
+        if (i > 0) { nodes.add(Divider()) }
+        nodes.add(Column([
+            Row([
+                Text(r.label + " (" + r.kind.toUpperCase() + ")", modifier = Modifier(fill = 1)),
+                Text(r.percent.toString() + "% (" + r.correct.toString() + "/" + r.total.toString() + ")")
+            ], gap = 8),
+            Progress(value = r.percent.toDouble() / 100.0)
+        ], gap = 4))
+        i = i + 1
+    }
+    return Card(title = "Tiến bộ theo dạng", subtitle = "20 câu gần nhất mỗi dạng, yếu nhất xếp trước", children = nodes)
+}
+
+fun buildPracticeView(desk: PracticeDesk): Widget {
+    val activeSes = desk.session
+    if (desk.s.sessionActive && activeSes != null) {
+        return buildPracticeSessionView(desk, activeSes)
+    }
+
+    val progress = desk.effectiveProgress()
+    val nodes: Widget[] = [
+        Title("Luyện tập", level = 1)
+    ]
+
+    if (desk.s.hasResume) {
+        nodes.add(Card(title = "Lượt luyện chưa xong", children = [
+            Row([
+                Button(id = "practice.resume", label = "Làm tiếp", tone = ButtonTone.PRIMARY, onClick = { desk.resumeSession() }),
+                Button(id = "practice.discardResume", label = "Bỏ lượt này", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { desk.discardResume() })
+            ], gap = 8)
+        ]))
+    }
+
+    if (desk.s.flushError != "") {
+        nodes.add(Alert(tone = Tone.WARN, title = "Chưa đồng bộ tiến độ", message = desk.s.flushError))
+    } else if (desk.pending.size() > 0) {
+        nodes.add(Muted("Đang chờ đồng bộ " + desk.pending.size().toString() + " lượt luyện lên đám mây."))
+    }
+
+    nodes.add(buildPracticeTodayCard(desk, progress))
+    nodes.add(buildPracticeTagCard(desk))
+    nodes.add(buildPracticeReviewCard(desk, progress))
+    nodes.add(buildPracticeComposeCard(desk))
+    nodes.add(buildPracticeStatsCard(progress))
+    return Column(nodes, gap = 12)
+}

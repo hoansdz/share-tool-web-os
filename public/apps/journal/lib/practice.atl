@@ -1,0 +1,967 @@
+@import("os/cloud")
+@import("std/json")
+@import("shared/models")
+@import("shared/practice")
+@import("lib/store")
+@import("lib/weekly")
+@import("lib/practice-starter")
+@import("lib/practice-core")
+
+@json
+class PracticeDeskState(
+    var today: String = "",
+    var selectedKind: String = "p5",
+    var selectedTag: String = "",
+    var aiSetIds: String[] = [],
+    var setsLoaded: Bool = false,
+    var setsLoading: Bool = false,
+    var setsError: String = "",
+    var progressState: String = "",
+    var flushError: String = "",
+    var flushing: Bool = false,
+    var flushEventId: String = "",
+    var hasResume: Bool = false,
+    var sessionActive: Bool = false,
+    var pendingSetLoad: String = "",
+    var tagLoading: Bool = false,
+    var tagPending: Int = 0,
+    var tagAllowAnswered: Bool = false,
+    var tagAllAnswered: Bool = false,
+    var tagEmptyNote: String = "",
+    var tagLoadedSets: Array<PracticeSet> = [],
+    var composing: Bool = false,
+    var composeTicks: Int = 0,
+    var composeNote: String = "",
+    var composeKind: String = "p5",
+    var composeTag: String = "",
+    var composeBeforeIds: String[] = [],
+    var autoState: String = "",
+    var autoPending: Bool = false,
+    var autoNote: String = "",
+    var eventCounter: Int = 0,
+    var pendingDoneDate: String = ""
+)
+
+fun emptyPracticeDeskState(): PracticeDeskState {
+    return PracticeDeskState(
+        "", "p5", "", [], false, false, "", "", "", false, "",
+        false, false, "", false, 0, false, false, "", [],
+        false, 0, "", "p5", "", [], "", false, "", 0, ""
+    )
+}
+
+fun practiceSessionPath(): String {
+    return "practice-session.json"
+}
+
+fun practicePendingPath(): String {
+    return "practice-pending.json"
+}
+
+fun practiceProgressCachePath(): String {
+    return "practice-progress.json"
+}
+
+fun readPracticeSession(): PracticeSession? {
+    try {
+        if (!OsData.exists(practiceSessionPath())) { return null }
+        val raw = OsData.readText(practiceSessionPath())
+        if (raw.trim() == "") { return null }
+        return Json.decodeFromString<PracticeSession>(raw)
+    } catch (e) {
+        return null
+    }
+}
+
+fun writePracticeSession(session: PracticeSession): Void {
+    try {
+        val json: Json = session
+        OsData.writeText(practiceSessionPath(), json.toString())
+    } catch (e) {
+        // Ignore local cache write error
+    }
+}
+
+fun removePracticeSession(): Void {
+    try {
+        OsData.remove(practiceSessionPath())
+    } catch (e) {
+        // Ignore
+    }
+}
+
+fun readPracticePending(): Array<PracticeEvent> {
+    try {
+        if (!OsData.exists(practicePendingPath())) { return [] }
+        val raw = OsData.readText(practicePendingPath())
+        if (raw.trim() == "") { return [] }
+        return Json.decodeArrayFromString<PracticeEvent>(raw)
+    } catch (e) {
+        return []
+    }
+}
+
+fun writePracticePending(items: Array<PracticeEvent>): Void {
+    try {
+        val payload: String = Json.encodeToString(items)
+        OsData.writeText(practicePendingPath(), payload)
+    } catch (e) {
+        // Ignore
+    }
+}
+
+fun readPracticeProgressCache(): PracticeProgress {
+    try {
+        if (!OsData.exists(practiceProgressCachePath())) { return emptyPracticeProgress() }
+        val raw = OsData.readText(practiceProgressCachePath())
+        if (raw.trim() == "") { return emptyPracticeProgress() }
+        return Json.decodeFromString<PracticeProgress>(raw)
+    } catch (e) {
+        return emptyPracticeProgress()
+    }
+}
+
+fun writePracticeProgressCache(progress: PracticeProgress): Void {
+    try {
+        val json: Json = progress
+        OsData.writeText(practiceProgressCachePath(), json.toString())
+    } catch (e) {
+        // Ignore
+    }
+}
+
+fun formatPracticeScheduleError(raw: String): String {
+    if (raw.toLowerCase().contains("không tìm thấy schedule")) {
+        return "Lịch soạn đề chưa được triển khai. Mở Nhật ký trong App Studio và bấm Triển khai Schedule lên máy chủ một lần."
+    }
+    if (raw.trim() != "") { return raw.trim() }
+    return "Không gọi được máy chủ lịch."
+}
+
+class PracticeDesk {
+    var s: PracticeDeskState = emptyPracticeDeskState()
+    var baseProgress: PracticeProgress = emptyPracticeProgress()
+    var pending: Array<PracticeEvent> = []
+    var session: PracticeSession? = null
+    var changed: Bool = true
+
+    constructor() {}
+
+    fun toText(): String {
+        val json: Json = this.s
+        return json.toString()
+    }
+
+    fun restore(raw: String): Void {
+        try {
+            if (raw.trim() != "") {
+                this.s = Json.decodeFromString<PracticeDeskState>(raw)
+            } else {
+                this.s = emptyPracticeDeskState()
+            }
+        } catch (e) {
+            this.s = emptyPracticeDeskState()
+        }
+        this.baseProgress = readPracticeProgressCache()
+        this.pending = readPracticePending()
+        this.session = readPracticeSession()
+        val cur = this.session
+        this.s.hasResume = cur != null && !cur.finished
+        if (!this.s.sessionActive && cur != null && cur.finished) {
+            this.session = null
+            removePracticeSession()
+        }
+        this.changed = false
+    }
+
+    fun boot(today: String): Void {
+        this.s = emptyPracticeDeskState()
+        this.s.today = today
+        this.s.setsLoading = true
+        this.baseProgress = readPracticeProgressCache()
+        this.pending = readPracticePending()
+        this.session = readPracticeSession()
+        val cur = this.session
+        this.s.hasResume = cur != null && !cur.finished
+        this.s.sessionActive = false
+        this.s.flushing = false
+        this.s.flushEventId = ""
+        this.changed = true
+        OsCloud.listAsync("practice-sets-list", practiceSetsFolder())
+        OsCloud.readTextAsync("practice-state-load", practiceProgressPath())
+        if (this.pending.size() > 0) {
+            this.startFlushNext()
+        }
+    }
+
+    fun syncToday(today: String): Void {
+        if (today == "" || today == this.s.today) { return }
+        this.s.today = today
+        this.changed = true
+        OsCloud.listAsync("practice-sets-list", practiceSetsFolder())
+    }
+
+    fun openTab(): Void {
+        this.changed = true
+        if (!this.s.setsLoaded && !this.s.setsLoading) {
+            this.s.setsLoading = true
+            OsCloud.listAsync("practice-sets-list", practiceSetsFolder())
+        }
+        if (this.s.progressState == "") {
+            OsCloud.readTextAsync("practice-state-load", practiceProgressPath())
+        }
+        if (!this.s.autoPending && this.s.autoState == "") {
+            this.loadAuto()
+        }
+        if (this.pending.size() > 0 && !this.s.flushing) {
+            this.startFlushNext()
+        }
+    }
+
+    fun onLeave(): Void {
+        this.cancelSkimTimer()
+    }
+
+    fun onFocus(): Void {
+        if (this.s.today != "" && !this.s.setsLoading) {
+            OsCloud.listAsync("practice-sets-list", practiceSetsFolder())
+        }
+        if (this.pending.size() > 0 && !this.s.flushing) {
+            this.startFlushNext()
+        }
+    }
+
+    fun cancelSkimTimer(): Void {
+        OsTimer.cancel("practice_skim")
+    }
+
+    fun effectiveProgress(): PracticeProgress {
+        return applyPendingEvents(this.baseProgress, this.pending)
+    }
+
+    fun isTodayDone(): Bool {
+        return isTodayPlanDone(this.effectiveProgress(), this.s.today, this.s.aiSetIds)
+    }
+
+    fun consumePendingDoneDate(): String {
+        val d = this.s.pendingDoneDate
+        if (d != "") {
+            this.s.pendingDoneDate = ""
+            this.changed = true
+        }
+        return d
+    }
+
+    fun selectKind(kind: String): Void {
+        if (!isPracticeKind(kind)) { return }
+        this.s.selectedKind = kind
+        this.s.selectedTag = ""
+        this.s.tagAllAnswered = false
+        this.s.tagEmptyNote = ""
+        this.changed = true
+    }
+
+    fun selectTag(tag: String): Void {
+        this.s.selectedTag = tag
+        this.s.tagAllAnswered = false
+        this.s.tagEmptyNote = ""
+        this.changed = true
+    }
+
+    fun startSetById(setId: String, isStarter: Bool): Void {
+        if (setId == "") { return }
+        this.changed = true
+        this.s.tagEmptyNote = ""
+        if (isStarter) {
+            val starter = starterSet(setId)
+            if (starter != null) {
+                this.beginSetSession(starter)
+            }
+            return
+        }
+        this.s.pendingSetLoad = setId
+        OsCloud.readTextAsync("practice-set-read:" + setId, practiceSetPath(setId))
+    }
+
+    fun beginSetSession(set: PracticeSet): Void {
+        val progress = this.effectiveProgress()
+        var items = pickQuestionsForSet(set, progress.flagged)
+        if (items.size() == 0) {
+            this.s.tagEmptyNote = "Bộ đề này không còn câu hỏi hợp lệ."
+            return
+        }
+        if (set.kind == "p7") {
+            items = orderP7MainFirst(items)
+        }
+        this.beginSession("set", set.kind, set.id, "", items)
+    }
+
+    fun beginSession(mode: String, kind: String, setId: String, tag: String, items: Array<PracticeSessionItem>): Void {
+        if (items.size() == 0) { return }
+        this.cancelSkimTimer()
+        this.s.eventCounter = this.s.eventCounter + 1
+        val sid = "ps-" + this.s.today + "-" + OsTime.now().toString() + "-" + this.s.eventCounter.toString()
+        val first = items[0]
+        val firstPassage = first.passage
+        val useSkim = mode != "review" && kind == "p7" && firstPassage != null && hasMainQuestion(items)
+        val limit: Int = if (useSkim && firstPassage != null) computeSkimLimitSec(firstPassage.text) else 0
+        val initPhase = if (useSkim) "skim-intro" else "question"
+        val initPassageStart: Int = if (!useSkim && kind == "p7") OsTime.now() else 0
+        val ses = PracticeSession(
+            sid,
+            mode,
+            kind,
+            setId,
+            tag,
+            items,
+            0,
+            false,
+            -1,
+            false,
+            false,
+            [],
+            [],
+            initPhase,
+            limit,
+            0,
+            limit,
+            false,
+            0,
+            false,
+            initPassageStart,
+            0,
+            false,
+            this.s.today
+        )
+        this.session = ses
+        this.s.sessionActive = true
+        this.s.hasResume = true
+        this.s.tagAllAnswered = false
+        this.s.tagEmptyNote = ""
+        this.changed = true
+        writePracticeSession(ses)
+    }
+
+    fun resumeSession(): Void {
+        val loaded = readPracticeSession()
+        if (loaded == null || loaded.finished) {
+            this.s.hasResume = false
+            this.changed = true
+            return
+        }
+        this.session = loaded
+        this.s.sessionActive = true
+        this.s.hasResume = true
+        this.changed = true
+        if (loaded.phase == "skim") {
+            val elapsedMs = OsTime.now() - loaded.skimStartMs
+            val rem = loaded.skimLimitSec - (elapsedMs / 1000)
+            if (rem <= 0) {
+                loaded.skimRemainingSec = 0
+                loaded.skimPressedDone = false
+                loaded.skimWpm = 0
+                loaded.phase = "skim-main"
+                writePracticeSession(loaded)
+            } else {
+                loaded.skimRemainingSec = rem
+                OsTimer.setInterval("practice_skim", 1000)
+            }
+        }
+    }
+
+    fun discardResume(): Void {
+        this.cancelSkimTimer()
+        this.session = null
+        this.s.hasResume = false
+        this.s.sessionActive = false
+        this.changed = true
+        removePracticeSession()
+    }
+
+    fun stopSession(): Void {
+        this.cancelSkimTimer()
+        val cur = this.session
+        if (cur != null && !cur.finished) {
+            writePracticeSession(cur)
+            this.s.hasResume = true
+        }
+        this.s.sessionActive = false
+        this.changed = true
+    }
+
+    fun backToHome(): Void {
+        this.cancelSkimTimer()
+        val cur = this.session
+        if (cur != null && cur.finished) {
+            this.session = null
+            this.s.hasResume = false
+        }
+        this.s.sessionActive = false
+        this.changed = true
+    }
+
+    fun startTagPractice(allowAnswered: Bool): Void {
+        if (this.s.tagLoading) { return }
+        this.changed = true
+        this.s.tagAllowAnswered = allowAnswered
+        this.s.tagAllAnswered = false
+        this.s.tagEmptyNote = ""
+        this.s.tagLoadedSets = []
+        val aiIds = newestSetIdsOfKind(this.s.aiSetIds, this.s.selectedKind, 10)
+        if (aiIds.size() == 0) {
+            this.finishTagPracticeLoad()
+            return
+        }
+        this.s.tagLoading = true
+        this.s.tagPending = aiIds.size()
+        var i: Int = 0
+        while (i < aiIds.size()) {
+            val id = aiIds[i]
+            OsCloud.readTextAsync("practice-tag-read:" + id, practiceSetPath(id))
+            i = i + 1
+        }
+    }
+
+    fun finishTagPracticeLoad(): Void {
+        this.s.tagLoading = false
+        this.s.tagPending = 0
+        val kind = this.s.selectedKind
+        val tag = this.s.selectedTag
+        val progress = this.effectiveProgress()
+        // Gather starter sets + loaded AI sets
+        var pool: Array<PracticeSet> = []
+        val starterIds = starterSetIds(kind)
+        var i: Int = 0
+        while (i < starterIds.size()) {
+            val st = starterSet(starterIds[i])
+            if (st != null) { pool.add(st) }
+            i = i + 1
+        }
+        var j: Int = 0
+        while (j < this.s.tagLoadedSets.size()) {
+            pool.add(this.s.tagLoadedSets[j])
+            j = j + 1
+        }
+        this.s.tagLoadedSets = []
+        val items = pickTagItemsFromSets(pool, kind, tag, progress.answered, progress.flagged, 10, this.s.tagAllowAnswered)
+        if (items.size() > 0) {
+            this.beginSession("tag", kind, "", tag, items)
+            return
+        }
+        if (!this.s.tagAllowAnswered && hasAnyMatchingTag(pool, kind, tag, progress.flagged)) {
+            this.s.tagAllAnswered = true
+            this.s.tagEmptyNote = "Bạn đã trả lời hết câu hỏi của dạng này."
+        } else {
+            this.s.tagEmptyNote = "Chưa có câu hỏi phù hợp cho dạng này."
+        }
+    }
+
+    fun startReview(dueOnly: Bool): Void {
+        val progress = this.effectiveProgress()
+        val items = pickReviewItems(progress.review, this.s.today, progress.flagged, dueOnly, 10)
+        if (items.size() == 0) {
+            this.s.tagEmptyNote = if (dueOnly) "Không có câu nào đến hạn ôn." else "Chưa có câu sai nào cần ôn."
+            this.changed = true
+            return
+        }
+        this.beginSession("review", items[0].kind, "", "", items)
+    }
+
+    fun reviewSessionWrong(): Void {
+        val cur = this.session
+        if (cur == null || !cur.finished) { return }
+        var wrongItems: Array<PracticeSessionItem> = []
+        var i: Int = 0
+        while (i < cur.results.size()) {
+            val r = cur.results[i]
+            if (!r.correct && !isIdInList(cur.flaggedIds, r.question.id)) {
+                wrongItems.add(PracticeSessionItem(r.kind, r.question, r.passage, true))
+            }
+            i = i + 1
+        }
+        if (wrongItems.size() == 0) { return }
+        this.beginSession("review", wrongItems[0].kind, "", "", wrongItems)
+    }
+
+    fun startSkim(): Void {
+        val ses = this.session
+        if (ses == null || ses.phase != "skim-intro") { return }
+        ses.skimStartMs = OsTime.now()
+        ses.skimRemainingSec = ses.skimLimitSec
+        ses.phase = "skim"
+        this.changed = true
+        writePracticeSession(ses)
+        OsTimer.setInterval("practice_skim", 1000)
+    }
+
+    fun finishSkim(): Void {
+        val ses = this.session
+        if (ses == null || ses.phase != "skim") { return }
+        this.cancelSkimTimer()
+        val elapsedMs = OsTime.now() - ses.skimStartMs
+        val passage = ses.items[0].passage
+        val words = if (passage != null) countWords(passage.text) else 0
+        val rawWpm = computeRawWpm(words, elapsedMs)
+        ses.skimPressedDone = true
+        if (rawWpm > 600) {
+            ses.skimIgnored = true
+            ses.skimWpm = 0
+        } else {
+            ses.skimIgnored = false
+            ses.skimWpm = rawWpm
+        }
+        ses.skimRemainingSec = 0
+        ses.phase = "skim-main"
+        this.changed = true
+        writePracticeSession(ses)
+    }
+
+    /** Returns true when UI needs to re-render. */
+    fun onSkimTimer(): Bool {
+        val ses = this.session
+        if (!this.s.sessionActive || ses == null || ses.phase != "skim") {
+            this.cancelSkimTimer()
+            return false
+        }
+        val elapsedMs = OsTime.now() - ses.skimStartMs
+        val rem = ses.skimLimitSec - (elapsedMs / 1000)
+        if (rem <= 0) {
+            this.cancelSkimTimer()
+            ses.skimRemainingSec = 0
+            ses.skimPressedDone = false
+            ses.skimWpm = 0
+            ses.skimIgnored = false
+            ses.phase = "skim-main"
+            this.changed = true
+            writePracticeSession(ses)
+            return true
+        }
+        if (rem != ses.skimRemainingSec) {
+            ses.skimRemainingSec = rem
+            this.changed = true
+            return true
+        }
+        return false
+    }
+
+    fun answerOption(optionIndex: Int): Void {
+        val ses = this.session
+        if (ses == null || ses.finished || ses.answeredCurrent) { return }
+        if (ses.phase != "question" && ses.phase != "skim-main") { return }
+        if (ses.index < 0 || ses.index >= ses.items.size()) { return }
+        val item = ses.items[ses.index]
+        val isCorrect = optionIndex == item.question.answer
+        ses.answeredCurrent = true
+        ses.chosenOption = optionIndex
+        ses.currentCorrect = isCorrect
+        if (!ses.flaggedCurrent) {
+            ses.results.add(PracticeResultItem(item.question, item.passage, item.kind, isCorrect, item.fromReview))
+        }
+        this.changed = true
+        writePracticeSession(ses)
+    }
+
+    fun flagCurrent(): Void {
+        val ses = this.session
+        if (ses == null || ses.finished || ses.flaggedCurrent) { return }
+        if (ses.index < 0 || ses.index >= ses.items.size()) { return }
+        val qId = ses.items[ses.index].question.id
+        ses.flaggedCurrent = true
+        ses.flaggedIds = addUniqueIdCapped(ses.flaggedIds, qId, 0)
+        // Exclude from current session results
+        var nextResults: Array<PracticeResultItem> = []
+        var i: Int = 0
+        while (i < ses.results.size()) {
+            if (ses.results[i].question.id != qId) {
+                nextResults.add(ses.results[i])
+            }
+            i = i + 1
+        }
+        ses.results = nextResults
+        this.changed = true
+        writePracticeSession(ses)
+    }
+
+    fun nextQuestion(): Void {
+        val ses = this.session
+        if (ses == null || ses.finished) { return }
+        if (!ses.answeredCurrent && !ses.flaggedCurrent) { return }
+        val nextIdx = ses.index + 1
+        if (nextIdx >= ses.items.size()) {
+            this.finishSession()
+            return
+        }
+        val wasSkimMain = ses.phase == "skim-main"
+        ses.index = nextIdx
+        ses.answeredCurrent = false
+        ses.chosenOption = -1
+        ses.currentCorrect = false
+        ses.flaggedCurrent = false
+        ses.phase = "question"
+        if (wasSkimMain) {
+            ses.passageStartMs = OsTime.now()
+        }
+        this.changed = true
+        writePracticeSession(ses)
+    }
+
+    fun finishSession(): Void {
+        val ses = this.session
+        if (ses == null || ses.finished) { return }
+        this.cancelSkimTimer()
+        if (ses.passageStartMs > 0) {
+            val elapsed = (OsTime.now() - ses.passageStartMs) / 1000
+            ses.passageElapsedSec = if (elapsed >= 0) elapsed else 0
+        }
+        ses.finished = true
+        ses.phase = "result"
+        this.s.hasResume = false
+        this.changed = true
+        removePracticeSession()
+
+        this.s.eventCounter = this.s.eventCounter + 1
+        val eventId = practiceEventId(this.s.today, OsTime.now().toString() + "-" + this.s.eventCounter.toString(), ses.setId)
+        val wpmToSave = if (ses.skimPressedDone && !ses.skimIgnored && ses.skimWpm > 0) ses.skimWpm else 0
+        val event = PracticeEvent(
+            eventId,
+            this.s.today,
+            ses.kind,
+            ses.setId,
+            ses.results,
+            ses.flaggedIds,
+            wpmToSave
+        )
+        val before = this.effectiveProgress()
+        this.pending.add(event)
+        writePracticePending(this.pending)
+        val after = this.effectiveProgress()
+
+        if (shouldMarkPracticeDone(event, this.s.today, before, after, this.s.aiSetIds)) {
+            this.s.pendingDoneDate = this.s.today
+        }
+        this.startFlushNext()
+    }
+
+    fun startFlushNext(): Void {
+        if (this.s.flushing || this.pending.size() == 0) { return }
+        val head = this.pending[0]
+        this.s.flushing = true
+        this.s.flushEventId = head.id
+        this.s.flushError = ""
+        this.changed = true
+        OsCloud.readTextAsync("practice-flush-read", practiceProgressPath())
+    }
+
+    fun dropPendingById(eventId: String): Void {
+        var out: Array<PracticeEvent> = []
+        var i: Int = 0
+        while (i < this.pending.size()) {
+            if (this.pending[i].id != eventId) {
+                out.add(this.pending[i])
+            }
+            i = i + 1
+        }
+        this.pending = out
+        writePracticePending(this.pending)
+    }
+
+    fun handleFlushRead(result: AsyncResult): Void {
+        if (!this.s.flushing) { return }
+        val eventId = this.s.flushEventId
+        var event: PracticeEvent? = null
+        var i: Int = 0
+        while (i < this.pending.size()) {
+            if (this.pending[i].id == eventId) {
+                event = this.pending[i]
+                break
+            }
+            i = i + 1
+        }
+        if (event == null) {
+            this.s.flushing = false
+            this.s.flushEventId = ""
+            return
+        }
+
+        var cloudProgress = emptyPracticeProgress()
+        if (!result.ok) {
+            if (!isMissingResult(result)) {
+                this.s.flushing = false
+                this.s.flushEventId = ""
+                this.s.flushError = "Chưa đồng bộ được tiến độ lên đám mây, sẽ thử lại sau."
+                return
+            }
+        } else {
+            if (result.text.trim() == "") {
+                this.s.flushing = false
+                this.s.flushEventId = ""
+                this.s.flushError = "Tệp tiến độ trên đám mây bị rỗng nên chưa ghi đè."
+                return
+            }
+            try {
+                cloudProgress = Json.decodeFromString<PracticeProgress>(result.text)
+            } catch (e) {
+                this.s.flushing = false
+                this.s.flushEventId = ""
+                this.s.flushError = "Tệp tiến độ trên đám mây không đọc được nên chưa ghi đè."
+                return
+            }
+        }
+
+        if (isIdInList(cloudProgress.eventIds, event.id)) {
+            this.baseProgress = cloudProgress
+            writePracticeProgressCache(cloudProgress)
+            this.dropPendingById(event.id)
+            this.s.flushing = false
+            this.s.flushEventId = ""
+            this.s.flushError = ""
+            if (this.pending.size() > 0) {
+                this.startFlushNext()
+            }
+            return
+        }
+
+        // Lượt làm từ thiết bị khác cũng hiện ngay, không chờ mở lại app.
+        this.baseProgress = cloudProgress
+        writePracticeProgressCache(cloudProgress)
+        val updated = applyPracticeEvent(cloudProgress, event)
+        val json: Json = updated
+        OsCloud.writeTextAsync("practice-flush-write", practiceProgressPath(), json.toString())
+    }
+
+    fun handleFlushWrite(result: AsyncResult): Void {
+        if (!this.s.flushing) { return }
+        val eventId = this.s.flushEventId
+        if (!result.ok) {
+            this.s.flushing = false
+            this.s.flushEventId = ""
+            this.s.flushError = "Chưa lưu được tiến độ lên đám mây, sẽ thử lại sau."
+            return
+        }
+        var event: PracticeEvent? = null
+        var i: Int = 0
+        while (i < this.pending.size()) {
+            if (this.pending[i].id == eventId) {
+                event = this.pending[i]
+                break
+            }
+            i = i + 1
+        }
+        if (event != null) {
+            this.baseProgress = applyPracticeEvent(this.baseProgress, event)
+            writePracticeProgressCache(this.baseProgress)
+        }
+        this.dropPendingById(eventId)
+        this.s.flushing = false
+        this.s.flushEventId = ""
+        this.s.flushError = ""
+        this.s.progressState = "ready"
+        if (this.pending.size() > 0) {
+            this.startFlushNext()
+        }
+    }
+
+    fun compose(): Void {
+        if (this.s.composing) { return }
+        this.changed = true
+        this.s.composing = true
+        this.s.composeTicks = 0
+        this.s.composeNote = ""
+        this.s.composeKind = this.s.selectedKind
+        this.s.composeTag = this.s.selectedTag
+        this.s.composeBeforeIds = copyStringList(this.s.aiSetIds)
+        OsScheduler.deleteAsync("practice-compose-clear", "practiceDaily", "now")
+    }
+
+    fun loadAuto(): Void {
+        this.changed = true
+        this.s.autoNote = ""
+        this.s.autoPending = true
+        OsScheduler.listAsync("practice-auto-list", "practiceDaily")
+    }
+
+    fun setAuto(on: Bool): Void {
+        if (this.s.autoPending) { return }
+        this.changed = true
+        this.s.autoNote = ""
+        this.s.autoPending = true
+        if (on) {
+            Scheduler.practiceDaily(time = "05:30", mode = "daily", kind = "auto", tag = "", taskName = "daily")
+                .cron("30 5 * * 1-6", "Asia/Ho_Chi_Minh")
+                .autoDelete(false)
+                .startAsync("practice-auto-start")
+        } else {
+            OsScheduler.deleteAsync("practice-auto-delete", "practiceDaily", "daily")
+        }
+    }
+
+    fun tick(): Bool {
+        var didWork = false
+        if (this.s.composing) {
+            this.changed = true
+            this.s.composeTicks = this.s.composeTicks + 1
+            if (this.s.composeTicks > 8) {
+                this.s.composing = false
+                this.s.composeNote = "Máy chủ chưa trả về đề mới. Vui lòng thử lại sau."
+            } else {
+                OsCloud.listAsync("practice-sets-list", practiceSetsFolder())
+            }
+            didWork = true
+        }
+        if (this.pending.size() > 0 && !this.s.flushing) {
+            this.startFlushNext()
+            didWork = true
+        }
+        return didWork
+    }
+
+    fun onResult(id: String, result: AsyncResult): Void {
+        this.changed = true
+        val cut = id.indexOf(":")
+        val kind = if (cut < 0) id else id.substring(0, cut)
+        val key = if (cut < 0) "" else id.substring(cut + 1, id.length())
+
+        if (kind == "practice-state-load") {
+            if (result.ok && result.text.trim() != "") {
+                try {
+                    val decoded = Json.decodeFromString<PracticeProgress>(result.text)
+                    // Kết quả đọc cũ về trễ thì không được lùi tiến độ vừa ghi.
+                    if (this.s.progressState != "ready" || decoded.revision >= this.baseProgress.revision) {
+                        this.baseProgress = decoded
+                        writePracticeProgressCache(decoded)
+                    }
+                    this.s.progressState = "ready"
+                } catch (e) {
+                    this.s.progressState = "error"
+                    this.s.flushError = "Tệp tiến độ trên đám mây không đọc được."
+                }
+            } else if (isMissingResult(result)) {
+                this.s.progressState = "ready"
+            } else {
+                this.s.progressState = "error"
+            }
+        } else if (kind == "practice-sets-list") {
+            this.s.setsLoading = false
+            this.s.setsLoaded = true
+            if (result.ok) {
+                val ids = parsePracticeSetList(result.text)
+                this.s.aiSetIds = ids
+                this.s.setsError = ""
+                if (this.s.composing) {
+                    var foundNew = false
+                    var i: Int = 0
+                    while (i < ids.size()) {
+                        if (!isIdInList(this.s.composeBeforeIds, ids[i])) {
+                            foundNew = true
+                            break
+                        }
+                        i = i + 1
+                    }
+                    if (foundNew) {
+                        this.s.composing = false
+                        this.s.composeNote = "Đã có đề mới từ AI."
+                    }
+                }
+            } else if (isMissingResult(result)) {
+                this.s.aiSetIds = []
+                this.s.setsError = ""
+            } else {
+                this.s.setsError = "Chưa tải được danh sách đề."
+            }
+        } else if (kind == "practice-set-read") {
+            if (key != this.s.pendingSetLoad) { return }
+            this.s.pendingSetLoad = ""
+            if (!result.ok) {
+                this.s.tagEmptyNote = "Không tải được bộ đề."
+                return
+            }
+            try {
+                val decoded = Json.decodeFromString<PracticeSet>(result.text)
+                this.beginSetSession(decoded)
+            } catch (e) {
+                this.s.tagEmptyNote = "Nội dung bộ đề không đọc được."
+            }
+        } else if (kind == "practice-tag-read") {
+            if (!this.s.tagLoading) { return }
+            if (result.ok) {
+                try {
+                    val decoded = Json.decodeFromString<PracticeSet>(result.text)
+                    this.s.tagLoadedSets.add(decoded)
+                } catch (e) {
+                    // Ignore unreadable AI set file
+                }
+            }
+            this.s.tagPending = if (this.s.tagPending > 0) this.s.tagPending - 1 else 0
+            if (this.s.tagPending <= 0) {
+                this.finishTagPracticeLoad()
+            }
+        } else if (kind == "practice-flush-read") {
+            this.handleFlushRead(result)
+        } else if (kind == "practice-flush-write") {
+            this.handleFlushWrite(result)
+        } else if (kind == "practice-compose-clear") {
+            Scheduler.practiceDaily(
+                time = "05:30",
+                mode = "extra",
+                kind = this.s.composeKind,
+                tag = this.s.composeTag,
+                taskName = "now"
+            ).autoDelete(true).startAsync("practice-compose")
+        } else if (kind == "practice-compose") {
+            if (!result.ok) {
+                this.s.composing = false
+                this.s.composeNote = formatPracticeScheduleError(result.error)
+            }
+        } else if (kind == "practice-auto-list") {
+            this.s.autoPending = false
+            if (!result.ok) {
+                this.s.autoState = "error"
+                this.s.autoNote = formatPracticeScheduleError(result.error)
+                return
+            }
+            var state = "off"
+            try {
+                val raw = if (result.text.trim() == "") "[]" else result.text
+                val tasks = Json.decodeArrayFromString<SchedulerTaskItem>(raw)
+                var i: Int = 0
+                while (i < tasks.size()) {
+                    val name = tasks[i].taskName
+                    val enabled = tasks[i].enabled
+                    if (name != null && name == "daily" && enabled != null && enabled) {
+                        state = "on"
+                    }
+                    i = i + 1
+                }
+            } catch (e) {
+                this.s.autoState = "error"
+                this.s.autoNote = "Dữ liệu lịch không hợp lệ."
+                return
+            }
+            this.s.autoState = state
+        } else if (kind == "practice-auto-start") {
+            if (result.ok) {
+                OsScheduler.enableAsync("practice-auto-enable", "practiceDaily", "daily")
+            } else {
+                this.s.autoPending = false
+                this.s.autoState = "error"
+                this.s.autoNote = formatPracticeScheduleError(result.error)
+            }
+        } else if (kind == "practice-auto-enable") {
+            this.s.autoPending = false
+            if (result.ok) {
+                this.s.autoState = "on"
+            } else {
+                this.s.autoState = "error"
+                this.s.autoNote = formatPracticeScheduleError(result.error)
+            }
+        } else if (kind == "practice-auto-delete") {
+            this.s.autoPending = false
+            if (result.ok || isMissingResult(result)) {
+                this.s.autoState = "off"
+            } else {
+                this.s.autoState = "error"
+                this.s.autoNote = formatPracticeScheduleError(result.error)
+            }
+        }
+    }
+}

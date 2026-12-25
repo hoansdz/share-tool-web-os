@@ -1,0 +1,169 @@
+@import("std/json")
+@import("shared/models")
+
+@json
+class PracticePassage(
+    val docType: String,
+    val title: String,
+    val text: String
+)
+
+@json
+class PracticeQuestion(
+    val id: String,
+    val tag: String,
+    val text: String,
+    val options: String[],
+    val answer: Int,
+    val explain: String,
+    val evidence: String
+)
+
+/** Một bộ đề. Chỉ lịch trên máy chủ ghi tệp này; ứng dụng chỉ đọc. */
+@json
+class PracticeSet(
+    val version: Int,
+    val id: String,
+    val kind: String,
+    val date: String,
+    val source: String,
+    val passage: PracticePassage?,
+    val questions: Array<PracticeQuestion>
+)
+
+/** Kết quả gần nhất của một dạng câu: "1" đúng, "0" sai, mới nhất ở cuối. */
+@json
+class PracticeTagStat(
+    val kind: String,
+    val tag: String,
+    val recent: String
+)
+
+/** Câu cần ôn lại, kèm đủ nội dung để hiện mà không phải tải lại bộ đề. */
+@json
+class PracticeReviewItem(
+    val kind: String,
+    val question: PracticeQuestion,
+    val passage: PracticePassage?,
+    val box: Int,
+    val due: String
+)
+
+@json
+class PracticeDay(
+    val date: String,
+    val total: Int,
+    val correct: Int,
+    val wpm: Int
+)
+
+/** Tiến độ luyện tập. Chỉ ứng dụng ghi tệp này; lịch soạn đề chỉ đọc. */
+@json
+class PracticeProgress(
+    val version: Int,
+    val revision: Int,
+    val eventIds: String[],
+    val doneSets: String[],
+    val answered: String[],
+    val flagged: String[],
+    val review: Array<PracticeReviewItem>,
+    val stats: Array<PracticeTagStat>,
+    val days: Array<PracticeDay>
+)
+
+fun emptyPracticeProgress(): PracticeProgress {
+    return PracticeProgress(1, 0, [], [], [], [], [], [], [])
+}
+
+fun practiceSetsFolder(): String {
+    return "practice/sets"
+}
+
+fun practiceSetId(date: String, kind: String, number: Int): String {
+    return date + "-" + kind + "-" + number.toString()
+}
+
+fun practiceSetPath(setId: String): String {
+    return practiceSetsFolder() + "/" + setId + ".json"
+}
+
+fun practiceProgressPath(): String {
+    return "practice/state.json"
+}
+
+fun practiceDonePath(date: String): String {
+    if (!isValidDateStr(date)) { return "" }
+    return "shared/practice-done/" + date.substring(0, 7) + "/" + date.substring(8, 10) + ".txt"
+}
+
+fun isPracticeKind(kind: String): Bool {
+    return kind == "p5" || kind == "p6" || kind == "p7"
+}
+
+/** "2026-12-28-p5-1" -> "p5"; mã không đúng dạng trả về chuỗi rỗng. */
+fun practiceKindOfSetId(setId: String): String {
+    if (setId.length() < 15 || !isValidDateStr(setId.substring(0, 10))) { return "" }
+    val kind: String = setId.substring(11, 13)
+    return if (isPracticeKind(kind)) kind else ""
+}
+
+/** "2026-12-28-p5-1" -> "2026-12-28"; mã không đúng dạng trả về chuỗi rỗng. */
+fun practiceSetDateOfId(setId: String): String {
+    if (setId.length() < 15 || !isValidDateStr(setId.substring(0, 10))) { return "" }
+    return setId.substring(0, 10)
+}
+
+fun practiceTags(kind: String): String[] {
+    if (kind == "p5") { return ["wordform", "verb", "preposition", "conjunction", "pronoun", "vocab"] }
+    if (kind == "p6") { return ["wordform", "verb", "preposition", "conjunction", "pronoun", "vocab", "sentence"] }
+    if (kind == "p7") { return ["main", "detail", "inference", "synonym", "insert"] }
+    return []
+}
+
+fun isPracticeTag(kind: String, tag: String): Bool {
+    for (item in practiceTags(kind)) {
+        if (item == tag) { return true }
+    }
+    return false
+}
+
+fun practiceTagLabel(tag: String): String {
+    return when (tag) {
+        "wordform" -> "Từ loại"
+        "verb" -> "Thì và dạng động từ"
+        "preposition" -> "Giới từ"
+        "conjunction" -> "Liên từ"
+        "pronoun" -> "Đại từ"
+        "vocab" -> "Từ vựng"
+        "sentence" -> "Chọn câu"
+        "main" -> "Ý chính"
+        "detail" -> "Chi tiết"
+        "inference" -> "Suy luận"
+        "synonym" -> "Từ đồng nghĩa"
+        "insert" -> "Chèn câu"
+        else -> tag
+    }
+}
+
+fun practiceKindLabel(kind: String): String {
+    return when (kind) {
+        "p5" -> "Part 5 · Điền từ vào câu"
+        "p6" -> "Part 6 · Điền vào đoạn văn"
+        "p7" -> "Part 7 · Đọc hiểu"
+        else -> "Luyện tập"
+    }
+}
+
+/** 0 là thứ Hai, 6 là Chủ nhật. */
+fun practiceWeekday(date: String): Int {
+    return (dateToEpochDay(date) + 3) % 7
+}
+
+/** Các bộ đề của một ngày. Chủ nhật để trống vì dành cho ôn câu sai. */
+fun practicePlanFor(date: String): String[] {
+    val day: Int = practiceWeekday(date)
+    if (day == 0 || day == 2 || day == 4) { return ["p5"] }
+    if (day == 1 || day == 3) { return ["p6", "p5"] }
+    if (day == 5) { return ["p7", "p7"] }
+    return []
+}

@@ -15,6 +15,8 @@
 @import("lib/views")
 @import("lib/weekly")
 @import("lib/weekly-views")
+@import("lib/practice")
+@import("lib/practice-views")
 @import("lib/done-marker")
 @import("lib/topic-inbox")
 
@@ -96,6 +98,12 @@ class JournalApp extends Application {
 
     var weeklyJson: String = rememberSaveable("weeklyJson", "")
     val weekly: WeeklyDesk = WeeklyDesk()
+
+    var practiceJson: String = rememberSaveable("practiceJson", "")
+    val practice: PracticeDesk = PracticeDesk()
+
+    var practiceDoneJson: String = rememberSaveable("practiceDoneJson", "")
+    val practiceDone: DoneMarkerTracker = DoneMarkerTracker()
 
     var doneMarkersJson: String = rememberSaveable("doneMarkersJson", "")
     val doneMarkers: DoneMarkerTracker = DoneMarkerTracker()
@@ -200,6 +208,13 @@ class JournalApp extends Application {
         if (this.weeklyJson != "") {
             this.weekly.restore(this.weeklyJson)
         }
+        this.practiceDone.configure("practice-done", "practice")
+        if (this.practiceDoneJson != "") {
+            this.practiceDone.restore(this.practiceDoneJson)
+        }
+        if (this.practiceJson != "") {
+            this.practice.restore(this.practiceJson)
+        }
         if (this.doneMarkersJson != "") {
             this.doneMarkers.restore(this.doneMarkersJson)
         }
@@ -243,6 +258,18 @@ class JournalApp extends Application {
             this.weeklyJson = this.weekly.toText()
             this.weekly.changed = false
         }
+        val practiceDoneDate = this.practice.consumePendingDoneDate()
+        if (practiceDoneDate != "") {
+            this.practiceDone.sync(practiceDoneDate, true)
+        }
+        if (this.practice.changed) {
+            this.practiceJson = this.practice.toText()
+            this.practice.changed = false
+        }
+        if (this.practiceDone.changed) {
+            this.practiceDoneJson = this.practiceDone.toText()
+            this.practiceDone.changed = false
+        }
         if (this.doneMarkers.changed) {
             this.doneMarkersJson = this.doneMarkers.toText()
             this.doneMarkers.changed = false
@@ -259,6 +286,15 @@ class JournalApp extends Application {
             self.activeView = "weekly"
             self.weekly.openTab()
         })
+        val pNodes = buildPracticeHint(this.practice, onOpen = {
+            self.activeView = "practice"
+            self.practice.openTab()
+        })
+        var i: Int = 0
+        while (i < pNodes.size()) {
+            nodes.add(pNodes[i])
+            i = i + 1
+        }
         if (nodes.size() == 0) { return todayView }
         nodes.add(todayView)
         return Column(nodes, gap = 12)
@@ -268,6 +304,8 @@ class JournalApp extends Application {
     fun onFocus() {
         this.hydrateJsonFields()
         this.weekly.refreshMissing()
+        this.practice.onFocus()
+        this.practiceDone.onFocus()
         this.doneMarkers.onFocus()
         this.topicInbox.check()
         this.persistOpStates()
@@ -373,10 +411,14 @@ class JournalApp extends Application {
         this.startLoadToday(this.today)
         this.resetReminder()
         this.doneMarkers.reset()
+        this.practiceDone.configure("practice-done", "practice")
+        this.practiceDone.reset()
         this.topicInbox.resetForBoot()
         this.topicInbox.check()
         this.weekly.boot(this.today)
         if (this.activeView == "weekly") { this.weekly.openTab() }
+        this.practice.boot(this.today)
+        if (this.activeView == "practice") { this.practice.openTab() }
         this.persistOpStates()
     }
 
@@ -397,13 +439,22 @@ class JournalApp extends Application {
     @override
     fun onTimer(id: String) {
         this.hydrateJsonFields()
-        if (id == "autosave_tick") {
+        if (id == "practice_skim") {
+            val changed = this.practice.onSkimTimer()
+            if (!changed) {
+                OsUi.skipRender()
+                return
+            }
+        } else if (id == "autosave_tick") {
             val diaryChanged = this.handleAutosaveTick()
             val markerChanged = this.doneMarkers.tick()
+            val practiceMarkerChanged = this.practiceDone.tick()
             val topicChanged = this.tryApplyPendingTopic()
             this.weekly.syncWeek(this.today)
             this.weekly.tick()
-            if (!diaryChanged && !markerChanged && !topicChanged && !this.weekly.changed) {
+            this.practice.syncToday(this.today)
+            val practiceChanged = this.practice.tick()
+            if (!diaryChanged && !markerChanged && !practiceMarkerChanged && !topicChanged && !this.weekly.changed && !practiceChanged && !this.practice.changed) {
                 // Không có gì đổi: khỏi vẽ lại.
                 OsUi.skipRender()
                 return
@@ -425,6 +476,12 @@ class JournalApp extends Application {
             this.checkRollover()
             this.weekly.syncWeek(this.today)
             this.weekly.onResult(id, result, this.settings.reviewLanguage, this.nowLocalStr())
+        } else if (id.startsWith("practice-done-write:") || id.startsWith("practice-done-delete:")) {
+            this.practiceDone.onResult(id, result)
+        } else if (id.startsWith("practice-")) {
+            this.checkRollover()
+            this.practice.syncToday(this.today)
+            this.practice.onResult(id, result)
         } else if (id.startsWith("done-write:") || id.startsWith("done-delete:")) {
             this.doneMarkers.onResult(id, result)
         } else if (id == "topic-read") {
@@ -591,6 +648,7 @@ class JournalApp extends Application {
         }
 
         this.today = newDate
+        this.practice.syncToday(newDate)
         this.calendarMonth = monthOfDate(newDate)
         this.dirty = false
         this.hasConflict = false
@@ -1994,6 +2052,7 @@ class JournalApp extends Application {
         val navItems = [
             NavigationItem(id = "today", label = "Hôm nay", icon = Icons.NOTEBOOK),
             NavigationItem(id = "weekly", label = "Bài học", icon = Icons.BOOK),
+            NavigationItem(id = "practice", label = "Luyện tập", icon = Icons.LIST_CHECKS),
             NavigationItem(id = "calendar", label = "Lịch", icon = Icons.CALENDAR),
             NavigationItem(id = "progress", label = "Tiến bộ", icon = Icons.ACTIVITY),
             NavigationItem(id = "settings", label = "Cài đặt", icon = Icons.SETTINGS)
@@ -2001,6 +2060,7 @@ class JournalApp extends Application {
 
         val body: Widget = when (this.activeView) {
             "weekly" -> buildWeeklyView(this.weekly, onSubmit = { self.submitWeekly() })
+            "practice" -> buildPracticeView(this.practice)
             "calendar" -> buildCalendarView(
                 this.today,
                 this.calendarMonth,
@@ -2126,11 +2186,15 @@ class JournalApp extends Application {
             selected = this.activeView,
             body = body,
             onSelect = { id ->
+                if (self.activeView == "practice" && id != "practice") {
+                    self.practice.onLeave()
+                }
                 self.activeView = id
                 if (id == "settings" && !self.remindLoaded && !self.remindLoading) {
                     self.loadReminder()
                 }
                 if (id == "weekly") { self.weekly.openTab() }
+                if (id == "practice") { self.practice.openTab() }
             }
         )
         this.persistOpStates()

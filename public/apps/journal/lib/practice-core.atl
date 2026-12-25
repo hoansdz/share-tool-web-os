@@ -1,0 +1,861 @@
+@import("std/json")
+@import("shared/models")
+@import("shared/practice")
+@import("lib/practice-starter")
+
+@json
+class PracticeResultItem(
+    val question: PracticeQuestion,
+    val passage: PracticePassage?,
+    val kind: String,
+    val correct: Bool,
+    val fromReview: Bool
+)
+
+@json
+class PracticeEvent(
+    val id: String,
+    val date: String,
+    val kind: String,
+    val setId: String,
+    val results: Array<PracticeResultItem>,
+    val flagged: String[],
+    val wpm: Int
+)
+
+@json
+class PracticeSessionItem(
+    val kind: String,
+    val question: PracticeQuestion,
+    val passage: PracticePassage?,
+    val fromReview: Bool
+)
+
+@json
+class PracticeSession(
+    var id: String,
+    var mode: String,
+    var kind: String,
+    var setId: String,
+    var tag: String,
+    var items: Array<PracticeSessionItem>,
+    var index: Int,
+    var answeredCurrent: Bool,
+    var chosenOption: Int,
+    var currentCorrect: Bool,
+    var flaggedCurrent: Bool,
+    var flaggedIds: String[],
+    var results: Array<PracticeResultItem>,
+    var phase: String,
+    var skimLimitSec: Int,
+    var skimStartMs: Int,
+    var skimRemainingSec: Int,
+    var skimPressedDone: Bool,
+    var skimWpm: Int,
+    var skimIgnored: Bool,
+    var passageStartMs: Int,
+    var passageElapsedSec: Int,
+    var finished: Bool,
+    var startedDate: String
+)
+
+@json
+class PracticeTagRow(
+    val kind: String,
+    val tag: String,
+    val label: String,
+    val correct: Int,
+    val total: Int,
+    val percent: Int
+)
+
+@json
+class PracticeTodaySlot(
+    val slotIndex: Int,
+    val kind: String,
+    val setId: String,
+    val isStarter: Bool,
+    val done: Bool
+)
+
+fun isIdInList(list: String[], id: String): Bool {
+    var i: Int = 0
+    while (i < list.size()) {
+        if (list[i] == id) { return true }
+        i = i + 1
+    }
+    return false
+}
+
+fun copyStringList(list: String[]): String[] {
+    var out: String[] = []
+    var i: Int = 0
+    while (i < list.size()) {
+        out.add(list[i])
+        i = i + 1
+    }
+    return out
+}
+
+fun addUniqueIdCapped(list: String[], id: String, maxLen: Int): String[] {
+    if (id == "" || isIdInList(list, id)) { return copyStringList(list) }
+    var out = copyStringList(list)
+    out.add(id)
+    if (maxLen <= 0 || out.size() <= maxLen) { return out }
+    var trimmed: String[] = []
+    var i: Int = out.size() - maxLen
+    while (i < out.size()) {
+        trimmed.add(out[i])
+        i = i + 1
+    }
+    return trimmed
+}
+
+fun removeIdFromList(list: String[], id: String): String[] {
+    var out: String[] = []
+    var i: Int = 0
+    while (i < list.size()) {
+        if (list[i] != id) {
+            out.add(list[i])
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fun addDaysToDate(date: String, days: Int): String {
+    if (!isValidDateStr(date)) { return date }
+    return epochDayToDateStr(dateToEpochDay(date) + days)
+}
+
+fun computeSkimLimitSec(passageText: String): Int {
+    val words = countWords(passageText)
+    var sec = (words * 60) / 200
+    if (sec < 30) { sec = 30 }
+    if (sec > 60) { sec = 60 }
+    return sec
+}
+
+fun computeRawWpm(words: Int, elapsedMs: Int): Int {
+    if (words <= 0 || elapsedMs <= 0) { return 0 }
+    return (words * 60000) / elapsedMs
+}
+
+fun optionLetter(index: Int): String {
+    return when (index) {
+        0 -> "A"
+        1 -> "B"
+        2 -> "C"
+        3 -> "D"
+        else -> ""
+    }
+}
+
+fun copyReviewList(items: Array<PracticeReviewItem>): Array<PracticeReviewItem> {
+    var out: Array<PracticeReviewItem> = []
+    var i: Int = 0
+    while (i < items.size()) {
+        out.add(items[i])
+        i = i + 1
+    }
+    return out
+}
+
+fun removeReviewByQuestionId(items: Array<PracticeReviewItem>, qId: String): Array<PracticeReviewItem> {
+    var out: Array<PracticeReviewItem> = []
+    var i: Int = 0
+    while (i < items.size()) {
+        if (items[i].question.id != qId) {
+            out.add(items[i])
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fun trimReviewCap(items: Array<PracticeReviewItem>, maxLen: Int): Array<PracticeReviewItem> {
+    var out = copyReviewList(items)
+    while (out.size() > maxLen) {
+        var dropIdx: Int = 0
+        var highestBox: Int = out[0].box
+        var i: Int = 1
+        while (i < out.size()) {
+            if (out[i].box > highestBox) {
+                highestBox = out[i].box
+                dropIdx = i
+            }
+            i = i + 1
+        }
+        var next: Array<PracticeReviewItem> = []
+        var j: Int = 0
+        while (j < out.size()) {
+            if (j != dropIdx) { next.add(out[j]) }
+            j = j + 1
+        }
+        out = next
+    }
+    return out
+}
+
+fun findReviewIndex(items: Array<PracticeReviewItem>, qId: String): Int {
+    var i: Int = 0
+    while (i < items.size()) {
+        if (items[i].question.id == qId) { return i }
+        i = i + 1
+    }
+    return -1
+}
+
+fun applyReviewOutcome(items: Array<PracticeReviewItem>, result: PracticeResultItem, date: String): Array<PracticeReviewItem> {
+    var out = copyReviewList(items)
+    val qId = result.question.id
+    val idx = findReviewIndex(out, qId)
+    if (!result.correct) {
+        val nextItem = PracticeReviewItem(result.kind, result.question, result.passage, 0, addDaysToDate(date, 1))
+        if (idx >= 0) {
+            out[idx] = nextItem
+        } else {
+            out.add(nextItem)
+        }
+        return trimReviewCap(out, 300)
+    }
+    // Ôn sớm trước hạn thì không đẩy lịch: câu sai vẫn quay lại đúng ngày.
+    if (result.fromReview && idx >= 0 && compareDates(out[idx].due, date) <= 0) {
+        val current = out[idx]
+        if (current.box == 0) {
+            out[idx] = PracticeReviewItem(current.kind, current.question, current.passage, 1, addDaysToDate(date, 3))
+        } else if (current.box == 1) {
+            out[idx] = PracticeReviewItem(current.kind, current.question, current.passage, 2, addDaysToDate(date, 7))
+        } else {
+            return removeReviewByQuestionId(out, qId)
+        }
+    }
+    return trimReviewCap(out, 300)
+}
+
+fun applyTagStat(stats: Array<PracticeTagStat>, kind: String, tag: String, correct: Bool): Array<PracticeTagStat> {
+    if (kind == "" || tag == "") { return stats }
+    val bit = if (correct) "1" else "0"
+    var out: Array<PracticeTagStat> = []
+    var found = false
+    var i: Int = 0
+    while (i < stats.size()) {
+        val s = stats[i]
+        if (s.kind == kind && s.tag == tag) {
+            var recent = s.recent + bit
+            if (recent.length() > 20) {
+                recent = recent.substring(recent.length() - 20, recent.length())
+            }
+            out.add(PracticeTagStat(s.kind, s.tag, recent))
+            found = true
+        } else {
+            out.add(s)
+        }
+        i = i + 1
+    }
+    if (!found) {
+        out.add(PracticeTagStat(kind, tag, bit))
+    }
+    return out
+}
+
+fun applyPracticeDay(days: Array<PracticeDay>, date: String, totalAdd: Int, correctAdd: Int, wpm: Int): Array<PracticeDay> {
+    if (!isValidDateStr(date) || (totalAdd <= 0 && wpm <= 0)) { return days }
+    var out: Array<PracticeDay> = []
+    var found = false
+    var i: Int = 0
+    while (i < days.size()) {
+        val d = days[i]
+        if (d.date == date) {
+            val nextWpm = if (wpm > 0) wpm else d.wpm
+            out.add(PracticeDay(d.date, d.total + totalAdd, d.correct + correctAdd, nextWpm))
+            found = true
+        } else {
+            out.add(d)
+        }
+        i = i + 1
+    }
+    if (!found) {
+        out.add(PracticeDay(date, totalAdd, correctAdd, if (wpm > 0) wpm else 0))
+    }
+    // Sort ascending by date
+    var a: Int = 0
+    while (a < out.size()) {
+        var best = a
+        var b: Int = a + 1
+        while (b < out.size()) {
+            if (compareDates(out[b].date, out[best].date) < 0) {
+                best = b
+            }
+            b = b + 1
+        }
+        if (best != a) {
+            val tmp = out[a]
+            out[a] = out[best]
+            out[best] = tmp
+        }
+        a = a + 1
+    }
+    if (out.size() <= 90) { return out }
+    var trimmed: Array<PracticeDay> = []
+    var k: Int = out.size() - 90
+    while (k < out.size()) {
+        trimmed.add(out[k])
+        k = k + 1
+    }
+    return trimmed
+}
+
+fun isSetAllAnswered(set: PracticeSet, answered: String[], flagged: String[]): Bool {
+    var nonFlaggedCount: Int = 0
+    var i: Int = 0
+    while (i < set.questions.size()) {
+        val qId = set.questions[i].id
+        if (!isIdInList(flagged, qId)) {
+            nonFlaggedCount = nonFlaggedCount + 1
+            if (!isIdInList(answered, qId)) { return false }
+        }
+        i = i + 1
+    }
+    return nonFlaggedCount > 0
+}
+
+fun applyPracticeEvent(progress: PracticeProgress, event: PracticeEvent): PracticeProgress {
+    if (isIdInList(progress.eventIds, event.id)) {
+        return progress
+    }
+    var eventIds = addUniqueIdCapped(progress.eventIds, event.id, 500)
+    var doneSets = copyStringList(progress.doneSets)
+    var answered = copyStringList(progress.answered)
+    var flagged = copyStringList(progress.flagged)
+    var review = copyReviewList(progress.review)
+    var stats: Array<PracticeTagStat> = []
+    var sIdx: Int = 0
+    while (sIdx < progress.stats.size()) {
+        stats.add(progress.stats[sIdx])
+        sIdx = sIdx + 1
+    }
+    var days: Array<PracticeDay> = []
+    var dIdx: Int = 0
+    while (dIdx < progress.days.size()) {
+        days.add(progress.days[dIdx])
+        dIdx = dIdx + 1
+    }
+
+    var fIdx: Int = 0
+    while (fIdx < event.flagged.size()) {
+        val fId = event.flagged[fIdx]
+        if (fId != "") {
+            flagged = addUniqueIdCapped(flagged, fId, 0)
+            review = removeReviewByQuestionId(review, fId)
+        }
+        fIdx = fIdx + 1
+    }
+
+    var totalAdd: Int = 0
+    var correctAdd: Int = 0
+    var rIdx: Int = 0
+    while (rIdx < event.results.size()) {
+        val res = event.results[rIdx]
+        if (!isIdInList(flagged, res.question.id)) {
+            answered = addUniqueIdCapped(answered, res.question.id, 2000)
+            stats = applyTagStat(stats, res.kind, res.question.tag, res.correct)
+            review = applyReviewOutcome(review, res, event.date)
+            totalAdd = totalAdd + 1
+            if (res.correct) { correctAdd = correctAdd + 1 }
+        }
+        rIdx = rIdx + 1
+    }
+
+    if (event.setId != "") {
+        val starter = starterSet(event.setId)
+        if (starter != null) {
+            if (isSetAllAnswered(starter, answered, flagged)) {
+                doneSets = addUniqueIdCapped(doneSets, event.setId, 0)
+            }
+        } else {
+            doneSets = addUniqueIdCapped(doneSets, event.setId, 0)
+        }
+    }
+
+    days = applyPracticeDay(days, event.date, totalAdd, correctAdd, event.wpm)
+    return PracticeProgress(
+        1,
+        progress.revision + 1,
+        eventIds,
+        doneSets,
+        answered,
+        flagged,
+        review,
+        stats,
+        days
+    )
+}
+
+fun applyPendingEvents(base: PracticeProgress, pending: Array<PracticeEvent>): PracticeProgress {
+    var cur = base
+    var i: Int = 0
+    while (i < pending.size()) {
+        cur = applyPracticeEvent(cur, pending[i])
+        i = i + 1
+    }
+    return cur
+}
+
+fun countDueReview(review: Array<PracticeReviewItem>, today: String): Int {
+    if (!isValidDateStr(today)) { return review.size() }
+    var count: Int = 0
+    var i: Int = 0
+    while (i < review.size()) {
+        if (compareDates(review[i].due, today) <= 0) {
+            count = count + 1
+        }
+        i = i + 1
+    }
+    return count
+}
+
+fun pickReviewItems(review: Array<PracticeReviewItem>, today: String, flagged: String[], dueOnly: Bool, maxCount: Int): Array<PracticeSessionItem> {
+    var candidates: Array<PracticeReviewItem> = []
+    var i: Int = 0
+    while (i < review.size()) {
+        val item = review[i]
+        if (!isIdInList(flagged, item.question.id)) {
+            if (!dueOnly || !isValidDateStr(today) || compareDates(item.due, today) <= 0) {
+                candidates.add(item)
+            }
+        }
+        i = i + 1
+    }
+    // Sort by due date ascending
+    var a: Int = 0
+    while (a < candidates.size()) {
+        var best = a
+        var b: Int = a + 1
+        while (b < candidates.size()) {
+            if (compareDates(candidates[b].due, candidates[best].due) < 0) {
+                best = b
+            }
+            b = b + 1
+        }
+        if (best != a) {
+            val tmp = candidates[a]
+            candidates[a] = candidates[best]
+            candidates[best] = tmp
+        }
+        a = a + 1
+    }
+    var out: Array<PracticeSessionItem> = []
+    val cap = if (maxCount > 0) maxCount else 10
+    var k: Int = 0
+    while (k < candidates.size() && k < cap) {
+        val c = candidates[k]
+        out.add(PracticeSessionItem(c.kind, c.question, c.passage, true))
+        k = k + 1
+    }
+    return out
+}
+
+fun computeTagStatRows(stats: Array<PracticeTagStat>): Array<PracticeTagRow> {
+    var rows: Array<PracticeTagRow> = []
+    var i: Int = 0
+    while (i < stats.size()) {
+        val s = stats[i]
+        val len = s.recent.length()
+        if (len > 0) {
+            var correct: Int = 0
+            var j: Int = 0
+            while (j < len) {
+                if (s.recent[j] == '1') {
+                    correct = correct + 1
+                }
+                j = j + 1
+            }
+            val pct = (correct * 100) / len
+            rows.add(PracticeTagRow(s.kind, s.tag, practiceTagLabel(s.tag), correct, len, pct))
+        }
+        i = i + 1
+    }
+    // Weakest first (lowest percent, tie-break higher total)
+    var a: Int = 0
+    while (a < rows.size()) {
+        var best = a
+        var b: Int = a + 1
+        while (b < rows.size()) {
+            val rb = rows[b]
+            val rbest = rows[best]
+            if (rb.percent < rbest.percent || (rb.percent == rbest.percent && rb.total > rbest.total)) {
+                best = b
+            }
+            b = b + 1
+        }
+        if (best != a) {
+            val tmp = rows[a]
+            rows[a] = rows[best]
+            rows[best] = tmp
+        }
+        a = a + 1
+    }
+    return rows
+}
+
+fun pickQuestionsForSet(set: PracticeSet, flagged: String[]): Array<PracticeSessionItem> {
+    var out: Array<PracticeSessionItem> = []
+    var i: Int = 0
+    while (i < set.questions.size()) {
+        val q = set.questions[i]
+        if (!isIdInList(flagged, q.id)) {
+            out.add(PracticeSessionItem(set.kind, q, set.passage, false))
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fun orderP7MainFirst(items: Array<PracticeSessionItem>): Array<PracticeSessionItem> {
+    var mainIdx: Int = -1
+    var i: Int = 0
+    while (i < items.size()) {
+        if (items[i].question.tag == "main") {
+            mainIdx = i
+            break
+        }
+        i = i + 1
+    }
+    if (mainIdx <= 0) { return items }
+    var out: Array<PracticeSessionItem> = [items[mainIdx]]
+    var j: Int = 0
+    while (j < items.size()) {
+        if (j != mainIdx) { out.add(items[j]) }
+        j = j + 1
+    }
+    return out
+}
+
+fun hasMainQuestion(items: Array<PracticeSessionItem>): Bool {
+    var i: Int = 0
+    while (i < items.size()) {
+        if (items[i].question.tag == "main") { return true }
+        i = i + 1
+    }
+    return false
+}
+
+fun pickTagItemsFromSets(sets: Array<PracticeSet>, kind: String, tag: String, answered: String[], flagged: String[], maxCount: Int, allowAnswered: Bool): Array<PracticeSessionItem> {
+    val cap = if (maxCount > 0) maxCount else 10
+    if (kind == "p5") {
+        var unanswered: Array<PracticeSessionItem> = []
+        var fallback: Array<PracticeSessionItem> = []
+        var sIdx: Int = 0
+        while (sIdx < sets.size()) {
+            val s = sets[sIdx]
+            var qIdx: Int = 0
+            while (qIdx < s.questions.size()) {
+                val q = s.questions[qIdx]
+                val tagOk = tag == "" || q.tag == tag
+                if (tagOk && !isIdInList(flagged, q.id)) {
+                    val item = PracticeSessionItem(kind, q, s.passage, false)
+                    if (!isIdInList(answered, q.id)) {
+                        if (unanswered.size() < cap) { unanswered.add(item) }
+                    } else {
+                        if (fallback.size() < cap) { fallback.add(item) }
+                    }
+                }
+                qIdx = qIdx + 1
+            }
+            sIdx = sIdx + 1
+        }
+        if (unanswered.size() > 0) { return unanswered }
+        if (allowAnswered) { return fallback }
+        return []
+    }
+    // p6 or p7: pick one whole passage
+    var bestUnanswered: PracticeSet? = null
+    var bestFallback: PracticeSet? = null
+    var sIdx: Int = 0
+    while (sIdx < sets.size()) {
+        val s = sets[sIdx]
+        var hasMatchingTag = false
+        var hasUnanswered = false
+        var nonFlagged: Int = 0
+        var qIdx: Int = 0
+        while (qIdx < s.questions.size()) {
+            val q = s.questions[qIdx]
+            if (!isIdInList(flagged, q.id)) {
+                nonFlagged = nonFlagged + 1
+                if (tag == "" || q.tag == tag) {
+                    hasMatchingTag = true
+                    if (!isIdInList(answered, q.id)) {
+                        hasUnanswered = true
+                    }
+                }
+            }
+            qIdx = qIdx + 1
+        }
+        if (nonFlagged > 0 && hasMatchingTag) {
+            if (hasUnanswered && bestUnanswered == null) {
+                bestUnanswered = s
+            } else if (bestFallback == null) {
+                bestFallback = s
+            }
+        }
+        sIdx = sIdx + 1
+    }
+    val chosen = if (bestUnanswered != null) bestUnanswered else if (allowAnswered) bestFallback else null
+    if (chosen == null) { return [] }
+    val items = pickQuestionsForSet(chosen, flagged)
+    return if (kind == "p7") orderP7MainFirst(items) else items
+}
+
+fun hasAnyMatchingTag(sets: Array<PracticeSet>, kind: String, tag: String, flagged: String[]): Bool {
+    var sIdx: Int = 0
+    while (sIdx < sets.size()) {
+        val s = sets[sIdx]
+        var qIdx: Int = 0
+        while (qIdx < s.questions.size()) {
+            val q = s.questions[qIdx]
+            if (!isIdInList(flagged, q.id) && (tag == "" || q.tag == tag)) {
+                return true
+            }
+            qIdx = qIdx + 1
+        }
+        sIdx = sIdx + 1
+    }
+    return false
+}
+
+fun parsePracticeSetList(raw: String): String[] {
+    var ids: String[] = []
+    if (raw.trim() == "") { return ids }
+    try {
+        val items = Json.decodeArrayFromString<CloudFileItem>(raw)
+        var i: Int = 0
+        while (i < items.size()) {
+            val item = items[i]
+            val isDir = item.isDir != null && item.isDir
+            val rawName = if (item.name != null) item.name else ""
+            if (!isDir && rawName.endsWith(".json") && rawName.length() > 5) {
+                val id = rawName.substring(0, rawName.length() - 5)
+                if (practiceKindOfSetId(id) != "") {
+                    ids.add(id)
+                }
+            }
+            i = i + 1
+        }
+    } catch (e) {
+        return []
+    }
+    // Sort newest first (descending lexicographical order on YYYY-MM-DD-<kind>-<n>)
+    var a: Int = 0
+    while (a < ids.size()) {
+        var best = a
+        var b: Int = a + 1
+        while (b < ids.size()) {
+            if (compareDates(ids[b], ids[best]) > 0) {
+                best = b
+            }
+            b = b + 1
+        }
+        if (best != a) {
+            val tmp = ids[a]
+            ids[a] = ids[best]
+            ids[best] = tmp
+        }
+        a = a + 1
+    }
+    return ids
+}
+
+fun newestSetIdsOfKind(allIds: String[], kind: String, limit: Int): String[] {
+    var out: String[] = []
+    val cap = if (limit > 0) limit else 10
+    var i: Int = 0
+    while (i < allIds.size() && out.size() < cap) {
+        if (practiceKindOfSetId(allIds[i]) == kind) {
+            out.add(allIds[i])
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fun nextUnfinishedStarterId(kind: String, doneSets: String[]): String {
+    val ids = starterSetIds(kind)
+    var i: Int = 0
+    while (i < ids.size()) {
+        if (!isIdInList(doneSets, ids[i])) {
+            return ids[i]
+        }
+        i = i + 1
+    }
+    return if (ids.size() > 0) ids[0] else ""
+}
+
+fun practiceEventId(date: String, stamp: String, setId: String): String {
+    return "evt-" + date + "-" + stamp + "|" + setId
+}
+
+/** Đề đã làm xong trong ngày, suy ra từ mã các lượt luyện đã lưu. */
+fun setIdsFinishedOn(eventIds: String[], date: String): String[] {
+    var out: String[] = []
+    var i: Int = 0
+    while (i < eventIds.size()) {
+        if (eventIds[i].startsWith("evt-" + date + "-")) {
+            val parts = eventIds[i].split("|")
+            if (parts.size() == 2 && parts[1] != "" && !isIdInList(out, parts[1])) { out.add(parts[1]) }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fun resolveTodaySlots(today: String, aiSetIds: String[], doneSets: String[], eventIds: String[]): Array<PracticeTodaySlot> {
+    val plan = practicePlanFor(today)
+    var slots: Array<PracticeTodaySlot> = []
+    var usedAi: String[] = []
+    var usedStarter: String[] = []
+    val finishedToday = setIdsFinishedOn(eventIds, today)
+    var i: Int = 0
+    while (i < plan.size()) {
+        val kind = plan[i]
+        // Đề có sẵn đã làm hôm nay giữ nguyên chỗ, không bị thay bằng đề kế tiếp.
+        var doneStarter = ""
+        var f: Int = 0
+        while (f < finishedToday.size()) {
+            val fid = finishedToday[f]
+            if (isIdInList(starterSetIds(kind), fid) && !isIdInList(usedStarter, fid)) {
+                doneStarter = fid
+                break
+            }
+            f = f + 1
+        }
+        if (doneStarter != "") {
+            usedStarter.add(doneStarter)
+            slots.add(PracticeTodaySlot(i + 1, kind, doneStarter, true, true))
+            i = i + 1
+            continue
+        }
+        var foundAi = ""
+        var j: Int = 0
+        while (j < aiSetIds.size()) {
+            val cand = aiSetIds[j]
+            if (practiceSetDateOfId(cand) == today && practiceKindOfSetId(cand) == kind && !isIdInList(usedAi, cand)) {
+                foundAi = cand
+                usedAi.add(cand)
+                break
+            }
+            j = j + 1
+        }
+        if (foundAi != "") {
+            slots.add(PracticeTodaySlot(i + 1, kind, foundAi, false, isIdInList(doneSets, foundAi)))
+        } else {
+            val starters = starterSetIds(kind)
+            var chosenStarter = ""
+            var k: Int = 0
+            while (k < starters.size()) {
+                val sid = starters[k]
+                if (!isIdInList(doneSets, sid) && !isIdInList(usedStarter, sid)) {
+                    chosenStarter = sid
+                    break
+                }
+                k = k + 1
+            }
+            if (chosenStarter == "") {
+                var k2: Int = 0
+                while (k2 < starters.size()) {
+                    val sid = starters[k2]
+                    if (!isIdInList(usedStarter, sid)) {
+                        chosenStarter = sid
+                        break
+                    }
+                    k2 = k2 + 1
+                }
+            }
+            if (chosenStarter != "") {
+                usedStarter.add(chosenStarter)
+            }
+            slots.add(PracticeTodaySlot(i + 1, kind, chosenStarter, true, false))
+        }
+        i = i + 1
+    }
+    return slots
+}
+
+fun countNonFlaggedResults(results: Array<PracticeResultItem>, flagged: String[]): Int {
+    var count: Int = 0
+    var i: Int = 0
+    while (i < results.size()) {
+        if (!isIdInList(flagged, results[i].question.id)) {
+            count = count + 1
+        }
+        i = i + 1
+    }
+    return count
+}
+
+fun countCorrectResults(results: Array<PracticeResultItem>, flagged: String[]): Int {
+    var count: Int = 0
+    var i: Int = 0
+    while (i < results.size()) {
+        if (!isIdInList(flagged, results[i].question.id) && results[i].correct) {
+            count = count + 1
+        }
+        i = i + 1
+    }
+    return count
+}
+
+fun isDayPracticedEnough(progress: PracticeProgress, today: String): Bool {
+    var i: Int = 0
+    while (i < progress.days.size()) {
+        val d = progress.days[i]
+        if (d.date == today && d.total >= 5) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fun isTodayPlanDone(progress: PracticeProgress, today: String, aiSetIds: String[]): Bool {
+    if (!isValidDateStr(today)) { return true }
+    if (isDayPracticedEnough(progress, today)) { return true }
+    val plan = practicePlanFor(today)
+    if (plan.size() == 0) {
+        return countDueReview(progress.review, today) == 0
+    }
+    val slots = resolveTodaySlots(today, aiSetIds, progress.doneSets, progress.eventIds)
+    var i: Int = 0
+    while (i < slots.size()) {
+        if (!slots[i].done) { return false }
+        i = i + 1
+    }
+    return slots.size() > 0
+}
+
+fun shouldMarkPracticeDone(event: PracticeEvent, today: String, progressBefore: PracticeProgress, progressAfter: PracticeProgress, aiSetIds: String[]): Bool {
+    if (countNonFlaggedResults(event.results, event.flagged) >= 5) {
+        return true
+    }
+    if (event.setId != "") {
+        val slots = resolveTodaySlots(today, aiSetIds, progressBefore.doneSets, progressBefore.eventIds)
+        var i: Int = 0
+        while (i < slots.size()) {
+            if (slots[i].setId == event.setId) { return true }
+            i = i + 1
+        }
+    }
+    var hadReview = false
+    var j: Int = 0
+    while (j < event.results.size()) {
+        if (event.results[j].fromReview) {
+            hadReview = true
+            break
+        }
+        j = j + 1
+    }
+    if (hadReview && countDueReview(progressAfter.review, today) == 0) {
+        return true
+    }
+    return false
+}

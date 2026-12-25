@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "description": "Soạn và kiểm duyệt tự động bộ đề luyện tập tiếng Anh kiểu TOEIC (Part 5/6/7) mỗi ngày hoặc khi người dùng yêu cầu thêm.",
+  "input": {
+    "type": "object",
+    "required": ["time", "mode", "kind", "tag"],
+    "properties": {
+      "time": { "type": "string", "description": "Giờ chạy theo định dạng HH:mm (giờ Việt Nam)" },
+      "mode": { "type": "string", "enum": ["daily", "extra"], "description": "Chế độ soạn hằng ngày hoặc soạn thêm" },
+      "kind": { "type": "string", "enum": ["auto", "p5", "p6", "p7"], "description": "Dạng đề cần soạn" },
+      "tag": { "type": "string", "description": "Dạng câu ưu tiên khi soạn thêm, để trống nếu không chọn" }
+    }
+  },
+  "output": {
+    "type": "object",
+    "required": ["date", "status", "created", "notified"],
+    "properties": {
+      "date": { "type": "string" },
+      "status": { "type": "string" },
+      "created": { "type": "integer" },
+      "notified": { "type": "boolean" }
+    }
+  },
+  "execution": {
+    "maxTasks": 2,
+    "maxConcurrent": 1,
+    "timeoutSeconds": 240,
+    "onDuplicate": "returnExisting",
+    "onBusy": "queue",
+    "retry": 1
+  },
+  "permissions": ["ai", "notify", "cloud.read", "cloud.write"],
+  "test": {
+    "input": { "time": "05:30", "mode": "extra", "kind": "p5", "tag": "" },
+    "ai": {
+      "passage": null,
+      "questions": [
+        {
+          "tag": "wordform",
+          "text": "The manager praised the team for completing the quarterly report ____.",
+          "options": ["efficient", "efficiently", "efficiency", "efficiencies"],
+          "answerText": "efficiently",
+          "explain": "Cần trạng từ bổ nghĩa cho động từ completing.",
+          "evidence": ""
+        },
+        {
+          "tag": "preposition",
+          "text": "All travel receipts must be submitted ____ Friday afternoon.",
+          "options": ["by", "at", "on", "to"],
+          "answerText": "by",
+          "explain": "Dùng by để chỉ hạn chót trước một mốc thời gian.",
+          "evidence": ""
+        },
+        {
+          "tag": "verb",
+          "text": "Our Hanoi office ____ a new customer support tool last month.",
+          "options": ["install", "installs", "installed", "installing"],
+          "answerText": "installed",
+          "explain": "Có trạng ngữ last month nên dùng thì quá khứ đơn.",
+          "evidence": ""
+        },
+        {
+          "tag": "vocab",
+          "text": "Please review the attached ____ before joining the budget call.",
+          "options": ["agenda", "ticket", "luggage", "recipe"],
+          "answerText": "agenda",
+          "explain": "Agenda nghĩa là chương trình họp, hợp ngữ cảnh cuộc gọi ngân sách.",
+          "evidence": ""
+        },
+        {
+          "tag": "conjunction",
+          "text": "The shipment was delayed ____ the heavy rain closed the highway.",
+          "options": ["because", "although", "despite", "unless"],
+          "answerText": "because",
+          "explain": "Dùng because để nối mệnh đề chỉ nguyên nhân.",
+          "evidence": ""
+        }
+      ],
+      "answers": [
+        { "id": "q1", "answerText": "efficiently", "ambiguous": false },
+        { "id": "q2", "answerText": "by", "ambiguous": false },
+        { "id": "q3", "answerText": "installed", "ambiguous": false },
+        { "id": "q4", "answerText": "agenda", "ambiguous": false },
+        { "id": "q5", "answerText": "because", "ambiguous": false }
+      ]
+    }
+  }
+}

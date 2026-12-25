@@ -406,6 +406,74 @@ describe("Assistant schedules", () => {
     expect(errOnlyLinked.notifications).toEqual([]);
   }, 60000);
 
+  it("habitRemind supports practice link independently from journal link", async () => {
+    const bothLinks = JSON.stringify({
+      version: 1,
+      habits: [
+        { id: "h1", name: "Viết nhật ký", periods: [{ from: "2026-12-01", to: "", days: [4], link: "journal" }] },
+        { id: "h2", name: "Luyện TOEIC 1", periods: [{ from: "2026-12-01", to: "", days: [4], link: "practice" }] },
+        { id: "h3", name: "Luyện TOEIC 2", periods: [{ from: "2026-12-01", to: "", days: [4], link: "practice" }] },
+      ],
+    });
+    const onlyPractice = JSON.stringify({
+      version: 1,
+      habits: [
+        { id: "h1", name: "Luyện TOEIC", periods: [{ from: "2026-12-01", to: "", days: [4], link: "practice" }] },
+      ],
+    });
+
+    // Only practice linked -> never checks shared/done
+    const practiceDone = await runSchedule({
+      script: "habitRemind",
+      taskName: "daily",
+      nowIso: "2026-12-24T14:00:00.000Z",
+      input: { version: 1, time: "21:00" },
+      cloud: { "habits/plan.json": onlyPractice },
+      sharedCloud: { journal: { "shared/practice-done/2026-12/24.txt": "1" } },
+    });
+    expect(practiceDone.runtimeError).toBeNull();
+    expect(practiceDone.existsSharedCalls).toEqual([{ appId: "journal", path: "shared/practice-done/2026-12/24.txt" }]);
+    expect(practiceDone.output).toEqual({ date: "2026-12-24", status: "done", notified: false });
+    expect(practiceDone.notifications).toEqual([]);
+
+    // Journal throws, practice is missing -> each source checked once, practice habits still reminded
+    const journalErrPracticePending = await runSchedule({
+      script: "habitRemind",
+      taskName: "daily",
+      nowIso: "2026-12-24T14:00:00.000Z",
+      input: { version: 1, time: "21:00" },
+      cloud: { "habits/plan.json": bothLinks },
+      existsSharedHandler: (_appId, path) => {
+        if (path.startsWith("shared/done/")) throw new Error("CLOUD_DOWN: lỗi journal");
+        return false;
+      },
+    });
+    expect(journalErrPracticePending.runtimeError).toBeNull();
+    expect(journalErrPracticePending.existsSharedCalls).toEqual([
+      { appId: "journal", path: "shared/done/2026-12/24.txt" },
+      { appId: "journal", path: "shared/practice-done/2026-12/24.txt" },
+    ]);
+    expect(journalErrPracticePending.output).toEqual({ date: "2026-12-24", status: "sent", notified: true });
+    expect(journalErrPracticePending.notifications[0].title).toBe("Còn 2 việc chưa tick");
+    expect(journalErrPracticePending.notifications[0].body).toBe("Luyện TOEIC 1, Luyện TOEIC 2");
+
+    // Practice throws, journal is done -> status unknown, notified false
+    const practiceErrJournalDone = await runSchedule({
+      script: "habitRemind",
+      taskName: "daily",
+      nowIso: "2026-12-24T14:00:00.000Z",
+      input: { version: 1, time: "21:00" },
+      cloud: { "habits/plan.json": bothLinks },
+      existsSharedHandler: (_appId, path) => {
+        if (path.startsWith("shared/practice-done/")) throw new Error("CLOUD_DOWN: lỗi practice");
+        return true;
+      },
+    });
+    expect(practiceErrJournalDone.runtimeError).toBeNull();
+    expect(practiceErrJournalDone.output).toEqual({ date: "2026-12-24", status: "unknown", notified: false });
+    expect(practiceErrJournalDone.notifications).toEqual([]);
+  }, 60000);
+
   it("remind sends once in window with expected key", async () => {
     // 2026-12-24 (Thursday, weekday 4) 01:15 UTC = 08:15 VN
     const res = await runSchedule({

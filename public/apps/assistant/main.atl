@@ -897,9 +897,9 @@ class AssistantApp extends Application {
                     self.habits.toggleAddDay(d)
                     self.persistHabits()
                 },
-                onAddLinkJournalChange = { enabled ->
+                onAddLinkChange = { label ->
                     if (!self.habits.s.planSaving) {
-                        self.habits.s.addLinkJournal = enabled
+                        self.habits.s.addLink = habitLinkFromLabel(label)
                         self.habits.changed = true
                         self.persistHabits()
                     }
@@ -925,9 +925,9 @@ class AssistantApp extends Application {
                     self.habits.toggleEditDay(d)
                     self.persistHabits()
                 },
-                onEditLinkJournalChange = { enabled ->
+                onEditLinkChange = { label ->
                     if (!self.habits.s.planSaving) {
-                        self.habits.s.editLinkJournal = enabled
+                        self.habits.s.editLink = habitLinkFromLabel(label)
                         self.habits.changed = true
                         self.persistHabits()
                     }

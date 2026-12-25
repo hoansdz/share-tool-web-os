@@ -34,9 +34,9 @@ if (input.version != 1) {
                 setOutput(date = date, status = "empty", notified = false)
             } else {
                 var pendingNames: String[] = []
-                var journalChecked = false
-                var journalDone = false
-                var journalUnknown = false
+                var linkChecked: Bool[] = [false, false]
+                var linkDone: Bool[] = [false, false]
+                var linkUnknown: Bool[] = [false, false]
                 var unknownCount: Int = 0
                 var i: Int = 0
                 val limit = if (dueHabits.size() > HABIT_MAX_ACTIVE) HABIT_MAX_ACTIVE else dueHabits.size()
@@ -44,19 +44,29 @@ if (input.version != 1) {
                     val habit = dueHabits[i]
                     val tickPath = habitTickPath(date, habit.id)
                     if (!OsCloud.exists(tickPath)) {
-                        if (isHabitLinkedOn(habit, date, HABIT_LINK_JOURNAL)) {
-                            if (!journalChecked) {
-                                journalChecked = true
+                        var matchedIdx: Int = -1
+                        var k: Int = 0
+                        while (k < HABIT_LINK_KINDS.size()) {
+                            if (isHabitLinkedOn(habit, date, HABIT_LINK_KINDS[k])) {
+                                matchedIdx = k
+                                break
+                            }
+                            k = k + 1
+                        }
+                        if (matchedIdx >= 0) {
+                            val linkKind = HABIT_LINK_KINDS[matchedIdx]
+                            if (!linkChecked[matchedIdx]) {
+                                linkChecked[matchedIdx] = true
                                 try {
-                                    journalDone = OsCloud.existsShared(JOURNAL_APP_ID, journalDonePath(date))
+                                    linkDone[matchedIdx] = OsCloud.existsShared(JOURNAL_APP_ID, habitLinkPath(linkKind, date))
                                 } catch (e) {
-                                    journalUnknown = true
-                                    OsTask.log("Không kiểm tra được trạng thái Nhật ký: " + e.message)
+                                    linkUnknown[matchedIdx] = true
+                                    OsTask.log("Không kiểm tra được trạng thái " + habitLinkDisplayName(linkKind) + ": " + e.message)
                                 }
                             }
-                            if (journalUnknown) {
+                            if (linkUnknown[matchedIdx]) {
                                 unknownCount = unknownCount + 1
-                            } else if (!journalDone) {
+                            } else if (!linkDone[matchedIdx]) {
                                 pendingNames.add(habit.name)
                             }
                         } else {
