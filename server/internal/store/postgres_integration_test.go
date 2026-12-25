@@ -371,6 +371,9 @@ func runSharedBehaviorSuite(t *testing.T, st Store, label string) {
 		if _, err := st.CompleteRun(done.RunID, map[string]any{"v": 1}, time.Now().UTC()); err != nil {
 			t.Fatal(err)
 		}
+		if runs, ok := st.GetTaskRuns("u-rep", done.TaskID); !ok || len(runs) != 1 || runs[0].FinishedAt == nil {
+			t.Fatalf("a finished run should report when it ended: ok=%v runs=%+v", ok, runs)
+		}
 		if again := start("keep", "finished"); again.RunID != done.RunID {
 			t.Fatal("expected the cached result before the update")
 		}

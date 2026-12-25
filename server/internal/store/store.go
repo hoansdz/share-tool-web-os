@@ -1068,6 +1068,9 @@ func (s *MemoryStore) GetTaskRuns(ownerID, taskID string) ([]*Run, bool) {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].seq > out[j].seq })
+	if len(out) > maxListedTaskRuns {
+		out = out[:maxListedTaskRuns]
+	}
 	return out, true
 }
 

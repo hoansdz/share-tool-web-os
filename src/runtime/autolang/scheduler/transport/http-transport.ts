@@ -75,6 +75,38 @@ export interface StorageUsageResponse {
   quotaBytes: number;
 }
 
+export interface DeploymentScriptDetail {
+  name: string;
+  description: string;
+  permissions: string[];
+}
+
+export interface DeploymentInfo {
+  id: string;
+  projectId: string;
+  version: number;
+  scripts: string[];
+  scriptDetails?: DeploymentScriptDetail[];
+}
+
+export interface AiUsageResponse {
+  configured: boolean;
+  limit: number;
+  used: number;
+  remaining: number;
+}
+
+export interface TaskRunItem {
+  id: string;
+  status: string;
+  progress: number;
+  message: string;
+  createdAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+  error?: string;
+}
+
 /**
  * Phase 7 — HTTP Transport client communicating with the Render Scheduler API (`/v1/*`).
  */
@@ -131,6 +163,14 @@ export class SchedulerHttpTransport {
     );
   }
 
+  getDeployment(id: string) {
+    return this.request<DeploymentInfo>(`/v1/deployments/${encodeURIComponent(id)}`);
+  }
+
+  getAiUsage() {
+    return this.request<AiUsageResponse>("/v1/ai/usage");
+  }
+
   createTask(payload: CreateTaskPayload) {
     return this.request<ScheduleTaskSummary>("/v1/tasks", {
       method: "POST",
@@ -172,7 +212,7 @@ export class SchedulerHttpTransport {
   }
 
   getTaskRuns(taskId: string) {
-    return this.request<Array<{ id: string; status: string; progress: number; message: string; createdAt: string }>>(
+    return this.request<TaskRunItem[]>(
       `/v1/tasks/${encodeURIComponent(taskId)}/runs`,
     );
   }

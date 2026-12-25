@@ -759,15 +759,27 @@ func (p *PostgresStore) SetTaskEnabled(ownerID, taskID string, enabled bool) (*T
 	return sum, true
 }
 
+// maxListedTaskRuns bounds the run history of tasks that run every few minutes.
+const maxListedTaskRuns = 100
+
+// nullTimeText keeps milliseconds so clients can show how long short runs took.
+func nullTimeText(t sql.NullTime) *string {
+	if !t.Valid {
+		return nil
+	}
+	v := t.Time.UTC().Format("2006-01-02T15:04:05.000Z07:00")
+	return &v
+}
+
 func (p *PostgresStore) GetTaskRuns(ownerID, taskID string) ([]*Run, bool) {
 	var exists string
 	if p.db.QueryRow(`SELECT id FROM scheduler_tasks WHERE id=$1 AND owner_id=$2`, taskID, ownerID).Scan(&exists) != nil {
 		return nil, false
 	}
 	rows, err := p.db.Query(
-		`SELECT id, task_id, script_id, COALESCE(deployment_id,''), status, progress, message, error, attempt, created_at
-		 FROM scheduler_runs WHERE task_id=$1 ORDER BY created_at DESC`,
-		taskID,
+		`SELECT id, task_id, script_id, COALESCE(deployment_id,''), status, progress, message, error, attempt, created_at, started_at, finished_at
+		 FROM scheduler_runs WHERE task_id=$1 ORDER BY created_at DESC LIMIT $2`,
+		taskID, maxListedTaskRuns,
 	)
 	if err != nil {
 		return nil, false
@@ -778,8 +790,11 @@ func (p *PostgresStore) GetTaskRuns(ownerID, taskID string) ([]*Run, bool) {
 		var r Run
 		var errText sql.NullString
 		var createdAt time.Time
-		if rows.Scan(&r.ID, &r.TaskID, &r.ScriptID, &r.DeploymentID, &r.Status, &r.Progress, &r.Message, &errText, &r.Attempt, &createdAt) == nil {
+		var startedAt, finishedAt sql.NullTime
+		if rows.Scan(&r.ID, &r.TaskID, &r.ScriptID, &r.DeploymentID, &r.Status, &r.Progress, &r.Message, &errText, &r.Attempt, &createdAt, &startedAt, &finishedAt) == nil {
 			r.CreatedAt = createdAt.UTC().Format(time.RFC3339)
+			r.StartedAt = nullTimeText(startedAt)
+			r.FinishedAt = nullTimeText(finishedAt)
 			if errText.Valid {
 				r.Error = errText.String
 			}

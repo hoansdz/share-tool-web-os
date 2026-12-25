@@ -40,3 +40,7 @@ Cài đặt → Thông báo: bật hoặc tắt thông báo cho thiết bị đa
 ## Nhật ký hệ thống
 
 `system-log.tsx` hiển thị nhật ký do `src/lib/system-log.ts` ghi: lọc theo mức, app, thời gian, chữ; sự kiện trùng được gộp thành "lặp N lần"; bảng chi tiết kèm các sự kiện trong 5 phút trước đó. **Sao chép báo cáo** chép văn bản đã che dữ liệu riêng vào bộ nhớ tạm. Phần lọc nằm ở `system-log-model.ts` (thuần, có test). Không ghi nội dung người dùng viết vào nhật ký.
+
+## Lịch chạy
+
+`schedules.tsx` hiển thị và điều khiển mọi lịch tự động qua `/api/scheduler`: lọc theo ứng dụng, xem số lượt AI hôm nay, gom thành bốn mục Cần chú ý, Sắp tới, Đang tắt và Đã xong; bật, tắt, chạy ngay, hủy, xóa và mở lịch sử từng lần chạy kèm ghi chép. Hàm định dạng thời gian, nhóm lịch và cảnh báo quyền nằm ở `schedules-model.ts` (thuần, có test theo múi giờ `Asia/Ho_Chi_Minh`).

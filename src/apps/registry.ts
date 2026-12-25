@@ -148,6 +148,18 @@ const DESCRIPTORS: readonly AppDescriptor[] = [
     width: 860,
     height: 600,
   },
+  {
+    id: "schedules",
+    icon: "timer",
+    accent: "blue",
+    label: "Lịch chạy",
+    description: "Xem và điều khiển mọi lịch tự động",
+    kind: "native",
+    multiInstance: false,
+    supportsMobile: true,
+    width: 900,
+    height: 620,
+  },
 ] as const;
 
 async function fetchText(url: string, label: string): Promise<string> {

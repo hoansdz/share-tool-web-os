@@ -342,8 +342,17 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request, own
 		return
 	}
 	scriptNames := make([]string, 0, len(scripts))
+	scriptDetails := make([]map[string]any, 0, len(scripts))
 	for _, scr := range scripts {
 		scriptNames = append(scriptNames, scr.Name)
+		detail := map[string]any{"name": scr.Name, "description": "", "permissions": []string{}}
+		if scr.Manifest != nil {
+			detail["description"] = scr.Manifest.Description
+			if scr.Manifest.Permissions != nil {
+				detail["permissions"] = scr.Manifest.Permissions
+			}
+		}
+		scriptDetails = append(scriptDetails, detail)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":              dep.ID,
@@ -356,6 +365,7 @@ func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request, own
 		"status":          dep.Status,
 		"createdAt":       dep.CreatedAt,
 		"scripts":         scriptNames,
+		"scriptDetails":   scriptDetails,
 	})
 }
 

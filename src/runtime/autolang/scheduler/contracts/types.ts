@@ -160,6 +160,8 @@ export interface ScheduleLogEntry {
 
 export interface ScheduleTaskSummary {
   id: string;
+  projectId?: string;
+  deploymentId?: string;
   scriptName: string;
   taskName: string;
   status: ScheduleRunStatus;
@@ -167,6 +169,9 @@ export interface ScheduleTaskSummary {
   message: string;
   output?: unknown;
   error?: string;
+  enabled?: boolean;
+  triggerType?: string;
+  nextRunAt?: string | null;
   createdAt: string;
   updatedAt: string;
   runId?: string;

@@ -55,7 +55,7 @@ Shell (Next.js / React, main thread)
  ├─ src/components/…        UI OS: menu bar, dock, cửa sổ, Spotlight, renderer, toast
  ├─ src/store/              trạng thái cửa sổ + instance (zustand), settings, lỗi
  ├─ src/apps/registry.ts    native apps (tin cậy) + gói sandbox: /apps/<id>/manifest.json + main.atl|main.js
- ├─ src/apps/native/        Files, Editor, Terminal, Store, Settings, Nhật ký hệ thống
+ ├─ src/apps/native/        Files, Editor, Terminal, Store, Settings, Nhật ký hệ thống, Lịch chạy
  ├─ src/lib/os-fs.ts        cây thư mục chung (OPFS + fallback RAM)
  ├─ src/lib/mobile-support.ts  kiểm tra supportsMobile theo manifest + breakpoint 767px
  └─ src/runtime/shell/      AppHost (1 Worker/instance), watchdog, event bridge, SharedAppShell (chia sẻ app)
@@ -89,7 +89,7 @@ Bốn module thiết kế:
 - **Nhật ký hệ thống**: ghi lỗi app, app bị dừng, cập nhật, đồng bộ, lỗi mạng và sự kiện chậm ngay trên thiết bị; tự xóa sau 7 ngày hoặc khi vượt 5 MB, không gửi lên máy chủ.
 - **OsIntent**: ứng dụng này mở ứng dụng khác để làm một việc rồi nhận kết quả về, ví dụ Nhật ký mở Editor để viết. Có nhiều ứng dụng phù hợp thì WebOS hỏi và nhớ lựa chọn; xem `src/runtime/shell/intents.ts`.
 - **Bài học tuần** (Nhật ký): sáng thứ Hai máy chủ tìm bài đọc trên mạng, AI soạn từ vựng, cấu trúc và đề viết; thứ Bảy nhắc nếu chưa nộp, hết Chủ nhật thì khóa. Xem [`public/apps/journal/README.md`](public/apps/journal/README.md).
-- App native: **Files** (cây thư mục chung, tạo/copy/move/xoá/upload/download), **Editor** (nhiều tab, số dòng, tìm/thay thế, lưu, mở từ Files/Terminal), **Terminal** (`ls/cd/cat/echo/mkdir/touch/rm/mv/cp/tree/head/tail/wc/grep/find/stat/open/apps`, `curl`/`wget` gọi HTTP thật qua `fetch` của trình duyệt nên chịu CORS; `history` dùng lịch sử shell), **App Store**, **Cài đặt** (có nút tải toàn bộ dữ liệu về một tệp ZIP), **Nhật ký hệ thống** (lọc theo mức, app, thời gian; xem sự kiện ngay trước lỗi; sao chép báo cáo). Gói Autolang công khai nổi bật gồm **Nhật ký** (`public/apps/journal`, lưu trên `OsCloud`, nhận xét tham khảo qua `OsAi`, nhắc viết mỗi ngày qua Schedule `remindJournal`) và **Trợ lý** (`public/apps/assistant`, gõ yêu cầu bằng lời, AI đề xuất lịch nhắc việc hoặc tìm chủ đề, chỉ tạo khi người dùng bấm Đồng ý).
+- App native: **Files** (cây thư mục chung, tạo/copy/move/xoá/upload/download), **Editor** (nhiều tab, số dòng, tìm/thay thế, lưu, mở từ Files/Terminal), **Terminal** (`ls/cd/cat/echo/mkdir/touch/rm/mv/cp/tree/head/tail/wc/grep/find/stat/open/apps`, `curl`/`wget` gọi HTTP thật qua `fetch` của trình duyệt nên chịu CORS; `history` dùng lịch sử shell), **App Store**, **Cài đặt** (có nút tải toàn bộ dữ liệu về một tệp ZIP), **Nhật ký hệ thống** (lọc theo mức, app, thời gian; xem sự kiện ngay trước lỗi; sao chép báo cáo), **Lịch chạy** (xem và điều khiển mọi lịch tự động, kèm lịch sử chạy và lượt AI hôm nay). Gói Autolang công khai nổi bật gồm **Nhật ký** (`public/apps/journal`, lưu trên `OsCloud`, nhận xét tham khảo qua `OsAi`, nhắc viết mỗi ngày qua Schedule `remindJournal`) và **Trợ lý** (`public/apps/assistant`, gõ yêu cầu bằng lời, AI đề xuất lịch nhắc việc hoặc tìm chủ đề, chỉ tạo khi người dùng bấm Đồng ý).
 
 ## Điện thoại, App Studio & chế độ chia sẻ
 
