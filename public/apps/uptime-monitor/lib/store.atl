@@ -1,5 +1,6 @@
 // Client storage and Scheduler lifecycle adapter for Uptime Monitor
 @import("std/json")
+@import("os/cloud")
 @import("shared/models")
 @import("shared/formatting")
 
@@ -42,6 +43,75 @@ fun saveHistory(items: Array<CheckResult>): Void {
         toSave = trimmed
     }
     OsData.writeJson(HISTORY_FILE, toSave)
+}
+
+// The Scheduler keeps every check, including those made while the app was closed.
+fun readServerChecksAsync(requestId: String, monitorId: String): Void {
+    OsCloud.readTextAsync(requestId, "uptime/checks/" + monitorId + ".json")
+}
+
+fun readServerIncidentsAsync(requestId: String): Void {
+    OsCloud.readTextAsync(requestId, "uptime/incidents.json")
+}
+
+// Both lists run from oldest to newest. The server log replaces local rows inside the period it covers.
+fun mergeServerChecks(local: Array<CheckResult>, server: Array<CheckResult>, monitorId: String): Array<CheckResult> {
+    if (server.size() == 0) {
+        return local
+    }
+    val firstMs = server[0].timestamp
+    val lastMs = server[server.size() - 1].timestamp
+    var merged: Array<CheckResult> = []
+    var s: Int = 0
+    for (row in local) {
+        val covered = row.monitorId == monitorId && row.timestamp >= firstMs && row.timestamp <= lastMs
+        if (!covered) {
+            while (s < server.size() && server[s].timestamp <= row.timestamp) {
+                merged.add(server[s])
+                s = s + 1
+            }
+            merged.add(row)
+        }
+    }
+    while (s < server.size()) {
+        merged.add(server[s])
+        s = s + 1
+    }
+    return merged
+}
+
+// A local incident that overlaps a server incident of the same monitor is the same outage.
+fun mergeServerIncidents(local: Array<IncidentRecord>, server: Array<IncidentRecord>): Array<IncidentRecord> {
+    var merged: Array<IncidentRecord> = []
+    for (mine in local) {
+        var known: Bool = false
+        for (theirs in server) {
+            if (mine.monitorId == theirs.monitorId) {
+                val startsBeforeEnd = theirs.status == "OPEN" || mine.startedAt <= theirs.resolvedAt
+                val endsAfterStart = mine.status == "OPEN" || mine.resolvedAt >= theirs.startedAt
+                if (startsBeforeEnd && endsAfterStart) {
+                    known = true
+                }
+            }
+        }
+        if (!known) {
+            merged.add(mine)
+        }
+    }
+    var ordered: Array<IncidentRecord> = []
+    var s: Int = 0
+    for (mine in merged) {
+        while (s < server.size() && server[s].startedAt <= mine.startedAt) {
+            ordered.add(server[s])
+            s = s + 1
+        }
+        ordered.add(mine)
+    }
+    while (s < server.size()) {
+        ordered.add(server[s])
+        s = s + 1
+    }
+    return ordered
 }
 
 fun loadIncidents(): Array<IncidentRecord> {

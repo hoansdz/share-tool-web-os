@@ -29,6 +29,7 @@ public/apps/uptime-monitor/
 
 - Quản lý monitor (thêm, sửa, tạm dừng, tiếp tục, xóa) không chặn giao diện qua các lệnh `*Async` của `OsScheduler` và `Scheduler`.
 - Trạng thái kết nối Scheduler (`Đang kết nối`, `Đã kết nối`, `Chưa kết nối`) và thời điểm đồng bộ gần nhất được giữ qua `rememberSaveable`; khi mở ứng dụng sẽ hiển thị dữ liệu cục bộ ngay và làm mới ở nền (tối đa 8 yêu cầu lấy kết quả cùng lúc).
+- Lịch chạy trên máy chủ cả khi app đóng. Khi mở app hoặc có lượt mới, app tải nhật ký `uptime/checks/<monitorId>.json` (tối đa 500 lượt mỗi monitor) và `uptime/incidents.json` từ `OsCloud` rồi gộp vào lịch sử trên máy (tối đa 2.000 lượt).
 - Khi đóng biểu mẫu hoặc đổi URL, yêu cầu kiểm tra kết nối đang chờ sẽ được hủy.
 - Báo URL sai ngay khi nhập trong biểu mẫu monitor.
 - Kiểm tra kết nối trực tiếp từ **Scheduler Server** trước khi lưu (không gọi từ trình duyệt).

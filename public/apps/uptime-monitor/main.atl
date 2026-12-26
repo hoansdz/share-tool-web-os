@@ -21,6 +21,7 @@ class UptimeMonitorApp extends Application {
     var lastSyncMs: Int = rememberSaveable("lastSyncMs", 0)
     var outQueue: String[] = rememberSaveable("outQueue", [])
     var outInFlight: String[] = rememberSaveable("outInFlight", [])
+    var logsLoaded: String[] = rememberSaveable("logsLoaded", [])
     var reconciling: Bool = rememberSaveable("reconciling", false)
     var reconcilePending: String[] = rememberSaveable("reconcilePending", [])
     var reconcileSynced: Int = rememberSaveable("reconcileSynced", 0)
@@ -236,9 +237,53 @@ class UptimeMonitorApp extends Application {
                 saveHistory(this.history)
                 saveIncidents(this.incidents)
                 saveNotifications(this.notifications)
+                this.loadServerLog(monitorId)
+            } else if (this.logsLoaded.indexOf(monitorId) < 0) {
+                this.loadServerLog(monitorId)
             }
         } catch (e) {
             // Skip malformed or unavailable output
+        }
+    }
+
+    fun loadServerLog(monitorId: String): Void {
+        if (!OsAsync.isPending("log:" + monitorId)) {
+            readServerChecksAsync("log:" + monitorId, monitorId)
+        }
+        if (!OsAsync.isPending("log-incidents")) {
+            readServerIncidentsAsync("log-incidents")
+        }
+    }
+
+    fun applyServerChecks(monitorId: String, raw: String): Void {
+        if (this.findMonitorIndex(monitorId) < 0) {
+            return
+        }
+        try {
+            val server = Json.decodeArrayFromString<CheckResult>(raw)
+            this.history = mergeServerChecks(this.history, server, monitorId)
+            saveHistory(this.history)
+            if (this.logsLoaded.indexOf(monitorId) < 0) {
+                this.logsLoaded = this.logsLoaded + [monitorId]
+            }
+        } catch (e) {
+            // Keep the local history when the server log is unreadable
+        }
+    }
+
+    fun applyServerIncidents(raw: String): Void {
+        try {
+            val decoded = Json.decodeArrayFromString<IncidentRecord>(raw)
+            var known: Array<IncidentRecord> = []
+            for (item in decoded) {
+                if (this.findMonitorIndex(item.monitorId) >= 0) {
+                    known.add(item)
+                }
+            }
+            this.incidents = mergeServerIncidents(this.incidents, known)
+            saveIncidents(this.incidents)
+        } catch (e) {
+            // Keep the local incidents when the server list is unreadable
         }
     }
 
@@ -323,6 +368,20 @@ class UptimeMonitorApp extends Application {
                 this.applyOutputPayload(mid, result.text, false)
             }
             this.pumpOutputQueue()
+            return
+        }
+
+        if (id == "log-incidents") {
+            if (result.ok && result.text != "") {
+                this.applyServerIncidents(result.text)
+            }
+            return
+        }
+
+        if (id.startsWith("log:")) {
+            if (result.ok && result.text != "") {
+                this.applyServerChecks(id.substring(4, id.length()), result.text)
+            }
             return
         }
 

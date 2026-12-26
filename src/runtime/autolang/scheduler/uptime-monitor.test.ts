@@ -331,6 +331,9 @@ main()
       getOutputImpl?: (script: string, taskName: string) => string;
       executeImpl?: (script: string, op: string, name: string) => string;
       deleteImpl?: (script: string, taskName: string) => boolean;
+      cloudFiles?: Record<string, string>;
+      initialHistory?: Array<Record<string, unknown>>;
+      initialIncidents?: Array<Record<string, unknown>>;
       holdList?: boolean;
       holdCheckOutput?: boolean;
     } = {}) {
@@ -350,6 +353,9 @@ main()
       if (options.initialMonitors) {
         data.set("monitors.json", JSON.stringify(options.initialMonitors));
       }
+
+      if (options.initialHistory) data.set("history.json", JSON.stringify(options.initialHistory));
+      if (options.initialIncidents) data.set("incidents.json", JSON.stringify(options.initialIncidents));
 
       const syncCalls: string[] = [];
       let releaseList: (() => void) | null = null;
@@ -453,6 +459,13 @@ main()
             return options.getOutputImpl ? options.getOutputImpl(s, name) : "";
           },
         },
+        cloud: {
+          readText: (path: string) => {
+            const text = options.cloudFiles?.[path];
+            if (text === undefined) throw new Error("FILE_NOT_FOUND: " + path);
+            return text;
+          },
+        } as unknown as HostAPI["cloud"],
         async: asyncRequests,
       };
 
@@ -584,6 +597,63 @@ main()
         const savedHistory = JSON.parse(h.data.get("history.json") ?? "[]");
         expect(savedHistory).toHaveLength(1);
         expect(savedHistory[0].runId).toBe("run-1");
+      } finally {
+        await h.destroy();
+      }
+    }, 30000);
+
+    it("fills in checks and incidents the Scheduler recorded while the app was closed", async () => {
+      const now = Date.now();
+      const step = 600_000;
+      const monitor = {
+        id: "m1", name: "API", url: "https://example.com", method: "GET", intervalSeconds: 600, timeoutSeconds: 10,
+        retryCount: 1, expectedStatusMin: 200, expectedStatusMax: 299, slowThresholdMs: 1000, enabled: true,
+        notifyDown: true, notifyRecovery: true, taskName: "uptime-m1", lastStatus: "UP", lastHttpStatus: 200,
+        lastDurationMs: 5, lastCheckedAt: 1, lastError: "", consecutiveFailures: 0, createdAt: 1, updatedAt: 1,
+        syncStatus: "SYNCED",
+      };
+      const check = (monitorId: string, runId: string, timestamp: number, i = 0) => ({
+        monitorId, runId, timestamp, status: "UP", httpStatus: 200, durationMs: 50 + ((i * 37) % 400),
+        attempts: 1, errorType: "", errorMessage: "",
+      });
+      const server = Array.from({ length: 500 }, (_, i) => check("m1", `run-${i}`, now - (499 - i) * step, i));
+      const incident = {
+        id: "inc-server", monitorId: "m1", monitorName: "API", startedAt: now - 5 * step, resolvedAt: now - 4 * step,
+        failureCount: 2, reason: "TIMEOUT", status: "RESOLVED",
+      };
+      const older = Array.from({ length: 1498 }, (_, i) => check("m1", `old-${i}`, now - (3000 - i) * step, i));
+      const h = await createHarness({
+        initialMonitors: [monitor],
+        initialHistory: [...older, server[100], check("other", "x-1", now - 50 * step - 1), server[499]],
+        initialIncidents: [{ ...incident, id: "inc-local", resolvedAt: 0, status: "OPEN" }],
+        listImpl: () => JSON.stringify([{ taskName: "uptime-m1" }]),
+        getOutputImpl: () => JSON.stringify({
+          monitorId: "m1", status: "UP", statusCode: 200, durationMs: 50, checkedAt: "x", attempts: 1,
+          errorType: "", error: "", runId: "run-499", checkedAtMs: now,
+        }),
+        cloudFiles: {
+          "uptime/checks/m1.json": JSON.stringify(server),
+          "uptime/incidents.json": JSON.stringify([incident, { ...incident, id: "gone", monitorId: "deleted" }]),
+        },
+      });
+      try {
+        await h.run();
+        await h.drain(12);
+        const history = JSON.parse(h.data.get("history.json") ?? "[]") as Array<{ runId: string; timestamp: number }>;
+        expect(history).toHaveLength(1999);
+        expect(new Set(history.map((row) => row.runId)).size).toBe(1999);
+        expect(history.map((row) => row.timestamp)).toEqual(history.map((row) => row.timestamp).sort((a, b) => a - b));
+        expect(JSON.parse(h.data.get("incidents.json") ?? "[]")).toEqual([incident]);
+
+        expect((await h.selectNav("history")).ok).toBe(true);
+        // The detail page does the heaviest work: every statistic over a full local history.
+        h.state.set("ui.activeTab", "monitors");
+        h.state.set("ui.selectedMonitorId", "m1");
+        const started = performance.now();
+        const detail = await h.run();
+        console.log("detail ms", Math.round(performance.now() - started));
+        expect(detail.error).toBeUndefined();
+        expect(h.rawSchema()).toContain("P95");
       } finally {
         await h.destroy();
       }
