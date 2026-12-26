@@ -6,7 +6,7 @@
 - [x] Verify fresh output from a separate connection pool, cached payload, recovery state, task limits, child completion and expiry. Compare the IDs, task IDs, states and recovery states of 14 runs across a database restart.
 - [x] Exercise the REST task policy test against PostgreSQL and enforce the same limits for both task creation paths.
 - [x] Verify offline move and recreation, edits during another upload and rejected requests using a simulated storage bucket.
-- [x] Configure the Render blueprint for PostgreSQL and readiness checks. See [the single-owner deployment instructions](server/PRODUCTION_CHECKLIST.md).
+- [x] Configure the Render blueprint for PostgreSQL and readiness checks. See [the single-owner deployment instructions](../../server/PRODUCTION_CHECKLIST.md).
 - [ ] Live environment only. Restore a backup on a separate instance, verify the signed-in user's Apps and test a real Supabase sync after reconnecting. No live deployment or database migration was performed.
 
 ## P0 - Critical Correctness & Safety

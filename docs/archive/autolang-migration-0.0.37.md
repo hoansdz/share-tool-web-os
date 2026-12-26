@@ -27,13 +27,13 @@ Không có đường dẫn `replace` cục bộ, không dùng pseudo-version. `A
 ## 2. Các API mới đã tích hợp
 
 ### NPM / WASM (`0.0.36`)
-- `compiler.getDiagnostics()` / `compiler.clearDiagnostics()` trong [autolang-check.ts](file:///D:/code/webos/src/apps/native/studio/autolang-check.ts) và [AutolangEngineAdapter.ts](file:///D:/code/webos/src/runtime/worker/engine/autolang/AutolangEngineAdapter.ts).
+- `compiler.getDiagnostics()` / `compiler.clearDiagnostics()` trong [autolang-check.ts](../../src/apps/native/studio/autolang-check.ts) và [AutolangEngineAdapter.ts](../../src/runtime/worker/engine/autolang/AutolangEngineAdapter.ts).
 - `compiler.getException()` bảo toàn đầy đủ `type`, `code`, `file`, `line`, `col`, `stackTrace` qua `RunError.exception` tới `shell-store.ts` và App Studio.
-- Chuyển đổi vùng nguồn Unicode code point sang UTF-16 tại [source-range.ts](file:///D:/code/webos/src/apps/native/studio/source-range.ts).
+- Chuyển đổi vùng nguồn Unicode code point sang UTF-16 tại [source-range.ts](../../src/apps/native/studio/source-range.ts).
 
 ### Golang (`v0.0.3`)
-- `compiler.ClearDiagnostics()`, `compiler.GetDiagnostics()` và `compiler.GetExceptionInfo()` trong [runner.go](file:///D:/code/webos/server/internal/executor/runner.go).
-- Mở rộng `ExecutionResult` với `diagnostics` và `exception` (đều `omitempty` để giữ tương thích ngược) trong [protocol.go](file:///D:/code/webos/server/internal/executor/protocol.go).
+- `compiler.ClearDiagnostics()`, `compiler.GetDiagnostics()` và `compiler.GetExceptionInfo()` trong [runner.go](../../server/internal/executor/runner.go).
+- Mở rộng `ExecutionResult` với `diagnostics` và `exception` (đều `omitempty` để giữ tương thích ngược) trong [protocol.go](../../server/internal/executor/protocol.go).
 - Bổ sung `OsTask.now(): Int` (Unix ms UTC) và `OsTask.iso(): String` (RFC3339) trên cả JS/TS SDK (`os-task.ts`) và Go executor (`runner.go`).
 
 ## 3. Kết quả kiểm chứng workaround cũ trên `autolang-compiler@0.0.36`

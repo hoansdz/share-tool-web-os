@@ -1,8 +1,8 @@
-# `src/autolang/language-service/` — Autolang Language Service
+# `src/autolang/language-service/` — dịch vụ ngôn ngữ Autolang
 
 Dịch vụ phân tích ngữ nghĩa và hỗ trợ lập trình cho Autolang, cung cấp giao diện `AutolangLanguageService` để App Studio và các bộ sinh SDK (như Scheduler) đăng ký module ảo theo từng `CompilerTarget`.
 
-## Kiến trúc
+## Nội dung
 
 | Thư mục / Tệp | Vai trò |
 | --- | --- |

@@ -1,13 +1,34 @@
-# executor
+# `server/internal/executor/` — Thực thi kịch bản Autolang cô lập
 
-Trên Windows, ProcessExecutor đặt `TMP` và `TEMP` theo `os.TempDir()` để Autolang Go v0.0.2 giải nén DLL nhúng. Tiến trình con vẫn chỉ nhận các biến môi trường được chỉ định.
+Gói này chạy kịch bản Autolang qua CGO trong tiến trình con có môi trường giới hạn và giao tiếp RPC hai chiều với tiến trình cha.
 
-ProcessExecutor khởi động tiến trình con với môi trường giới hạn và giao tiếp RPC JSONL hai chiều cho `OsCache`, `OsTemp`, `OsCloud` (kiểm tra quyền tại tiến trình cha, không truyền bí mật xuống tiến trình con). Thư mục tạm `OsTemp` của từng lượt chạy được xóa tự động qua `RunSpace.Destroy()` khi hoàn tất, lỗi, timeout hoặc hủy. `runner.go` đăng ký đầy đủ `OsTask`, `OsCache`, `OsTemp`, `OsCloud`, `sharedModules` và `serverModules` (`schedule/libs/*`). Runner native yêu cầu CGO. `subprocess.go` là phía tiến trình con, dùng chung cho `cmd/executor` và máy chủ; `ResolveCommand` chọn tệp executor riêng hoặc chính máy chủ.
+## Nội dung
 
-`runner.go` bật bộ dọn rác (`SetEnableGC(true)`). Nó chỉ chạy khi sắp chạm giới hạn bộ nhớ và thu hồi các đối tượng tham chiếu vòng. `gc_test.go` kiểm tra cả khi tắt và khi bật.
+- `protocol.go`: Giao thức truyền thông `ExecutionRequest` và sự kiện JSONL (`log`, `progress`, `checkpoint`, `result`).
+- `runner.go`: Tích hợp `github.com/hoansdz/autolang-compiler` (`v0.0.7`) qua CGO, đăng ký `OsTask`, `OsCache`, `OsTemp`, `OsCloud`, `sharedModules` và `serverModules` (`schedule/libs/*`), bật bộ dọn rác (`SetEnableGC(true)`).
+- `process.go`: `ProcessExecutor` khởi chạy tiến trình con, giới hạn thời gian/hủy và xử lý RPC.
+- `rpc.go`, `sdk_sources.go`: Giao thức RPC JSONL hai chiều và mã nguồn SDK phía kịch bản.
+- `deps.go`: Phân tích phụ thuộc `@import(...)` để đăng ký SDK theo nhu cầu.
+- `subprocess.go`, `subprocess_nocgo.go`: Điểm vào tiến trình con dùng chung cho `cmd/executor` và máy chủ; `ResolveCommand` chọn tệp executor riêng hoặc chính máy chủ.
+- `*_test.go`: Bộ kiểm thử CGO, RPC, cô lập chủ sở hữu, `OsCloud`, `OsAi`, `OsNotify` và GC (`gc_test.go`).
 
-`OsAi` (`@import("os/ai")`) runs over the same host RPC channel with permission `ai`. Native functions return Go errors so Autolang scripts receive catchable exceptions formatted as `CODE: message`. `ProcessExecutor` passes a context bounded by `timeoutSeconds` (without the 5 second grace buffer) to `handleRPC` so waiting AI calls stay cancellable.
+## Cách hoạt động
 
-Every host RPC needs an `OwnerID`. A run without one is refused instead of falling back to a shared default owner.
+- Trên Windows, `ProcessExecutor` đặt `TMP` và `TEMP` theo `os.TempDir()` để thư viện Autolang Go (`v0.0.7`) giải nén DLL nhúng; tiến trình con vẫn chỉ nhận các biến môi trường được chỉ định.
+- Mọi dịch vụ `OsCache`, `OsTemp`, `OsCloud`, `OsHttp`, `OsAi`, `OsNotify` chạy qua kênh RPC JSONL với kiểm tra quyền tại tiến trình cha; không truyền khóa bí mật xuống tiến trình con.
+- Thư mục tạm `OsTemp` của từng lượt chạy được xóa tự động qua `RunSpace.Destroy()` khi hoàn tất, lỗi, hết hạn hoặc bị hủy.
+- `runner.go` bật bộ dọn rác (`SetEnableGC(true)`), chỉ chạy khi sắp chạm giới hạn bộ nhớ để thu hồi các đối tượng tham chiếu vòng.
+- `OsAi` (`@import("os/ai")`) yêu cầu quyền `ai`; lỗi hàm native trả về ngoại lệ Autolang dạng `CODE: message`. `ProcessExecutor` truyền context giới hạn theo `timeoutSeconds` (không gồm khoảng ân hạn 5 giây) vào `handleRPC` để cuộc gọi AI đang chờ có thể bị hủy.
+- `OsNotify` (`@import("os/notify")`, bắt buộc import tường minh) yêu cầu quyền `notify` và luôn lấy danh tính chủ sở hữu, dự án, script và lượt chạy từ `ExecutionRequest`.
 
-`OsNotify` (`@import("os/notify")`, explicit import required) runs over the host RPC channel with permission `notify` and always derives owner, project, script, and run identity from `ExecutionRequest`.
+## Hợp đồng và giới hạn
+
+- Runner native yêu cầu CGO (`CGO_ENABLED=1`).
+- Mọi yêu cầu host RPC bắt buộc phải có `OwnerID`. Lượt chạy thiếu `OwnerID` sẽ bị từ chối thay vì dùng chủ sở hữu mặc định.
+
+## Kiểm thử
+
+```bash
+cd server
+go test -tags netgo ./internal/executor
+```

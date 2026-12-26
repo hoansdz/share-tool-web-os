@@ -1,8 +1,8 @@
-# Nhật ký
+# `public/apps/journal/` — ứng dụng Nhật ký
 
 Ứng dụng Autolang viết nhật ký hằng ngày theo số từ tối thiểu, lưu trữ chính trên đám mây (`OsCloud`) và nhận xét tham khảo bằng `OsAi`. Toàn bộ thao tác mạng chạy nền bằng `*Async` và xử lý qua `onAsyncResult` để giao diện luôn phản hồi ngay.
 
-## Cấu trúc
+## Nội dung
 
 - `manifest.json` — quyền `ui`, `notifications`, `cloud` (đọc/ghi/đọc chia sẻ `readShared`), `ai`; không dùng `fs`, không mở `net`.
 - `schedule/remindJournal.atl` và `schedule/remindJournal.manifest.json` — tác vụ lịch nhắc viết mỗi ngày (quyền `cloud.read`, `notify`, không bao giờ ghi vào `OsCloud`).
@@ -27,19 +27,24 @@
 - `lib/store.atl` — đọc/ghi bản nháp cục bộ `OsData`, phân tích kết quả `readTextAsync` trực tiếp (không gọi `exists` trước), phân biệt tệp chưa có với lỗi đọc, bộ đệm bài viết gần đây và các hàm tính chuỗi ngày/thống kê.
 - `lib/review.atl` — tạo lời nhắc AI tách dữ liệu khỏi hướng dẫn, ánh xạ lỗi theo `result.code`, chuẩn hóa trường thiếu và kẹp điểm 0..9 theo bước 0.5.
 - `lib/views.atl` — 4 màn hình: **Hôm nay**, **Lịch** (gồm giải quyết xung đột bản nháp ngày cũ), **Tiến bộ**, **Cài đặt**; hiển thị khung chờ (`Skeleton`) khi chưa có dữ liệu và trạng thái đang xử lý trên nút/vùng kết quả.
-- `main.atl` — điều phối vòng đời bất đồng bộ:
-  - Khi mở ứng dụng: vẽ ngay giao diện từ độ lệch giờ gần nhất và bản nháp cục bộ (nếu có), sau đó tải nền đồng hồ, cài đặt, chỉ mục và bài viết hôm nay.
-  - Mọi mã yêu cầu theo ngày đều chứa ngày (`today:<ngày>`, `day:<ngày>`, `save-read:<ngày>`, `save-write:<ngày>`, `review:<ngày>`, `past-upload-read:<ngày>`).
-  - Lưu theo hàng đợi từng ngày: ghi bản nháp cục bộ ngay, kiểm tra `revision` trước khi ghi, giữ nguyên nội dung mới gõ trong lúc đang lưu để lưu ở lượt tiếp theo.
-  - Nhận xét AI chạy nền qua `OsAi.askJsonAsync`, cập nhật lượt còn lại bằng `OsAi.remainingAsync`, đánh dấu `reviewStale` nếu nội dung thay đổi trong lúc chờ và chỉ ghi vào đúng ngày được yêu cầu.
-  - Hẹn giờ tự lưu và đồng bộ giờ gọi `OsUi.skipRender()` khi không có gì cần hiển thị lại.
-  - Dựng lại chỉ mục đọc tối đa 8 tệp cùng lúc và không lưu khi còn tệp lỗi.
+- `main.atl` — điều phối vòng đời bất đồng bộ của ứng dụng.
 
-## Viết trong Editor
+## Cách hoạt động
 
-Nút **Viết trong Editor** gọi `OsIntent.editText("write:<ngày>", ...)`; ô viết trong Nhật ký chỉ đọc cho tới khi bấm Xong hoặc Huỷ ở Editor. Bài trả về sau khi ngày đó đã khóa không được ghi vào nhật ký mà nằm trong `late.json` (`OsData`) và hiện thành thẻ chỉ đọc để chép lại.
+### Điều phối bất đồng bộ (`main.atl`)
 
-## Bài học tuần
+- Khi mở ứng dụng: vẽ ngay giao diện từ độ lệch giờ gần nhất và bản nháp cục bộ (nếu có), sau đó tải nền đồng hồ, cài đặt, chỉ mục và bài viết hôm nay.
+- Mọi mã yêu cầu theo ngày đều chứa ngày (`today:<ngày>`, `day:<ngày>`, `save-read:<ngày>`, `save-write:<ngày>`, `review:<ngày>`, `past-upload-read:<ngày>`).
+- Lưu theo hàng đợi từng ngày: ghi bản nháp cục bộ ngay, kiểm tra `revision` trước khi ghi, giữ nguyên nội dung mới gõ trong lúc đang lưu để lưu ở lượt tiếp theo.
+- Nhận xét AI chạy nền qua `OsAi.askJsonAsync`, cập nhật lượt còn lại bằng `OsAi.remainingAsync`, đánh dấu `reviewStale` nếu nội dung thay đổi trong lúc chờ và chỉ ghi vào đúng ngày được yêu cầu.
+- Hẹn giờ tự lưu và đồng bộ giờ gọi `OsUi.skipRender()` khi không có gì cần hiển thị lại.
+- Dựng lại chỉ mục đọc tối đa 8 tệp cùng lúc và không lưu khi còn tệp lỗi.
+
+### Viết trong Editor
+
+Nút **Viết trong Editor** gọi `OsIntent.editText("write:<ngày>", ...)`; ô viết trong Nhật ký chỉ đọc cho tới khi bấm **Xong** hoặc **Huỷ** ở Editor. Bài trả về sau khi ngày đó đã khóa không được ghi vào nhật ký mà nằm trong `late.json` (`OsData`) và hiện thành thẻ chỉ đọc để chép lại.
+
+### Bài học tuần
 
 - Tuần tính từ thứ Hai, theo giờ máy chủ. Bài viết tuần tách riêng với nhật ký hằng ngày, viết lúc nào trong tuần cũng được và khóa hết Chủ nhật; tuần chưa nộp là **Bỏ lỡ**, không viết bù.
 - Một công tắc bật cả hai lịch tên `weekly`: soạn bài 7:00 thứ Hai, nhắc 9:00 thứ Bảy. Cần triển khai Schedule của Nhật ký từ App Studio một lần trước.
@@ -49,7 +54,7 @@ Nút **Viết trong Editor** gọi `OsIntent.editText("write:<ngày>", ...)`; ô
 - Số từ tối thiểu và chủ đề yêu thích lưu ở `lesson-settings.json`, áp dụng từ bài kế tiếp.
 - Khoảng hai lượt AI mỗi tuần (soạn và chấm).
 
-## Đặt câu
+### Đặt câu
 
 Mục **Luyện tập** có hai phần: **Đặt câu** (tự viết câu, mặc định) và **TOEIC** (câu trắc nghiệm).
 
@@ -62,7 +67,7 @@ Mục **Luyện tập** có hai phần: **Đặt câu** (tự viết câu, mặc
 - Nhận xét lại cùng một bài thì thay lỗi cũ của bài đó, không cộng dồn.
 - Mọi thay đổi là sự kiện có mã riêng: ghi vào hàng đợi trên máy trước, rồi đọc bản mới nhất trên đám mây, áp dụng và ghi lại. Tệp trên đám mây không đọc được thì không bao giờ ghi đè.
 
-## Nhắc viết mỗi ngày
+### Nhắc viết mỗi ngày
 
 Trong mục **Cài đặt**, thẻ **Nhắc viết mỗi ngày** đọc và lưu trạng thái trực tiếp trên máy chủ Scheduler (không lưu trong `settings.json`):
 
@@ -72,7 +77,9 @@ Trong mục **Cài đặt**, thẻ **Nhắc viết mỗi ngày** đọc và lưu
 - Lỗi đọc hoặc giải mã bài viết không được coi là thiếu bài; tác vụ thất bại để máy chủ thử lại (tối đa 2 lần).
 - Thông báo chỉ gửi tới thiết bị đã bật thông báo WebOS. Lịch nhắc cần được triển khai một lần từ App Studio (**Triển khai Schedule lên máy chủ**).
 
-## Lưu trữ
+## Hợp đồng và giới hạn
+
+### Đường dẫn lưu trữ
 
 - `entries/<YYYY>/<YYYY-MM-DD>.json` (nguồn sự thật trên `OsCloud`).
 - `index.json` (chỉ mục đệm cho lịch và tiến bộ).
@@ -86,4 +93,7 @@ Trong mục **Cài đặt**, thẻ **Nhắc viết mỗi ngày** đọc và lưu
 - `learning-session.json`, `learning-pending.json`, `learning-cache.json` (câu đang viết, hàng đợi sự kiện và bản đệm hồ sơ trong `OsData`).
 - `practice-session.json`, `practice-pending.json`, `practice-progress.json` (lưu phiên, hàng đợi sự kiện và bản đệm tiến độ trong `OsData`).
 - `topic-inbox.json` (danh sách ID chủ đề Trợ lý đã xử lý trong `OsData`).
+
+### Quyền AI công khai
+
 - `practiceDaily` và `weeklyLesson` có quyền `ai.public`: lời nhắc không được chứa câu hay lỗi lấy từ nhật ký. Nhận xét nhật ký và chấm bài chạy trong app nên luôn là nội dung riêng tư.

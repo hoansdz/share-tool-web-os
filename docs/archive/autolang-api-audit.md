@@ -53,6 +53,6 @@ P0 ưu tiên tránh mất dữ liệu và làm rõ trạng thái lưu. P1 giải
 
 ## Vị trí đối chiếu
 
-- [Khai báo và binding](src/runtime/worker/engine/autolang/sdk/), [lọc API công khai](src/runtime/api/os-sdk.ts), [widget](src/runtime/api/ui-api.ts), [Terminal](src/runtime/api/terminal-api.ts).
-- [Xử lý API và giới hạn](src/runtime/api/os-api.ts), [Worker host](src/runtime/worker/host/WorkerHostAPI.ts), [VFS](src/runtime/worker/host/VirtualFileSystem.ts), [provider mạng](src/runtime/worker/host/providers/mock/net.ts).
-- [Vòng đời](src/runtime/worker/engine/autolang/AutolangEngineAdapter.ts), [kiểm thử vòng đời](src/runtime/worker/lifecycle.test.ts), [hướng dẫn](AUTOLANG_AGENT_GUIDE.md).
+- [Khai báo và binding](../../src/runtime/worker/engine/autolang/sdk/), [lọc API công khai](../../src/runtime/api/os-sdk.ts), [widget](../../src/runtime/api/ui-api.ts), [Terminal](../../src/runtime/api/terminal-api.ts).
+- [Xử lý API và giới hạn](../../src/runtime/api/os-api.ts), [Worker host](../../src/runtime/worker/host/WorkerHostAPI.ts), [VFS](../../src/runtime/worker/host/VirtualFileSystem.ts), [provider mạng](../../src/runtime/worker/host/providers/mock/net.ts).
+- [Vòng đời](../../src/runtime/worker/engine/autolang/AutolangEngineAdapter.ts), [kiểm thử vòng đời](../../src/runtime/worker/lifecycle.test.ts), [hướng dẫn](../../AUTOLANG_AGENT_GUIDE.md).

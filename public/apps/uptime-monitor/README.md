@@ -1,23 +1,8 @@
-# Uptime Monitor (WebOS Autolang App)
+# `public/apps/uptime-monitor/` — ứng dụng Uptime Monitor
 
-Ứng dụng quản lý, kiểm tra và giám sát trạng thái website, API và server theo chu kỳ bằng **Autolang** và **WebOS Scheduler**.
+Ứng dụng Autolang quản lý, kiểm tra và giám sát trạng thái website, API và server theo chu kỳ thông qua **WebOS Scheduler**.
 
-## Tính năng chính
-
-- Quản lý monitor (thêm, sửa, tạm dừng, tiếp tục, xóa) không chặn giao diện qua các lệnh `*Async` của `OsScheduler` và `Scheduler`.
-- Trạng thái kết nối Scheduler (`Đang kết nối`, `Đã kết nối`, `Chưa kết nối`) và thời điểm đồng bộ gần nhất được giữ qua `rememberSaveable`; khi mở ứng dụng sẽ hiển thị dữ liệu cục bộ ngay và làm mới ở nền (tối đa 8 yêu cầu lấy kết quả cùng lúc).
-- Khi đóng biểu mẫu hoặc đổi URL, yêu cầu kiểm tra kết nối đang chờ sẽ được hủy.
-- Báo URL sai ngay khi nhập trong biểu mẫu monitor.
-- Kiểm tra kết nối trực tiếp từ **Scheduler Server** trước khi lưu (không gọi từ trình duyệt).
-- Giám sát định kỳ bằng tác vụ nền `schedule/checkMonitor.atl` với tên ổn định `uptime-<monitorId>`.
-- Bảo vệ SSRF phía server qua `OsHttp` (`internal/httpguard`): chỉ cho phép HTTP/HTTPS, kiểm tra IP sau phân giải DNS, chặn địa chỉ nội bộ/metadata, giới hạn thời gian và dung lượng phản hồi.
-- Thống kê uptime 24 giờ, 7 ngày, 30 ngày, độ trễ trung bình, P50, P95 và độ phủ giám sát (monitoring coverage).
-- Quản lý sự cố tự động (mở khi xác nhận ngừng hoạt động, gộp số lần lỗi liên tiếp, đóng khi phục hồi).
-- Biểu đồ phản hồi (`Chart(ChartType.AREA)`) và dải trạng thái uptime (`Sparkline`).
-- Báo tới điện thoại và máy tính đã bật thông báo khi một sự cố mở ra và khi dịch vụ chạy lại, kể cả lúc WebOS đang đóng (`OsNotify`, mỗi sự cố chỉ báo một lần cho mỗi thay đổi).
-- Tích hợp Notification Center của WebOS và lưu lịch sử thông báo cục bộ.
-
-## Cấu trúc dự án
+## Nội dung
 
 ```text
 public/apps/uptime-monitor/
@@ -40,45 +25,63 @@ public/apps/uptime-monitor/
         └── IncidentManager.atl
 ```
 
-## Quyền hệ thống & bảo mật
+## Cách hoạt động
 
-- `ui`, `notifications`: hiển thị giao diện và thông báo sự cố/phục hồi.
-- `cloud.read`, `cloud.write`: lưu trạng thái và lịch sử sự cố qua `OsCloud` khi backend cấu hình Supabase.
-- `network` (trong `schedule/checkMonitor.manifest.json`): cho phép Scheduler Server gửi yêu cầu GET/HEAD qua `OsHttp`.
-- `cache` (trong `schedule/checkMonitor.manifest.json`): lưu trạng thái gần nhất vào `OsCache`.
-- `notify` (trong `schedule/checkMonitor.manifest.json`): gửi thông báo tới thiết bị của bạn.
+- Quản lý monitor (thêm, sửa, tạm dừng, tiếp tục, xóa) không chặn giao diện qua các lệnh `*Async` của `OsScheduler` và `Scheduler`.
+- Trạng thái kết nối Scheduler (`Đang kết nối`, `Đã kết nối`, `Chưa kết nối`) và thời điểm đồng bộ gần nhất được giữ qua `rememberSaveable`; khi mở ứng dụng sẽ hiển thị dữ liệu cục bộ ngay và làm mới ở nền (tối đa 8 yêu cầu lấy kết quả cùng lúc).
+- Khi đóng biểu mẫu hoặc đổi URL, yêu cầu kiểm tra kết nối đang chờ sẽ được hủy.
+- Báo URL sai ngay khi nhập trong biểu mẫu monitor.
+- Kiểm tra kết nối trực tiếp từ **Scheduler Server** trước khi lưu (không gọi từ trình duyệt).
+- Giám sát định kỳ bằng tác vụ nền `schedule/checkMonitor.atl` với tên ổn định `uptime-<monitorId>`.
+- Thống kê uptime 24 giờ, 7 ngày, 30 ngày, độ trễ trung bình, P50, P95 và độ phủ giám sát (monitoring coverage).
+- Quản lý sự cố tự động (mở khi xác nhận ngừng hoạt động, gộp số lần lỗi liên tiếp, đóng khi phục hồi).
+- Biểu đồ phản hồi (`Chart(ChartType.AREA)`) và dải trạng thái uptime (`Sparkline`).
+- Báo tới điện thoại và máy tính đã bật thông báo khi một sự cố mở ra và khi dịch vụ chạy lại, kể cả lúc WebOS đang đóng (`OsNotify`, mỗi sự cố chỉ báo một lần cho mỗi thay đổi).
+- Tích hợp Notification Center của WebOS và lưu lịch sử thông báo cục bộ.
 
-## Chính sách lưu trữ dữ liệu
-
-- Kết quả kiểm tra chi tiết: 7 ngày.
-- Thống kê theo giờ: 30 ngày.
-- Thống kê theo ngày: 365 ngày.
-- Lịch sử sự cố: 90 ngày.
-- Cấu hình monitor: giữ đến khi người dùng xóa.
-
-Tác vụ `schedule/cleanupHistory.atl` hỗ trợ dọn dẹp dữ liệu định kỳ hằng ngày.
-
-## Tính toán Uptime và sự cố
+### Tính toán uptime và sự cố
 
 - Công thức ưu tiên theo thời lượng quan sát được: chỉ tính các mẫu `UP`, `DEGRADED`, `DOWN`.
 - `DEGRADED` (phản hồi chậm hơn ngưỡng cấu hình) vẫn được tính là truy cập được.
 - `PAUSED` và `UNKNOWN` không bị tính sai thành thành công hoặc thất bại.
 - Độ phủ giám sát (coverage) phản ánh tỷ lệ mẫu thực tế so với số lần kiểm tra kỳ vọng trong 24 giờ.
 
-## Giám sát bên ngoài
+### Mở trong App Studio
+
+Ứng dụng có cấu trúc dự án chuẩn (`manifest.json`, `main.atl`, `lib/`, `shared/`, `schedule/`), có thể mở trực tiếp trong App Studio để chỉnh sửa, biên dịch kiểm tra và triển khai lại lịch chạy.
+
+## Hợp đồng và giới hạn
+
+### Quyền và bảo mật
+
+- `ui`, `notifications`: hiển thị giao diện và thông báo sự cố/phục hồi.
+- `cloud.read`, `cloud.write`: lưu trạng thái và lịch sử sự cố qua `OsCloud` khi backend cấu hình Supabase.
+- `network` (trong `schedule/checkMonitor.manifest.json`): cho phép Scheduler Server gửi yêu cầu GET/HEAD qua `OsHttp`.
+- `cache` (trong `schedule/checkMonitor.manifest.json`): lưu trạng thái gần nhất vào `OsCache`.
+- `notify` (trong `schedule/checkMonitor.manifest.json`): gửi thông báo tới thiết bị của bạn.
+- Bảo vệ SSRF phía server qua `OsHttp` (`internal/httpguard`): chỉ cho phép HTTP/HTTPS, kiểm tra IP sau phân giải DNS, chặn địa chỉ nội bộ/metadata, giới hạn thời gian và dung lượng phản hồi.
+
+### Chính sách lưu trữ dữ liệu
+
+- Kết quả kiểm tra chi tiết: 7 ngày.
+- Thống kê theo giờ: 30 ngày.
+- Thống kê theo ngày: 365 ngày.
+- Lịch sử sự cố: 90 ngày.
+- Cấu hình monitor: giữ đến khi người dùng xóa.
+- Tác vụ `schedule/cleanupHistory.atl` hỗ trợ dọn dẹp dữ liệu định kỳ hằng ngày.
+
+## Cấu hình
+
+### Giám sát bên ngoài
 
 - Endpoint công khai: `GET /health` (mặc định cấu hình trong project: `https://share-tool-web-os.onrender.com/health`).
-- Có thể dùng một dịch vụ bên ngoài kiểm tra `GET /health` để nhận cảnh báo khi bản thân Scheduler ngừng phản hồi.
+- Có thể dùng dịch vụ bên ngoài kiểm tra `GET /health` để nhận cảnh báo khi Scheduler ngừng phản hồi.
 - Thông tin vận hành chi tiết (worker, pending task, uptime server) nằm tại endpoint có xác thực `GET /v1/metrics`.
 
-## Cách mở trong App Studio
-
-Ứng dụng được viết hoàn toàn bằng `.atl` với cấu trúc dự án chuẩn (`manifest.json`, `main.atl`, `lib/`, `shared/`, `schedule/`). Người dùng có thể mở toàn bộ mã nguồn trong App Studio để chỉnh sửa, biên dịch kiểm tra và triển khai lại lịch chạy.
-
-## Xử lý sự cố thường gặp
+### Xử lý sự cố thường gặp
 
 - **Scheduler chưa kết nối**: kiểm tra cấu hình URL/token của Scheduler Server và nhấn **Đồng bộ lịch**.
 - **Yêu cầu bị từ chối (`RESTRICTED_DESTINATION`)**: URL đích là địa chỉ nội bộ, localhost hoặc metadata endpoint nên bị chặn bởi `OsHttp`.
-- **Tệp dữ liệu không đọc được**: nội dung gốc được `OsData.readJson`/`readJsonList` chép sang `<tên tệp>.unreadable` trong OsData trước khi app bắt đầu lại từ danh sách trống.
+- **Tệp dữ liệu không đọc được**: nội dung gốc được `OsData.readJson`/`readJsonList` chép sang `<tên tệp>.unreadable` trong `OsData` trước khi app bắt đầu lại từ danh sách trống.
 - **Thiếu quyền `network`**: đảm bảo `schedule/checkMonitor.manifest.json` có khai báo `"permissions": ["network", ...]`.
 - **Không lưu được lên `OsCloud`**: kiểm tra biến môi trường `SUPABASE_URL` và `SUPABASE_SERVICE_ROLE_KEY` trên Scheduler Server; ứng dụng vẫn lưu cục bộ qua `OsData`.

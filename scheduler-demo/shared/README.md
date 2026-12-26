@@ -1,3 +1,3 @@
-# shared
+# `scheduler-demo/shared/` — Module dùng chung của dự án mẫu
 
-utils.atl chứa hàm dùng chung của dự án demo.
+Chứa `utils.atl` gồm các hàm dùng chung độc lập với môi trường cho cả client và server của ứng dụng mẫu `scheduler-demo`.

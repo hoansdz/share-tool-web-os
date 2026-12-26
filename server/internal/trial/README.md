@@ -1,15 +1,28 @@
-# trial
+# `server/internal/trial/` — Chạy thử lịch trình trước khi triển khai
 
-Chạy thử mọi lịch của một bản triển khai, mỗi lịch một lần, trước khi bản đó được nhận.
+Gói này chạy thử mọi lịch của một bản triển khai, mỗi lịch một lần, trước khi bản mới được chấp nhận.
 
-- Dùng worker và executor thật. Tác vụ, `OsCache` và `OsCloud` nằm trong bộ nhớ tạm, bắt đầu rỗng và bị bỏ sau khi chạy. Dữ liệu thật không bị đụng tới.
+## Nội dung
+
+- `trial.go`: `Runner` điều phối các lượt chạy thử cô lập.
+- `trial_test.go`, `trial_ai_test.go`, `trial_notify_test.go`, `trial_script_test.go`: Bộ kiểm thử chạy thử (riêng `trial_script_test.go` chạy script Autolang thật và cần CGO).
+
+## Cách hoạt động
+
+- Dùng worker và executor thật. Tác vụ, `OsCache` và `OsCloud` nằm trong bộ nhớ tạm, bắt đầu rỗng và bị hủy sau khi chạy xong nên không chạm vào dữ liệu thật.
 - `OsHttp` vẫn gửi yêu cầu `GET`/`HEAD` thật.
-- Input lấy từ `manifest.test.input`. Không có thì dùng `{}` cộng giá trị `default`.
-- Mỗi lịch tối đa 30 giây, cả bản tối đa 100 giây, không thử lại. Quá hạn được tính là lỗi.
-- Mỗi lúc chỉ có một lượt chạy thử.
+- Dữ liệu đầu vào lấy từ `manifest.test.input`; nếu không có thì dùng `{}` cộng với các giá trị `default` trong schema.
+- Khi `Runner.HasAI` bật, bước chạy thử dùng `ai.Fake` cùng dữ liệu mẫu `manifest.test.ai` cho `OsAi.askJson` (không gọi mạng hoặc trừ hạn mức). Khi `Runner.HasAI` tắt, `OsAi` trả lỗi `AI_NOT_CONFIGURED`.
+- Bước chạy thử gắn `notify.Fake` cho `OsNotify`: chỉ kiểm tra quy tắc thông điệp, không gửi hay lưu và trả về `true`.
 
-`trial_script_test.go` chạy script Autolang thật và cần CGO.
+## Hợp đồng và giới hạn
 
-When `Runner.HasAI` is true, trials use `ai.Fake` with each schedule's `manifest.test.ai` JSON fixture for `OsAi.askJson` and make no network or quota calls. When `HasAI` is false, `OsAi` fails with `AI_NOT_CONFIGURED`.
+- Mỗi lịch tối đa `30` giây; toàn bộ bản triển khai tối đa `100` giây; không thử lại. Quá hạn được tính là lỗi.
+- Tại một thời điểm chỉ chạy một lượt chạy thử.
 
-Trials wire `notify.Fake` for `OsNotify`: it validates message rules, sends and stores nothing, and returns `true`.
+## Kiểm thử
+
+```bash
+cd server
+go test -tags netgo ./internal/trial
+```
