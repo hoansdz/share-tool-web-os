@@ -500,6 +500,7 @@ describe("Journal practiceDaily schedule", () => {
     expect(recovered.runtimeError).toBeNull();
     expect(recovered.output).toMatchObject({ status: "created", created: 1 });
     expect(recovered.aiCalls).toHaveLength(3);
+    expect(recovered.aiCalls[0].system).toContain("similar in length");
 
     const stillSlow = await run(() => {
       throw new Error("AI_TIMEOUT: Yêu cầu AI vượt quá thời gian chờ");

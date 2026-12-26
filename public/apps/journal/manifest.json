@@ -1,7 +1,7 @@
 {
   "id": "journal",
   "name": "Nhật ký",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "author": { "name": "WebOS Admin", "id": "a41439fe-3096-402b-873b-6c577daf454c" },
   "engine": "autolang",
   "entry": "main.atl",
