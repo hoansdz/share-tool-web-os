@@ -376,7 +376,7 @@ describe("Journal weekly schedules", () => {
     expect(names).toEqual(["practiceDaily", "remindJournal", "weeklyLesson", "weeklyRemind"]);
 
     const lesson = build.discovery.schedules.find((s) => s.name === "weeklyLesson")!.manifest!;
-    expect(lesson.permissions).toEqual(["network", "ai", "notify", "cloud.read", "cloud.write"]);
+    expect(lesson.permissions).toEqual(["network", "ai", "ai.public", "notify", "cloud.read", "cloud.write"]);
     expect(lesson.execution).toMatchObject({
       maxTasks: 2,
       maxConcurrent: 1,

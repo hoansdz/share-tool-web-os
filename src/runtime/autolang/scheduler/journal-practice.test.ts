@@ -390,7 +390,7 @@ describe("Journal practiceDaily schedule", () => {
 
     const schedule = build.discovery.schedules.find((s) => s.name === "practiceDaily")!;
     const manifest = schedule.manifest!;
-    expect(manifest.permissions).toEqual(["ai", "notify", "cloud.read", "cloud.write"]);
+    expect(manifest.permissions).toEqual(["ai", "ai.public", "notify", "cloud.read", "cloud.write"]);
     expect(manifest.execution).toMatchObject({
       maxConcurrent: 1,
       onBusy: "queue",
@@ -653,8 +653,8 @@ describe("Journal practiceDaily schedule", () => {
     expect(detailQ.options).not.toEqual(["Tuesday at 9:30 a.m.", "Monday at 8:00 a.m.", "Friday at 2:00 p.m.", "Thursday at noon"]);
   }, 30000);
 
-  it("handles prompt size cap, no_ai, extra numbering/limit, and real cloud read errors", async () => {
-    const longMistake = "x".repeat(500);
+  it("never sends journal text, handles no_ai, extra numbering/limit, and real cloud read errors", async () => {
+    const longMistake = "privatediarytext".repeat(30);
     const cloud: Record<string, string> = {};
     for (let i = 0; i < 7; i++) {
       const date = `2026-12-${String(21 - i).padStart(2, "0")}`;
@@ -687,6 +687,7 @@ describe("Journal practiceDaily schedule", () => {
       aiAskJson: (_p, _s, maxTokens) => JSON.stringify(maxTokens === 4000 ? p5Gen : verifyFromGen(p5Gen)),
     });
     expect(sized.runtimeError).toBeNull();
+    expect(JSON.stringify(sized.aiCalls)).not.toContain("privatediarytext");
     expect(sized.aiCalls[0].system.length + sized.aiCalls[0].prompt.length).toBeLessThan(24000);
 
     const noAi = await runSchedule({

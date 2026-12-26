@@ -37,7 +37,7 @@ import { notifySystem } from "@/components/notifications/notify";
 import { CloudSyncStatusBadge } from "@/components/cloud-sync-status";
 import { listInstalls, subscribeInstalls } from "@/lib/install-repository";
 import { downloadExport, exportAllData, type ExportProblem } from "@/lib/data-export";
-import { osFs, type FsStats } from "@/lib/os-fs";
+import { osFs, PERSONAL_STORAGE_BYTES, type FsStats } from "@/lib/os-fs";
 import {
   PERMISSION_LABELS,
   ROLE_LABELS,
@@ -588,7 +588,7 @@ export function SettingsApp() {
                 <div>
                   <p className="text-[13px] text-slate-600">Đã dùng</p>
                   <p className="text-[22px] font-semibold leading-tight text-[var(--os-fg)]">
-                    {formatBytes(stats?.bytes ?? 0)}
+                    {formatBytes(stats?.bytes ?? 0)} / {formatBytes(PERSONAL_STORAGE_BYTES)}
                   </p>
                 </div>
                 <p className="text-xs text-slate-600">
@@ -598,10 +598,10 @@ export function SettingsApp() {
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--os-line)]">
                 <span
                   className="block h-full rounded-full bg-[var(--os-accent)]"
-                  style={{ width: `${Math.min(100, ((stats?.bytes ?? 0) / (200 * 1024 * 1024)) * 100)}%` }}
+                  style={{ width: `${Math.min(100, ((stats?.bytes ?? 0) / PERSONAL_STORAGE_BYTES) * 100)}%` }}
                 />
               </div>
-              <p className="mt-1 text-[11px] text-slate-600">Giới hạn mềm: 200 MB · mỗi tệp tối đa 10 MB</p>
+              <p className="mt-1 text-[11px] text-slate-600">Giới hạn mềm: {formatBytes(PERSONAL_STORAGE_BYTES)} · mỗi tệp tối đa 10 MB</p>
             </section>
 
             <div className="flex flex-wrap gap-1.5">

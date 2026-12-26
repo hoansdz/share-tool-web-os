@@ -26,7 +26,7 @@
     "onBusy": "queue",
     "retry": 2
   },
-  "permissions": ["network", "ai", "notify", "cloud.read", "cloud.write"],
+  "permissions": ["network", "ai", "ai.public", "notify", "cloud.read", "cloud.write"],
   "test": {
     "input": { "time": "07:00" },
     "ai": {

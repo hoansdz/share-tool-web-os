@@ -39,6 +39,8 @@ export interface FsChangeEvent {
 export type FsListener = (change: FsChangeEvent) => void;
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
+/** Shown as the total for personal storage; writes are not blocked at this size. */
+export const PERSONAL_STORAGE_BYTES = 200 * 1024 * 1024;
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
 

@@ -84,7 +84,7 @@ const OS_CLOUD_COMPLETIONS: SchedulerCompletionItem[] = [
 ];
 
 const OS_AI_COMPLETIONS: SchedulerCompletionItem[] = [
-  { label: "ask", detail: "(prompt: String, system: String = \"\", maxTokens: Int = 0): String", insertText: "ask(", kind: "method", permission: "ai", documentation: "Gửi yêu cầu AI và nhận văn bản trả về. Cần quyền ai; nội dung được gửi tới nhà cung cấp AI đã cấu hình." },
+  { label: "ask", detail: "(prompt: String, system: String = \"\", maxTokens: Int = 0): String", insertText: "ask(", kind: "method", permission: "ai", documentation: "Gửi yêu cầu AI và nhận văn bản trả về. Cần quyền ai; thêm quyền ai.public nếu nội dung không riêng tư." },
   { label: "askJson", detail: "(prompt: String, system: String = \"\", maxTokens: Int = 0): String", insertText: "askJson(", kind: "method", permission: "ai", documentation: "Gửi yêu cầu AI và nhận chuỗi JSON hợp lệ của một đối tượng. Lúc chạy thử dùng test.ai." },
   { label: "remaining", detail: "(): Int", insertText: "remaining()", kind: "method", permission: "ai", documentation: "Trả về số lượt gọi AI còn lại trong ngày." },
 ];

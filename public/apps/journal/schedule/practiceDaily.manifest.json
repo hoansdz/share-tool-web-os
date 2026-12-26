@@ -29,7 +29,7 @@
     "onBusy": "queue",
     "retry": 1
   },
-  "permissions": ["ai", "notify", "cloud.read", "cloud.write"],
+  "permissions": ["ai", "ai.public", "notify", "cloud.read", "cloud.write"],
   "test": {
     "input": { "time": "05:30", "mode": "extra", "kind": "p5", "tag": "" },
     "ai": {

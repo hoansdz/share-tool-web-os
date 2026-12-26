@@ -25,6 +25,7 @@ export type SchedulePermission =
   | "temp"
   | "cache"
   | "ai"
+  | "ai.public"
   | "notify";
 
 export type CompilerTarget = "client" | "schedule" | "shared" | "server";

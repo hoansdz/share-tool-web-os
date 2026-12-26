@@ -26,3 +26,4 @@ Theo dõi danh sách việc hằng ngày ở tab **Hôm nay** (tick việc trong
   - `shared/practice-done/YYYY-MM/DD.txt` cho **Bài luyện TOEIC**.
 - Lỗi đọc một nguồn không ảnh hưởng nguồn còn lại; trong `habitRemind`, mỗi nguồn được kiểm tra tối đa một lần và dấu không đọc được được xem là chưa rõ (`unknown`).
 - Ở tab **Chủ đề**, bấm **Viết về chủ đề này** để ghi chủ đề vào `shared/journal-topic.json` rồi mở ứng dụng Nhật ký.
+- `assistantTopic` có quyền `ai.public`: chỉ gửi sở thích đã nhập cho việc đó và tên chủ đề cũ, có thể tới nhà cung cấp miễn phí.

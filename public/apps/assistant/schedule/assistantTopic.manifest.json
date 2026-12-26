@@ -34,7 +34,7 @@
     "onBusy": "queue",
     "retry": 1
   },
-  "permissions": ["ai", "notify", "cloud.read", "cloud.write"],
+  "permissions": ["ai", "ai.public", "notify", "cloud.read", "cloud.write"],
   "test": {
     "input": {
       "version": 1,

@@ -67,3 +67,4 @@ Trong mục **Cài đặt**, thẻ **Nhắc viết mỗi ngày** đọc và lưu
 - `practice/state.json` (tiến độ luyện tập, chỉ app ghi).
 - `practice-session.json`, `practice-pending.json`, `practice-progress.json` (lưu phiên, hàng đợi sự kiện và bản đệm tiến độ trong `OsData`).
 - `topic-inbox.json` (danh sách ID chủ đề Trợ lý đã xử lý trong `OsData`).
+- `practiceDaily` và `weeklyLesson` có quyền `ai.public`: lời nhắc không được chứa câu hay lỗi lấy từ nhật ký. Nhận xét nhật ký và chấm bài chạy trong app nên luôn là nội dung riêng tư.

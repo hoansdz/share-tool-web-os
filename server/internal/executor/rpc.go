@@ -49,7 +49,7 @@ type TaskBridge interface {
 
 // AIBridge exposes host-managed OsAi calls without giving scripts credentials.
 type AIBridge interface {
-	Ask(ctx context.Context, ownerID, scriptName, prompt, system string, maxTokens int, jsonMode bool) (string, error)
+	Ask(ctx context.Context, ownerID, scriptName, prompt, system string, maxTokens int, jsonMode, public bool) (string, error)
 	Remaining(ctx context.Context, ownerID string) (int, error)
 }
 
@@ -228,7 +228,7 @@ func (s *RuntimeServices) handleAIRPC(ctx context.Context, req ExecutionRequest,
 		if err != nil {
 			return rpcErr(rpc.ID, "AI_BAD_REQUEST: maxTokens không hợp lệ")
 		}
-		text, err := s.AI.Ask(ctx, ownerID, req.ScriptName, arg(0), arg(1), maxTokens, rpc.Method == "askJson")
+		text, err := s.AI.Ask(ctx, ownerID, req.ScriptName, arg(0), arg(1), maxTokens, rpc.Method == "askJson", hasPermission(req.Permissions, "ai.public"))
 		if err != nil {
 			return rpcErr(rpc.ID, err.Error())
 		}

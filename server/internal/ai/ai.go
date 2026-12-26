@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata"
 	"unicode/utf8"
@@ -71,6 +72,7 @@ type Request struct {
 	MaxTokens int
 	JSON      bool
 	Timeout   time.Duration // overrides Service.Timeout when positive
+	Public    bool          // holds no private user content, so any gateway may receive it
 }
 
 // Usage reports an owner's daily AI quota status.
@@ -81,7 +83,8 @@ type Usage struct {
 	Remaining  int  `json:"remaining"`
 }
 
-// Service calls an OpenAI-compatible chat completions endpoint with daily quotas.
+// Service routes calls to OpenAI-compatible chat completions gateways with a daily quota.
+// Without Providers it uses BaseURL, APIKey and Model as the only gateway.
 type Service struct {
 	BaseURL        string
 	APIKey         string
@@ -94,6 +97,10 @@ type Service struct {
 	HTTP           *http.Client
 	Counter        Counter
 	Now            func() time.Time
+	Providers      []Provider
+
+	mu        sync.Mutex
+	restUntil map[string]time.Time
 }
 
 // FromEnv builds a Service from environment variables.
@@ -128,10 +135,12 @@ func FromEnv(counter Counter) *Service {
 	if err != nil {
 		loc = time.FixedZone(DefaultTimezone, 7*3600)
 	}
+	apiKey := strings.TrimSpace(os.Getenv("AI_API_KEY"))
+	model := strings.TrimSpace(os.Getenv("AI_MODEL"))
 	return &Service{
 		BaseURL:        baseURL,
-		APIKey:         strings.TrimSpace(os.Getenv("AI_API_KEY")),
-		Model:          strings.TrimSpace(os.Getenv("AI_MODEL")),
+		APIKey:         apiKey,
+		Model:          model,
 		DailyLimit:     dailyLimit,
 		MaxPromptChars: maxPrompt,
 		MaxTokens:      maxTokens,
@@ -139,14 +148,16 @@ func FromEnv(counter Counter) *Service {
 		Timeout:        DefaultTimeout,
 		Counter:        counter,
 		Now:            time.Now,
+		Providers: providersFromEnv(Provider{
+			Name: MainProvider, BaseURL: baseURL, APIKey: apiKey, Model: model, Private: true,
+		}),
 	}
 }
 
 // Configured reports whether OsAi can serve requests.
 func (s *Service) Configured() bool {
 	return s != nil &&
-		strings.TrimSpace(s.APIKey) != "" &&
-		strings.TrimSpace(s.Model) != "" &&
+		len(s.providers()) > 0 &&
 		s.Counter != nil &&
 		s.DailyLimit > 0
 }
@@ -158,9 +169,9 @@ func (s *Service) DisabledReason() string {
 		return "service not initialized"
 	case s.DailyLimit <= 0:
 		return "AI_DAILY_LIMIT is 0"
-	case strings.TrimSpace(s.APIKey) == "":
+	case len(s.providers()) == 0 && strings.TrimSpace(s.APIKey) == "":
 		return "AI_API_KEY not set"
-	case strings.TrimSpace(s.Model) == "":
+	case len(s.providers()) == 0:
 		return "AI_MODEL not set"
 	case s.Counter == nil:
 		return "usage counter not configured"
@@ -259,6 +270,8 @@ type chatRequest struct {
 	Stream    bool          `json:"stream"`
 	Messages  []chatMessage `json:"messages"`
 	MaxTokens int           `json:"max_tokens"`
+
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 type chatResponse struct {
@@ -274,28 +287,18 @@ type chatResponse struct {
 	} `json:"usage"`
 }
 
-// Ask validates, reserves quota before sending, and calls the configured gateway once.
+// Ask validates, reserves quota once, then tries each allowed gateway in order until one answers.
 func (s *Service) Ask(ctx context.Context, ownerID string, req Request) (string, int, error) {
-	started := time.Now()
-	status := "ok"
-	promptTokens := 0
-	completionTokens := 0
-	defer func() {
-		log.Printf("[ai] status=%s duration_ms=%d prompt_tokens=%d completion_tokens=%d",
-			status, time.Since(started).Milliseconds(), promptTokens, completionTokens)
-	}()
-
 	if !s.Configured() {
-		status = CodeNotConfigured
-		return "", 0, newError(CodeNotConfigured, "Dịch vụ AI chưa được cấu hình trên máy chủ")
+		return "", 0, s.logged(newError(CodeNotConfigured, "Dịch vụ AI chưa được cấu hình trên máy chủ"))
 	}
 	maxOut, err := validateRequest(req, s.maxPromptChars(), s.maxTokens())
 	if err != nil {
-		var aiErr *Error
-		if errors.As(err, &aiErr) {
-			status = aiErr.Code
-		}
-		return "", 0, err
+		return "", 0, s.logged(err)
+	}
+	route := s.route(req.Public)
+	if len(route) == 0 {
+		return "", 0, s.logged(newError(CodeNotConfigured, "Chưa có nhà cung cấp AI nào được phép nhận nội dung riêng tư"))
 	}
 
 	timeout := req.Timeout
@@ -310,21 +313,12 @@ func (s *Service) Ask(ctx context.Context, ownerID string, req Request) (string,
 
 	used, ok, err := s.Counter.ReserveAICall(callCtx, ownerID, s.day(s.now()), s.DailyLimit)
 	if err != nil {
-		mapped := counterErr(ctx, callCtx, err)
-		var aiErr *Error
-		if errors.As(mapped, &aiErr) {
-			status = aiErr.Code
-		}
-		return "", 0, mapped
+		return "", 0, s.logged(counterErr(ctx, callCtx, err))
 	}
 	if !ok {
-		status = CodeQuotaExceeded
-		return "", 0, newError(CodeQuotaExceeded, fmt.Sprintf("Đã vượt quá giới hạn %d lượt gọi AI mỗi ngày", s.DailyLimit))
+		return "", 0, s.logged(newError(CodeQuotaExceeded, fmt.Sprintf("Đã vượt quá giới hạn %d lượt gọi AI mỗi ngày", s.DailyLimit)))
 	}
-	remaining := s.DailyLimit - used
-	if remaining < 0 {
-		remaining = 0
-	}
+	remaining := max(s.DailyLimit-used, 0)
 
 	system := strings.TrimSpace(req.System)
 	if req.JSON {
@@ -340,112 +334,44 @@ func (s *Service) Ask(ctx context.Context, ownerID string, req Request) (string,
 	}
 	msgs = append(msgs, chatMessage{Role: "user", Content: req.Prompt})
 
-	payload, err := json.Marshal(chatRequest{
-		Model:     s.Model,
-		Stream:    false,
-		Messages:  msgs,
-		MaxTokens: maxOut,
-	})
-	if err != nil {
-		status = CodeBadRequest
-		return "", remaining, newError(CodeBadRequest, "Không thể tạo yêu cầu AI")
-	}
-
-	baseURL := strings.TrimRight(strings.TrimSpace(s.BaseURL), "/")
-	if baseURL == "" {
-		baseURL = DefaultBaseURL
-	}
-	httpReq, err := http.NewRequestWithContext(callCtx, http.MethodPost, baseURL+"/chat/completions", bytes.NewReader(payload))
-	if err != nil {
-		status = CodeUnavailable
-		return "", remaining, newError(CodeUnavailable, "Địa chỉ cổng AI không hợp lệ")
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+s.APIKey)
-
-	client := http.Client{}
-	if s.HTTP != nil {
-		client = *s.HTTP
-	}
-	client.CheckRedirect = func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
-
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
-			status = CodeTimeout
-			return "", remaining, newError(CodeTimeout, "Yêu cầu AI vượt quá thời gian chờ")
+	var lastErr error
+	for i, p := range route {
+		// Leave the gateways after this one an equal share of the time left.
+		attemptCtx, cancelAttempt := callCtx, context.CancelFunc(func() {})
+		if deadline, has := callCtx.Deadline(); has && i < len(route)-1 {
+			attemptCtx, cancelAttempt = context.WithTimeout(callCtx, time.Until(deadline)/time.Duration(len(route)-i))
 		}
-		if errors.Is(ctx.Err(), context.Canceled) {
-			status = CodeUnavailable
-			return "", remaining, newError(CodeUnavailable, "Yêu cầu AI đã bị hủy")
+		started := time.Now()
+		content, use, err := s.callProvider(attemptCtx, p, msgs, maxOut, req.JSON)
+		cancelAttempt()
+		log.Printf("[ai] provider=%s status=%s duration_ms=%d prompt_tokens=%d completion_tokens=%d",
+			p.Name, errorCode(err), time.Since(started).Milliseconds(), use.prompt, use.completion)
+		if err == nil {
+			return content, remaining, nil
 		}
-		status = CodeUnavailable
-		return "", remaining, newError(CodeUnavailable, "Không thể kết nối tới cổng AI")
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		status = CodeUnavailable
-		return "", remaining, newError(CodeUnavailable, "Cổng AI trả về chuyển hướng không được phép")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		status = CodeUnavailable
-		switch resp.StatusCode {
-		case http.StatusUnauthorized, http.StatusForbidden:
-			return "", remaining, newError(CodeUnavailable, "Khóa truy cập cổng AI bị từ chối")
-		case http.StatusTooManyRequests:
-			return "", remaining, newError(CodeUnavailable, "Cổng AI đang giới hạn tần suất hoặc hết hạn mức")
-		default:
-			return "", remaining, newError(CodeUnavailable, fmt.Sprintf("Cổng AI trả về lỗi HTTP %d", resp.StatusCode))
+		lastErr = err
+		if callCtx.Err() != nil {
+			break
 		}
 	}
+	return "", remaining, lastErr
+}
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
-	if err != nil {
-		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
-			status = CodeTimeout
-			return "", remaining, newError(CodeTimeout, "Quá thời gian chờ khi đọc phản hồi từ cổng AI")
-		}
-		if errors.Is(ctx.Err(), context.Canceled) {
-			status = CodeUnavailable
-			return "", remaining, newError(CodeUnavailable, "Yêu cầu AI đã bị hủy")
-		}
-		status = CodeBadResponse
-		return "", remaining, newError(CodeBadResponse, "Không thể đọc phản hồi từ cổng AI")
+func errorCode(err error) string {
+	if err == nil {
+		return "ok"
 	}
-	if len(raw) > maxResponseBytes {
-		status = CodeBadResponse
-		return "", remaining, newError(CodeBadResponse, "Phản hồi từ cổng AI vượt quá giới hạn kích thước")
+	var aiErr *Error
+	if errors.As(err, &aiErr) {
+		return aiErr.Code
 	}
+	return CodeUnavailable
+}
 
-	var parsed chatResponse
-	if err := json.Unmarshal(raw, &parsed); err != nil || len(parsed.Choices) == 0 {
-		status = CodeBadResponse
-		return "", remaining, newError(CodeBadResponse, "Phản hồi từ cổng AI không đúng định dạng")
-	}
-	promptTokens = parsed.Usage.PromptTokens
-	completionTokens = parsed.Usage.CompletionTokens
-
-	choice := parsed.Choices[0]
-	if choice.FinishReason == "length" {
-		status = CodeTruncated
-		return "", remaining, newError(CodeTruncated, "Câu trả lời của AI bị cắt ngắn do chạm giới hạn độ dài")
-	}
-	content := strings.TrimSpace(choice.Message.Content)
-	if content == "" {
-		status = CodeBadResponse
-		return "", remaining, newError(CodeBadResponse, "Cổng AI trả về nội dung rỗng")
-	}
-	if req.JSON {
-		content, err = extractJSONObject(content)
-		if err != nil {
-			status = CodeBadResponse
-			return "", remaining, err
-		}
-	}
-	return content, remaining, nil
+// logged records a call that never reached a gateway.
+func (s *Service) logged(err error) error {
+	log.Printf("[ai] provider=none status=%s", errorCode(err))
+	return err
 }
 
 // extractJSONObject accepts at most one surrounding markdown fence and requires

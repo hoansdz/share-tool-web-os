@@ -4,7 +4,7 @@ import { memo, useEffect, useState, type MouseEvent as ReactMouseEvent } from "r
 import { EyeOff, Folder, RefreshCw, Settings2, Terminal } from "lucide-react";
 import { notifySystem } from "@/components/notifications/notify";
 import { useContextMenu } from "@/components/shell/ContextMenu";
-import { osFs, type FsStats } from "@/lib/os-fs";
+import { osFs, PERSONAL_STORAGE_BYTES, type FsStats } from "@/lib/os-fs";
 import { ROLE_LABELS } from "@/lib/permissions";
 import { formatBytes } from "@/lib/format";
 import { openApp } from "@/runtime/shell/app-host-manager";
@@ -23,7 +23,7 @@ export const DesktopWidgets = memo(function DesktopWidgets() {
     return osFs.subscribe(() => void osFs.stats().then(setStats).catch(() => undefined));
   }, []);
 
-  const usedPercent = Math.min(100, ((stats?.bytes ?? 0) / (8 * 1024 * 1024)) * 100);
+  const usedPercent = Math.min(100, ((stats?.bytes ?? 0) / PERSONAL_STORAGE_BYTES) * 100);
 
   const openAccountMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
     event.preventDefault();
@@ -122,7 +122,10 @@ export const DesktopWidgets = memo(function DesktopWidgets() {
             Bộ nhớ cá nhân
           </div>
           <div className="mt-2 flex items-end justify-between">
-            <span className="text-[17px] font-semibold text-[var(--os-fg)]">{formatBytes(stats?.bytes ?? 0)}</span>
+            <span className="text-[17px] font-semibold text-[var(--os-fg)]">
+              {formatBytes(stats?.bytes ?? 0)}
+              <span className="text-[12px] font-normal text-[var(--os-muted)]"> / {formatBytes(PERSONAL_STORAGE_BYTES)}</span>
+            </span>
             <span className="text-[10px] text-[var(--os-muted)]">
               {stats?.files ?? 0} tệp · {stats?.dirs ?? 0} thư mục
             </span>

@@ -15,7 +15,7 @@ type stubAIBridge struct {
 	err error
 }
 
-func (s stubAIBridge) Ask(_ context.Context, _, _, _, _ string, _ int, _ bool) (string, error) {
+func (s stubAIBridge) Ask(_ context.Context, _, _, _, _ string, _ int, _, _ bool) (string, error) {
 	if s.err != nil {
 		return "", s.err
 	}

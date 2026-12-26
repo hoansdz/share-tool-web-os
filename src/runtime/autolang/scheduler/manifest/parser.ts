@@ -24,6 +24,7 @@ export const ALLOWED_PERMISSIONS = new Set<SchedulePermission>([
   "temp",
   "cache",
   "ai",
+  "ai.public",
   "notify",
 ]);
 

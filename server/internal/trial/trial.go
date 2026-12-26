@@ -158,7 +158,7 @@ func prepare(in store.CreateDeploymentInput, limit time.Duration) store.CreateDe
 
 type fakeAIBridge struct{ fake ai.Fake }
 
-func (b fakeAIBridge) Ask(_ context.Context, _, scriptName, prompt, system string, maxTokens int, jsonMode bool) (string, error) {
+func (b fakeAIBridge) Ask(_ context.Context, _, scriptName, prompt, system string, maxTokens int, jsonMode, _ bool) (string, error) {
 	return b.fake.Ask(scriptName, ai.Request{
 		Prompt:    prompt,
 		System:    system,

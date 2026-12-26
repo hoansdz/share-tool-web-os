@@ -291,7 +291,7 @@ describe("Assistant schedules", () => {
     expect(remind.test?.input).toBeDefined();
 
     const topic = build.discovery.schedules.find((s) => s.name === "assistantTopic")!.manifest!;
-    expect(topic.permissions).toEqual(["ai", "notify", "cloud.read", "cloud.write"]);
+    expect(topic.permissions).toEqual(["ai", "ai.public", "notify", "cloud.read", "cloud.write"]);
     expect(topic.execution).toMatchObject({ maxTasks: 3, retry: 1, timeoutSeconds: 90 });
     expect(topic.test?.input).toBeDefined();
     expect(topic.test?.ai).toBeDefined();

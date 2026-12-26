@@ -33,7 +33,7 @@ import { CloudSyncStatusBadge } from "@/components/cloud-sync-status";
 import { useContextMenu, type ContextMenuItem } from "@/components/shell/ContextMenu";
 import { openApp, openFileWithApp, openFileWithDefault } from "@/runtime/shell/app-host-manager";
 import { isTextFile, listCompatibleApps, type OpenWithCandidate } from "@/runtime/shell/file-associations";
-import { osFs, type FsEntry, type FsStats } from "@/lib/os-fs";
+import { osFs, PERSONAL_STORAGE_BYTES, type FsEntry, type FsStats } from "@/lib/os-fs";
 import { getCloudStorageStatus, subscribeCloudStorageStatus, type CloudStorageStatus } from "@/lib/supabase-storage";
 import { useLazyList } from "@/lib/use-lazy-list";
 import { formatBytes } from "@/lib/format";
@@ -750,7 +750,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
           <div className="px-2 pb-2 text-xs leading-relaxed text-[var(--os-muted)]">
             <div className="mb-1 flex justify-between">
               <span>{stats?.files ?? 0} tệp</span>
-              <span>{formatBytes(stats?.bytes ?? 0)}</span>
+              <span>{formatBytes(stats?.bytes ?? 0)} / {formatBytes(PERSONAL_STORAGE_BYTES)}</span>
             </div>
             <CloudSyncStatusBadge userId={auth.user.id} placement="top" className="text-[11px]" />
           </div>

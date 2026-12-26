@@ -25,9 +25,9 @@ func (p rpcInProcess) Execute(ctx context.Context, req executor.ExecutionRequest
 			}
 			switch method {
 			case "ask":
-				return p.services.AI.Ask(ctx, req.OwnerID, req.ScriptName, args[0], args[1], 0, false)
+				return p.services.AI.Ask(ctx, req.OwnerID, req.ScriptName, args[0], args[1], 0, false, false)
 			case "askJson":
-				return p.services.AI.Ask(ctx, req.OwnerID, req.ScriptName, args[0], args[1], 0, true)
+				return p.services.AI.Ask(ctx, req.OwnerID, req.ScriptName, args[0], args[1], 0, true, false)
 			case "remaining":
 				rem, err := p.services.AI.Remaining(ctx, req.OwnerID)
 				if err != nil {

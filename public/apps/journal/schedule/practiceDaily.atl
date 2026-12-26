@@ -63,11 +63,6 @@ class DraftQuestion(
     val evidence: String
 )
 
-class JournalMistakeSnippet(
-    val original: String,
-    val corrected: String
-)
-
 class SetSpec(
     val kind: String,
     val number: Int,
@@ -309,37 +304,6 @@ fun collectWeakTags(progress: RawPracticeProgress, kind: String): String[] {
     return result
 }
 
-fun loadRecentMistakes(todayDay: Int): Array<JournalMistakeSnippet> {
-    val out: Array<JournalMistakeSnippet> = []
-    var step: Int = 0
-    while (step < 7 && out.length() < 8) {
-        val dateStr: String = epochDayToDateStr(todayDay - step)
-        val path: String = entryPathForDate(dateStr)
-        try {
-            if (OsCloud.exists(path)) {
-                val raw: String = OsCloud.readText(path)
-                val entry: JournalEntry = Json.decodeFromString<JournalEntry>(raw)
-                val rev: Review? = entry.review
-                if (rev != null) {
-                    for (m in rev.mistakes) {
-                        if (out.length() < 8) {
-                            val orig: String = truncateText(normalizeWhitespace(m.original), 120)
-                            val corr: String = truncateText(normalizeWhitespace(m.corrected), 120)
-                            if (orig != "" && corr != "") {
-                                out.push(JournalMistakeSnippet(orig, corr))
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (e) {
-            // Bỏ qua nhật ký cũ thiếu hoặc không đọc được.
-        }
-        step = step + 1
-    }
-    return out
-}
-
 fun p5TargetForDate(date: String): Int {
     val day: Int = practiceWeekday(date)
     if (day == 0 || day == 2 || day == 4) { return 10 }
@@ -422,8 +386,7 @@ fun buildGenSystemPrompt(spec: SetSpec, focusTag: String): String {
 fun buildGenUserPrompt(
     spec: SetSpec,
     focusTag: String,
-    weakTags: String[],
-    mistakes: Array<JournalMistakeSnippet>
+    weakTags: String[]
 ): String {
     var out: String = "Set kind: " + spec.kind + ", requested questions: " + spec.askCount.toString() + ".\n"
     if (focusTag != "") {
@@ -439,15 +402,6 @@ fun buildGenUserPrompt(
     }
     out = out + "<<<END_WEAK_TAGS_DATA>>>\n"
 
-    out = out + "<<<RECENT_MISTAKES_DATA>>>\n"
-    if (mistakes.length() > 0) {
-        for (m in mistakes) {
-            out = out + "- Original: " + m.original + " => Corrected: " + m.corrected + "\n"
-        }
-    } else {
-        out = out + "(none)\n"
-    }
-    out = out + "<<<END_RECENT_MISTAKES_DATA>>>"
     return out
 }
 
@@ -691,12 +645,11 @@ fun generateAndSaveSet(
     date: String,
     source: String,
     focusTag: String,
-    progress: RawPracticeProgress,
-    mistakes: Array<JournalMistakeSnippet>
+    progress: RawPracticeProgress
 ): String {
     val weakTags: String[] = collectWeakTags(progress, spec.kind)
     val genSys: String = buildGenSystemPrompt(spec, focusTag)
-    val genUser: String = clampPrompt(genSys, buildGenUserPrompt(spec, focusTag, weakTags, mistakes))
+    val genUser: String = clampPrompt(genSys, buildGenUserPrompt(spec, focusTag, weakTags))
 
     var genRaw: String = ""
     try {
@@ -793,13 +746,12 @@ if (targetMinutes < 0) {
                 if (unfinished >= 3) {
                     setOutput(date = todayDate, status = "paused", created = 0, notified = false)
                 } else {
-                    val mistakes: Array<JournalMistakeSnippet> = loadRecentMistakes(todayDay)
                     var createdCount: Int = 0
                     var noAi: Bool = false
                     var failed: Bool = false
                     for (spec in missing) {
                         if (!noAi && !failed) {
-                            val res: String = generateAndSaveSet(spec, todayDate, "daily", "", progress, mistakes)
+                            val res: String = generateAndSaveSet(spec, todayDate, "daily", "", progress)
                             if (res == "created") {
                                 createdCount = createdCount + 1
                             } else if (res == "no_ai") {
@@ -854,8 +806,7 @@ if (targetMinutes < 0) {
             val askCount: Int = if (extraKind == "p5") 7 else 4
             val targetCount: Int = if (extraKind == "p5") 5 else 4
             val spec: SetSpec = SetSpec(extraKind, freeNum, practiceSetId(todayDate, extraKind, freeNum), targetCount, askCount)
-            val mistakes: Array<JournalMistakeSnippet> = loadRecentMistakes(todayDay)
-            val res: String = generateAndSaveSet(spec, todayDate, "extra", focusTag, progress, mistakes)
+            val res: String = generateAndSaveSet(spec, todayDate, "extra", focusTag, progress)
             if (res == "no_ai") {
                 val notified: Bool = OsNotify.send(
                     "Chưa soạn được bài luyện hôm nay",

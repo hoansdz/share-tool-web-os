@@ -230,7 +230,7 @@ func Run() {
 	var aiBridge executor.AIBridge
 	if aiSvc.Configured() {
 		aiBridge = aiServiceBridge{svc: aiSvc}
-		log.Printf("[scheduler-server] OsAi enabled, model %s, %d calls a day", aiSvc.Model, aiSvc.DailyLimit)
+		log.Printf("[scheduler-server] OsAi enabled, providers %s, %d calls a day", strings.Join(aiSvc.ProviderNames(), ", "), aiSvc.DailyLimit)
 	} else {
 		log.Printf("[scheduler-server] OsAi disabled (%s)", aiSvc.DisabledReason())
 	}
@@ -337,13 +337,14 @@ func Run() {
 
 type aiServiceBridge struct{ svc *ai.Service }
 
-func (b aiServiceBridge) Ask(ctx context.Context, ownerID, _, prompt, system string, maxTokens int, jsonMode bool) (string, error) {
+func (b aiServiceBridge) Ask(ctx context.Context, ownerID, _, prompt, system string, maxTokens int, jsonMode, public bool) (string, error) {
 	text, _, err := b.svc.Ask(ctx, ownerID, ai.Request{
 		Prompt:    prompt,
 		System:    system,
 		MaxTokens: maxTokens,
 		JSON:      jsonMode,
 		Timeout:   ai.ScheduleTimeout,
+		Public:    public,
 	})
 	return text, err
 }
