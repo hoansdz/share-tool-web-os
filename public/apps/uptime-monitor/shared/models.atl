@@ -25,7 +25,8 @@ class MonitorConfig(
     var consecutiveFailures: Int,
     var createdAt: Int,
     var updatedAt: Int,
-    var syncStatus: String? = "SYNCED"
+    var syncStatus: String? = "SYNCED",
+    var alertAfterFailures: Int? = 1
 )
 
 @json
@@ -50,7 +51,9 @@ class IncidentRecord(
     var resolvedAt: Int,
     var failureCount: Int,
     var reason: String,
-    var status: String
+    var status: String,
+    // 0 = not told yet; null = record from an older version, treat as already told at startedAt.
+    var notifiedAt: Int? = 0
 )
 
 @json
@@ -67,38 +70,57 @@ class NotificationRecord(
 @json
 class UptimeSettings(
     var notifyOnDegraded: Bool,
-    var cooldownMinutes: Int,
-    var rawRetentionDays: Int,
-    var hourlyRetentionDays: Int,
-    var dailyRetentionDays: Int,
-    var incidentRetentionDays: Int,
-    var healthEndpointUrl: String,
-    var lastCleanupAt: Int,
-    // Missing in files written before these settings existed; read them with historyPolicyOf.
+    // Nullable so settings written before these fields existed still decode.
     var saveChecks: Bool?,
-    var maxChecks: Int?
+    var maxChecks: Int?,
+    var remindMinutes: Int?
 )
 
-// Shared with the Scheduler through HISTORY_POLICY_PATH, so both sides keep the same checks.
 @json
-class HistoryPolicy(
-    var saveChecks: Bool,
-    var maxChecks: Int
+class AlertRule(
+    var monitorId: String,
+    var notifyDown: Bool,
+    var notifyRecovery: Bool,
+    var alertAfterFailures: Int
 )
 
-val HISTORY_POLICY_PATH = "uptime/settings.json"
-val DEFAULT_MAX_CHECKS = 500
+// Shared with the Scheduler through SERVER_POLICY_PATH so scheduled tasks obey settings without re-creation.
+@json
+class ServerPolicy(
+    var saveChecks: Bool,
+    var maxChecks: Int,
+    var notifyOnDegraded: Bool?,
+    var remindMinutes: Int?,
+    var alerts: Array<AlertRule>?
+)
 
-fun historyPolicyOf(settings: UptimeSettings): HistoryPolicy {
-    return normalizeHistoryPolicy(HistoryPolicy(settings.saveChecks ?? true, settings.maxChecks ?? DEFAULT_MAX_CHECKS))
+val SERVER_POLICY_PATH = "uptime/settings.json"
+val DEFAULT_MAX_CHECKS = 500
+val RAW_RETENTION_DAYS = 7
+val INCIDENT_RETENTION_DAYS = 90
+
+fun defaultServerPolicy(): ServerPolicy {
+    return ServerPolicy(true, DEFAULT_MAX_CHECKS, false, 0, [])
 }
 
-fun normalizeHistoryPolicy(policy: HistoryPolicy): HistoryPolicy {
+fun serverPolicyOf(settings: UptimeSettings, alerts: Array<AlertRule>): ServerPolicy {
+    return normalizeServerPolicy(
+        ServerPolicy(
+            settings.saveChecks ?? true,
+            settings.maxChecks ?? DEFAULT_MAX_CHECKS,
+            settings.notifyOnDegraded,
+            settings.remindMinutes ?? 0,
+            alerts
+        )
+    )
+}
+
+fun normalizeServerPolicy(policy: ServerPolicy): ServerPolicy {
     if (policy.maxChecks <= 0) {
-        return HistoryPolicy(true, DEFAULT_MAX_CHECKS)
+        return ServerPolicy(true, DEFAULT_MAX_CHECKS, policy.notifyOnDegraded, policy.remindMinutes, policy.alerts)
     }
     if (policy.maxChecks > 1000) {
-        return HistoryPolicy(policy.saveChecks, 1000)
+        return ServerPolicy(policy.saveChecks, 1000, policy.notifyOnDegraded, policy.remindMinutes, policy.alerts)
     }
     return policy
 }
@@ -158,15 +180,9 @@ fun statusLabel(status: String): String {
 fun defaultUptimeSettings(): UptimeSettings {
     return UptimeSettings(
         false,
-        5,
-        7,
-        30,
-        365,
-        90,
-        "https://share-tool-web-os.onrender.com/health",
-        0,
         true,
-        DEFAULT_MAX_CHECKS
+        DEFAULT_MAX_CHECKS,
+        0
     )
 }
 

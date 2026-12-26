@@ -1,0 +1,85 @@
+// Shared pure alert decision logic used by both checkMonitor and the app.
+@import("shared/models")
+
+val REMIND_TOLERANCE_MS: Int = 30000
+
+fun clampAlertThreshold(value: Int): Int {
+    if (value < 1) {
+        return 1
+    }
+    if (value > 3) {
+        return 3
+    }
+    return value
+}
+
+fun alertRuleOf(monitor: MonitorConfig): AlertRule {
+    return AlertRule(
+        monitor.id,
+        monitor.notifyDown,
+        monitor.notifyRecovery,
+        clampAlertThreshold(monitor.alertAfterFailures ?? 1)
+    )
+}
+
+fun findAlertRule(policy: ServerPolicy, monitorId: String): AlertRule {
+    val rules = policy.alerts
+    if (rules != null) {
+        for (r in rules) {
+            if (r.monitorId == monitorId) {
+                return AlertRule(
+                    r.monitorId,
+                    r.notifyDown,
+                    r.notifyRecovery,
+                    clampAlertThreshold(r.alertAfterFailures)
+                )
+            }
+        }
+    }
+    return AlertRule(monitorId, true, true, 1)
+}
+
+fun downAlertKind(incident: IncidentRecord, rule: AlertRule, nowMs: Int, remindMinutes: Int): String {
+    if (!rule.notifyDown) {
+        return ""
+    }
+    val rawNotified = incident.notifiedAt
+    // Records from older versions lack notifiedAt; treat them as already announced at startedAt.
+    val wasTold = rawNotified == null || rawNotified > 0
+    if (!wasTold) {
+        if (incident.failureCount >= clampAlertThreshold(rule.alertAfterFailures)) {
+            return "DOWN"
+        }
+        return ""
+    }
+    if (remindMinutes <= 0) {
+        return ""
+    }
+    val notifiedAt = if (rawNotified == null) incident.startedAt else rawNotified
+    val intervalMs = remindMinutes * 60000
+    if (nowMs - notifiedAt >= intervalMs - REMIND_TOLERANCE_MS) {
+        return "REMIND"
+    }
+    return ""
+}
+
+fun shouldAlertRecovery(incident: IncidentRecord, rule: AlertRule): Bool {
+    if (!rule.notifyRecovery) {
+        return false
+    }
+    val rawNotified = incident.notifiedAt
+    val wasTold = rawNotified == null || rawNotified > 0
+    if (wasTold) {
+        return true
+    }
+    return incident.failureCount >= clampAlertThreshold(rule.alertAfterFailures)
+}
+
+fun shouldAlertDegraded(
+    previousStatus: String,
+    status: String,
+    resolvedIncident: Bool,
+    notifyOnDegraded: Bool
+): Bool {
+    return notifyOnDegraded && status == "DEGRADED" && previousStatus != "DEGRADED" && !resolvedIncident
+}

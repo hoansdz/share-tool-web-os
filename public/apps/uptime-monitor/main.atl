@@ -6,8 +6,11 @@
 @import("shared/models")
 @import("shared/formatting")
 @import("shared/statistics")
+@import("shared/alerts")
 @import("lib/store")
 @import("lib/views")
+
+val SENDING_SETTINGS_NOTICE = "Đang gửi cài đặt lên máy chủ..."
 
 class UptimeMonitorApp extends Application {
     var activeTab: String = "overview"
@@ -19,7 +22,8 @@ class UptimeMonitorApp extends Application {
     var settings: UptimeSettings = defaultUptimeSettings()
     // Edits in the settings tab; they apply only after pressing Save.
     var settingsForm: UptimeSettings = defaultUptimeSettings()
-    var historyPolicy: HistoryPolicy = HistoryPolicy(true, DEFAULT_MAX_CHECKS)
+    var serverPolicy: ServerPolicy = defaultServerPolicy()
+    var policyDirty: Bool = rememberSaveable("policyDirty", false)
     var schedulerState: String = rememberSaveable("schedulerState", "Connecting")
     var lastSyncMs: Int = rememberSaveable("lastSyncMs", 0)
     var outQueue: String[] = rememberSaveable("outQueue", [])
@@ -50,6 +54,7 @@ class UptimeMonitorApp extends Application {
     var formEnabled: Bool = true
     var formNotifyDown: Bool = true
     var formNotifyRecovery: Bool = true
+    var formAlertAfterFailuresLabel: String = "1 lượt"
     var formError: String = ""
     var testResultText: String = ""
 
@@ -61,7 +66,7 @@ class UptimeMonitorApp extends Application {
         this.notifications = loadNotifications()
         this.settings = loadSettings()
         this.settingsForm = loadSettingsDraft()
-        this.historyPolicy = historyPolicyOf(this.settings)
+        this.serverPolicy = buildServerPolicy(this.settings, this.monitors)
         this.restoreUiState()
     }
 
@@ -127,6 +132,10 @@ class UptimeMonitorApp extends Application {
         if (OsState.has("ui.formNotifyRecovery")) {
             this.formNotifyRecovery = OsState.get("ui.formNotifyRecovery") != "0"
         }
+        if (OsState.has("ui.formAlertAfterFailuresLabel")) {
+            val v = OsState.get("ui.formAlertAfterFailuresLabel")
+            if (v != "") { this.formAlertAfterFailuresLabel = v }
+        }
         if (OsState.has("ui.formError")) {
             this.formError = OsState.get("ui.formError")
         }
@@ -153,6 +162,7 @@ class UptimeMonitorApp extends Application {
         OsState.set("ui.formEnabled", if (this.formEnabled) "1" else "0")
         OsState.set("ui.formNotifyDown", if (this.formNotifyDown) "1" else "0")
         OsState.set("ui.formNotifyRecovery", if (this.formNotifyRecovery) "1" else "0")
+        OsState.set("ui.formAlertAfterFailuresLabel", this.formAlertAfterFailuresLabel)
         OsState.set("ui.formError", this.formError)
         OsState.set("ui.testResultText", this.testResultText)
     }
@@ -287,7 +297,7 @@ class UptimeMonitorApp extends Application {
                 ""
             }
             val outCheckedAtMs = if (out.checkedAtMs > 0) out.checkedAtMs else nowMs
-            val known = if (this.historyPolicy.saveChecks) {
+            val known = if (this.serverPolicy.saveChecks) {
                 this.hasHistoryRun(monitorId, outRunId)
             } else {
                 out.checkedAtMs > 0 && out.checkedAtMs <= m.lastCheckedAt
@@ -299,7 +309,7 @@ class UptimeMonitorApp extends Application {
                 saveIncidents(this.incidents)
                 saveNotifications(this.notifications)
                 this.loadServerLog(monitorId)
-            } else if (this.historyPolicy.saveChecks && this.logsLoaded.indexOf(monitorId) < 0) {
+            } else if (this.serverPolicy.saveChecks && this.logsLoaded.indexOf(monitorId) < 0) {
                 this.loadServerLog(monitorId)
             }
         } catch (e) {
@@ -308,7 +318,7 @@ class UptimeMonitorApp extends Application {
     }
 
     fun loadServerLog(monitorId: String): Void {
-        if (this.historyPolicy.saveChecks && !OsAsync.isPending("log:" + monitorId)) {
+        if (this.serverPolicy.saveChecks && !OsAsync.isPending("log:" + monitorId)) {
             readServerChecksAsync("log:" + monitorId, monitorId)
         }
         if (!OsAsync.isPending("log-incidents")) {
@@ -322,7 +332,7 @@ class UptimeMonitorApp extends Application {
         }
         try {
             val server = Json.decodeArrayFromString<CheckResult>(raw)
-            this.history = keepNewestChecks(mergeServerChecks(this.history, server, monitorId), this.historyPolicy.maxChecks)
+            this.history = keepNewestChecks(mergeServerChecks(this.history, server, monitorId), this.serverPolicy.maxChecks)
             saveHistory(this.history)
             if (this.logsLoaded.indexOf(monitorId) < 0) {
                 this.logsLoaded = this.logsLoaded + [monitorId]
@@ -589,6 +599,7 @@ class UptimeMonitorApp extends Application {
                 }
                 this.monitors = nextMonitors
                 saveMonitors(this.monitors)
+                this.pushServerPolicy("policy")
                 if (this.selectedMonitorId == mid) {
                     this.selectedMonitorId = ""
                     this.activeTab = "overview"
@@ -656,6 +667,23 @@ class UptimeMonitorApp extends Application {
                 this.statusNotice = "Đã lưu trên máy này nhưng chưa gửi được lên máy chủ. Hãy bấm Lưu cài đặt lần nữa."
                 Os.notify(this.statusNotice, Tone.WARN)
             }
+            if (this.policyDirty) {
+                this.pushServerPolicy("policy")
+            }
+            this.persistUiState()
+            return
+        }
+
+        if (id == "policy") {
+            if (!result.ok) {
+                this.statusNotice = "Chưa đồng bộ được quy tắc cảnh báo lên máy chủ. Hãy bấm Đồng bộ lịch."
+            } else if (this.statusNotice == SENDING_SETTINGS_NOTICE && !this.policyDirty) {
+                // Saving while another write was running sends the settings through this one.
+                this.statusNotice = "Đã lưu cài đặt."
+            }
+            if (this.policyDirty) {
+                this.pushServerPolicy("policy")
+            }
             this.persistUiState()
             return
         }
@@ -707,6 +735,7 @@ class UptimeMonitorApp extends Application {
                 }
                 this.monitors = remaining
                 saveMonitors(this.monitors)
+                this.pushServerPolicy("policy")
                 this.reconcileDeleted = this.reconcileDeleted + 1
             }
             this.finishReconcileIfDone()
@@ -812,7 +841,7 @@ class UptimeMonitorApp extends Application {
         m.updatedAt = timestampMs
         this.monitors[monitorIndex] = m
 
-        if (this.historyPolicy.saveChecks) {
+        if (this.serverPolicy.saveChecks) {
             this.history.add(CheckResult(
                 m.id,
                 runId,
@@ -824,10 +853,11 @@ class UptimeMonitorApp extends Application {
                 errorType,
                 errorMsg
             ))
-            this.history = keepNewestChecks(this.history, this.historyPolicy.maxChecks)
+            this.history = keepNewestChecks(this.history, this.serverPolicy.maxChecks)
         }
 
-        // Incident & notification lifecycle
+        // Incident & notification lifecycle (shared pure rules; no reminders in the app)
+        val rule = alertRuleOf(m)
         var openIdx: Int = -1
         var j: Int = 0
         while (j < this.incidents.size()) {
@@ -840,6 +870,7 @@ class UptimeMonitorApp extends Application {
             j = j + 1
         }
 
+        var resolvedIncident: Bool = false
         if (status == "DOWN") {
             if (openIdx >= 0) {
                 val existing = this.incidents[openIdx]
@@ -847,30 +878,44 @@ class UptimeMonitorApp extends Application {
                 if (errorType != "") {
                     existing.reason = errorType
                 }
+                val kind = downAlertKind(existing, rule, timestampMs, 0)
+                if (kind == "DOWN") {
+                    existing.notifiedAt = timestampMs
+                    val title = m.name + " ngừng hoạt động"
+                    val msg = "Lỗi: " + existing.reason + " (" + errorMsg + ")"
+                    this.notifications.add(NotificationRecord("n-" + timestampMs.toString(), m.id, title, msg, "ERROR", timestampMs, false))
+                    Os.notify(title, Tone.ERROR)
+                }
                 this.incidents[openIdx] = existing
             } else {
                 val reason = if (errorType != "") errorType else "DOWN"
                 val incId = "inc-" + m.id + "-" + timestampMs.toString()
-                this.incidents.add(IncidentRecord(incId, m.id, m.name, timestampMs, 0, 1, reason, "OPEN"))
-                if (m.notifyDown) {
+                val newInc = IncidentRecord(incId, m.id, m.name, timestampMs, 0, 1, reason, "OPEN", 0)
+                val kind = downAlertKind(newInc, rule, timestampMs, 0)
+                if (kind == "DOWN") {
+                    newInc.notifiedAt = timestampMs
                     val title = m.name + " ngừng hoạt động"
                     val msg = "Lỗi: " + reason + " (" + errorMsg + ")"
                     this.notifications.add(NotificationRecord("n-" + timestampMs.toString(), m.id, title, msg, "ERROR", timestampMs, false))
                     Os.notify(title, Tone.ERROR)
                 }
+                this.incidents.add(newInc)
             }
         } else if ((status == "UP" || status == "DEGRADED") && openIdx >= 0) {
             val existing = this.incidents[openIdx]
             existing.status = "RESOLVED"
             existing.resolvedAt = timestampMs
             this.incidents[openIdx] = existing
-            if (m.notifyRecovery) {
+            resolvedIncident = true
+            if (shouldAlertRecovery(existing, rule)) {
                 val title = m.name + " đã phục hồi"
                 val msg = "Thời gian phản hồi: " + formatDurationMs(durationMs)
                 this.notifications.add(NotificationRecord("n-" + timestampMs.toString(), m.id, title, msg, "INFO", timestampMs, false))
                 Os.notify(title, Tone.INFO)
             }
-        } else if (status == "DEGRADED" && prevStatus != "DEGRADED" && this.settings.notifyOnDegraded) {
+        }
+
+        if (shouldAlertDegraded(prevStatus, status, resolvedIncident, this.settings.notifyOnDegraded)) {
             val title = m.name + " phản hồi chậm"
             val msg = "Thời gian phản hồi: " + formatDurationMs(durationMs)
             this.notifications.add(NotificationRecord("n-" + timestampMs.toString(), m.id, title, msg, "WARN", timestampMs, false))
@@ -905,6 +950,7 @@ class UptimeMonitorApp extends Application {
         this.formEnabled = true
         this.formNotifyDown = true
         this.formNotifyRecovery = true
+        this.formAlertAfterFailuresLabel = "1 lượt"
         this.formError = ""
         this.testResultText = ""
         this.editorOpen = true
@@ -930,6 +976,7 @@ class UptimeMonitorApp extends Application {
         this.formEnabled = m.enabled
         this.formNotifyDown = m.notifyDown
         this.formNotifyRecovery = m.notifyRecovery
+        this.formAlertAfterFailuresLabel = alertAfterFailuresOptionLabel(clampAlertThreshold(m.alertAfterFailures ?? 1))
         this.formError = ""
         this.testResultText = ""
         this.editorOpen = true
@@ -1002,6 +1049,7 @@ class UptimeMonitorApp extends Application {
         val expMin = this.parseIntSafe(this.formExpectedMin, 200)
         val expMax = this.parseIntSafe(this.formExpectedMax, 299)
         val slowMs = this.parseIntSafe(this.formSlowThreshold, 3000)
+        val alertAfterFailures = parseAlertAfterFailuresOption(this.formAlertAfterFailuresLabel)
         val nowMs = OsTime.now()
         val enabled = this.formEnabled || isManualInterval(intervalSec)
 
@@ -1031,10 +1079,12 @@ class UptimeMonitorApp extends Application {
                 0,
                 nowMs,
                 nowMs,
-                "PENDING_CREATE"
+                "PENDING_CREATE",
+                alertAfterFailures
             )
             this.monitors.add(created)
             saveMonitors(this.monitors)
+            this.pushServerPolicy("policy")
             syncMonitorTaskAsync("schedule:" + newId, created)
             this.statusNotice = "Đang đồng bộ monitor " + name + " với Scheduler..."
         } else {
@@ -1053,6 +1103,7 @@ class UptimeMonitorApp extends Application {
                 m.enabled = enabled
                 m.notifyDown = this.formNotifyDown
                 m.notifyRecovery = this.formNotifyRecovery
+                m.alertAfterFailures = alertAfterFailures
                 m.syncStatus = "PENDING_UPDATE"
                 m.updatedAt = nowMs
                 if (!m.enabled) {
@@ -1062,6 +1113,7 @@ class UptimeMonitorApp extends Application {
                 }
                 this.monitors[idx] = m
                 saveMonitors(this.monitors)
+                this.pushServerPolicy("policy")
                 syncMonitorTaskAsync("schedule:" + m.id, m)
                 this.statusNotice = "Đang đồng bộ thay đổi " + name + " với Scheduler..."
             }
@@ -1133,15 +1185,26 @@ class UptimeMonitorApp extends Application {
         this.persistUiState()
     }
 
+    // Coalesces concurrent policy writes so an older snapshot never overwrites a newer one.
+    fun pushServerPolicy(requestId: String = "policy"): Void {
+        if (OsAsync.isPending("settings") || OsAsync.isPending("policy")) {
+            this.policyDirty = true
+            return
+        }
+        this.policyDirty = false
+        this.serverPolicy = buildServerPolicy(this.settings, this.monitors)
+        writeServerPolicyAsync(requestId, this.serverPolicy)
+    }
+
     fun saveSettingsFromForm(): Void {
         this.settings = this.settingsForm
         saveSettings(this.settings)
         clearSettingsDraft()
-        this.historyPolicy = historyPolicyOf(this.settings)
-        this.history = keepNewestChecks(this.history, this.historyPolicy.maxChecks)
+        this.serverPolicy = buildServerPolicy(this.settings, this.monitors)
+        this.history = keepNewestChecks(this.history, this.serverPolicy.maxChecks)
         saveHistory(this.history)
-        writeHistoryPolicyAsync("settings", this.historyPolicy)
-        this.statusNotice = "Đang gửi cài đặt lên máy chủ..."
+        this.pushServerPolicy("settings")
+        this.statusNotice = SENDING_SETTINGS_NOTICE
         this.persistUiState()
     }
 
@@ -1150,6 +1213,7 @@ class UptimeMonitorApp extends Application {
         this.reconcilePending = []
         this.reconcileSynced = 0
         this.reconcileDeleted = 0
+        this.pushServerPolicy("policy")
         OsScheduler.listAsync("reconcile:list", "checkMonitor")
     }
 
@@ -1193,8 +1257,8 @@ class UptimeMonitorApp extends Application {
                     self.settingsForm.notifyOnDegraded = checked
                     saveSettingsDraft(self.settingsForm)
                 },
-                onHealthEndpointChange = { v ->
-                    self.settingsForm.healthEndpointUrl = v
+                onRemindMinutesChange = { v ->
+                    self.settingsForm.remindMinutes = parseRemindMinutesOption(v)
                     saveSettingsDraft(self.settingsForm)
                 },
                 onToggleSaveChecks = { checked ->
@@ -1210,7 +1274,7 @@ class UptimeMonitorApp extends Application {
                     self.reconcileScheduler()
                 },
                 onRunCleanup = {
-                    runCleanupScheduleAsync("cleanup", self.settings.rawRetentionDays, self.settings.incidentRetentionDays)
+                    runCleanupScheduleAsync("cleanup", RAW_RETENTION_DAYS, INCIDENT_RETENTION_DAYS)
                     self.statusNotice = "Đang gửi lịch dọn dẹp dữ liệu hằng ngày tới Scheduler..."
                     self.persistUiState()
                 }
@@ -1434,6 +1498,17 @@ class UptimeMonitorApp extends Application {
                             self.persistUiState()
                         }
                     ),
+                    Select(
+                        id = "form.alertAfterFailures",
+                        label = "Báo sau số lượt lỗi liên tiếp",
+                        value = this.formAlertAfterFailuresLabel,
+                        options = ["1 lượt", "2 lượt", "3 lượt"],
+                        onChange = { v ->
+                            self.formAlertAfterFailuresLabel = v
+                            self.persistUiState()
+                        }
+                    ),
+                    Muted("Sự cố vẫn mở ngay từ lượt lỗi đầu tiên; chỉ hoãn thông báo."),
                     if (this.formError != "") Alert(tone = Tone.ERROR, title = "Dữ liệu chưa hợp lệ", message = this.formError) else Muted("Kiểm tra kết nối sẽ thực hiện từ Scheduler Server (không gửi từ trình duyệt)."),
                     if (this.testResultText != "") Alert(tone = Tone.INFO, title = "Kết quả kiểm tra kết nối", message = this.testResultText) else Divider()
                 ], gap = 8)

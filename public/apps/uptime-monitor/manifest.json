@@ -1,7 +1,7 @@
 {
   "id": "uptime-monitor",
   "name": "Uptime Monitor",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "author": { "name": "WebOS Team", "id": "a41439fe-3096-402b-873b-6c577daf454c" },
   "engine": "autolang",
   "entry": "main.atl",
@@ -9,6 +9,7 @@
     "shared/models.atl",
     "shared/formatting.atl",
     "shared/statistics.atl",
+    "shared/alerts.atl",
     "lib/store.atl",
     "lib/views.atl"
   ],

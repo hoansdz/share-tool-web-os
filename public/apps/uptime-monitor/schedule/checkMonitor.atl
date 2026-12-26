@@ -1,22 +1,38 @@
 @import("std/json")
 @import("shared/models")
+@import("shared/alerts")
 @import("schedule/libs/HttpChecker")
 @import("schedule/libs/IncidentManager")
 
 val input = getInput()
 val monitorName: String = if (input.monitorName != "") input.monitorName else input.monitorId
 
-// Without a readable policy the check is kept, so a storage hiccup never loses history.
-fun readHistoryPolicy(): HistoryPolicy {
+// Without a readable policy the check is kept and alerts use legacy defaults.
+fun readServerPolicy(): ServerPolicy {
     try {
-        val raw = OsCloud.readText(HISTORY_POLICY_PATH)
+        val raw = OsCloud.readText(SERVER_POLICY_PATH)
         if (raw != "") {
-            return normalizeHistoryPolicy(Json.decodeFromString<HistoryPolicy>(raw))
+            return normalizeServerPolicy(Json.decodeFromString<ServerPolicy>(raw))
         }
     } catch (e) {
-        // The policy file exists only after the settings were saved once
+        // The policy file exists only after settings or monitors were saved once.
     }
-    return HistoryPolicy(true, DEFAULT_MAX_CHECKS)
+    return defaultServerPolicy()
+}
+
+fun readPreviousStatus(path: String): String {
+    try {
+        if (OsCloud.exists(path)) {
+            val raw = OsCloud.readText(path)
+            if (raw != "") {
+                val prev = Json.decodeFromString<CheckResult>(raw)
+                return prev.status
+            }
+        }
+    } catch (e) {
+        // A missing or corrupt status file simply behaves as unknown previous status.
+    }
+    return ""
 }
 
 OsTask.setProgress(15)
@@ -61,10 +77,31 @@ if (!input.testOnly) {
     }
 
     try {
+        val policy = readServerPolicy()
+        val previousStatus = readPreviousStatus(statusPath)
+        val rule = findAlertRule(policy, input.monitorId)
+        val remindMinutes = policy.remindMinutes ?? 0
+        val notifyOnDegraded = policy.notifyOnDegraded ?? false
+
         OsCloud.writeText(statusPath, statusJson)
-        updateIncidentForCheck(input.monitorId, monitorName, check.status, check.errorType, checkedAtMs, runId)
+        val resolvedIncident = updateIncidentForCheck(
+            input.monitorId,
+            monitorName,
+            check.status,
+            check.errorType,
+            checkedAtMs,
+            rule,
+            remindMinutes,
+            runId
+        )
+        if (shouldAlertDegraded(previousStatus, check.status, resolvedIncident, notifyOnDegraded)) {
+            notifyDevices(
+                monitorName + " phản hồi chậm",
+                "Thời gian phản hồi: " + check.durationMs.toString() + " ms",
+                "slow-" + input.monitorId + "-" + checkedAtMs.toString()
+            )
+        }
         val checksPath = "uptime/checks/" + input.monitorId + ".json"
-        val policy = readHistoryPolicy()
         var canWriteChecks: Bool = policy.saveChecks
         var existingChecks: Array<CheckResult> = []
         try {

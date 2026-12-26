@@ -456,7 +456,7 @@ fun buildSettingsContent(
     cleanupPending: Bool,
     savePending: Bool,
     onToggleDegraded: (Bool) -> Void,
-    onHealthEndpointChange: (String) -> Void,
+    onRemindMinutesChange: (String) -> Void,
     onToggleSaveChecks: (Bool) -> Void,
     onMaxChecksChange: (String) -> Void,
     onSaveSettings: () -> Void,
@@ -481,37 +481,42 @@ fun buildSettingsContent(
         "Connecting" -> "Đang kết nối"
         else -> "Chưa kết nối"
     }
+    val saveChecks = settings.saveChecks ?? true
+    val maxChecks = settings.maxChecks ?? DEFAULT_MAX_CHECKS
+    val remindMinutes = settings.remindMinutes ?? 0
 
     return Column([
         Title("Cài đặt giám sát", level = 2),
         Card("Thông báo và ngưỡng cảnh báo", [
             Switch(
+                id = "settings.notifyOnDegraded",
                 label = "Thông báo khi phản hồi chậm (DEGRADED)",
                 checked = settings.notifyOnDegraded,
                 onChange = onToggleDegraded
             ),
-            Input(
-                label = "Endpoint kiểm tra sức khỏe WebOS Scheduler",
-                value = settings.healthEndpointUrl,
-                onChange = onHealthEndpointChange,
-                placeholder = "https://share-tool-web-os.onrender.com/health"
+            Select(
+                id = "settings.remindMinutes",
+                label = "Nhắc lại khi vẫn còn lỗi",
+                value = remindMinutesOptionLabel(remindMinutes),
+                options = ["Tắt", "30 phút", "1 giờ", "3 giờ", "6 giờ"],
+                onChange = onRemindMinutesChange
             )
         ]),
         Card("Lưu lịch sử kiểm tra", [
             Switch(
                 id = "settings.saveChecks",
                 label = "Lưu từng lượt kiểm tra",
-                checked = historyPolicyOf(settings).saveChecks,
+                checked = saveChecks,
                 onChange = onToggleSaveChecks
             ),
             Select(
                 id = "settings.maxChecks",
                 label = "Số lượt gần nhất giữ lại cho mỗi monitor",
-                value = historyPolicyOf(settings).maxChecks.toString() + " lượt",
+                value = maxChecks.toString() + " lượt",
                 options = ["50 lượt", "100 lượt", "200 lượt", "500 lượt", "1000 lượt"],
                 onChange = onMaxChecksChange
             ),
-            Text(if (historyPolicyOf(settings).saveChecks) {
+            Text(if (saveChecks) {
                 "Lượt cũ hơn sẽ bị xóa. Với chu kỳ 10 phút, 500 lượt là khoảng 3,5 ngày."
             } else {
                 "Máy chủ vẫn kiểm tra, ghi sự cố và báo khi dịch vụ ngừng. Biểu đồ và tỷ lệ uptime sẽ không có số liệu mới."
@@ -521,24 +526,13 @@ fun buildSettingsContent(
             Row([
                 Button(label = "Lưu cài đặt", tone = ButtonTone.PRIMARY, disabled = savePending, loading = savePending, onClick = onSaveSettings),
                 Button(label = "Đồng bộ lại Scheduler", tone = ButtonTone.SECONDARY, disabled = reconciling, loading = reconciling, onClick = onReconcile),
-                Button(label = "Dọn dẹp lịch sử cũ", tone = ButtonTone.GHOST, disabled = cleanupPending, loading = cleanupPending, onClick = onRunCleanup)
-            ], gap = 8)
+                Button(label = "Bật dọn dẹp hằng ngày", tone = ButtonTone.GHOST, disabled = cleanupPending, loading = cleanupPending, onClick = onRunCleanup)
+            ], gap = 8),
+            Muted("Bật dọn dẹp hằng ngày sẽ xóa các lượt kiểm tra cũ hơn 7 ngày và sự cố đã đóng cũ hơn 90 ngày.")
+        ], gap = 6),
+        Card("Máy chủ Scheduler", [
+            KeyValue(label = "Trạng thái kết nối", value = connValue)
         ]),
-        Card("Chính sách lưu trữ dữ liệu", [
-            Column([
-                KeyValue(label = "Trạng thái kết nối Scheduler", value = connValue),
-                KeyValue(label = "Kết quả kiểm tra chi tiết", value = settings.rawRetentionDays.toString() + " ngày"),
-                KeyValue(label = "Thống kê theo giờ", value = settings.hourlyRetentionDays.toString() + " ngày"),
-                KeyValue(label = "Thống kê theo ngày", value = settings.dailyRetentionDays.toString() + " ngày"),
-                KeyValue(label = "Lịch sử sự cố", value = settings.incidentRetentionDays.toString() + " ngày"),
-                KeyValue(label = "Thời gian chờ giữa 2 thông báo", value = settings.cooldownMinutes.toString() + " phút")
-            ], gap = 6)
-        ]),
-        Alert(
-            tone = Tone.INFO,
-            title = "Lưu ý về hosting miễn phí",
-            message = "Nếu Scheduler Server ở chế độ ngủ sau 15 phút không có lưu lượng, các khoảng thời gian không hoạt động sẽ không được tính là uptime thành công. Khuyến nghị dùng dịch vụ cron bên ngoài kiểm tra định kỳ endpoint /health."
-        ),
         Table(
             caption = "Lịch sử thông báo gần đây",
             columns = ["Mức độ", "Tiêu đề", "Nội dung"],

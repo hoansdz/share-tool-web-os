@@ -2,6 +2,7 @@
 @import("std/json")
 @import("os/notify")
 @import("shared/models")
+@import("shared/alerts")
 
 class LoadIncidentsResult(
     var ok: Bool,
@@ -52,12 +53,14 @@ fun updateIncidentForCheck(
     status: String,
     reason: String,
     timestampMs: Int,
+    rule: AlertRule,
+    remindMinutes: Int,
     runId: String = ""
-): Void {
+): Bool {
     val loaded = loadServerIncidents()
     if (!loaded.ok) {
         OsTask.log("Bỏ qua cập nhật sự cố để tránh ghi đè dữ liệu hiện có: " + loaded.error)
-        return
+        return false
     }
     var incidents = loaded.items
     var openIndex: Int = -1
@@ -77,19 +80,41 @@ fun updateIncidentForCheck(
             if (reason != "") {
                 existing.reason = reason
             }
+            val kind = downAlertKind(existing, rule, timestampMs, remindMinutes)
+            if (kind == "DOWN" || kind == "REMIND") {
+                existing.notifiedAt = timestampMs
+            }
             incidents[openIndex] = existing
-            saveServerIncidents(incidents)
+            // Persist notifiedAt before pushing so a failed write cannot repeat the same alert.
+            if (saveServerIncidents(incidents)) {
+                if (kind == "DOWN") {
+                    notifyDevices(monitorName + " ngừng hoạt động", "Lý do: " + existing.reason, existing.id + ":open")
+                } else if (kind == "REMIND") {
+                    val minutes: Int = (timestampMs - existing.startedAt) / 60000
+                    val lasted = if (minutes < 1) "dưới 1 phút" else minutes.toString() + " phút"
+                    notifyDevices(
+                        monitorName + " vẫn đang lỗi",
+                        "Đã gián đoạn " + lasted + " · Lý do: " + existing.reason,
+                        existing.id + ":remind:" + timestampMs.toString()
+                    )
+                }
+            }
         } else {
             val suffix = if (runId != "") "-" + runId else ""
             val incId = "inc-" + monitorId + "-" + timestampMs.toString() + suffix
             val incReason = if (reason != "") reason else "DOWN"
-            incidents.add(IncidentRecord(incId, monitorId, monitorName, timestampMs, 0, 1, incReason, "OPEN"))
+            val newInc = IncidentRecord(incId, monitorId, monitorName, timestampMs, 0, 1, incReason, "OPEN", 0)
+            val kind = downAlertKind(newInc, rule, timestampMs, remindMinutes)
+            if (kind == "DOWN") {
+                newInc.notifiedAt = timestampMs
+            }
+            incidents.add(newInc)
             // Unsaved incidents get a new id on the next check, so notifying now would repeat every time.
-            if (saveServerIncidents(incidents)) {
+            if (saveServerIncidents(incidents) && kind == "DOWN") {
                 notifyDevices(monitorName + " ngừng hoạt động", "Lý do: " + incReason, incId + ":open")
             }
         }
-        return
+        return false
     }
 
     if ((status == "UP" || status == "DEGRADED") && openIndex >= 0) {
@@ -97,10 +122,13 @@ fun updateIncidentForCheck(
         existing.status = "RESOLVED"
         existing.resolvedAt = timestampMs
         incidents[openIndex] = existing
-        if (saveServerIncidents(incidents)) {
+        if (saveServerIncidents(incidents) && shouldAlertRecovery(existing, rule)) {
             val minutes: Int = (timestampMs - existing.startedAt) / 60000
             val lasted = if (minutes < 1) "dưới 1 phút" else minutes.toString() + " phút"
             notifyDevices(monitorName + " đã hoạt động lại", "Gián đoạn " + lasted, existing.id + ":resolved")
         }
+        return true
     }
+
+    return false
 }

@@ -14,7 +14,8 @@ public/apps/uptime-monitor/
 ├── shared/
 │   ├── models.atl
 │   ├── formatting.atl
-│   └── statistics.atl
+│   ├── statistics.atl
+│   └── alerts.atl
 └── schedule/
     ├── checkMonitor.atl
     ├── checkMonitor.manifest.json
@@ -30,7 +31,11 @@ public/apps/uptime-monitor/
 - Quản lý monitor (thêm, sửa, tạm dừng, tiếp tục, xóa) không chặn giao diện qua các lệnh `*Async` của `OsScheduler` và `Scheduler`.
 - Trạng thái kết nối Scheduler (`Đang kết nối`, `Đã kết nối`, `Chưa kết nối`) và thời điểm đồng bộ gần nhất được giữ qua `rememberSaveable`; khi mở ứng dụng sẽ hiển thị dữ liệu cục bộ ngay và làm mới ở nền (tối đa 8 yêu cầu lấy kết quả cùng lúc).
 - Lịch chạy trên máy chủ cả khi app đóng. Khi mở app hoặc có lượt mới, app tải nhật ký `uptime/checks/<monitorId>.json` (mặc định 500 lượt mỗi monitor) và `uptime/incidents.json` từ `OsCloud` rồi gộp vào lịch sử trên máy (tối đa 2.000 lượt).
-- **Cài đặt > Lưu lịch sử kiểm tra** bật/tắt việc lưu từng lượt và chọn giữ 50–1.000 lượt gần nhất cho mỗi monitor. Lựa chọn được ghi vào `uptime/settings.json` trên `OsCloud` để lịch `checkMonitor` làm theo từ lượt sau. Khi tắt, trạng thái, sự cố và thông báo vẫn hoạt động.
+- **Cài đặt > Lưu lịch sử kiểm tra** bật/tắt việc lưu từng lượt và chọn giữ 50–1.000 lượt gần nhất cho mỗi monitor. Lựa chọn cùng quy tắc cảnh báo (`notifyOnDegraded`, `remindMinutes`, `alerts`) được ghi vào `uptime/settings.json` trên `OsCloud` mỗi khi lưu cài đặt, tạo/sửa/xóa monitor hoặc chạy **Đồng bộ lịch** / **Đồng bộ lại Scheduler**, để các tác vụ `checkMonitor` hiện có áp dụng ngay mà không cần tạo lại lịch.
+- **Quy tắc cảnh báo phía máy chủ**: `checkMonitor` tuân thủ `notifyDown`, `notifyRecovery` và ngưỡng **Báo sau số lượt lỗi liên tiếp** (1/2/3 lượt, mặc định 1) của từng monitor. Sự cố vẫn mở ngay từ lượt lỗi đầu tiên để tính đúng thời gian gián đoạn; chỉ thông báo mới chờ đủ ngưỡng.
+- **Nhắc lại khi vẫn còn lỗi** (toàn cục: Tắt / 30 phút / 1 giờ / 3 giờ / 6 giờ): khi monitor vẫn lỗi và đã từng báo trước đó, máy chủ gửi nhắc lại sau mỗi chu kỳ (dung sai 30 giây). Không gửi nhắc lại khi `notifyDown` đang tắt.
+- **Phục hồi & phản hồi chậm**: thông báo phục hồi chỉ gửi khi `notifyRecovery` bật và sự cố đã được báo hoặc đã đạt ngưỡng lỗi. Thông báo phản hồi chậm (`DEGRADED`) chỉ gửi khi `notifyOnDegraded` bật, ngay lúc chuyển sang `DEGRADED` và không trùng với lượt đóng sự cố.
+- Logic quyết định cảnh báo được đặt trong module thuần `shared/alerts.atl`, dùng chung giữa `checkMonitor` và thông báo trong ứng dụng (ứng dụng không tự gửi nhắc lại).
 - Mỗi monitor tự thử lại 0–3 lần (mặc định 2) ngay trong cùng một lượt trước khi báo ngừng hoạt động.
 - Khi đóng biểu mẫu hoặc đổi URL, yêu cầu kiểm tra kết nối đang chờ sẽ được hủy.
 - Báo URL sai ngay khi nhập trong biểu mẫu monitor.
@@ -68,12 +73,9 @@ public/apps/uptime-monitor/
 
 ### Chính sách lưu trữ dữ liệu
 
-- Kết quả kiểm tra chi tiết: 7 ngày, và không quá số lượt đã chọn trong Cài đặt.
-- Thống kê theo giờ: 30 ngày.
-- Thống kê theo ngày: 365 ngày.
-- Lịch sử sự cố: 90 ngày.
+- Kết quả kiểm tra chi tiết: không quá số lượt đã chọn trong Cài đặt.
 - Cấu hình monitor: giữ đến khi người dùng xóa.
-- Tác vụ `schedule/cleanupHistory.atl` hỗ trợ dọn dẹp dữ liệu định kỳ hằng ngày.
+- Nút **Bật dọn dẹp hằng ngày** kích hoạt tác vụ `schedule/cleanupHistory.atl` để xóa lượt kiểm tra cũ hơn 7 ngày và sự cố đã đóng cũ hơn 90 ngày.
 
 ## Cấu hình
 

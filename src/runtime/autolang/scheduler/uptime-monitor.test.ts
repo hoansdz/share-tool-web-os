@@ -41,7 +41,11 @@ const OLD_SETTINGS = {
   incidentRetentionDays: 90, healthEndpointUrl: "https://example.com/health", lastCleanupAt: 0,
 };
 
-async function runCheckMonitor(cloud: Map<string, string>, statusCodes: number[]) {
+async function runCheckMonitor(
+  cloud: Map<string, string>,
+  statusCodes: number[],
+  options: { runId?: string; durationMs?: number; slowThresholdMs?: number } = {},
+) {
   const files = loadUptimeMonitorFiles();
   const build = await buildProjectSchedules(files);
   const entry = build.discovery.schedules.find((s) => s.name === "checkMonitor")!;
@@ -55,13 +59,14 @@ async function runCheckMonitor(cloud: Map<string, string>, statusCodes: number[]
   let requests = 0;
   let output = "";
   const notifications: string[] = [];
+  const notifyCalls: Array<{ title: string; body: string; key: string }> = [];
   const natives = createServerTaskNativeMethods({
-    getId: () => "task-1", getName: () => "uptime-m1", getRunId: () => "run-new", log: () => undefined,
+    getId: () => "task-1", getName: () => "uptime-m1", getRunId: () => options.runId ?? "run-new", log: () => undefined,
     setMessage: () => undefined, setProgress: () => undefined, isCancelled: () => false, fail: () => undefined,
     getCheckpoint: () => "", setCheckpoint: () => undefined,
     getInputJson: () => JSON.stringify({
       monitorId: "m1", url: "https://example.com", method: "GET", timeoutSeconds: 10, retryCount: 2,
-      expectedStatusMin: 200, expectedStatusMax: 299, slowThresholdMs: 3000, monitorName: "API", testOnly: false,
+      expectedStatusMin: 200, expectedStatusMax: 299, slowThresholdMs: options.slowThresholdMs ?? 3000, monitorName: "API", testOnly: false,
     }),
     setOutputJson: (json) => { output = json; },
   });
@@ -88,14 +93,18 @@ async function runCheckMonitor(cloud: Map<string, string>, statusCodes: number[]
       const statusCode = statusCodes[Math.min(requests, statusCodes.length - 1)];
       requests += 1;
       return JSON.stringify({
-        ok: statusCode < 400, statusCode, statusText: "", durationMs: 40, finalUrl: "", contentType: "", errorType: "", error: "",
+        ok: statusCode < 400, statusCode, statusText: "", durationMs: options.durationMs ?? 40, finalUrl: "", contentType: "", errorType: "", error: "",
       });
     },
   });
   compiler.registerBuiltInLibrary("os/notify", OS_NOTIFY_SDK_SOURCE, { autoImport: false }, {
-    __notify_send: (title: unknown) => { notifications.push(String(title)); return true; },
+    __notify_send: (title: unknown, body: unknown, key: unknown) => {
+      notifications.push(String(title));
+      notifyCalls.push({ title: String(title), body: String(body ?? ""), key: String(key ?? "") });
+      return true;
+    },
   });
-  for (const path of ["shared/models", "shared/formatting", "shared/statistics", "schedule/libs/HttpChecker", "schedule/libs/IncidentManager"]) {
+  for (const path of ["shared/models", "shared/formatting", "shared/statistics", "shared/alerts", "schedule/libs/HttpChecker", "schedule/libs/IncidentManager"]) {
     compiler.registerBuiltInLibrary(path, files[`${path}.atl`], { autoImport: false });
   }
   try {
@@ -106,7 +115,7 @@ async function runCheckMonitor(cloud: Map<string, string>, statusCodes: number[]
   } finally {
     compiler.dispose();
   }
-  return { requests, output: JSON.parse(output), notifications };
+  return { requests, output: JSON.parse(output), notifications, notifyCalls };
 }
 
 describe("checkMonitor schedule history policy", () => {
@@ -151,6 +160,175 @@ describe("checkMonitor schedule history policy", () => {
     expect(run.output).toMatchObject({ status: "UP", attempts: 2 });
     expect(run.notifications).toEqual([]);
   }, 30000);
+
+  describe("server alert rules", () => {
+    const INCIDENTS = "uptime/incidents.json";
+    const STATUS = "uptime/status/m1.json";
+    const policyJson = (opts: {
+      notifyDown?: boolean;
+      notifyRecovery?: boolean;
+      alertAfterFailures?: number;
+      notifyOnDegraded?: boolean;
+      remindMinutes?: number;
+    }) => JSON.stringify({
+      saveChecks: true,
+      maxChecks: 500,
+      notifyOnDegraded: opts.notifyOnDegraded ?? false,
+      remindMinutes: opts.remindMinutes ?? 0,
+      alerts: [{
+        monitorId: "m1",
+        notifyDown: opts.notifyDown ?? true,
+        notifyRecovery: opts.notifyRecovery ?? true,
+        alertAfterFailures: opts.alertAfterFailures ?? 1,
+      }],
+    });
+
+    it("threshold 2: opens incident on 1st DOWN without push, pushes on 2nd keeping first startedAt", async () => {
+      const cloud = new Map([[POLICY, policyJson({ alertAfterFailures: 2 })]]);
+      const first = await runCheckMonitor(cloud, [500], { runId: "r1" });
+      expect(first.notifications).toEqual([]);
+      const afterFirst = JSON.parse(cloud.get(INCIDENTS)!);
+      expect(afterFirst).toHaveLength(1);
+      expect(afterFirst[0]).toMatchObject({ status: "OPEN", failureCount: 1, notifiedAt: 0 });
+      const firstStartedAt = afterFirst[0].startedAt;
+
+      const second = await runCheckMonitor(cloud, [500], { runId: "r2" });
+      expect(second.notifications).toEqual(["API ngừng hoạt động"]);
+      const afterSecond = JSON.parse(cloud.get(INCIDENTS)!);
+      expect(afterSecond).toHaveLength(1);
+      expect(afterSecond[0]).toMatchObject({ status: "OPEN", failureCount: 2, startedAt: firstStartedAt });
+      expect(afterSecond[0].notifiedAt).toBeGreaterThan(0);
+    }, 30000);
+
+    it("threshold not reached then UP sends no recovery push", async () => {
+      const cloud = new Map([[POLICY, policyJson({ alertAfterFailures: 2 })]]);
+      await runCheckMonitor(cloud, [500], { runId: "r1" });
+      const recovered = await runCheckMonitor(cloud, [200], { runId: "r2" });
+      expect(recovered.notifications).toEqual([]);
+      expect(JSON.parse(cloud.get(INCIDENTS)!)[0].status).toBe("RESOLVED");
+    }, 30000);
+
+    it("notifyDown off sends no down push and no reminder", async () => {
+      const now = Date.now();
+      const cloud = new Map([
+        [POLICY, policyJson({ notifyDown: false, remindMinutes: 30 })],
+        [INCIDENTS, JSON.stringify([{
+          id: "inc-1", monitorId: "m1", monitorName: "API", startedAt: now - 3600_000,
+          resolvedAt: 0, failureCount: 2, reason: "HTTP_ERROR", status: "OPEN", notifiedAt: now - 3600_000,
+        }])],
+      ]);
+      const res = await runCheckMonitor(cloud, [500], { runId: "r1" });
+      expect(res.notifications).toEqual([]);
+    }, 30000);
+
+    it("notifyRecovery off sends no recovery push", async () => {
+      const now = Date.now();
+      const cloud = new Map([
+        [POLICY, policyJson({ notifyRecovery: false })],
+        [INCIDENTS, JSON.stringify([{
+          id: "inc-1", monitorId: "m1", monitorName: "API", startedAt: now - 600_000,
+          resolvedAt: 0, failureCount: 1, reason: "HTTP_ERROR", status: "OPEN", notifiedAt: now - 600_000,
+        }])],
+      ]);
+      const res = await runCheckMonitor(cloud, [200], { runId: "r1" });
+      expect(res.notifications).toEqual([]);
+      expect(JSON.parse(cloud.get(INCIDENTS)!)[0].status).toBe("RESOLVED");
+    }, 30000);
+
+    it("sends reminder after interval and not before, and includes timestamp in key", async () => {
+      const now = Date.now();
+      const tooSoon = new Map([
+        [POLICY, policyJson({ remindMinutes: 30 })],
+        [INCIDENTS, JSON.stringify([{
+          id: "inc-1", monitorId: "m1", monitorName: "API", startedAt: now - 20 * 60_000,
+          resolvedAt: 0, failureCount: 2, reason: "HTTP_ERROR", status: "OPEN", notifiedAt: now - 20 * 60_000,
+        }])],
+      ]);
+      const r1 = await runCheckMonitor(tooSoon, [500], { runId: "r1" });
+      expect(r1.notifications).toEqual([]);
+
+      const due = new Map([
+        [POLICY, policyJson({ remindMinutes: 30 })],
+        [INCIDENTS, JSON.stringify([{
+          id: "inc-1", monitorId: "m1", monitorName: "API", startedAt: now - 31 * 60_000,
+          resolvedAt: 0, failureCount: 3, reason: "HTTP_ERROR", status: "OPEN", notifiedAt: now - 31 * 60_000,
+        }])],
+      ]);
+      const r2 = await runCheckMonitor(due, [500], { runId: "r2" });
+      expect(r2.notifyCalls).toHaveLength(1);
+      expect(r2.notifyCalls[0].title).toBe("API vẫn đang lỗi");
+      expect(r2.notifyCalls[0].body).toContain("Lý do:");
+      expect(r2.notifyCalls[0].key).toMatch(/^inc-1:remind:\d+$/);
+      expect(JSON.parse(due.get(INCIDENTS)!)[0].notifiedAt).toBeGreaterThan(now - 60_000);
+    }, 30000);
+
+    it("sends no reminder when remindMinutes is 0", async () => {
+      const now = Date.now();
+      const cloud = new Map([
+        [POLICY, policyJson({ remindMinutes: 0 })],
+        [INCIDENTS, JSON.stringify([{
+          id: "inc-1", monitorId: "m1", monitorName: "API", startedAt: now - 120 * 60_000,
+          resolvedAt: 0, failureCount: 5, reason: "HTTP_ERROR", status: "OPEN", notifiedAt: now - 120 * 60_000,
+        }])],
+      ]);
+      const res = await runCheckMonitor(cloud, [500], { runId: "r1" });
+      expect(res.notifications).toEqual([]);
+    }, 30000);
+
+    it("sends DEGRADED once on entering when enabled, off by default, and not when resolving an incident", async () => {
+      const offCloud = new Map([[STATUS, JSON.stringify({
+        monitorId: "m1", runId: "prev", timestamp: 1, status: "UP", httpStatus: 200, durationMs: 50,
+        attempts: 1, errorType: "", errorMessage: "",
+      })]]);
+      const offRes = await runCheckMonitor(offCloud, [200], { runId: "r0", durationMs: 5000, slowThresholdMs: 3000 });
+      expect(offRes.notifications).toEqual([]);
+
+      const onCloud = new Map([
+        [POLICY, policyJson({ notifyOnDegraded: true })],
+        [STATUS, JSON.stringify({
+          monitorId: "m1", runId: "prev", timestamp: 1, status: "UP", httpStatus: 200, durationMs: 50,
+          attempts: 1, errorType: "", errorMessage: "",
+        })],
+      ]);
+      const entered = await runCheckMonitor(onCloud, [200], { runId: "r1", durationMs: 5000, slowThresholdMs: 3000 });
+      expect(entered.notifyCalls).toHaveLength(1);
+      expect(entered.notifyCalls[0].title).toBe("API phản hồi chậm");
+      expect(entered.notifyCalls[0].body).toContain("5000 ms");
+      expect(entered.notifyCalls[0].key).toMatch(/^slow-m1-\d+$/);
+
+      const stayed = await runCheckMonitor(onCloud, [200], { runId: "r2", durationMs: 5200, slowThresholdMs: 3000 });
+      expect(stayed.notifications).toEqual([]);
+
+      const resolving = new Map([
+        [POLICY, policyJson({ notifyOnDegraded: true })],
+        [STATUS, JSON.stringify({
+          monitorId: "m1", runId: "prev", timestamp: 1, status: "DOWN", httpStatus: 500, durationMs: 50,
+          attempts: 1, errorType: "HTTP_ERROR", errorMessage: "",
+        })],
+        [INCIDENTS, JSON.stringify([{
+          id: "inc-1", monitorId: "m1", monitorName: "API", startedAt: Date.now() - 60_000,
+          resolvedAt: 0, failureCount: 1, reason: "HTTP_ERROR", status: "OPEN", notifiedAt: Date.now() - 60_000,
+        }])],
+      ]);
+      const resResolve = await runCheckMonitor(resolving, [200], { runId: "r3", durationMs: 5000, slowThresholdMs: 3000 });
+      expect(resResolve.notifications).toEqual(["API đã hoạt động lại"]);
+    }, 30000);
+
+    it("old incident without notifiedAt is not re-announced on DOWN but gets recovery push", async () => {
+      const now = Date.now();
+      const cloud = new Map([
+        [POLICY, policyJson({ remindMinutes: 0 })],
+        [INCIDENTS, JSON.stringify([{
+          id: "inc-old", monitorId: "m1", monitorName: "API", startedAt: now - 60_000,
+          resolvedAt: 0, failureCount: 1, reason: "HTTP_ERROR", status: "OPEN",
+        }])],
+      ]);
+      const down = await runCheckMonitor(cloud, [500], { runId: "r1" });
+      expect(down.notifications).toEqual([]);
+      const up = await runCheckMonitor(cloud, [200], { runId: "r2" });
+      expect(up.notifications).toEqual(["API đã hoạt động lại"]);
+    }, 30000);
+  });
 });
 
 describe("Uptime Monitor Autolang App", () => {
@@ -422,7 +600,7 @@ main()
       expect(data.get("out.m1")).toBe("API cũ|SYNCED");
       expect(data.get("out.m2")).toBe("API cũ|PENDING_DELETE");
       expect(data.get("out.m3")).toBe("API cũ|SYNC_FAILED");
-      expect(JSON.parse(data.get(monitorsFile)!)[0]).toEqual({ ...monitor, syncStatus: "SYNCED" });
+      expect(JSON.parse(data.get(monitorsFile)!)[0]).toEqual({ ...monitor, syncStatus: "SYNCED", alertAfterFailures: null });
       expect(data.get("incidents")).toBe("0");
       expect(data.get(`${incidentsFile}.unreadable`)).toBe("[{hỏng");
     } finally {
@@ -789,7 +967,7 @@ main()
         expect(history).toHaveLength(1001);
         expect(new Set(history.map((row) => row.runId)).size).toBe(1001);
         expect(history.map((row) => row.timestamp)).toEqual(history.map((row) => row.timestamp).sort((a, b) => a - b));
-        expect(JSON.parse(h.data.get("incidents.json") ?? "[]")).toEqual([incident]);
+        expect(JSON.parse(h.data.get("incidents.json") ?? "[]")).toEqual([{ ...incident, notifiedAt: null }]);
 
         expect((await h.selectNav("history")).ok).toBe(true);
         // The detail page does the heaviest work: every statistic over a full local history.
@@ -845,8 +1023,14 @@ main()
         const save = node((n) => n.type === "button" && n.label === "Lưu cài đặt");
         expect((await h.click(String(save!.id))).ok).toBe(true);
         await h.drain();
-        expect(JSON.parse(h.cloudWrites.get("uptime/settings.json")!)).toEqual({ saveChecks: false, maxChecks: 50 });
-        expect(JSON.parse(h.data.get("settings.json")!)).toMatchObject({ notifyOnDegraded: true, saveChecks: false, maxChecks: 50 });
+        expect(JSON.parse(h.cloudWrites.get("uptime/settings.json")!)).toEqual({
+          saveChecks: false,
+          maxChecks: 50,
+          notifyOnDegraded: true,
+          remindMinutes: 0,
+          alerts: [{ monitorId: "m1", notifyDown: true, notifyRecovery: true, alertAfterFailures: 1 }],
+        });
+        expect(JSON.parse(h.data.get("settings.json")!)).toMatchObject({ notifyOnDegraded: true, saveChecks: false, maxChecks: 50, remindMinutes: 0 });
         expect(history().map((row) => row.runId)).toEqual(rows.slice(70).map((row) => row.runId));
 
         // A run seen several times counts once even though it is no longer in the history.
@@ -1002,6 +1186,71 @@ main()
         await h.run();
         await h.drain();
         expect(h.rawSchema()).toContain("Scheduler chưa kết nối");
+      } finally {
+        await h.destroy();
+      }
+    }, 30000);
+
+    it("keeps the rule of a monitor whose deletion the Scheduler has not confirmed", async () => {
+      const h = await createHarness({
+        initialMonitors: [{
+          id: "m1", name: "API", url: "https://example.com", method: "GET", intervalSeconds: 600, timeoutSeconds: 10,
+          retryCount: 1, expectedStatusMin: 200, expectedStatusMax: 299, slowThresholdMs: 1000, enabled: false,
+          notifyDown: false, notifyRecovery: false, taskName: "uptime-m1", lastStatus: "UP", lastHttpStatus: 200,
+          lastDurationMs: 5, lastCheckedAt: 1, lastError: "", consecutiveFailures: 0, createdAt: 1, updatedAt: 1,
+          syncStatus: "PENDING_DELETE", alertAfterFailures: 3,
+        }],
+      });
+      try {
+        await h.run();
+        await h.drain();
+        await h.selectNav("settings");
+        await h.drain();
+        const save = findNode(h.schema(), (n) => n.type === "button" && n.label === "Lưu cài đặt");
+        expect((await h.click(String(save!.id))).ok).toBe(true);
+        await h.drain();
+        expect(JSON.parse(h.cloudWrites.get("uptime/settings.json")!).alerts).toEqual([
+          { monitorId: "m1", notifyDown: false, notifyRecovery: false, alertAfterFailures: 3 },
+        ]);
+      } finally {
+        await h.destroy();
+      }
+    }, 30000);
+
+    it("writes policy with rule when saving a monitor and removes rule when deleting", async () => {
+      const h = await createHarness({
+        initialSettings: { ...OLD_SETTINGS, saveChecks: true, maxChecks: 200 },
+      });
+      const button = (label: string) => findNode(h.schema(), (n) => n.type === "button" && n.label === label);
+      const press = async (label: string) => {
+        expect((await h.click(String(button(label)!.id))).ok).toBe(true);
+        await h.drain();
+      };
+      try {
+        await h.run();
+        await h.drain();
+        await press("Thêm Monitor");
+        await h.change("form.name", "API New");
+        await h.change("form.url", "https://example.com/ok");
+        await h.change("form.alertAfterFailures", "3 lượt");
+        expect(h.state.get("ui.formAlertAfterFailuresLabel")).toBe("3 lượt");
+        await press("Lưu");
+
+        const savedMonitors = JSON.parse(h.data.get("monitors.json")!);
+        expect(savedMonitors).toHaveLength(1);
+        expect(savedMonitors[0].alertAfterFailures).toBe(3);
+        const createdPolicy = JSON.parse(h.cloudWrites.get("uptime/settings.json")!);
+        expect(createdPolicy).toEqual({
+          saveChecks: true,
+          maxChecks: 200,
+          notifyOnDegraded: true,
+          remindMinutes: 0,
+          alerts: [{ monitorId: savedMonitors[0].id, notifyDown: true, notifyRecovery: true, alertAfterFailures: 3 }],
+        });
+
+        await press("Xóa");
+        const afterDeletePolicy = JSON.parse(h.cloudWrites.get("uptime/settings.json")!);
+        expect(afterDeletePolicy.alerts).toEqual([]);
       } finally {
         await h.destroy();
       }

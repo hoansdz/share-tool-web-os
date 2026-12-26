@@ -3,6 +3,7 @@
 @import("os/cloud")
 @import("shared/models")
 @import("shared/formatting")
+@import("shared/alerts")
 
 val MONITORS_FILE = "monitors.json"
 val HISTORY_FILE = "history.json"
@@ -174,21 +175,18 @@ fun saveNotifications(items: Array<NotificationRecord>): Void {
     OsData.writeJson(NOTIFICATIONS_FILE, toSave)
 }
 
+fun normalizeSettings(r: UptimeSettings): UptimeSettings {
+    val maxChecks = r.maxChecks ?? DEFAULT_MAX_CHECKS
+    val normMax = if (maxChecks <= 0) DEFAULT_MAX_CHECKS else if (maxChecks > 1000) 1000 else maxChecks
+    val normSave = if (maxChecks <= 0) true else (r.saveChecks ?? true)
+    val rawRemind = r.remindMinutes ?? 0
+    val normRemind = if (rawRemind < 0) 0 else rawRemind
+    return UptimeSettings(r.notifyOnDegraded, normSave, normMax, normRemind)
+}
+
 fun loadSettings(): UptimeSettings {
     val r = OsData.readJson<UptimeSettings>(SETTINGS_FILE, defaultUptimeSettings())
-    val policy = historyPolicyOf(r)
-    return UptimeSettings(
-        r.notifyOnDegraded,
-        if (r.cooldownMinutes > 0) r.cooldownMinutes else 5,
-        if (r.rawRetentionDays > 0) r.rawRetentionDays else 7,
-        if (r.hourlyRetentionDays > 0) r.hourlyRetentionDays else 30,
-        if (r.dailyRetentionDays > 0) r.dailyRetentionDays else 365,
-        if (r.incidentRetentionDays > 0) r.incidentRetentionDays else 90,
-        if (r.healthEndpointUrl != "") r.healthEndpointUrl else "https://share-tool-web-os.onrender.com/health",
-        r.lastCleanupAt,
-        policy.saveChecks,
-        policy.maxChecks
-    )
+    return normalizeSettings(r)
 }
 
 fun saveSettings(s: UptimeSettings): Void {
@@ -200,7 +198,7 @@ fun loadSettingsDraft(): UptimeSettings {
     if (OsState.has(SETTINGS_DRAFT_KEY) && OsState.get(SETTINGS_DRAFT_KEY) != "") {
         try {
             val draft: UptimeSettings = Json.decodeFromString<UptimeSettings>(OsState.get(SETTINGS_DRAFT_KEY))
-            return draft
+            return normalizeSettings(draft)
         } catch (e) {
             clearSettingsDraft()
         }
@@ -217,9 +215,18 @@ fun clearSettingsDraft(): Void {
     OsState.set(SETTINGS_DRAFT_KEY, "")
 }
 
-fun writeHistoryPolicyAsync(requestId: String, policy: HistoryPolicy): Void {
+// Monitors waiting for deletion keep their rule: their task may still run until the Scheduler confirms.
+fun buildServerPolicy(settings: UptimeSettings, monitors: Array<MonitorConfig>): ServerPolicy {
+    var rules: Array<AlertRule> = []
+    for (m in monitors) {
+        rules.add(alertRuleOf(m))
+    }
+    return serverPolicyOf(settings, rules)
+}
+
+fun writeServerPolicyAsync(requestId: String, policy: ServerPolicy): Void {
     val json: Json = policy
-    OsCloud.writeTextAsync(requestId, HISTORY_POLICY_PATH, json.toString())
+    OsCloud.writeTextAsync(requestId, SERVER_POLICY_PATH, json.toString())
 }
 
 fun scheduleMonitorTaskAsync(requestId: String, m: MonitorConfig): Void {
