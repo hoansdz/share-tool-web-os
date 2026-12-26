@@ -1,6 +1,7 @@
 @import("os/ai")
 @import("std/json")
 @import("shared/models")
+@import("lib/learning-seed")
 
 class PromptPair(
     val system: String,
@@ -109,7 +110,8 @@ fun normalizeReview(raw: RawReview): Review {
             val corr = safeText(m.corrected)
             val expl = safeText(m.explanation)
             if (orig != "" || corr != "" || expl != "") {
-                mistakes.add(ReviewMistake(orig, corr, expl))
+                val skill = safeText(m.skill).toLowerCase()
+                mistakes.add(ReviewMistake(orig, corr, expl, if (isLearnSkill(skill)) skill else null))
             }
             i = i + 1
         }
@@ -188,6 +190,13 @@ fun normalizeReview(raw: RawReview): Review {
     return Review(scoreVal, summary, mistakes, style, rewritten, structuresUsed, structuresToTry, synonyms)
 }
 
+/** Dùng chung cho nhật ký và bài viết tuần, để lỗi vào cùng một hồ sơ. */
+fun mistakeSkillRule(): String {
+    return "one item per separate mistake, original is the whole wrong sentence or clause copied from the text; " +
+        "skill is the single best matching id from this list, or an empty string when none fits or the text is not English: " +
+        learnSkillPromptList()
+}
+
 fun buildReviewPrompt(entry: JournalEntry, reviewLanguage: String, recentStructures: String[]): PromptPair {
     val lang = normalizeReviewLanguage(reviewLanguage)
     val system = "You are a helpful language writing coach. " +
@@ -213,7 +222,7 @@ fun buildReviewPrompt(entry: JournalEntry, reviewLanguage: String, recentStructu
     val prompt = "Review this journal entry and return JSON with fields: " +
         "score (number 0 to 9 in 0.5 steps, reference scale like IELTS writing), " +
         "summary (string), " +
-        "mistakes (array of {original, corrected, explanation}), " +
+        "mistakes (array of {original, corrected, explanation, skill}; " + mistakeSkillRule() + "), " +
         "style (array of {original, better, reason}), " +
         "rewritten (string), " +
         "structuresUsed (array of strings), " +

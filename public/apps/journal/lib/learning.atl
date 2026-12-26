@@ -1,0 +1,360 @@
+@import("os/cloud")
+@import("os/ai")
+@import("std/json")
+@import("shared/models")
+@import("lib/review")
+@import("lib/weekly")
+@import("lib/practice-core")
+@import("lib/learning-seed")
+@import("lib/learning-core")
+
+@json
+class LearnDeskState(
+    var today: String,
+    var loadState: String,
+    var gradeError: String,
+    var flushing: Bool,
+    var flushIds: String[],
+    var flushError: String,
+    var counter: Int
+)
+
+fun emptyLearnDeskState(): LearnDeskState {
+    return LearnDeskState("", "", "", false, [], "", 0)
+}
+
+fun learnLocalRead(path: String): String {
+    try {
+        return if (OsData.exists(path)) OsData.readText(path) else ""
+    } catch (e) {
+        return ""
+    }
+}
+
+fun learnLocalWrite(path: String, text: String): Void {
+    try {
+        OsData.writeText(path, text)
+    } catch (e) {
+        // Hết chỗ trên máy thì vẫn còn bản trên đám mây.
+    }
+}
+
+/** Ba câu mỗi ngày: chọn câu, chấm một lượt, giữ hồ sơ điểm yếu và lịch ôn trong learning/state.json. */
+class LearningDesk {
+    var s: LearnDeskState = emptyLearnDeskState()
+    var base: LearnState = emptyLearnState()
+    var view: LearnState = emptyLearnState()
+    var pending: Array<LearnEvent> = []
+    var session: LearnSession? = null
+    var changed: Bool = true
+
+    constructor() { }
+
+    fun toText(): String {
+        val json: Json = this.s
+        return json.toString()
+    }
+
+    fun readLocal(): Void {
+        this.base = emptyLearnState()
+        this.pending = []
+        this.session = null
+        try {
+            val raw = learnLocalRead("learning-cache.json")
+            if (raw != "") { this.base = Json.decodeFromString<LearnState>(raw) }
+        } catch (e) {
+            this.base = emptyLearnState()
+        }
+        try {
+            val raw = learnLocalRead("learning-pending.json")
+            if (raw != "") { this.pending = Json.decodeArrayFromString<LearnEvent>(raw) }
+        } catch (e) {
+            this.pending = []
+        }
+        try {
+            val raw = learnLocalRead("learning-session.json")
+            if (raw != "") { this.session = Json.decodeFromString<LearnSession>(raw) }
+        } catch (e) {
+            this.session = null
+        }
+        this.refresh()
+    }
+
+    fun restore(raw: String): Void {
+        try {
+            this.s = Json.decodeFromString<LearnDeskState>(raw)
+        } catch (e) {
+            this.s = emptyLearnDeskState()
+        }
+        this.readLocal()
+        this.changed = false
+    }
+
+    fun boot(today: String): Void {
+        this.s = emptyLearnDeskState()
+        this.s.today = today
+        this.s.loadState = "loading"
+        this.readLocal()
+        val cur = this.session
+        if (cur != null && cur.phase == "grading") {
+            // Lượt chấm của lần mở trước không trả lời nữa; câu đã viết vẫn còn.
+            cur.phase = "write"
+            this.saveSession()
+        }
+        this.changed = true
+        OsCloud.readTextAsync("learn-load", learnStatePath())
+        this.flush()
+    }
+
+    fun syncToday(today: String): Void {
+        if (today == "" || today == this.s.today) { return }
+        this.s.today = today
+        this.changed = true
+        this.ensureSession()
+    }
+
+    fun openTab(): Void {
+        if (this.s.loadState == "error") {
+            this.s.loadState = "loading"
+            this.changed = true
+            OsCloud.readTextAsync("learn-load", learnStatePath())
+        }
+        this.ensureSession()
+        this.flush()
+    }
+
+    fun refresh(): Void {
+        this.view = applyLearnEvents(this.base, this.pending)
+    }
+
+    fun saveSession(): Void {
+        this.changed = true
+        val cur = this.session
+        if (cur == null) { return }
+        val json: Json = cur
+        learnLocalWrite("learning-session.json", json.toString())
+    }
+
+    fun savePending(): Void {
+        val text: String = Json.encodeToString(this.pending)
+        learnLocalWrite("learning-pending.json", text)
+    }
+
+    fun nextId(): String {
+        this.s.counter = this.s.counter + 1
+        return "learn-" + this.s.today + "-" + OsTime.now().toString() + "-" + this.s.counter.toString()
+    }
+
+    fun doneToday(): Bool {
+        return attemptsOnDate(this.view, this.s.today).size() >= 3
+    }
+
+    fun hasAnswer(cur: LearnSession): Bool {
+        for (a in cur.answers) {
+            if (a.trim() != "") { return true }
+        }
+        return false
+    }
+
+    /** Chờ đọc xong hồ sơ rồi mới chọn câu, để không chọn theo hồ sơ cũ. */
+    fun ensureSession(): Void {
+        if (this.s.today == "" || this.s.loadState == "loading" || this.s.loadState == "") { return }
+        val cur = this.session
+        if (cur != null) {
+            if (cur.phase == "grading" || cur.date == this.s.today) { return }
+            if (cur.phase == "write" && this.hasAnswer(cur)) {
+                // Câu viết dở từ hôm trước vẫn nộp được hôm nay.
+                cur.date = this.s.today
+                this.saveSession()
+                return
+            }
+        }
+        if (this.doneToday()) {
+            this.session = null
+            this.changed = true
+            return
+        }
+        this.startSession()
+    }
+
+    fun startSession(): Void {
+        val items = pickLearnItems(this.view, this.s.today, 3)
+        if (items.size() == 0) {
+            this.session = null
+            this.changed = true
+            return
+        }
+        var answers: String[] = []
+        for (item in items) { answers.add("") }
+        this.s.gradeError = ""
+        this.session = LearnSession(this.nextId(), this.s.today, items, answers, "write", [])
+        this.saveSession()
+    }
+
+    fun setAnswer(index: Int, text: String): Void {
+        val cur = this.session
+        if (cur == null || cur.phase != "write") { return }
+        var next: String[] = []
+        var i: Int = 0
+        while (i < cur.answers.size()) {
+            next.add(if (i == index) text else cur.answers[i])
+            i = i + 1
+        }
+        cur.answers = next
+        this.saveSession()
+    }
+
+    fun submit(language: String): Void {
+        val cur = this.session
+        if (cur == null || cur.phase != "write" || !this.hasAnswer(cur)) { return }
+        this.s.gradeError = ""
+        cur.phase = "grading"
+        this.saveSession()
+        val pair = buildLearnGradePrompt(cur.items, cur.answers, language)
+        OsAi.askJsonAsync("learn-grade:" + cur.id, pair.prompt, pair.system, 2000)
+    }
+
+    fun handleGrade(sessionId: String, result: AsyncResult): Void {
+        val cur = this.session
+        if (cur == null || cur.id != sessionId || cur.phase != "grading") { return }
+        if (!result.ok) {
+            cur.phase = "write"
+            this.s.gradeError = mapAiErrorByCode(result.code, result.error)
+            this.saveSession()
+            return
+        }
+        val attempts = parseLearnGrades(result.text, cur, cur.id, this.s.today)
+        if (attempts.size() == 0) {
+            cur.phase = "write"
+            this.s.gradeError = "Phản hồi chấm bài chưa đúng định dạng. Câu bạn viết vẫn còn, hãy chấm lại."
+            this.saveSession()
+            return
+        }
+        cur.phase = "done"
+        cur.date = this.s.today
+        cur.results = attempts
+        this.saveSession()
+        this.record(LearnEvent(cur.id, this.s.today, "attempts", "", [], attempts))
+    }
+
+    fun recordReview(sourceId: String, date: String, review: Review): Void {
+        this.record(LearnEvent(this.nextId(), this.s.today, "review", sourceId, evidenceFromReview(sourceId, date, review), []))
+    }
+
+    fun dismissEvidence(evidenceId: String): Void {
+        if (this.isDismissed(evidenceId)) { return }
+        this.record(LearnEvent(this.nextId(), this.s.today, "dismiss", evidenceId, [], []))
+    }
+
+    fun isDismissed(evidenceId: String): Bool {
+        return isIdInList(this.view.dismissed, evidenceId)
+    }
+
+    fun disputeResult(attemptId: String): Void {
+        val cur = this.session
+        if (cur == null) { return }
+        for (a in cur.results) {
+            if (a.id == attemptId) {
+                if (a.outcome == "neutral") { return }
+                a.outcome = "neutral"
+            }
+        }
+        this.saveSession()
+        this.record(LearnEvent(this.nextId(), this.s.today, "dispute", attemptId, [], []))
+    }
+
+    fun record(event: LearnEvent): Void {
+        this.pending.add(event)
+        this.savePending()
+        this.changed = true
+        this.refresh()
+        this.flush()
+    }
+
+    fun flush(): Void {
+        if (this.s.flushing || this.pending.size() == 0) { return }
+        this.s.flushing = true
+        this.s.flushIds = []
+        this.changed = true
+        OsCloud.readTextAsync("learn-flush-read", learnStatePath())
+    }
+
+    fun tick(): Bool {
+        if (this.pending.size() == 0 || this.s.flushing) { return false }
+        this.flush()
+        return true
+    }
+
+    fun stopFlush(message: String): Void {
+        this.s.flushing = false
+        this.s.flushIds = []
+        this.s.flushError = message
+    }
+
+    /** null là không đọc được; tệp hỏng thì không bao giờ ghi đè. */
+    fun decodeCloud(result: AsyncResult): LearnState? {
+        if (!result.ok) {
+            return if (isMissingResult(result)) emptyLearnState() else null
+        }
+        try {
+            return Json.decodeFromString<LearnState>(result.text)
+        } catch (e) {
+            return null
+        }
+    }
+
+    fun setBase(state: LearnState): Void {
+        this.base = state
+        val json: Json = state
+        learnLocalWrite("learning-cache.json", json.toString())
+        this.refresh()
+    }
+
+    fun onResult(id: String, result: AsyncResult): Void {
+        this.changed = true
+        if (id.startsWith("learn-grade:")) {
+            this.handleGrade(id.replace("learn-grade:", ""), result)
+        } else if (id == "learn-load") {
+            val cloud = this.decodeCloud(result)
+            if (cloud == null) {
+                this.s.loadState = "error"
+            } else {
+                // Kết quả đọc cũ về trễ thì không được lùi hồ sơ vừa ghi.
+                if (this.s.loadState != "ready" || cloud.revision >= this.base.revision) { this.setBase(cloud) }
+                this.s.loadState = "ready"
+            }
+            this.ensureSession()
+        } else if (id == "learn-flush-read") {
+            if (!this.s.flushing) { return }
+            val cloud = this.decodeCloud(result)
+            if (cloud == null) {
+                this.stopFlush("Chưa lưu được kết quả lên đám mây, sẽ thử lại sau.")
+                return
+            }
+            this.setBase(cloud)
+            this.s.loadState = "ready"
+            var ids: String[] = []
+            for (e in this.pending) { ids.add(e.id) }
+            this.s.flushIds = ids
+            val json: Json = this.view
+            OsCloud.writeTextAsync("learn-flush-write", learnStatePath(), json.toString())
+        } else if (id == "learn-flush-write") {
+            if (!this.s.flushing) { return }
+            if (!result.ok || result.text == "false") {
+                this.stopFlush("Chưa lưu được kết quả lên đám mây, sẽ thử lại sau.")
+                return
+            }
+            var sent: Array<LearnEvent> = []
+            var rest: Array<LearnEvent> = []
+            for (e in this.pending) {
+                if (isIdInList(this.s.flushIds, e.id)) { sent.add(e) } else { rest.add(e) }
+            }
+            val saved = applyLearnEvents(this.base, sent)
+            this.pending = rest
+            this.savePending()
+            this.setBase(saved)
+            this.stopFlush("")
+            this.flush()
+        }
+    }
+}

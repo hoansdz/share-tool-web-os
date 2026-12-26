@@ -17,6 +17,9 @@
 @import("lib/weekly-views")
 @import("lib/practice")
 @import("lib/practice-views")
+@import("lib/learning-core")
+@import("lib/learning")
+@import("lib/learning-views")
 @import("lib/done-marker")
 @import("lib/topic-inbox")
 
@@ -101,6 +104,10 @@ class JournalApp extends Application {
 
     var practiceJson: String = rememberSaveable("practiceJson", "")
     val practice: PracticeDesk = PracticeDesk()
+
+    var practiceMode: String = rememberSaveable("practiceMode", "write")
+    var learningJson: String = rememberSaveable("learningJson", "")
+    val learning: LearningDesk = LearningDesk()
 
     var practiceDoneJson: String = rememberSaveable("practiceDoneJson", "")
     val practiceDone: DoneMarkerTracker = DoneMarkerTracker()
@@ -215,6 +222,9 @@ class JournalApp extends Application {
         if (this.practiceJson != "") {
             this.practice.restore(this.practiceJson)
         }
+        if (this.learningJson != "") {
+            this.learning.restore(this.learningJson)
+        }
         if (this.doneMarkersJson != "") {
             this.doneMarkers.restore(this.doneMarkersJson)
         }
@@ -266,6 +276,10 @@ class JournalApp extends Application {
             this.practiceJson = this.practice.toText()
             this.practice.changed = false
         }
+        if (this.learning.changed) {
+            this.learningJson = this.learning.toText()
+            this.learning.changed = false
+        }
         if (this.practiceDone.changed) {
             this.practiceDoneJson = this.practiceDone.toText()
             this.practiceDone.changed = false
@@ -286,10 +300,8 @@ class JournalApp extends Application {
             self.activeView = "weekly"
             self.weekly.openTab()
         })
-        val pNodes = buildPracticeHint(this.practice, onOpen = {
-            self.activeView = "practice"
-            self.practice.openTab()
-        })
+        for (node in buildLearningHint(this.learning, onOpen = { self.openPractice("write") })) { nodes.add(node) }
+        val pNodes = buildPracticeHint(this.practice, onOpen = { self.openPractice("toeic") })
         var i: Int = 0
         while (i < pNodes.size()) {
             nodes.add(pNodes[i])
@@ -298,6 +310,33 @@ class JournalApp extends Application {
         if (nodes.size() == 0) { return todayView }
         nodes.add(todayView)
         return Column(nodes, gap = 12)
+    }
+
+    fun openPractice(mode: String): Void {
+        this.activeView = "practice"
+        this.practiceMode = mode
+        if (mode == "toeic") {
+            this.practice.openTab()
+        } else {
+            this.practice.onLeave()
+            this.learning.openTab()
+        }
+    }
+
+    fun buildPracticeBody(): Widget {
+        val self = this
+        val body = if (this.practiceMode == "toeic") buildPracticeView(this.practice) else buildLearningView(this.learning, onSubmit = {
+            self.learning.submit(self.settings.reviewLanguage)
+        })
+        return Column([
+            SegmentedControl(
+                id = "practice.mode",
+                options = ["Đặt câu", "TOEIC"],
+                value = if (this.practiceMode == "toeic") "TOEIC" else "Đặt câu",
+                onChange = { label -> self.openPractice(if (label == "TOEIC") "toeic" else "write") }
+            ),
+            body
+        ], gap = 12)
     }
 
     @override
@@ -418,7 +457,8 @@ class JournalApp extends Application {
         this.weekly.boot(this.today)
         if (this.activeView == "weekly") { this.weekly.openTab() }
         this.practice.boot(this.today)
-        if (this.activeView == "practice") { this.practice.openTab() }
+        if (this.activeView == "practice" && this.practiceMode == "toeic") { this.practice.openTab() }
+        this.learning.boot(this.today)
         this.persistOpStates()
     }
 
@@ -454,7 +494,9 @@ class JournalApp extends Application {
             this.weekly.tick()
             this.practice.syncToday(this.today)
             val practiceChanged = this.practice.tick()
-            if (!diaryChanged && !markerChanged && !practiceMarkerChanged && !topicChanged && !this.weekly.changed && !practiceChanged && !this.practice.changed) {
+            this.learning.syncToday(this.today)
+            this.learning.tick()
+            if (!diaryChanged && !markerChanged && !practiceMarkerChanged && !topicChanged && !this.weekly.changed && !practiceChanged && !this.practice.changed && !this.learning.changed) {
                 // Không có gì đổi: khỏi vẽ lại.
                 OsUi.skipRender()
                 return
@@ -476,6 +518,17 @@ class JournalApp extends Application {
             this.checkRollover()
             this.weekly.syncWeek(this.today)
             this.weekly.onResult(id, result, this.settings.reviewLanguage, this.nowLocalStr())
+            val week = this.weekly.reviewedWeek
+            val weekReview = this.weekly.s.writing.review
+            this.weekly.reviewedWeek = ""
+            if (week != "" && weekReview != null) {
+                this.learning.recordReview("week:" + week, this.today, weekReview)
+            }
+        } else if (id.startsWith("learn-")) {
+            this.checkRollover()
+            this.learning.syncToday(this.today)
+            this.learning.onResult(id, result)
+            if (id.startsWith("learn-grade:")) { OsAi.remainingAsync("review-remaining") }
         } else if (id.startsWith("practice-done-write:") || id.startsWith("practice-done-delete:")) {
             this.practiceDone.onResult(id, result)
         } else if (id.startsWith("practice-")) {
@@ -649,6 +702,7 @@ class JournalApp extends Application {
 
         this.today = newDate
         this.practice.syncToday(newDate)
+        this.learning.syncToday(newDate)
         this.calendarMonth = monthOfDate(newDate)
         this.dirty = false
         this.hasConflict = false
@@ -1655,6 +1709,7 @@ class JournalApp extends Application {
         }
 
         this.reviewErrors = setDateNote(this.reviewErrors, date, "")
+        this.learning.recordReview("entry:" + date, date, review)
         val isOpenToday = date == this.currentEntry.date
         if (isOpenToday) {
             val textChanged = this.currentEntry.text != snap.targetText || this.currentEntry.topic != snap.targetTopic
@@ -2059,8 +2114,12 @@ class JournalApp extends Application {
         ]
 
         val body: Widget = when (this.activeView) {
-            "weekly" -> buildWeeklyView(this.weekly, onSubmit = { self.submitWeekly() })
-            "practice" -> buildPracticeView(this.practice)
+            "weekly" -> buildWeeklyView(
+                this.weekly,
+                onSubmit = { self.submitWeekly() },
+                mistakeTools = { m -> buildMistakeTools(self.learning, "week:" + self.weekly.s.viewWeek, self.today, m) }
+            )
+            "practice" -> this.buildPracticeBody()
             "calendar" -> buildCalendarView(
                 this.today,
                 this.calendarMonth,
@@ -2096,7 +2155,8 @@ class JournalApp extends Application {
                         self.startReview(sel)
                     }
                 },
-                onSaveRetryReview = { self.retrySavePastReview() }
+                onSaveRetryReview = { self.retrySavePastReview() },
+                mistakeTools = { m -> buildMistakeTools(self.learning, "entry:" + self.selectedDate, self.selectedDate, m) }
             )
             "progress" -> buildProgressView(
                 this.today,
@@ -2174,7 +2234,8 @@ class JournalApp extends Application {
                 },
                 onUseCloud = { self.resolveUseCloud() },
                 onKeepLocal = { self.resolveKeepLocal() },
-                onRetryReview = { self.startReview(self.currentEntry) }
+                onRetryReview = { self.startReview(self.currentEntry) },
+                mistakeTools = { m -> buildMistakeTools(self.learning, "entry:" + self.today, self.today, m) }
             ))
         }
 
@@ -2194,7 +2255,7 @@ class JournalApp extends Application {
                     self.loadReminder()
                 }
                 if (id == "weekly") { self.weekly.openTab() }
-                if (id == "practice") { self.practice.openTab() }
+                if (id == "practice") { self.openPractice(self.practiceMode) }
             }
         )
         this.persistOpStates()

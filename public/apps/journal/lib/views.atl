@@ -18,7 +18,8 @@ fun buildReviewSection(
     canRetry: Bool,
     canSaveRetry: Bool,
     onRetry: () -> Void,
-    onSaveRetry: () -> Void
+    onSaveRetry: () -> Void,
+    mistakeTools: (ReviewMistake) -> Widget
 ): Widget {
     var nodes: Widget[] = []
 
@@ -97,7 +98,8 @@ fun buildReviewSection(
             mistakeItems.add(Column([
                 Text("Gốc: " + m.original),
                 Text("Sửa: " + m.corrected),
-                Muted(m.explanation)
+                Muted(m.explanation),
+                mistakeTools(m)
             ], gap = 2))
             if (i < review.mistakes.size() - 1) {
                 mistakeItems.add(Divider())
@@ -220,7 +222,8 @@ fun buildTodayView(
     onRetryRead: () -> Void,
     onUseCloud: () -> Void,
     onKeepLocal: () -> Void,
-    onRetryReview: () -> Void
+    onRetryReview: () -> Void,
+    mistakeTools: (ReviewMistake) -> Widget
 ): Widget {
     val words = countWords(entry.text)
     val minWords = clampMinWords(entry.minWords)
@@ -460,7 +463,8 @@ fun buildTodayView(
             isDone,
             false,
             onRetryReview,
-            { }
+            { },
+            mistakeTools
         ))
     }
 
@@ -493,7 +497,8 @@ fun buildCalendarView(
     onUsePastCloud: () -> Void,
     onKeepPastLocal: () -> Void,
     onRetryReview: () -> Void,
-    onSaveRetryReview: () -> Void
+    onSaveRetryReview: () -> Void,
+    mistakeTools: (ReviewMistake) -> Widget
 ): Widget {
     var events: String[] = []
     val first = firstEntryDate(indexItems)
@@ -686,7 +691,8 @@ fun buildCalendarView(
                     true,
                     selectedReviewPendingSave,
                     onRetryReview,
-                    onSaveRetryReview
+                    onSaveRetryReview,
+                    mistakeTools
                 ))
             }
         } else {

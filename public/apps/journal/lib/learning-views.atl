@@ -1,0 +1,194 @@
+@import("ui/forms")
+@import("ui/data")
+@import("ui/overlay")
+@import("shared/models")
+@import("lib/practice-core")
+@import("lib/learning-seed")
+@import("lib/learning-core")
+@import("lib/learning")
+
+fun buildLearningHint(desk: LearningDesk, onOpen: () -> Void): Widget[] {
+    if (desk.s.today == "" || desk.s.loadState != "ready" || desk.doneToday()) { return [] }
+    return [Card(title = "Đặt câu hôm nay", children = [
+        Row([
+            Muted("3 câu chọn theo lỗi bạn hay mắc", modifier = Modifier(fill = 1)),
+            Button(id = "learning.hint", label = "Đặt câu", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = onOpen)
+        ], gap = 8)
+    ])]
+}
+
+/** Nhãn kỹ năng và nút bỏ nhận xét sai, đặt dưới mỗi lỗi trong phần nhận xét. */
+fun buildMistakeTools(desk: LearningDesk, sourceId: String, date: String, m: ReviewMistake): Widget {
+    val ev = evidenceFromMistake(sourceId, date, m)
+    if (ev == null) { return Row([]) }
+    val label = Badge(learnSkillLabel(ev.skill), tone = Tone.INFO)
+    if (desk.isDismissed(ev.id)) {
+        return Row([label, Muted("Đã bỏ khỏi hồ sơ lỗi")], gap = 8)
+    }
+    return Row([
+        label,
+        Spacer(modifier = Modifier(fill = 1)),
+        Button(label = "Nhận xét này sai", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { desk.dismissEvidence(ev.id) })
+    ], gap = 8)
+}
+
+fun learnTaskText(kind: String): String {
+    return when (kind) {
+        "repair" -> "Câu này bạn từng viết sai. Viết lại cho đúng:"
+        "own" -> "Tự viết một câu thật về bạn:"
+        else -> "Viết câu này bằng tiếng Anh:"
+    }
+}
+
+fun buildLearningWrite(desk: LearningDesk, ses: LearnSession, onSubmit: () -> Void): Widget {
+    val grading = ses.phase == "grading"
+    val nodes: Widget[] = []
+    var i: Int = 0
+    while (i < ses.items.size()) {
+        val index = i
+        val item = ses.items[i]
+        nodes.add(Card(title = "Câu " + (i + 1).toString(), children = [
+            Muted(learnTaskText(item.kind)),
+            Text(item.prompt, modifier = Modifier(fontWeight = "semibold")),
+            TextArea(
+                id = "learning.answer." + i.toString(),
+                label = "Câu của bạn",
+                value = ses.answers[i],
+                rows = 2,
+                readOnly = grading,
+                onChange = { v -> desk.setAnswer(index, v) }
+            )
+        ]))
+        i = i + 1
+    }
+    if (desk.s.gradeError != "") {
+        nodes.add(Alert(tone = Tone.ERROR, title = "Chưa chấm được", message = desk.s.gradeError))
+    }
+    nodes.add(Row([
+        Muted("Chấm cả 3 câu dùng 1 lượt AI. Câu bỏ trống tính là chưa làm được.", modifier = Modifier(fill = 1)),
+        Button(
+            id = "learning.submit",
+            label = "Chấm bài",
+            tone = ButtonTone.PRIMARY,
+            loading = grading,
+            disabled = grading || !desk.hasAnswer(ses),
+            onClick = onSubmit
+        )
+    ], gap = 8))
+    return Column(nodes, gap = 12)
+}
+
+fun buildLearningResults(desk: LearningDesk, ses: LearnSession): Widget {
+    var passed: Int = 0
+    var counted: Int = 0
+    val cards: Widget[] = []
+    var i: Int = 0
+    while (i < ses.results.size()) {
+        val a = ses.results[i]
+        if (a.outcome != "neutral") { counted = counted + 1 }
+        if (a.outcome == "pass") { passed = passed + 1 }
+        val badge = when (a.outcome) {
+            "pass" -> Badge("Đúng", tone = Tone.INFO)
+            "fail" -> Badge("Chưa đúng", tone = Tone.ERROR)
+            else -> Badge("Không tính", tone = Tone.WARN)
+        }
+        val nodes: Widget[] = [
+            Row([Text(learnSkillLabel(a.skill), modifier = Modifier(fill = 1, fontWeight = "semibold")), badge], gap = 8),
+            Muted(a.prompt),
+            Text("Bạn viết: " + (if (a.answer == "") "(bỏ trống)" else a.answer))
+        ]
+        if (a.corrected != "" && a.corrected != a.answer) { nodes.add(Text("Nên viết: " + a.corrected)) }
+        if (a.note != "") { nodes.add(Text(a.note)) }
+        if (a.outcome == "fail") { nodes.add(Muted("Ghi nhớ: " + learnSkillTip(a.skill))) }
+        if (a.outcome != "neutral") {
+            nodes.add(Row([
+                Button(id = "learning.dispute." + i.toString(), label = "Chấm sai câu này", tone = ButtonTone.GHOST, size = ButtonSize.SM, onClick = { desk.disputeResult(a.id) })
+            ], gap = 8))
+        }
+        cards.add(Card(title = "Câu " + (i + 1).toString(), children = nodes))
+        i = i + 1
+    }
+    val all: Widget[] = [
+        Alert(
+            tone = Tone.INFO,
+            title = "Đúng " + passed.toString() + " / " + counted.toString() + " câu",
+            message = "Kỹ năng làm sai sẽ quay lại vào ngày mai bằng một câu khác. Làm đúng thì gặp lại sau 1, 3, 7, 14 rồi 30 ngày."
+        )
+    ]
+    for (c in cards) { all.add(c) }
+    all.add(Row([
+        Button(id = "learning.more", label = "Làm thêm 3 câu", tone = ButtonTone.SECONDARY, onClick = { desk.startSession() })
+    ], gap = 8))
+    return Column(all, gap = 12)
+}
+
+fun learnRateText(rate: LearnRate): String {
+    if (rate.total == 0) { return "chưa có" }
+    return (rate.correct * 100 / rate.total).toString() + "% (" + rate.correct.toString() + "/" + rate.total.toString() + ")"
+}
+
+fun buildLearningProfile(desk: LearningDesk): Widget {
+    val rows = learnSkillRows(desk.view, desk.s.today)
+    if (rows.size() == 0) {
+        return Card(title = "Lỗi bạn hay mắc", children = [
+            Muted("Chưa có lỗi nào được ghi nhận. Mỗi lần nhật ký hoặc bài viết tuần được nhận xét, lỗi sẽ tự xếp vào đây. Trong lúc chờ, câu hỏi lấy từ lỗi người Việt hay mắc.")
+        ])
+    }
+    val nodes: Widget[] = []
+    var i: Int = 0
+    while (i < rows.size() && i < 8) {
+        val r = rows[i]
+        val track = findLearnTrack(desk.view, r.skill)
+        if (i > 0) { nodes.add(Divider()) }
+        val detail: Widget[] = [
+            Row([
+                Text(learnSkillLabel(r.skill), modifier = Modifier(fill = 1, fontWeight = "semibold")),
+                Badge(if (r.weak) "Hay sai · " + r.count.toString() + " lỗi" else r.count.toString() + " lỗi", tone = if (r.weak) Tone.WARN else Tone.INFO)
+            ], gap = 8),
+            Text(r.latest.original + " → " + r.latest.corrected),
+            Muted(learnSkillTip(r.skill))
+        ]
+        if (track != null) {
+            val isDue = compareDates(track.due, desk.s.today) <= 0
+            detail.add(Muted(if (isDue) "Đang chờ luyện" else "Ôn lại: " + formatDisplayDate(track.due)))
+        }
+        nodes.add(Column(detail, gap = 4))
+        i = i + 1
+    }
+    return Card(title = "Lỗi bạn hay mắc", subtitle = "30 ngày gần đây. Hay sai: từ 3 lỗi trong ít nhất 2 ngày.", children = nodes)
+}
+
+fun buildLearningProgress(desk: LearningDesk): Widget {
+    val recent = learnNewSentenceRate(desk.view, 0, 20)
+    val before = learnNewSentenceRate(desk.view, 20, 20)
+    return Card(title = "Tiến bộ", subtitle = "Chỉ tính câu mới, không tính câu sửa lại", children = [
+        Text("20 câu gần nhất: " + learnRateText(recent)),
+        Text("20 câu trước đó: " + learnRateText(before)),
+        Text("Còn nhớ sau ít nhất 7 ngày: " + learnRateText(learnRetentionRate(desk.view)))
+    ])
+}
+
+fun buildLearningView(desk: LearningDesk, onSubmit: () -> Void): Widget {
+    val nodes: Widget[] = [
+        Title("Đặt câu", level = 1),
+        Muted("Mỗi ngày 3 câu, chọn theo lỗi bạn hay mắc.")
+    ]
+    if (desk.s.loadState == "error") {
+        nodes.add(Alert(tone = Tone.WARN, title = "Chưa tải được hồ sơ lỗi", message = "Đang dùng bản lưu trên máy. Mở lại mục này để thử lại."))
+    } else if (desk.s.flushError != "") {
+        nodes.add(Alert(tone = Tone.WARN, title = "Chưa đồng bộ", message = desk.s.flushError))
+    }
+    val ses = desk.session
+    if (ses != null) {
+        nodes.add(if (ses.phase == "done") buildLearningResults(desk, ses) else buildLearningWrite(desk, ses, onSubmit))
+    } else if (desk.s.loadState == "loading") {
+        nodes.add(Card(title = "Đang chọn câu", children = [Skeleton(variant = "text", lines = 4)]))
+    } else if (desk.doneToday()) {
+        nodes.add(Card(title = "Hôm nay bạn đã đặt câu xong", children = [
+            Row([Button(id = "learning.more", label = "Làm thêm 3 câu", tone = ButtonTone.SECONDARY, onClick = { desk.startSession() })], gap = 8)
+        ]))
+    }
+    nodes.add(buildLearningProfile(desk))
+    nodes.add(buildLearningProgress(desk))
+    return Column(nodes, gap = 12)
+}

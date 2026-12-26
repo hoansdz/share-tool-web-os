@@ -1,0 +1,120 @@
+/** 18 kỹ năng viết câu, mẹo ngắn và câu mẫu soạn sẵn cho lỗi người Việt hay mắc. */
+@json
+class LearnSeed(
+    val vi: String,
+    val en: String
+)
+
+/** Xếp theo thứ tự nên thử trước khi chưa có lỗi nào được ghi nhận. */
+fun learnSkillIds(): String[] {
+    return ["tense", "articles", "agreement", "connectors", "number", "verb_form", "preposition", "copula", "clauses", "word_order", "aspect", "collocation", "word_form", "conditionals", "comparison", "word_choice", "pronoun", "sentence_boundary"]
+}
+
+fun learnSkillLabel(skill: String): String {
+    return when (skill) {
+        "articles" -> "Mạo từ (a / an / the)"
+        "number" -> "Số ít, số nhiều"
+        "agreement" -> "Hòa hợp chủ ngữ và động từ"
+        "copula" -> "Động từ to be"
+        "tense" -> "Thì của động từ"
+        "aspect" -> "Hoàn thành và tiếp diễn"
+        "verb_form" -> "Dạng động từ (to V, V-ing)"
+        "preposition" -> "Giới từ"
+        "word_form" -> "Từ loại"
+        "word_order" -> "Trật tự từ"
+        "pronoun" -> "Đại từ"
+        "clauses" -> "Mệnh đề quan hệ và mệnh đề danh từ"
+        "conditionals" -> "Câu điều kiện"
+        "connectors" -> "Từ nối"
+        "comparison" -> "So sánh"
+        "collocation" -> "Cụm từ đi với nhau"
+        "word_choice" -> "Chọn từ"
+        "sentence_boundary" -> "Ngắt câu"
+        else -> ""
+    }
+}
+
+fun learnSkillTip(skill: String): String {
+    return when (skill) {
+        "articles" -> "Danh từ đếm được số ít luôn cần a, an hoặc the. Nhắc lần đầu dùng a/an, nhắc lại dùng the."
+        "number" -> "Danh từ đếm được số nhiều cần -s; advice, information, homework, furniture không đếm được nên không thêm -s."
+        "agreement" -> "He, she, it, everyone, one of... đi với động từ số ít: thêm -s ở hiện tại."
+        "copula" -> "Tính từ và danh từ làm vị ngữ cần be; động từ thường thì không thêm be (I agree, không phải I am agree)."
+        "tense" -> "Chuyện đã xong ở thời điểm rõ ràng dùng quá khứ đơn; sau when/if nói về tương lai dùng hiện tại đơn."
+        "aspect" -> "Việc bắt đầu trước đây và còn tiếp diễn dùng have/has + phân từ; có mốc như two days ago thì dùng quá khứ đơn."
+        "verb_form" -> "want, decide + to V; enjoy, avoid và giới từ + V-ing; make, let + V nguyên thể."
+        "preposition" -> "at + giờ, on + ngày, in + tháng/năm; discuss đi thẳng với tân ngữ, không có about."
+        "word_form" -> "Bổ nghĩa cho động từ dùng trạng từ; -ing tả sự vật, -ed tả cảm xúc của người."
+        "word_order" -> "Tính từ đứng trước danh từ; câu hỏi nằm trong câu khác thì không đảo động từ."
+        "pronoun" -> "Chọn đúng he/she/they và his/her/their; mine, hers đứng một mình không kèm danh từ."
+        "clauses" -> "Dùng who/which/that để nối; đã có that thì không lặp lại it."
+        "conditionals" -> "Có thể xảy ra: if + hiện tại, will. Không thật ở hiện tại: if + quá khứ, would. Đã qua: if + had, would have."
+        "connectors" -> "Although không đi cùng but; because không đi cùng so; because of + danh từ, because + câu."
+        "comparison" -> "Tính từ ngắn + -er (không thêm more); khác biệt lớn dùng much; hơn nhất cần the."
+        "collocation" -> "Nhớ cả cụm: do homework, make a mistake, heavy rain, take a taxi."
+        "word_choice" -> "Một từ tiếng Việt có thể ứng với nhiều từ tiếng Anh: say/tell, borrow/lend, see/watch/look."
+        "sentence_boundary" -> "Hai câu trọn vẹn không nối bằng dấu phẩy: dùng dấu chấm, chấm phẩy hoặc từ nối."
+        else -> ""
+    }
+}
+
+/** Tình huống để tự viết một câu thật về mình. */
+fun learnOwnPrompt(skill: String): String {
+    return when (skill) {
+        "articles" -> "Kể về một món đồ bạn mới mua: nó là gì, rồi nói thêm một điều về món đồ đó."
+        "number" -> "Kể những thứ đang có trên bàn của bạn, có số lượng."
+        "agreement" -> "Kể một thói quen mỗi ngày của một người trong gia đình bạn."
+        "copula" -> "Tả tâm trạng của bạn hôm nay và lý do."
+        "tense" -> "Kể một việc bạn đã làm cuối tuần trước."
+        "aspect" -> "Nói về một việc bạn đã làm được nhiều năm và bây giờ vẫn làm."
+        "verb_form" -> "Nói về một việc bạn đã quyết định làm và một việc bạn muốn tránh."
+        "preposition" -> "Nói bạn gặp ai, ở đâu và vào lúc nào trong tuần này."
+        "word_form" -> "Nói một người bạn biết làm việc gì đó như thế nào (nhanh, cẩn thận, tệ...)."
+        "word_order" -> "Nói về một điều bạn không biết và muốn hỏi ai đó (I don't know why / where / how...)."
+        "pronoun" -> "Kể về một người bạn và gia đình của người đó."
+        "clauses" -> "Tả một người hoặc một nơi bằng một câu có who, which hoặc that."
+        "conditionals" -> "Nói điều bạn sẽ làm nếu được nghỉ một tháng, dù chuyện đó khó xảy ra."
+        "connectors" -> "Nói về một việc bạn vẫn làm dù không thuận lợi."
+        "comparison" -> "So sánh hai nơi bạn từng sống hoặc từng đến."
+        "collocation" -> "Nói về một quyết định bạn vừa đưa ra hoặc một lỗi bạn từng mắc."
+        "word_choice" -> "Kể lại một điều ai đó đã nói với bạn hôm nay."
+        "sentence_boundary" -> "Kể hai việc xảy ra liên tiếp hôm nay, mỗi việc là một câu trọn vẹn hoặc nối bằng từ nối."
+        else -> ""
+    }
+}
+
+fun learnSeeds(skill: String): Array<LearnSeed> {
+    return when (skill) {
+        "articles" -> [LearnSeed("Anh trai tôi là kỹ sư ở một công ty lớn.", "My older brother is an engineer at a big company."), LearnSeed("Hôm qua tôi mua một cuốn sách. Cuốn sách đó rất hay.", "I bought a book yesterday. The book is very good."), LearnSeed("Tôi thích cà phê, nhưng cà phê ở quán này quá đắng.", "I like coffee, but the coffee at this café is too bitter.")]
+        "number" -> [LearnSeed("Tôi có ba người bạn thân và hai con mèo.", "I have three close friends and two cats."), LearnSeed("Cô ấy cho tôi nhiều lời khuyên hữu ích về công việc.", "She gave me a lot of useful advice about work."), LearnSeed("Tôi cần thêm thông tin về khóa học này.", "I need more information about this course.")]
+        "agreement" -> [LearnSeed("Mẹ tôi thức dậy sớm và nấu bữa sáng mỗi ngày.", "My mother gets up early and cooks breakfast every day."), LearnSeed("Mọi người trong văn phòng tôi đều biết tin đó.", "Everyone in my office knows the news."), LearnSeed("Một trong những đồng nghiệp của tôi sống gần đây.", "One of my colleagues lives near here.")]
+        "copula" -> [LearnSeed("Căn phòng này nhỏ nhưng rất sạch.", "This room is small but very clean."), LearnSeed("Tôi đồng ý với bạn về chuyện này.", "I agree with you about this."), LearnSeed("Hôm nay tôi mệt vì tối qua tôi ngủ muộn.", "I am tired today because I went to bed late last night.")]
+        "tense" -> [LearnSeed("Tuần trước chúng tôi đi Đà Nẵng và ăn rất nhiều hải sản.", "Last week we went to Da Nang and ate a lot of seafood."), LearnSeed("Khi tôi còn nhỏ, tôi sống với ông bà.", "When I was a child, I lived with my grandparents."), LearnSeed("Ngày mai tôi sẽ gọi cho bạn khi tôi về đến nhà.", "I will call you tomorrow when I get home.")]
+        "aspect" -> [LearnSeed("Tôi sống ở Hà Nội được năm năm rồi và bây giờ vẫn ở đây.", "I have lived in Hanoi for five years, and I still live here."), LearnSeed("Tôi đã gặp anh ấy hai ngày trước.", "I met him two days ago."), LearnSeed("Em gái tôi đang học bài nên tôi phải giữ yên lặng.", "My younger sister is studying, so I have to keep quiet.")]
+        "verb_form" -> [LearnSeed("Cô ấy thích đọc sách trước khi đi ngủ.", "She enjoys reading before going to bed."), LearnSeed("Sếp bắt chúng tôi làm lại bản báo cáo.", "Our boss made us redo the report."), LearnSeed("Tôi quyết định học nấu ăn thay vì gọi đồ ăn.", "I decided to learn to cook instead of ordering food.")]
+        "preposition" -> [LearnSeed("Cuộc họp bắt đầu lúc chín giờ sáng thứ Hai.", "The meeting starts at nine o'clock on Monday morning."), LearnSeed("Hôm qua chúng tôi đã thảo luận về kế hoạch này.", "We discussed this plan yesterday."), LearnSeed("Tôi đến sân bay trễ ba mươi phút.", "I arrived at the airport thirty minutes late.")]
+        "word_form" -> [LearnSeed("Anh ấy nói tiếng Anh rất trôi chảy.", "He speaks English very fluently."), LearnSeed("Bộ phim nhàm chán nên tôi thấy chán.", "The film was boring, so I was bored."), LearnSeed("Sự thành công của dự án phụ thuộc vào cả nhóm.", "The success of the project depends on the whole team.")]
+        "word_order" -> [LearnSeed("Tôi không biết cô ấy sống ở đâu.", "I don't know where she lives."), LearnSeed("Tôi rất thích chiếc xe màu đỏ của anh ấy.", "I like his red car very much."), LearnSeed("Tôi luôn uống một cốc nước vào buổi sáng.", "I always drink a glass of water in the morning.")]
+        "pronoun" -> [LearnSeed("Bố mẹ tôi đã bán nhà của họ và chuyển về quê.", "My parents sold their house and moved to the countryside."), LearnSeed("Cuốn sổ này là của tôi, còn cuốn kia là của cô ấy.", "This notebook is mine, and that one is hers."), LearnSeed("Chị tôi rất bận, nên tôi giúp chị ấy trông con.", "My sister is very busy, so I help her look after her children.")]
+        "clauses" -> [LearnSeed("Cuốn sách mà tôi mua hôm qua rất thú vị.", "The book that I bought yesterday is very interesting."), LearnSeed("Người phụ nữ dạy tôi tiếng Anh đến từ Canada.", "The woman who teaches me English is from Canada."), LearnSeed("Điều làm tôi lo lắng là thời hạn quá gần.", "What worries me is that the deadline is so close.")]
+        "conditionals" -> [LearnSeed("Nếu ngày mai trời mưa, chúng tôi sẽ ở nhà.", "If it rains tomorrow, we will stay at home."), LearnSeed("Nếu tôi có nhiều thời gian hơn, tôi sẽ học thêm một ngôn ngữ nữa (nhưng tôi không có).", "If I had more time, I would learn another language."), LearnSeed("Nếu hôm qua tôi dậy sớm, tôi đã không lỡ chuyến xe buýt.", "If I had got up early yesterday, I would not have missed the bus.")]
+        "connectors" -> [LearnSeed("Mặc dù trời lạnh, anh ấy vẫn đi bơi.", "Although it was cold, he still went swimming."), LearnSeed("Tôi ở nhà vì thời tiết xấu.", "I stayed at home because of the bad weather."), LearnSeed("Vì tắc đường nên tôi đến muộn.", "Because there was a traffic jam, I arrived late.")]
+        "comparison" -> [LearnSeed("Điện thoại này rẻ hơn điện thoại cũ của tôi.", "This phone is cheaper than my old one."), LearnSeed("Đây là bữa ăn ngon nhất tôi từng ăn.", "This is the best meal I have ever had."), LearnSeed("Học nói khó hơn học đọc nhiều.", "Learning to speak is much harder than learning to read.")]
+        "collocation" -> [LearnSeed("Cô ấy mắc một lỗi lớn trong bản báo cáo.", "She made a big mistake in the report."), LearnSeed("Tôi thường làm bài tập về nhà sau bữa tối.", "I usually do my homework after dinner."), LearnSeed("Hôm qua trời mưa to nên tôi bắt taxi.", "It rained heavily yesterday, so I took a taxi.")]
+        "word_choice" -> [LearnSeed("Bạn có thể cho tôi mượn cây bút không?", "Could you lend me a pen?"), LearnSeed("Anh ấy nói với tôi rằng anh ấy sẽ nghỉ việc.", "He told me that he would quit his job."), LearnSeed("Tối qua tôi xem một bộ phim và nghe nhạc.", "Last night I watched a film and listened to music.")]
+        "sentence_boundary" -> [LearnSeed("Tôi rất đói. Tuy nhiên, trong nhà không còn gì để ăn.", "I was very hungry. However, there was nothing left to eat at home."), LearnSeed("Tôi dậy muộn, vì vậy tôi không kịp ăn sáng.", "I got up late, so I had no time for breakfast."), LearnSeed("Chúng tôi không đi biển vì trời có bão.", "We didn't go to the beach because there was a storm.")]
+        else -> []
+    }
+}
+
+fun isLearnSkill(skill: String): Bool {
+    return learnSkillLabel(skill) != ""
+}
+
+/** Danh sách mã kỹ năng chèn vào lời nhắc chấm bài. */
+fun learnSkillPromptList(): String {
+    return "articles, number, agreement (subject-verb), copula (missing or extra be), tense, aspect (perfect or progressive), " +
+        "verb_form (infinitive, -ing, bare verb), preposition, word_form (part of speech), word_order, pronoun, " +
+        "clauses (relative or noun clauses), conditionals, connectors, comparison, collocation, word_choice, " +
+        "sentence_boundary (run-on, comma splice, fragment)"
+}

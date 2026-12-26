@@ -428,7 +428,7 @@ fun buildPracticeView(desk: PracticeDesk): Widget {
 
     val progress = desk.effectiveProgress()
     val nodes: Widget[] = [
-        Title("Luyện tập", level = 1)
+        Title("Luyện TOEIC", level = 1)
     ]
 
     if (desk.s.hasResume) {

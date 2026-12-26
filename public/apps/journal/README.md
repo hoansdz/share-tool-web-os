@@ -17,6 +17,10 @@
 - `lib/practice-starter.atl` — bộ đề có sẵn (Part 5/6/7) chỉ dựng khi cần.
 - `lib/practice-core.atl` — hàm thuần cho áp dụng sự kiện tiến độ, lịch ôn câu sai (+1/+3/+7/loại), chọn câu theo dạng, tốc độ đọc lướt và thống kê 20 câu gần nhất theo dạng.
 - `lib/practice.atl` (`PracticeDesk`) — quản lý lượt luyện tập, lưu phiên trong `OsData` (`practice-session.json`), hàng đợi đồng bộ (`practice-pending.json`), ghi `practice/state.json` an toàn (không ghi đè khi tệp lỗi), hẹn giờ lướt Part 7, nhờ AI soạn thêm và bật/tắt lịch tự động.
+- `lib/learning-seed.atl` — 18 mã kỹ năng viết câu, nhãn, mẹo và câu mẫu soạn sẵn. Thêm kỹ năng mới thì sửa đủ các hàm trong tệp này.
+- `lib/learning-core.atl` — hàm thuần: lấy lỗi từ nhận xét, áp dụng sự kiện, lịch ôn, chọn 3 câu, lời nhắc chấm và đọc kết quả chấm.
+- `lib/learning.atl` (`LearningDesk`) — lượt đặt câu đang làm, hàng đợi sự kiện và ghi `learning/state.json`.
+- `lib/learning-views.atl` — màn hình **Đặt câu**, thẻ nhắc ở **Hôm nay** và nhãn kỹ năng dưới mỗi lỗi.
 - `lib/practice-views.atl` — màn hình **Luyện tập** và lời nhắc trên màn hình **Hôm nay**.
 - `lib/topic-inbox.atl` (`TopicInbox`) — đọc chủ đề chia sẻ từ Trợ lý qua `OsCloud.readSharedAsync("topic-read", "assistant", "shared/journal-topic.json")`, kiểm tra ngày/ID đã xử lý trong `OsData` (`topic-inbox.json`), điền vào ô chủ đề trống hoặc hỏi xác nhận khi đã có chủ đề khác.
 - `lib/clock.atl` — phân tích độ lệch giờ máy chủ từ kết quả `OsCloud.listAsync("")` sau khi ghi `clock.txt`; giữ độ lệch giờ gần nhất nếu mất kết nối; hàm `prevDateStr`.
@@ -45,6 +49,19 @@ Nút **Viết trong Editor** gọi `OsIntent.editText("write:<ngày>", ...)`; ô
 - Số từ tối thiểu và chủ đề yêu thích lưu ở `lesson-settings.json`, áp dụng từ bài kế tiếp.
 - Khoảng hai lượt AI mỗi tuần (soạn và chấm).
 
+## Đặt câu
+
+Mục **Luyện tập** có hai phần: **Đặt câu** (tự viết câu, mặc định) và **TOEIC** (câu trắc nghiệm).
+
+- Khi nhận xét nhật ký hoặc bài viết tuần, AI gắn cho mỗi lỗi một mã kỹ năng (`skill`), không tốn thêm lượt gọi. Mã lạ bị bỏ, nhận xét cũ không có mã thì không đưa vào hồ sơ.
+- Mỗi ngày 3 câu của 3 kỹ năng khác nhau: đến hạn và hay sai trước, rồi kỹ năng chưa thử. Nhiều nhất một câu là sửa lại câu từng viết sai, còn lại phải viết câu mới. Chưa có lỗi nào thì dùng câu mẫu soạn sẵn.
+- Hay sai nghĩa là từ 3 lỗi trong ít nhất 2 ngày, tính trong 30 ngày gần đây.
+- Chấm cả 3 câu bằng một lượt AI riêng tư trong app. Đúng nghĩa và đúng kỹ năng mới tính là đúng; AI không chắc thì không tính.
+- Đúng câu mới thì gặp lại sau 1, 3, 7, 14, 30 ngày, mỗi lần một câu khác. Sai thì gặp lại hôm sau. Sửa đúng câu cũ chưa được lên bậc.
+- **Nhận xét này sai** bỏ lỗi khỏi hồ sơ và chấm lại cũng không đưa trở lại. **Chấm sai câu này** hoàn lại lịch ôn của câu đó.
+- Nhận xét lại cùng một bài thì thay lỗi cũ của bài đó, không cộng dồn.
+- Mọi thay đổi là sự kiện có mã riêng: ghi vào hàng đợi trên máy trước, rồi đọc bản mới nhất trên đám mây, áp dụng và ghi lại. Tệp trên đám mây không đọc được thì không bao giờ ghi đè.
+
 ## Nhắc viết mỗi ngày
 
 Trong mục **Cài đặt**, thẻ **Nhắc viết mỗi ngày** đọc và lưu trạng thái trực tiếp trên máy chủ Scheduler (không lưu trong `settings.json`):
@@ -65,6 +82,8 @@ Trong mục **Cài đặt**, thẻ **Nhắc viết mỗi ngày** đọc và lưu
 - `shared/practice-done/<YYYY-MM>/<DD>.txt` (dấu đã luyện tập hôm nay trên `OsCloud`, nội dung `"1"`).
 - `practice/sets/<YYYY-MM-DD>-<kind>-<n>.json` (bộ đề luyện tập do lịch ghi, app chỉ đọc).
 - `practice/state.json` (tiến độ luyện tập, chỉ app ghi).
+- `learning/state.json` (lỗi theo kỹ năng, lịch ôn và 150 câu đã chấm gần nhất, chỉ app ghi).
+- `learning-session.json`, `learning-pending.json`, `learning-cache.json` (câu đang viết, hàng đợi sự kiện và bản đệm hồ sơ trong `OsData`).
 - `practice-session.json`, `practice-pending.json`, `practice-progress.json` (lưu phiên, hàng đợi sự kiện và bản đệm tiến độ trong `OsData`).
 - `topic-inbox.json` (danh sách ID chủ đề Trợ lý đã xử lý trong `OsData`).
 - `practiceDaily` và `weeklyLesson` có quyền `ai.public`: lời nhắc không được chứa câu hay lỗi lấy từ nhật ký. Nhận xét nhật ký và chấm bài chạy trong app nên luôn là nội dung riêng tư.

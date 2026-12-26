@@ -1,12 +1,13 @@
 {
   "id": "journal",
   "name": "Nhật ký",
-  "version": "1.7.3",
+  "version": "1.8.0",
   "author": { "name": "WebOS Admin", "id": "a41439fe-3096-402b-873b-6c577daf454c" },
   "engine": "autolang",
   "entry": "main.atl",
   "modules": [
     "shared/models.atl",
+    "lib/learning-seed.atl",
     "lib/clock.atl",
     "lib/store.atl",
     "lib/review.atl",
@@ -19,6 +20,9 @@
     "lib/practice-core.atl",
     "lib/practice.atl",
     "lib/practice-views.atl",
+    "lib/learning-core.atl",
+    "lib/learning.atl",
+    "lib/learning-views.atl",
     "lib/done-marker.atl",
     "lib/topic-inbox.atl"
   ],

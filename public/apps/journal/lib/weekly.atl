@@ -136,7 +136,7 @@ fun buildWeeklyReviewPrompt(lesson: WeeklyLesson, text: String, language: String
     val prompt = "Review this weekly writing and return JSON with fields: " +
         "score (number 0 to 9 in 0.5 steps, reference scale like IELTS writing), " +
         "summary (string, 2-4 sentences, say whether the writing answers the task), " +
-        "mistakes (array of {original, corrected, explanation}, at most 8, most important first), " +
+        "mistakes (array of {original, corrected, explanation, skill}, at most 8, most important first; " + mistakeSkillRule() + "), " +
         "style (array of {original, better, reason}, at most 5), " +
         "rewritten (string, an improved version that keeps the writer's ideas), " +
         "structuresUsed (array of strings), " +
@@ -210,6 +210,8 @@ fun findLessonUse(items: Array<LessonUse>, id: String): LessonUse? {
 class WeeklyDesk {
     var s: WeeklyState = emptyWeeklyState()
     var changed: Bool = true
+    /** Tuần vừa có nhận xét mới, main.atl lấy ra để đưa vào hồ sơ lỗi. */
+    var reviewedWeek: String = ""
 
     constructor() { }
 
@@ -589,6 +591,7 @@ class WeeklyDesk {
             return
         }
         this.s.writing.review = review
+        this.reviewedWeek = week
         this.s.writing.lessonUse = parseLessonUse(result.text, lesson, this.s.writing.text)
         this.startSave("review")
         Os.notify("Đã có nhận xét cho bài viết tuần.", Tone.INFO)

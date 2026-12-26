@@ -48,6 +48,7 @@ describe("Luyện tập (journal)", () => {
     const h = createJournalHarness({ serverClockUtc: utcIso, ...options });
     await h.boot();
     await h.dispatch("click", "journal.nav", "practice");
+    await h.dispatch("change", "practice.mode", "TOEIC");
     return h;
   };
   type Harness = Awaited<ReturnType<typeof openPractice>>;

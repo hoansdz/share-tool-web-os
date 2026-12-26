@@ -82,7 +82,7 @@ describe("Nhật ký (journal) Autolang app", () => {
     expect(finalEntry.status).toBe("done");
     expect(finalEntry.review.score).toBe(7);
     expect(finalEntry.review.summary).toBe("Bài viết rõ ràng.");
-    expect(finalEntry.review.mistakes[0]).toEqual({ original: "a", corrected: "", explanation: "" });
+    expect(finalEntry.review.mistakes[0]).toEqual({ original: "a", corrected: "", explanation: "", skill: null });
     expect(finalEntry.review.style).toEqual([]);
     expect(finalEntry.review.synonyms).toEqual([]);
     h.dispose();

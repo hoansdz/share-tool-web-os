@@ -4,7 +4,8 @@
 class ReviewMistake(
     val original: String,
     val corrected: String,
-    val explanation: String
+    val explanation: String,
+    val skill: String? = null
 )
 
 @json
@@ -42,7 +43,8 @@ class Review(
 class RawMistake(
     val original: String? = null,
     val corrected: String? = null,
-    val explanation: String? = null
+    val explanation: String? = null,
+    val skill: String? = null
 )
 
 @json
