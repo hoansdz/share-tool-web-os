@@ -1,9 +1,16 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ACompiler } from "autolang-compiler";
 import { checkAutolangSyntaxAndTypes } from "@/apps/native/studio/autolang-check";
 import { parseProjectBundle } from "@/apps/native/studio/studio-project-bundle";
 import { buildProjectSchedules } from "@/runtime/autolang/scheduler";
+import { generateServerSdkForSchedule } from "./codegen";
+import { OS_CACHE_SERVER_SDK_SOURCE } from "./sdk/server/os-cache";
+import { OS_HTTP_SERVER_SDK_SOURCE } from "./sdk/server/os-http";
+import { OS_TASK_SERVER_SDK_SOURCE, createServerTaskNativeMethods } from "./sdk/server/os-task";
+import { OS_CLOUD_SDK_SOURCE, createCloudNativeBindings } from "./sdk/shared/os-cloud";
+import { OS_NOTIFY_SDK_SOURCE } from "./sdk/shared/os-notify";
 import { parseManifest } from "@/runtime/contracts/manifest";
 import type { HostAPI } from "@/runtime/contracts/host-api";
 import { validateUiJson, validateUiSchema } from "@/runtime/contracts/ui";
@@ -27,6 +34,124 @@ function loadUptimeMonitorFiles(): Record<string, string> {
   walk(root);
   return files;
 }
+
+// Written by versions before the history policy existed.
+const OLD_SETTINGS = {
+  notifyOnDegraded: true, cooldownMinutes: 5, rawRetentionDays: 7, hourlyRetentionDays: 30, dailyRetentionDays: 365,
+  incidentRetentionDays: 90, healthEndpointUrl: "https://example.com/health", lastCleanupAt: 0,
+};
+
+async function runCheckMonitor(cloud: Map<string, string>, statusCodes: number[]) {
+  const files = loadUptimeMonitorFiles();
+  const build = await buildProjectSchedules(files);
+  const entry = build.discovery.schedules.find((s) => s.name === "checkMonitor")!;
+  const compiler = await ACompiler.create({
+    limits: { maxOpcodeCount: 5_000_000, maxMemoryBytes: 64 * 1024 * 1024, enableGC: true },
+    libraries: { file: { enabled: false }, http: { enabled: false } },
+  });
+  const errors: string[] = [];
+  compiler.setOnError((err: string) => errors.push(err));
+  compiler.setOnWarning(null);
+  let requests = 0;
+  let output = "";
+  const notifications: string[] = [];
+  const natives = createServerTaskNativeMethods({
+    getId: () => "task-1", getName: () => "uptime-m1", getRunId: () => "run-new", log: () => undefined,
+    setMessage: () => undefined, setProgress: () => undefined, isCancelled: () => false, fail: () => undefined,
+    getCheckpoint: () => "", setCheckpoint: () => undefined,
+    getInputJson: () => JSON.stringify({
+      monitorId: "m1", url: "https://example.com", method: "GET", timeoutSeconds: 10, retryCount: 2,
+      expectedStatusMin: 200, expectedStatusMax: 299, slowThresholdMs: 3000, monitorName: "API", testOnly: false,
+    }),
+    setOutputJson: (json) => { output = json; },
+  });
+  const bridge = {
+    readText: (p: string) => {
+      const text = cloud.get(p);
+      if (text === undefined) throw new Error("FILE_NOT_FOUND: " + p);
+      return text;
+    },
+    writeText: (p: string, text: string) => { cloud.set(p, text); return true; },
+    exists: (p: string) => cloud.has(p),
+  } as unknown as HostAPI["cloud"];
+  compiler.registerBuiltInLibrary("os_task_sdk", OS_TASK_SERVER_SDK_SOURCE, { autoImport: true }, natives);
+  compiler.registerBuiltInLibrary("__scheduler_server_checkMonitor", generateServerSdkForSchedule(entry).source, { autoImport: true });
+  compiler.registerBuiltInLibrary("os_cloud_sdk", OS_CLOUD_SDK_SOURCE, { autoImport: true }, createCloudNativeBindings(bridge));
+  compiler.registerBuiltInLibrary("os_cache_sdk", OS_CACHE_SERVER_SDK_SOURCE, { autoImport: true }, {
+    __cache_set: () => true, __cache_get: () => "", __cache_has: () => false, __cache_remove: () => true,
+    __cache_clear: () => true, __cache_keys: () => "[]", __cache_ttl: () => 0, __cache_get_usage: () => 0,
+    __cache_get_quota: () => 0,
+  });
+  compiler.registerBuiltInLibrary("os_http_sdk", OS_HTTP_SERVER_SDK_SOURCE, { autoImport: true }, {
+    __http_get_text: () => '',
+    __http_request: () => {
+      const statusCode = statusCodes[Math.min(requests, statusCodes.length - 1)];
+      requests += 1;
+      return JSON.stringify({
+        ok: statusCode < 400, statusCode, statusText: "", durationMs: 40, finalUrl: "", contentType: "", errorType: "", error: "",
+      });
+    },
+  });
+  compiler.registerBuiltInLibrary("os/notify", OS_NOTIFY_SDK_SOURCE, { autoImport: false }, {
+    __notify_send: (title: unknown) => { notifications.push(String(title)); return true; },
+  });
+  for (const path of ["shared/models", "shared/formatting", "shared/statistics", "schedule/libs/HttpChecker", "schedule/libs/IncidentManager"]) {
+    compiler.registerBuiltInLibrary(path, files[`${path}.atl`], { autoImport: false });
+  }
+  try {
+    const compiled = await compiler.compile(entry.sourcePath, entry.source);
+    expect(compiled && !compiler.hasCompilerError(), errors.join("\n")).toBe(true);
+    await compiler.run();
+    expect(compiler.hasException() ? compiler.getException()?.message : "").toBe("");
+  } finally {
+    compiler.dispose();
+  }
+  return { requests, output: JSON.parse(output), notifications };
+}
+
+describe("checkMonitor schedule history policy", () => {
+  const CHECKS = "uptime/checks/m1.json";
+  const POLICY = "uptime/settings.json";
+  const stored = (count: number) => JSON.stringify(Array.from({ length: count }, (_, i) => ({
+    monitorId: "m1", runId: `run-${i}`, timestamp: 1000 + i, status: "UP", httpStatus: 200, durationMs: 50,
+    attempts: 1, errorType: "", errorMessage: "",
+  })));
+  const runIds = (cloud: Map<string, string>) =>
+    (JSON.parse(cloud.get(CHECKS)!) as Array<{ runId: string }>).map((row) => row.runId);
+
+  it.each([
+    ["no policy file", undefined, 500, 500],
+    ["an unreadable policy", "{hỏng", 500, 500],
+    ["a limit of 50", '{"saveChecks":true,"maxChecks":50}', 500, 50],
+    ["the largest limit", '{"saveChecks":true,"maxChecks":1000}', 1000, 1000],
+  ])("keeps the newest checks with %s", async (_name, policy, before, after) => {
+    const cloud = new Map([[CHECKS, stored(before)]]);
+    if (policy) cloud.set(POLICY, policy);
+    await runCheckMonitor(cloud, [200]);
+    const ids = runIds(cloud);
+    expect(ids).toHaveLength(after);
+    expect(ids.at(-1)).toBe("run-new");
+    expect(ids[0]).toBe(`run-${before + 1 - after}`);
+  }, 30000);
+
+  it("still retries, opens an incident and notifies when checks are not saved", async () => {
+    const cloud = new Map([[CHECKS, stored(3)], [POLICY, '{"saveChecks":false,"maxChecks":500}']]);
+    const run = await runCheckMonitor(cloud, [500]);
+    expect(run.requests).toBe(3);
+    expect(run.output.status).toBe("DOWN");
+    expect(run.notifications).toHaveLength(1);
+    expect(JSON.parse(cloud.get("uptime/incidents.json")!)).toHaveLength(1);
+    expect(cloud.has("uptime/status/m1.json")).toBe(true);
+    expect(runIds(cloud)).toEqual(["run-0", "run-1", "run-2"]);
+  }, 30000);
+
+  it("stops retrying once an attempt succeeds", async () => {
+    const run = await runCheckMonitor(new Map(), [500, 200]);
+    expect(run.requests).toBe(2);
+    expect(run.output).toMatchObject({ status: "UP", attempts: 2 });
+    expect(run.notifications).toEqual([]);
+  }, 30000);
+});
 
 describe("Uptime Monitor Autolang App", () => {
   it("has a valid WebOS manifest with cloud & UI permissions", () => {
@@ -334,6 +459,7 @@ main()
       cloudFiles?: Record<string, string>;
       initialHistory?: Array<Record<string, unknown>>;
       initialIncidents?: Array<Record<string, unknown>>;
+      initialSettings?: Record<string, unknown>;
       holdList?: boolean;
       holdCheckOutput?: boolean;
     } = {}) {
@@ -356,6 +482,10 @@ main()
 
       if (options.initialHistory) data.set("history.json", JSON.stringify(options.initialHistory));
       if (options.initialIncidents) data.set("incidents.json", JSON.stringify(options.initialIncidents));
+
+      if (options.initialSettings) data.set("settings.json", JSON.stringify(options.initialSettings));
+      const cloudWrites = new Map<string, string>();
+      const timers = new Set<string>();
 
       const syncCalls: string[] = [];
       let releaseList: (() => void) | null = null;
@@ -465,8 +595,15 @@ main()
             if (text === undefined) throw new Error("FILE_NOT_FOUND: " + path);
             return text;
           },
+          writeText: (path: string, text: string) => { cloudWrites.set(path, text); return true; },
         } as unknown as HostAPI["cloud"],
         async: asyncRequests,
+        timer: {
+          setTimeout: (id) => { timers.add(id); return true; },
+          setInterval: () => true,
+          cancel: (id) => { timers.delete(id); },
+          cancelAll: () => { timers.clear(); },
+        },
       };
 
       const adapter = new AutolangEngineAdapter({
@@ -497,6 +634,14 @@ main()
         state,
         data,
         syncCalls,
+        cloudWrites,
+        timers,
+        fireTimer: (id: string) => {
+          timers.delete(id);
+          return queueWork(() => adapter.dispatchEvent({ seq: ++seq, type: "timer", nodeId: id, value: "" }));
+        },
+        change: (nodeId: string, value: string) =>
+          queueWork(() => adapter.dispatchEvent({ seq: ++seq, type: "change", nodeId, value })),
         schema: () => (renderedSchema ? JSON.parse(renderedSchema) : null),
         rawSchema: () => renderedSchema,
         run: () => queueWork(() => adapter.run()),
@@ -624,6 +769,7 @@ main()
       const older = Array.from({ length: 1498 }, (_, i) => check("m1", `old-${i}`, now - (3000 - i) * step, i));
       const h = await createHarness({
         initialMonitors: [monitor],
+        initialSettings: { ...OLD_SETTINGS, saveChecks: true, maxChecks: 1000 },
         initialHistory: [...older, server[100], check("other", "x-1", now - 50 * step - 1), server[499]],
         initialIncidents: [{ ...incident, id: "inc-local", resolvedAt: 0, status: "OPEN" }],
         listImpl: () => JSON.stringify([{ taskName: "uptime-m1" }]),
@@ -640,8 +786,8 @@ main()
         await h.run();
         await h.drain(12);
         const history = JSON.parse(h.data.get("history.json") ?? "[]") as Array<{ runId: string; timestamp: number }>;
-        expect(history).toHaveLength(1999);
-        expect(new Set(history.map((row) => row.runId)).size).toBe(1999);
+        expect(history).toHaveLength(1001);
+        expect(new Set(history.map((row) => row.runId)).size).toBe(1001);
         expect(history.map((row) => row.timestamp)).toEqual(history.map((row) => row.timestamp).sort((a, b) => a - b));
         expect(JSON.parse(h.data.get("incidents.json") ?? "[]")).toEqual([incident]);
 
@@ -654,6 +800,132 @@ main()
         console.log("detail ms", Math.round(performance.now() - started));
         expect(detail.error).toBeUndefined();
         expect(h.rawSchema()).toContain("P95");
+      } finally {
+        await h.destroy();
+      }
+    }, 30000);
+
+    it("saves the history policy for the Scheduler and applies it only after pressing Save", async () => {
+      const rows = Array.from({ length: 120 }, (_, i) => ({
+        monitorId: "m1", runId: `run-${i}`, timestamp: 1000 + i, status: "UP", httpStatus: 200, durationMs: 50,
+        attempts: 1, errorType: "", errorMessage: "",
+      }));
+      const monitor = {
+        id: "m1", name: "API", url: "https://example.com", method: "GET", intervalSeconds: 600, timeoutSeconds: 10,
+        retryCount: 1, expectedStatusMin: 200, expectedStatusMax: 299, slowThresholdMs: 1000, enabled: true,
+        notifyDown: true, notifyRecovery: true, taskName: "uptime-m1", lastStatus: "UP", lastHttpStatus: 200,
+        lastDurationMs: 5, lastCheckedAt: 1, lastError: "", consecutiveFailures: 0, createdAt: 1, updatedAt: 1,
+        syncStatus: "SYNCED",
+      };
+      let runId = "run-119";
+      let checkedAtMs = 1119;
+      const h = await createHarness({
+        initialMonitors: [monitor], initialHistory: rows, initialSettings: OLD_SETTINGS,
+        listImpl: () => JSON.stringify([{ taskName: "uptime-m1" }]),
+        getOutputImpl: () => JSON.stringify({
+          monitorId: "m1", status: "DOWN", statusCode: 500, durationMs: 50, checkedAt: "x", attempts: 2,
+          errorType: "HTTP_ERROR", error: "lỗi", runId, checkedAtMs,
+        }),
+      });
+      const history = () => JSON.parse(h.data.get("history.json")!) as Array<{ runId: string }>;
+      const node = (pred: (n: Record<string, unknown>) => boolean) => findNode(h.schema(), pred);
+      try {
+        await h.run();
+        await h.drain();
+        await h.selectNav("settings");
+        await h.drain();
+        // Settings written before this option existed keep saving.
+        expect(node((n) => n.id === "settings.saveChecks")?.checked).toBe(true);
+        expect(node((n) => n.id === "settings.maxChecks")?.value).toBe("500 lượt");
+
+        expect((await h.change("settings.maxChecks", "50 lượt")).ok).toBe(true);
+        expect((await h.change("settings.saveChecks", "0")).ok).toBe(true);
+        expect(history()).toHaveLength(120);
+
+        const save = node((n) => n.type === "button" && n.label === "Lưu cài đặt");
+        expect((await h.click(String(save!.id))).ok).toBe(true);
+        await h.drain();
+        expect(JSON.parse(h.cloudWrites.get("uptime/settings.json")!)).toEqual({ saveChecks: false, maxChecks: 50 });
+        expect(JSON.parse(h.data.get("settings.json")!)).toMatchObject({ notifyOnDegraded: true, saveChecks: false, maxChecks: 50 });
+        expect(history().map((row) => row.runId)).toEqual(rows.slice(70).map((row) => row.runId));
+
+        // A run seen several times counts once even though it is no longer in the history.
+        runId = "run-new";
+        checkedAtMs = 5000;
+        for (let i = 0; i < 3; i += 1) {
+          const refresh = node((n) => n.type === "button" && n.label === "Làm mới");
+          await h.click(String(refresh!.id));
+          await h.drain();
+        }
+        expect(history()).toHaveLength(50);
+        const saved = JSON.parse(h.data.get("monitors.json")!)[0];
+        expect(saved).toMatchObject({ lastStatus: "DOWN", consecutiveFailures: 1 });
+        expect(JSON.parse(h.data.get("incidents.json")!)).toHaveLength(1);
+      } finally {
+        await h.destroy();
+      }
+    }, 30000);
+
+    it("checks a manual monitor only on request and waits until its result is ready", async () => {
+      const monitor = {
+        id: "m1", name: "API", url: "https://example.com", method: "GET", intervalSeconds: 600, timeoutSeconds: 10,
+        retryCount: 1, expectedStatusMin: 200, expectedStatusMax: 299, slowThresholdMs: 1000, enabled: true,
+        notifyDown: true, notifyRecovery: true, taskName: "uptime-m1", lastStatus: "UP", lastHttpStatus: 200,
+        lastDurationMs: 5, lastCheckedAt: 1, lastError: "", consecutiveFailures: 0, createdAt: 1, updatedAt: 1,
+        syncStatus: "SYNCED",
+      };
+      let ready = false;
+      const h = await createHarness({
+        initialMonitors: [monitor],
+        executeImpl: () => "auto-1",
+        deleteImpl: () => { throw new Error('FILE_NOT_FOUND: Không tìm thấy tác vụ "uptime-m1".'); },
+        getOutputImpl: (_s, name) => name === "auto-1" && ready
+          ? JSON.stringify({
+              monitorId: "m1", status: "UP", statusCode: 200, durationMs: 42, checkedAt: "x", attempts: 1,
+              errorType: "", error: "", runId: "run-manual", checkedAtMs: 5000,
+            })
+          : "",
+      });
+      const button = (label: string) => findNode(h.schema(), (n) => n.type === "button" && n.label === label);
+      const press = async (label: string) => {
+        expect((await h.click(String(button(label)!.id))).ok).toBe(true);
+        await h.drain();
+      };
+      const stored = () => JSON.parse(h.data.get("monitors.json")!);
+      try {
+        await h.run();
+        await h.drain();
+        await press("Sửa");
+        await h.change("form.interval", "Chỉ khi tôi bấm");
+        expect(findNode(h.schema(), (n) => n.id === "form.enabled")).toBeNull();
+        h.syncCalls.length = 0;
+        const save = findNode(h.schema(), (n) => n.type === "button" && String(n.label).startsWith("Lưu"));
+        await press(String(save!.label));
+        // The recurring task is removed, and one that is already gone counts as removed.
+        expect(h.syncCalls).toEqual(["delete:checkMonitor:uptime-m1"]);
+        expect(stored()[0]).toMatchObject({ intervalSeconds: 0, enabled: true, syncStatus: "SYNCED" });
+        expect(button("Tạm dừng")).toBeNull();
+
+        h.syncCalls.length = 0;
+        await press("Làm mới");
+        expect(h.syncCalls).toEqual(["list:checkMonitor"]);
+
+        await press("Kiểm tra ngay");
+        expect(button("Kiểm tra ngay")?.loading).toBe(true);
+        expect([...h.timers]).toEqual(["poll:check-out:m1"]);
+        await h.fireTimer("poll:check-out:m1");
+        await h.drain();
+        expect(h.data.get("history.json") ?? "[]").not.toContain("run-manual");
+
+        ready = true;
+        await h.fireTimer("poll:check-out:m1");
+        await h.drain();
+        expect(h.data.get("history.json")).toContain("run-manual");
+        expect(button("Kiểm tra ngay")?.loading).not.toBe(true);
+        expect(h.timers.size).toBe(0);
+
+        await press("Xóa");
+        expect(stored()).toEqual([]);
       } finally {
         await h.destroy();
       }

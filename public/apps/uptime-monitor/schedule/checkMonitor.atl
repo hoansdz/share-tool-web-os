@@ -6,6 +6,19 @@
 val input = getInput()
 val monitorName: String = if (input.monitorName != "") input.monitorName else input.monitorId
 
+// Without a readable policy the check is kept, so a storage hiccup never loses history.
+fun readHistoryPolicy(): HistoryPolicy {
+    try {
+        val raw = OsCloud.readText(HISTORY_POLICY_PATH)
+        if (raw != "") {
+            return normalizeHistoryPolicy(Json.decodeFromString<HistoryPolicy>(raw))
+        }
+    } catch (e) {
+        // The policy file exists only after the settings were saved once
+    }
+    return HistoryPolicy(true, DEFAULT_MAX_CHECKS)
+}
+
 OsTask.setProgress(15)
 OsTask.setMessage("Đang kiểm tra kết nối máy chủ đích")
 
@@ -51,10 +64,11 @@ if (!input.testOnly) {
         OsCloud.writeText(statusPath, statusJson)
         updateIncidentForCheck(input.monitorId, monitorName, check.status, check.errorType, checkedAtMs, runId)
         val checksPath = "uptime/checks/" + input.monitorId + ".json"
-        var canWriteChecks: Bool = true
+        val policy = readHistoryPolicy()
+        var canWriteChecks: Bool = policy.saveChecks
         var existingChecks: Array<CheckResult> = []
         try {
-            if (OsCloud.exists(checksPath)) {
+            if (canWriteChecks && OsCloud.exists(checksPath)) {
                 val rawChecks = OsCloud.readText(checksPath)
                 if (rawChecks != "") {
                     existingChecks = Json.decodeArrayFromString<CheckResult>(rawChecks)
@@ -73,7 +87,7 @@ if (!input.testOnly) {
             }
             if (!alreadyExists) {
                 existingChecks.add(statusRecord)
-                val maxPerMonitor: Int = 500
+                val maxPerMonitor: Int = policy.maxChecks
                 if (existingChecks.size() > maxPerMonitor) {
                     var trimmed: Array<CheckResult> = []
                     var startIdx: Int = existingChecks.size() - maxPerMonitor

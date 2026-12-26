@@ -73,8 +73,35 @@ class UptimeSettings(
     var dailyRetentionDays: Int,
     var incidentRetentionDays: Int,
     var healthEndpointUrl: String,
-    var lastCleanupAt: Int
+    var lastCleanupAt: Int,
+    // Missing in files written before these settings existed; read them with historyPolicyOf.
+    var saveChecks: Bool?,
+    var maxChecks: Int?
 )
+
+// Shared with the Scheduler through HISTORY_POLICY_PATH, so both sides keep the same checks.
+@json
+class HistoryPolicy(
+    var saveChecks: Bool,
+    var maxChecks: Int
+)
+
+val HISTORY_POLICY_PATH = "uptime/settings.json"
+val DEFAULT_MAX_CHECKS = 500
+
+fun historyPolicyOf(settings: UptimeSettings): HistoryPolicy {
+    return normalizeHistoryPolicy(HistoryPolicy(settings.saveChecks ?? true, settings.maxChecks ?? DEFAULT_MAX_CHECKS))
+}
+
+fun normalizeHistoryPolicy(policy: HistoryPolicy): HistoryPolicy {
+    if (policy.maxChecks <= 0) {
+        return HistoryPolicy(true, DEFAULT_MAX_CHECKS)
+    }
+    if (policy.maxChecks > 1000) {
+        return HistoryPolicy(policy.saveChecks, 1000)
+    }
+    return policy
+}
 
 @json
 class HttpCheckPayload(
@@ -137,6 +164,15 @@ fun defaultUptimeSettings(): UptimeSettings {
         365,
         90,
         "https://share-tool-web-os.onrender.com/health",
-        0
+        0,
+        true,
+        DEFAULT_MAX_CHECKS
     )
+}
+
+// Interval of a monitor that is checked only when the user asks for it.
+val MANUAL_INTERVAL_SECONDS: Int = 0
+
+fun isManualInterval(intervalSeconds: Int): Bool {
+    return intervalSeconds == MANUAL_INTERVAL_SECONDS
 }

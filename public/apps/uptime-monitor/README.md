@@ -29,10 +29,14 @@ public/apps/uptime-monitor/
 
 - Quản lý monitor (thêm, sửa, tạm dừng, tiếp tục, xóa) không chặn giao diện qua các lệnh `*Async` của `OsScheduler` và `Scheduler`.
 - Trạng thái kết nối Scheduler (`Đang kết nối`, `Đã kết nối`, `Chưa kết nối`) và thời điểm đồng bộ gần nhất được giữ qua `rememberSaveable`; khi mở ứng dụng sẽ hiển thị dữ liệu cục bộ ngay và làm mới ở nền (tối đa 8 yêu cầu lấy kết quả cùng lúc).
-- Lịch chạy trên máy chủ cả khi app đóng. Khi mở app hoặc có lượt mới, app tải nhật ký `uptime/checks/<monitorId>.json` (tối đa 500 lượt mỗi monitor) và `uptime/incidents.json` từ `OsCloud` rồi gộp vào lịch sử trên máy (tối đa 2.000 lượt).
+- Lịch chạy trên máy chủ cả khi app đóng. Khi mở app hoặc có lượt mới, app tải nhật ký `uptime/checks/<monitorId>.json` (mặc định 500 lượt mỗi monitor) và `uptime/incidents.json` từ `OsCloud` rồi gộp vào lịch sử trên máy (tối đa 2.000 lượt).
+- **Cài đặt > Lưu lịch sử kiểm tra** bật/tắt việc lưu từng lượt và chọn giữ 50–1.000 lượt gần nhất cho mỗi monitor. Lựa chọn được ghi vào `uptime/settings.json` trên `OsCloud` để lịch `checkMonitor` làm theo từ lượt sau. Khi tắt, trạng thái, sự cố và thông báo vẫn hoạt động.
+- Mỗi monitor tự thử lại 0–3 lần (mặc định 2) ngay trong cùng một lượt trước khi báo ngừng hoạt động.
 - Khi đóng biểu mẫu hoặc đổi URL, yêu cầu kiểm tra kết nối đang chờ sẽ được hủy.
 - Báo URL sai ngay khi nhập trong biểu mẫu monitor.
 - Kiểm tra kết nối trực tiếp từ **Scheduler Server** trước khi lưu (không gọi từ trình duyệt).
+- Chu kỳ **Chỉ khi tôi bấm** không tạo tác vụ định kỳ; app chỉ gửi yêu cầu khi bạn bấm **Kiểm tra ngay**, nên không có độ phủ và máy chủ không tự báo khi trang ngừng hoạt động.
+- Sau **Kiểm tra ngay** hoặc **Kiểm tra kết nối**, app hỏi kết quả mỗi 2 giây đến khi có, hoặc quá thời gian chờ của monitor cộng 30 giây.
 - Giám sát định kỳ bằng tác vụ nền `schedule/checkMonitor.atl` với tên ổn định `uptime-<monitorId>`.
 - Thống kê uptime 24 giờ, 7 ngày, 30 ngày, độ trễ trung bình, P50, P95 và độ phủ giám sát (monitoring coverage).
 - Quản lý sự cố tự động (mở khi xác nhận ngừng hoạt động, gộp số lần lỗi liên tiếp, đóng khi phục hồi).
@@ -64,7 +68,7 @@ public/apps/uptime-monitor/
 
 ### Chính sách lưu trữ dữ liệu
 
-- Kết quả kiểm tra chi tiết: 7 ngày.
+- Kết quả kiểm tra chi tiết: 7 ngày, và không quá số lượt đã chọn trong Cài đặt.
 - Thống kê theo giờ: 30 ngày.
 - Thống kê theo ngày: 365 ngày.
 - Lịch sử sự cố: 90 ngày.

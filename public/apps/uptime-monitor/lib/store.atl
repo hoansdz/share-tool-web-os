@@ -6,6 +6,7 @@
 
 val MONITORS_FILE = "monitors.json"
 val HISTORY_FILE = "history.json"
+val SETTINGS_DRAFT_KEY = "ui.settingsDraft"
 val INCIDENTS_FILE = "incidents.json"
 val NOTIFICATIONS_FILE = "notifications.json"
 val SETTINGS_FILE = "settings.json"
@@ -45,7 +46,39 @@ fun saveHistory(items: Array<CheckResult>): Void {
     OsData.writeJson(HISTORY_FILE, toSave)
 }
 
-// The Scheduler keeps every check, including those made while the app was closed.
+// Keeps the newest `limit` checks of each monitor, still ordered from oldest to newest.
+fun keepNewestChecks(items: Array<CheckResult>, limit: Int): Array<CheckResult> {
+    if (items.size() <= limit) {
+        return items
+    }
+    var ids: String[] = []
+    var counts: Int[] = []
+    var newestFirst: Array<CheckResult> = []
+    var i: Int = items.size() - 1
+    while (i >= 0) {
+        val row = items[i]
+        var at: Int = ids.indexOf(row.monitorId)
+        if (at < 0) {
+            at = ids.size()
+            ids.add(row.monitorId)
+            counts.add(0)
+        }
+        if (counts[at] < limit) {
+            counts[at] = counts[at] + 1
+            newestFirst.add(row)
+        }
+        i = i - 1
+    }
+    var kept: Array<CheckResult> = []
+    var k: Int = newestFirst.size() - 1
+    while (k >= 0) {
+        kept.add(newestFirst[k])
+        k = k - 1
+    }
+    return kept
+}
+
+// The Scheduler keeps the newest checks, including those made while the app was closed.
 fun readServerChecksAsync(requestId: String, monitorId: String): Void {
     OsCloud.readTextAsync(requestId, "uptime/checks/" + monitorId + ".json")
 }
@@ -143,6 +176,7 @@ fun saveNotifications(items: Array<NotificationRecord>): Void {
 
 fun loadSettings(): UptimeSettings {
     val r = OsData.readJson<UptimeSettings>(SETTINGS_FILE, defaultUptimeSettings())
+    val policy = historyPolicyOf(r)
     return UptimeSettings(
         r.notifyOnDegraded,
         if (r.cooldownMinutes > 0) r.cooldownMinutes else 5,
@@ -151,12 +185,41 @@ fun loadSettings(): UptimeSettings {
         if (r.dailyRetentionDays > 0) r.dailyRetentionDays else 365,
         if (r.incidentRetentionDays > 0) r.incidentRetentionDays else 90,
         if (r.healthEndpointUrl != "") r.healthEndpointUrl else "https://share-tool-web-os.onrender.com/health",
-        r.lastCleanupAt
+        r.lastCleanupAt,
+        policy.saveChecks,
+        policy.maxChecks
     )
 }
 
 fun saveSettings(s: UptimeSettings): Void {
     OsData.writeJson(SETTINGS_FILE, s)
+}
+
+// The app object is created again for every event, so unsaved edits are kept in OsState.
+fun loadSettingsDraft(): UptimeSettings {
+    if (OsState.has(SETTINGS_DRAFT_KEY) && OsState.get(SETTINGS_DRAFT_KEY) != "") {
+        try {
+            val draft: UptimeSettings = Json.decodeFromString<UptimeSettings>(OsState.get(SETTINGS_DRAFT_KEY))
+            return draft
+        } catch (e) {
+            clearSettingsDraft()
+        }
+    }
+    return loadSettings()
+}
+
+fun saveSettingsDraft(s: UptimeSettings): Void {
+    val json: Json = s
+    OsState.set(SETTINGS_DRAFT_KEY, json.toString())
+}
+
+fun clearSettingsDraft(): Void {
+    OsState.set(SETTINGS_DRAFT_KEY, "")
+}
+
+fun writeHistoryPolicyAsync(requestId: String, policy: HistoryPolicy): Void {
+    val json: Json = policy
+    OsCloud.writeTextAsync(requestId, HISTORY_POLICY_PATH, json.toString())
 }
 
 fun scheduleMonitorTaskAsync(requestId: String, m: MonitorConfig): Void {
@@ -176,6 +239,20 @@ fun scheduleMonitorTaskAsync(requestId: String, m: MonitorConfig): Void {
         .every(m.intervalSeconds)
         .autoDelete(false)
         .startAsync(requestId)
+}
+
+// A monitor checked only on request must have no task on the Scheduler.
+fun syncMonitorTaskAsync(requestId: String, m: MonitorConfig): Void {
+    if (isManualInterval(m.intervalSeconds)) {
+        removeMonitorTaskAsync(requestId, m.taskName)
+    } else {
+        scheduleMonitorTaskAsync(requestId, m)
+    }
+}
+
+// Removing a task that does not exist leaves the Scheduler in the wanted state.
+fun isTaskGone(result: AsyncResult): Bool {
+    return (result.ok && result.text == "true") || result.error.contains("FILE_NOT_FOUND") || result.error.contains("Không tìm thấy tác vụ")
 }
 
 fun removeMonitorTaskAsync(requestId: String, taskName: String): Void {

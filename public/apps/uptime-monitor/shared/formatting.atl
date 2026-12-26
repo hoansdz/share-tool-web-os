@@ -110,6 +110,7 @@ fun formatRelativeMs(nowMs: Int, targetMs: Int): String {
 
 fun formatIntervalLabel(seconds: Int): String {
     return when (seconds) {
+        0 -> "Chỉ khi tôi bấm"
         60 -> "1 phút"
         180 -> "3 phút"
         300 -> "5 phút"
@@ -127,8 +128,13 @@ fun formatIntervalLabel(seconds: Int): String {
     }
 }
 
+fun formatIntervalSummary(seconds: Int): String {
+    return if (seconds == 0) "Chỉ kiểm tra khi bạn bấm" else "Chu kỳ " + formatIntervalLabel(seconds)
+}
+
 fun parseIntervalOption(label: String): Int {
     return when (label) {
+        "Chỉ khi tôi bấm" -> 0
         "1 phút" -> 60
         "3 phút" -> 180
         "5 phút" -> 300
@@ -150,6 +156,7 @@ fun formatPercentValue(value: Double): String {
 
 fun intervalOptionLabel(seconds: Int): String {
     return when (seconds) {
+        0 -> "Chỉ khi tôi bấm"
         60 -> "1 phút"
         180 -> "3 phút"
         300 -> "5 phút"
@@ -190,6 +197,16 @@ fun parseRetryOption(label: String): Int {
         "2 lần" -> 2
         "3 lần" -> 3
         else -> 2
+    }
+}
+
+fun parseMaxChecksOption(label: String): Int {
+    return when (label) {
+        "50 lượt" -> 50
+        "100 lượt" -> 100
+        "200 lượt" -> 200
+        "1000 lượt" -> 1000
+        else -> 500
     }
 }
 

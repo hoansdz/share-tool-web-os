@@ -122,7 +122,7 @@ fun buildSchedulerStatusCard(schedulerState: String, activeCount: Int, coverageP
         "Scheduler chưa kết nối hoặc chưa triển khai"
     }
     val covText = if (activeCount > 0) formatPercentValue(coveragePct) else "-"
-    val detail = "Monitor đang bật: " + activeCount.toString() + " | Độ phủ 24 giờ: " + covText + " | Cập nhật: " + formatRelativeMs(nowMs, lastSyncMs)
+    val detail = "Monitor chạy theo lịch: " + activeCount.toString() + " | Độ phủ 24 giờ: " + covText + " | Cập nhật: " + formatRelativeMs(nowMs, lastSyncMs)
     return Alert(tone = tone, title = label, message = detail)
 }
 
@@ -132,6 +132,7 @@ fun buildOverviewContent(
     incidents: Array<IncidentRecord>,
     schedulerState: String,
     lastSyncMs: Int,
+    waitingIds: String[],
     nowMs: Int,
     onAddClick: () -> Void,
     onOpenDetail: (String) -> Void,
@@ -143,7 +144,7 @@ fun buildOverviewContent(
     var activeCount: Int = 0
     var coverageSum: Double = 0.0
     for (m in monitors) {
-        if (m.enabled) {
+        if (m.enabled && !isManualInterval(m.intervalSeconds)) {
             activeCount = activeCount + 1
             coverageSum = coverageSum + computeCoveragePercent(history, m.id, m.intervalSeconds, 86400000, nowMs)
         }
@@ -176,13 +177,13 @@ fun buildOverviewContent(
                 else -> "#64748b"
             }
 
-            val isChecking = OsAsync.isPending("check:" + mId) || OsAsync.isPending("check-out:" + mId)
+            val isChecking = OsAsync.isPending("check:" + mId) || OsAsync.isPending("check-out:" + mId) || waitingIds.indexOf("check-out:" + mId) >= 0
             val isToggling = OsAsync.isPending("pause:" + mId) || OsAsync.isPending("resume:" + mId)
             val isDeleting = OsAsync.isPending("delete:" + mId) || m.syncStatus == "PENDING_DELETE"
             listNodes.add(
                 Card(
                     title = m.name,
-                    subtitle = extractHostname(m.url) + " · Chu kỳ " + formatIntervalLabel(m.intervalSeconds) + " · HTTP " + mHttp + " · " + formatRelativeMs(nowMs, m.lastCheckedAt),
+                    subtitle = extractHostname(m.url) + " · " + formatIntervalSummary(m.intervalSeconds) + " · HTTP " + mHttp + " · " + formatRelativeMs(nowMs, m.lastCheckedAt),
                     children = [
                         Row([
                             Badge(label = statusDisplayLabel(mStatus), tone = statusTone(mStatus)),
@@ -195,9 +196,13 @@ fun buildOverviewContent(
                             Button(label = "Chi tiết", size = ButtonSize.SM, tone = ButtonTone.GHOST, onClick = {
                                 onOpenDetail(mId)
                             }),
-                            Button(label = pauseLabel, size = ButtonSize.SM, tone = ButtonTone.GHOST, disabled = isToggling, loading = isToggling, onClick = {
-                                onTogglePause(mId)
-                            }),
+                            if (!isManualInterval(m.intervalSeconds)) {
+                                Button(label = pauseLabel, size = ButtonSize.SM, tone = ButtonTone.GHOST, disabled = isToggling, loading = isToggling, onClick = {
+                                    onTogglePause(mId)
+                                })
+                            } else {
+                                Muted("Không chạy theo lịch")
+                            },
                             Button(label = "Sửa", size = ButtonSize.SM, tone = ButtonTone.GHOST, onClick = {
                                 onEdit(mId)
                             }),
@@ -232,6 +237,7 @@ fun buildMonitorDetailContent(
     monitor: MonitorConfig,
     history: Array<CheckResult>,
     incidents: Array<IncidentRecord>,
+    waitingIds: String[],
     nowMs: Int,
     onBack: () -> Void,
     onCheckNow: (String) -> Void,
@@ -294,9 +300,9 @@ fun buildMonitorDetailContent(
     val u24Str = if (stats.totalChecks > 0) formatPercentValue(stats.uptime24h) else "-"
     val u7Str = if (stats.totalChecks > 0) formatPercentValue(stats.uptime7d) else "-"
     val u30Str = if (stats.totalChecks > 0) formatPercentValue(stats.uptime30d) else "-"
-    val covStr = formatPercentValue(stats.coveragePercent)
+    val covStr = if (isManualInterval(monitor.intervalSeconds)) "-" else formatPercentValue(stats.coveragePercent)
 
-    val isChecking = OsAsync.isPending("check:" + mId) || OsAsync.isPending("check-out:" + mId)
+    val isChecking = OsAsync.isPending("check:" + mId) || OsAsync.isPending("check-out:" + mId) || waitingIds.indexOf("check-out:" + mId) >= 0
     val isToggling = OsAsync.isPending("pause:" + mId) || OsAsync.isPending("resume:" + mId)
     return Column([
         Row([
@@ -307,14 +313,18 @@ fun buildMonitorDetailContent(
             Button(label = "Kiểm tra ngay", size = ButtonSize.SM, tone = ButtonTone.PRIMARY, disabled = isChecking, loading = isChecking, onClick = {
                 onCheckNow(mId)
             }),
-            Button(label = pauseLabel, size = ButtonSize.SM, tone = ButtonTone.SECONDARY, disabled = isToggling, loading = isToggling, onClick = {
-                onTogglePause(mId)
-            }),
+            if (!isManualInterval(monitor.intervalSeconds)) {
+                Button(label = pauseLabel, size = ButtonSize.SM, tone = ButtonTone.SECONDARY, disabled = isToggling, loading = isToggling, onClick = {
+                    onTogglePause(mId)
+                })
+            } else {
+                Muted("Không chạy theo lịch")
+            },
             Button(label = "Chỉnh sửa", size = ButtonSize.SM, tone = ButtonTone.GHOST, onClick = {
                 onEdit(mId)
             })
         ], gap = 8),
-        Muted(mUrl + " · Phương thức " + monitor.method + " · Chu kỳ " + formatIntervalLabel(monitor.intervalSeconds)),
+        Muted(mUrl + " · Phương thức " + monitor.method + " · " + formatIntervalSummary(monitor.intervalSeconds)),
         Grid(4, [
             Stat(label = "Uptime 24 giờ", value = u24Str, hint = "Độ phủ: " + covStr, tone = Tone.INFO),
             Stat(label = "Uptime 7 ngày", value = u7Str, hint = "Tổng lượt: " + stats.totalChecks.toString(), tone = Tone.INFO),
@@ -444,8 +454,11 @@ fun buildSettingsContent(
     notifications: Array<NotificationRecord>,
     reconciling: Bool,
     cleanupPending: Bool,
+    savePending: Bool,
     onToggleDegraded: (Bool) -> Void,
     onHealthEndpointChange: (String) -> Void,
+    onToggleSaveChecks: (Bool) -> Void,
+    onMaxChecksChange: (String) -> Void,
     onSaveSettings: () -> Void,
     onReconcile: () -> Void,
     onRunCleanup: () -> Void
@@ -482,9 +495,31 @@ fun buildSettingsContent(
                 value = settings.healthEndpointUrl,
                 onChange = onHealthEndpointChange,
                 placeholder = "https://share-tool-web-os.onrender.com/health"
+            )
+        ]),
+        Card("Lưu lịch sử kiểm tra", [
+            Switch(
+                id = "settings.saveChecks",
+                label = "Lưu từng lượt kiểm tra",
+                checked = historyPolicyOf(settings).saveChecks,
+                onChange = onToggleSaveChecks
             ),
+            Select(
+                id = "settings.maxChecks",
+                label = "Số lượt gần nhất giữ lại cho mỗi monitor",
+                value = historyPolicyOf(settings).maxChecks.toString() + " lượt",
+                options = ["50 lượt", "100 lượt", "200 lượt", "500 lượt", "1000 lượt"],
+                onChange = onMaxChecksChange
+            ),
+            Text(if (historyPolicyOf(settings).saveChecks) {
+                "Lượt cũ hơn sẽ bị xóa. Với chu kỳ 10 phút, 500 lượt là khoảng 3,5 ngày."
+            } else {
+                "Máy chủ vẫn kiểm tra, ghi sự cố và báo khi dịch vụ ngừng. Biểu đồ và tỷ lệ uptime sẽ không có số liệu mới."
+            })
+        ]),
+        Column([
             Row([
-                Button(label = "Lưu cài đặt", tone = ButtonTone.PRIMARY, onClick = onSaveSettings),
+                Button(label = "Lưu cài đặt", tone = ButtonTone.PRIMARY, disabled = savePending, loading = savePending, onClick = onSaveSettings),
                 Button(label = "Đồng bộ lại Scheduler", tone = ButtonTone.SECONDARY, disabled = reconciling, loading = reconciling, onClick = onReconcile),
                 Button(label = "Dọn dẹp lịch sử cũ", tone = ButtonTone.GHOST, disabled = cleanupPending, loading = cleanupPending, onClick = onRunCleanup)
             ], gap = 8)

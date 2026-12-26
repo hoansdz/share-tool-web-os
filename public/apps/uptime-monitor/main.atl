@@ -17,10 +17,17 @@ class UptimeMonitorApp extends Application {
     var incidents: Array<IncidentRecord> = []
     var notifications: Array<NotificationRecord> = []
     var settings: UptimeSettings = defaultUptimeSettings()
+    // Edits in the settings tab; they apply only after pressing Save.
+    var settingsForm: UptimeSettings = defaultUptimeSettings()
+    var historyPolicy: HistoryPolicy = HistoryPolicy(true, DEFAULT_MAX_CHECKS)
     var schedulerState: String = rememberSaveable("schedulerState", "Connecting")
     var lastSyncMs: Int = rememberSaveable("lastSyncMs", 0)
     var outQueue: String[] = rememberSaveable("outQueue", [])
     var outInFlight: String[] = rememberSaveable("outInFlight", [])
+    // Results asked for by the user, as request id, task name and give-up time at the same position.
+    var waitingIds: String[] = rememberSaveable("waitingIds", [])
+    var waitingTasks: String[] = rememberSaveable("waitingTasks", [])
+    var waitingUntil: Int[] = rememberSaveable("waitingUntil", [])
     var logsLoaded: String[] = rememberSaveable("logsLoaded", [])
     var reconciling: Bool = rememberSaveable("reconciling", false)
     var reconcilePending: String[] = rememberSaveable("reconcilePending", [])
@@ -53,6 +60,8 @@ class UptimeMonitorApp extends Application {
         this.incidents = loadIncidents()
         this.notifications = loadNotifications()
         this.settings = loadSettings()
+        this.settingsForm = loadSettingsDraft()
+        this.historyPolicy = historyPolicyOf(this.settings)
         this.restoreUiState()
     }
 
@@ -159,7 +168,54 @@ class UptimeMonitorApp extends Application {
     fun onTimer(id: String) {
         if (id == "refresh_tick") {
             this.refreshState()
+        } else if (id.startsWith("poll:")) {
+            this.requestWaitingOutput(id.substring(5, id.length()))
         }
+    }
+
+    // A run takes a few seconds, so its output is asked for again until it is there.
+    fun waitForOutput(requestId: String, taskName: String, timeoutSeconds: Int, retryCount: Int): Void {
+        this.stopWaiting(requestId)
+        this.waitingIds.add(requestId)
+        this.waitingTasks.add(taskName)
+        this.waitingUntil.add(OsTime.now() + (timeoutSeconds * (retryCount + 1) + 30) * 1000)
+        this.requestWaitingOutput(requestId)
+    }
+
+    fun requestWaitingOutput(requestId: String): Void {
+        val at = this.waitingIds.indexOf(requestId)
+        if (at >= 0) {
+            OsScheduler.getOutputAsync(requestId, "checkMonitor", this.waitingTasks[at])
+        }
+    }
+
+    // Returns true while the output may still arrive.
+    fun keepWaiting(requestId: String): Bool {
+        val at = this.waitingIds.indexOf(requestId)
+        if (at >= 0 && OsTime.now() < this.waitingUntil[at] && OsTimer.setTimeout("poll:" + requestId, 2000)) {
+            return true
+        }
+        this.stopWaiting(requestId)
+        return false
+    }
+
+    fun stopWaiting(requestId: String): Void {
+        OsTimer.cancel("poll:" + requestId)
+        var ids: String[] = []
+        var tasks: String[] = []
+        var deadlines: Int[] = []
+        var i: Int = 0
+        while (i < this.waitingIds.size()) {
+            if (this.waitingIds[i] != requestId) {
+                ids.add(this.waitingIds[i])
+                tasks.add(this.waitingTasks[i])
+                deadlines.add(this.waitingUntil[i])
+            }
+            i = i + 1
+        }
+        this.waitingIds = ids
+        this.waitingTasks = tasks
+        this.waitingUntil = deadlines
     }
 
     fun removeFromList(items: String[], target: String): String[] {
@@ -231,14 +287,19 @@ class UptimeMonitorApp extends Application {
                 ""
             }
             val outCheckedAtMs = if (out.checkedAtMs > 0) out.checkedAtMs else nowMs
-            if (outRunId != "" && !this.hasHistoryRun(monitorId, outRunId)) {
+            val known = if (this.historyPolicy.saveChecks) {
+                this.hasHistoryRun(monitorId, outRunId)
+            } else {
+                out.checkedAtMs > 0 && out.checkedAtMs <= m.lastCheckedAt
+            }
+            if (outRunId != "" && !known) {
                 this.applyCheckResult(idx, outRunId, out.status, out.statusCode, out.durationMs, out.attempts, out.errorType, out.error, outCheckedAtMs)
                 saveMonitors(this.monitors)
                 saveHistory(this.history)
                 saveIncidents(this.incidents)
                 saveNotifications(this.notifications)
                 this.loadServerLog(monitorId)
-            } else if (this.logsLoaded.indexOf(monitorId) < 0) {
+            } else if (this.historyPolicy.saveChecks && this.logsLoaded.indexOf(monitorId) < 0) {
                 this.loadServerLog(monitorId)
             }
         } catch (e) {
@@ -247,7 +308,7 @@ class UptimeMonitorApp extends Application {
     }
 
     fun loadServerLog(monitorId: String): Void {
-        if (!OsAsync.isPending("log:" + monitorId)) {
+        if (this.historyPolicy.saveChecks && !OsAsync.isPending("log:" + monitorId)) {
             readServerChecksAsync("log:" + monitorId, monitorId)
         }
         if (!OsAsync.isPending("log-incidents")) {
@@ -261,7 +322,7 @@ class UptimeMonitorApp extends Application {
         }
         try {
             val server = Json.decodeArrayFromString<CheckResult>(raw)
-            this.history = mergeServerChecks(this.history, server, monitorId)
+            this.history = keepNewestChecks(mergeServerChecks(this.history, server, monitorId), this.historyPolicy.maxChecks)
             saveHistory(this.history)
             if (this.logsLoaded.indexOf(monitorId) < 0) {
                 this.logsLoaded = this.logsLoaded + [monitorId]
@@ -290,6 +351,7 @@ class UptimeMonitorApp extends Application {
     fun cancelPendingTest(): Void {
         OsAsync.cancel("test")
         OsAsync.cancel("test-out")
+        this.stopWaiting("test-out")
     }
 
     fun finishReconcileIfDone(): Void {
@@ -349,7 +411,11 @@ class UptimeMonitorApp extends Application {
                 var queue: String[] = []
                 for (m in this.monitors) {
                     if (m.syncStatus != "PENDING_DELETE" && m.lastStatus != "PENDING_DELETE") {
-                        queue.add(m.id)
+                        if (!isManualInterval(m.intervalSeconds)) {
+                            queue.add(m.id)
+                        } else if (this.logsLoaded.indexOf(m.id) < 0) {
+                            this.loadServerLog(m.id)
+                        }
                     }
                 }
                 this.outQueue = queue
@@ -395,7 +461,8 @@ class UptimeMonitorApp extends Application {
             if (m.syncStatus == "PENDING_DELETE" || m.lastStatus == "PENDING_DELETE") {
                 return
             }
-            if (result.ok) {
+            val synced = if (isManualInterval(m.intervalSeconds)) isTaskGone(result) else result.ok
+            if (synced) {
                 if (!m.enabled) {
                     pauseMonitorTaskAsync("schedule-disable:" + mid, m.taskName)
                     return
@@ -425,7 +492,7 @@ class UptimeMonitorApp extends Application {
             }
             if (result.ok) {
                 val taskName = if (result.text != "") result.text else m.taskName
-                OsScheduler.getOutputAsync("check-out:" + mid, "checkMonitor", taskName)
+                this.waitForOutput("check-out:" + mid, taskName, m.timeoutSeconds, m.retryCount)
             } else {
                 val detail = result.error.trim()
                 val message = if (detail != "") "Scheduler chưa sẵn sàng: " + detail else "Scheduler chưa sẵn sàng"
@@ -439,7 +506,17 @@ class UptimeMonitorApp extends Application {
         if (id.startsWith("check-out:")) {
             val mid = id.substring(10, id.length())
             if (result.ok && result.text != "") {
+                this.stopWaiting(id)
                 this.applyOutputPayload(mid, result.text, true)
+                val idx = this.findMonitorIndex(mid)
+                if (idx >= 0) {
+                    this.statusNotice = "Đã kiểm tra xong " + this.monitors[idx].name + "."
+                    this.persistUiState()
+                }
+            } else if (!this.keepWaiting(id)) {
+                this.statusNotice = "Chưa nhận được kết quả kiểm tra từ Scheduler. Hãy thử lại sau ít phút."
+                Os.notify(this.statusNotice, Tone.WARN)
+                this.persistUiState()
             }
             return
         }
@@ -503,7 +580,7 @@ class UptimeMonitorApp extends Application {
                 return
             }
             val removed = this.monitors[idx]
-            if (result.ok && result.text == "true") {
+            if (isTaskGone(result)) {
                 var nextMonitors: Array<MonitorConfig> = []
                 for (m in this.monitors) {
                     if (m.id != mid) {
@@ -536,7 +613,7 @@ class UptimeMonitorApp extends Application {
             }
             if (result.ok) {
                 if (result.text != "") {
-                    OsScheduler.getOutputAsync("test-out", "checkMonitor", result.text)
+                    this.waitForOutput("test-out", result.text, parseTimeoutOption(this.formTimeoutLabel), 0)
                 } else {
                     this.testResultText = "Đã gửi yêu cầu kiểm tra kết nối tới Scheduler Server. Nhấn Lưu để tạo lịch giám sát."
                     this.persistUiState()
@@ -553,6 +630,7 @@ class UptimeMonitorApp extends Application {
                 return
             }
             if (result.ok && result.text != "") {
+                this.stopWaiting(id)
                 try {
                     val res = Json.decodeFromString<ScheduleCheckOutput>(result.text)
                     if (res.status == "UP" || res.status == "DEGRADED") {
@@ -563,8 +641,20 @@ class UptimeMonitorApp extends Application {
                 } catch (e) {
                     this.testResultText = "Không thể kết nối Scheduler Server để kiểm tra URL."
                 }
+            } else if (!this.keepWaiting(id)) {
+                this.testResultText = "Chưa nhận được kết quả từ Scheduler Server. Hãy thử lại."
+            }
+            this.persistUiState()
+            return
+        }
+
+        if (id == "settings") {
+            if (result.ok) {
+                this.statusNotice = "Đã lưu cài đặt."
+                Os.notify("Đã lưu cài đặt Uptime Monitor", Tone.INFO)
             } else {
-                this.testResultText = "Không thể kết nối Scheduler Server để kiểm tra URL."
+                this.statusNotice = "Đã lưu trên máy này nhưng chưa gửi được lên máy chủ. Hãy bấm Lưu cài đặt lần nữa."
+                Os.notify(this.statusNotice, Tone.WARN)
             }
             this.persistUiState()
             return
@@ -596,7 +686,7 @@ class UptimeMonitorApp extends Application {
                 } else {
                     val key = "reconcile-sched:" + m.id
                     pending.add(key)
-                    scheduleMonitorTaskAsync(key, m)
+                    syncMonitorTaskAsync(key, m)
                 }
             }
             this.reconcilePending = pending
@@ -608,7 +698,7 @@ class UptimeMonitorApp extends Application {
             val mid = id.substring(14, id.length())
             this.reconcilePending = this.removeFromList(this.reconcilePending, id)
             val idx = this.findMonitorIndex(mid)
-            if (idx >= 0 && result.ok && result.text == "true") {
+            if (idx >= 0 && isTaskGone(result)) {
                 var remaining: Array<MonitorConfig> = []
                 for (m in this.monitors) {
                     if (m.id != mid) {
@@ -630,7 +720,8 @@ class UptimeMonitorApp extends Application {
             if (idx >= 0) {
                 val m = this.monitors[idx]
                 if (m.syncStatus != "PENDING_DELETE" && m.lastStatus != "PENDING_DELETE") {
-                    if (result.ok) {
+                    val synced = if (isManualInterval(m.intervalSeconds)) isTaskGone(result) else result.ok
+                    if (synced) {
                         if (!m.enabled) {
                             val dKey = "reconcile-disable:" + mid
                             val nextPending = this.reconcilePending
@@ -721,17 +812,20 @@ class UptimeMonitorApp extends Application {
         m.updatedAt = timestampMs
         this.monitors[monitorIndex] = m
 
-        this.history.add(CheckResult(
-            m.id,
-            runId,
-            timestampMs,
-            status,
-            httpStatus,
-            durationMs,
-            attempts,
-            errorType,
-            errorMsg
-        ))
+        if (this.historyPolicy.saveChecks) {
+            this.history.add(CheckResult(
+                m.id,
+                runId,
+                timestampMs,
+                status,
+                httpStatus,
+                durationMs,
+                attempts,
+                errorType,
+                errorMsg
+            ))
+            this.history = keepNewestChecks(this.history, this.historyPolicy.maxChecks)
+        }
 
         // Incident & notification lifecycle
         var openIdx: Int = -1
@@ -909,6 +1003,7 @@ class UptimeMonitorApp extends Application {
         val expMax = this.parseIntSafe(this.formExpectedMax, 299)
         val slowMs = this.parseIntSafe(this.formSlowThreshold, 3000)
         val nowMs = OsTime.now()
+        val enabled = this.formEnabled || isManualInterval(intervalSec)
 
         if (this.editingId == "") {
             val newId = "mon-" + nowMs.toString()
@@ -924,11 +1019,11 @@ class UptimeMonitorApp extends Application {
                 expMin,
                 expMax,
                 slowMs,
-                this.formEnabled,
+                enabled,
                 this.formNotifyDown,
                 this.formNotifyRecovery,
                 taskName,
-                if (this.formEnabled) "PENDING" else "PAUSED",
+                if (enabled) "PENDING" else "PAUSED",
                 0,
                 0,
                 0,
@@ -940,7 +1035,7 @@ class UptimeMonitorApp extends Application {
             )
             this.monitors.add(created)
             saveMonitors(this.monitors)
-            scheduleMonitorTaskAsync("schedule:" + newId, created)
+            syncMonitorTaskAsync("schedule:" + newId, created)
             this.statusNotice = "Đang đồng bộ monitor " + name + " với Scheduler..."
         } else {
             val idx = this.findMonitorIndex(this.editingId)
@@ -955,7 +1050,7 @@ class UptimeMonitorApp extends Application {
                 m.expectedStatusMin = expMin
                 m.expectedStatusMax = expMax
                 m.slowThresholdMs = slowMs
-                m.enabled = this.formEnabled
+                m.enabled = enabled
                 m.notifyDown = this.formNotifyDown
                 m.notifyRecovery = this.formNotifyRecovery
                 m.syncStatus = "PENDING_UPDATE"
@@ -967,7 +1062,7 @@ class UptimeMonitorApp extends Application {
                 }
                 this.monitors[idx] = m
                 saveMonitors(this.monitors)
-                scheduleMonitorTaskAsync("schedule:" + m.id, m)
+                syncMonitorTaskAsync("schedule:" + m.id, m)
                 this.statusNotice = "Đang đồng bộ thay đổi " + name + " với Scheduler..."
             }
         }
@@ -1012,7 +1107,7 @@ class UptimeMonitorApp extends Application {
             return
         }
         val m = this.monitors[idx]
-        if (m.syncStatus == "PENDING_DELETE" || m.lastStatus == "PENDING_DELETE") {
+        if (m.syncStatus == "PENDING_DELETE" || m.lastStatus == "PENDING_DELETE" || isManualInterval(m.intervalSeconds)) {
             return
         }
         if (m.enabled) {
@@ -1038,6 +1133,18 @@ class UptimeMonitorApp extends Application {
         this.persistUiState()
     }
 
+    fun saveSettingsFromForm(): Void {
+        this.settings = this.settingsForm
+        saveSettings(this.settings)
+        clearSettingsDraft()
+        this.historyPolicy = historyPolicyOf(this.settings)
+        this.history = keepNewestChecks(this.history, this.historyPolicy.maxChecks)
+        saveHistory(this.history)
+        writeHistoryPolicyAsync("settings", this.historyPolicy)
+        this.statusNotice = "Đang gửi cài đặt lên máy chủ..."
+        this.persistUiState()
+    }
+
     fun reconcileScheduler(): Void {
         this.reconciling = true
         this.reconcilePending = []
@@ -1055,6 +1162,7 @@ class UptimeMonitorApp extends Application {
                     this.monitors[idx],
                     this.history,
                     this.incidents,
+                    this.waitingIds,
                     nowMs,
                     onBack = {
                         self.selectedMonitorId = ""
@@ -1075,22 +1183,29 @@ class UptimeMonitorApp extends Application {
         }
         if (this.activeTab == "settings") {
             return buildSettingsContent(
-                this.settings,
+                this.settingsForm,
                 this.schedulerState,
                 this.notifications,
                 this.reconciling || OsAsync.isPending("reconcile:list"),
                 OsAsync.isPending("cleanup"),
+                OsAsync.isPending("settings"),
                 onToggleDegraded = { checked ->
-                    self.settings.notifyOnDegraded = checked
+                    self.settingsForm.notifyOnDegraded = checked
+                    saveSettingsDraft(self.settingsForm)
                 },
                 onHealthEndpointChange = { v ->
-                    self.settings.healthEndpointUrl = v
+                    self.settingsForm.healthEndpointUrl = v
+                    saveSettingsDraft(self.settingsForm)
                 },
-                onSaveSettings = {
-                    saveSettings(self.settings)
-                    self.statusNotice = "Đã lưu cài đặt."
-                    Os.notify("Đã lưu cài đặt Uptime Monitor", Tone.INFO)
+                onToggleSaveChecks = { checked ->
+                    self.settingsForm.saveChecks = checked
+                    saveSettingsDraft(self.settingsForm)
                 },
+                onMaxChecksChange = { v ->
+                    self.settingsForm.maxChecks = parseMaxChecksOption(v)
+                    saveSettingsDraft(self.settingsForm)
+                },
+                onSaveSettings = { self.saveSettingsFromForm() },
                 onReconcile = {
                     self.reconcileScheduler()
                 },
@@ -1108,6 +1223,7 @@ class UptimeMonitorApp extends Application {
             this.incidents,
             this.schedulerState,
             this.lastSyncMs,
+            this.waitingIds,
             nowMs,
             onAddClick = { self.openCreateModal() },
             onOpenDetail = { mid ->
@@ -1145,7 +1261,7 @@ class UptimeMonitorApp extends Application {
 
         val isRefreshing = OsAsync.isPending("sched:list") || this.outInFlight.size() > 0 || this.outQueue.size() > 0
         val isReconciling = this.reconciling || OsAsync.isPending("reconcile:list")
-        val isTesting = OsAsync.isPending("test") || OsAsync.isPending("test-out")
+        val isTesting = OsAsync.isPending("test") || OsAsync.isPending("test-out") || this.waitingIds.indexOf("test-out") >= 0
 
         val topBar = Toolbar([
             Title("Uptime Monitor", level = 2),
@@ -1223,7 +1339,7 @@ class UptimeMonitorApp extends Application {
                             id = "form.interval",
                             label = "Chu kỳ kiểm tra",
                             value = this.formIntervalLabel,
-                            options = ["1 phút", "3 phút", "5 phút", "10 phút", "15 phút", "30 phút", "1 giờ"],
+                            options = [formatIntervalLabel(MANUAL_INTERVAL_SECONDS), "1 phút", "3 phút", "5 phút", "10 phút", "15 phút", "30 phút", "1 giờ"],
                             modifier = Modifier(fill = 1),
                             onChange = { v ->
                                 self.formIntervalLabel = v
@@ -1287,15 +1403,19 @@ class UptimeMonitorApp extends Application {
                             }
                         )
                     ], gap = 8),
-                    Checkbox(
-                        id = "form.enabled",
-                        label = "Bật giám sát",
-                        checked = this.formEnabled,
-                        onChange = { checked ->
-                            self.formEnabled = checked
-                            self.persistUiState()
-                        }
-                    ),
+                    if (isManualInterval(parseIntervalOption(this.formIntervalLabel))) {
+                        Muted("Chỉ gửi yêu cầu khi bạn bấm Kiểm tra ngay. Máy chủ không tự phát hiện khi trang ngừng hoạt động.")
+                    } else {
+                        Checkbox(
+                            id = "form.enabled",
+                            label = "Bật giám sát",
+                            checked = this.formEnabled,
+                            onChange = { checked ->
+                                self.formEnabled = checked
+                                self.persistUiState()
+                            }
+                        )
+                    },
                     Checkbox(
                         id = "form.notifyDown",
                         label = "Thông báo khi ngừng hoạt động",
