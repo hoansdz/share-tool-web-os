@@ -800,7 +800,7 @@ class PracticeDesk {
         if (this.s.composing) {
             this.changed = true
             this.s.composeTicks = this.s.composeTicks + 1
-            if (this.s.composeTicks > 8) {
+            if (this.s.composeTicks > 18) {
                 this.s.composing = false
                 this.s.composeNote = "Máy chủ chưa trả về đề mới. Vui lòng thử lại sau."
             } else {

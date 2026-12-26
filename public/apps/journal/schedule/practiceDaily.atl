@@ -667,6 +667,22 @@ fun clampPrompt(systemPrompt: String, userPrompt: String): String {
     return userPrompt.substring(0, maxUser)
 }
 
+fun isTemporaryAiError(message: String): Bool {
+    return message.contains("AI_TIMEOUT") || message.contains("AI_UNAVAILABLE") ||
+        message.contains("AI_BAD_RESPONSE") || message.contains("AI_TRUNCATED")
+}
+
+/** Hỏi AI, thử lại đúng một lần khi AI chậm hoặc lỗi tạm thời. */
+fun askAiWithRetry(userPrompt: String, systemPrompt: String, maxTokens: Int): String {
+    try {
+        return OsAi.askJson(userPrompt, systemPrompt, maxTokens)
+    } catch (e) {
+        if (!isTemporaryAiError(e.message)) { throw e }
+        OsTask.log("AI lỗi tạm thời, thử lại một lần: " + e.message)
+    }
+    return OsAi.askJson(userPrompt, systemPrompt, maxTokens)
+}
+
 fun generateAndSaveSet(
     spec: SetSpec,
     date: String,
@@ -681,7 +697,7 @@ fun generateAndSaveSet(
 
     var genRaw: String = ""
     try {
-        genRaw = OsAi.askJson(genUser, genSys, 4000)
+        genRaw = askAiWithRetry(genUser, genSys, 4000)
     } catch (e) {
         if (e.message.contains("AI_NOT_CONFIGURED")) {
             return "no_ai"
@@ -709,7 +725,7 @@ fun generateAndSaveSet(
     val verUser: String = clampPrompt(verSys, buildVerifyUserPrompt(spec.kind, passage, drafts))
     var verRaw: String = ""
     try {
-        verRaw = OsAi.askJson(verUser, verSys, 1200)
+        verRaw = askAiWithRetry(verUser, verSys, 1200)
     } catch (e) {
         if (e.message.contains("AI_NOT_CONFIGURED")) {
             return "no_ai"

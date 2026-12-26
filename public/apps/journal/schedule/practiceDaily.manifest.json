@@ -24,7 +24,7 @@
   "execution": {
     "maxTasks": 2,
     "maxConcurrent": 1,
-    "timeoutSeconds": 240,
+    "timeoutSeconds": 1000,
     "onDuplicate": "returnExisting",
     "onBusy": "queue",
     "retry": 1

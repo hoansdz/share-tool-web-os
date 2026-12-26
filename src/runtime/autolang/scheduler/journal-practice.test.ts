@@ -395,7 +395,7 @@ describe("Journal practiceDaily schedule", () => {
       maxConcurrent: 1,
       onBusy: "queue",
       retry: 1,
-      timeoutSeconds: 240,
+      timeoutSeconds: 1000,
     });
     expect(manifest.test?.input).toEqual({ time: "05:30", mode: "extra", kind: "p5", tag: "" });
 
@@ -477,6 +477,41 @@ describe("Journal practiceDaily schedule", () => {
     expect(sun.output).toEqual({ date: "2026-12-27", status: "rest", created: 0, notified: false });
     expect(sun.aiCalls).toHaveLength(0);
     expect(sun.notifications).toHaveLength(0);
+  }, 30000);
+
+  it("retries once when the AI is slow, but not when the daily quota is used up", async () => {
+    let slowCalls = 0;
+    const answer = { passage: null, questions: makeP5Questions(7) };
+    const run = (aiAskJson: () => string) =>
+      runSchedule({
+        nowIso: "2026-12-21T03:00:00.000Z",
+        input: { time: "05:30", mode: "extra", kind: "p5", tag: "" },
+        aiAskJson,
+      });
+
+    const recovered = await run(() => {
+      slowCalls += 1;
+      if (slowCalls === 1) throw new Error("AI_TIMEOUT: Yêu cầu AI vượt quá thời gian chờ");
+      if (slowCalls === 2) return JSON.stringify(answer);
+      return JSON.stringify({
+        answers: answer.questions.map((q, i) => ({ id: `q${i + 1}`, answerText: q.answerText, ambiguous: false })),
+      });
+    });
+    expect(recovered.runtimeError).toBeNull();
+    expect(recovered.output).toMatchObject({ status: "created", created: 1 });
+    expect(recovered.aiCalls).toHaveLength(3);
+
+    const stillSlow = await run(() => {
+      throw new Error("AI_TIMEOUT: Yêu cầu AI vượt quá thời gian chờ");
+    });
+    expect(stillSlow.runtimeError).toContain("AI_TIMEOUT");
+    expect(stillSlow.aiCalls).toHaveLength(2);
+
+    const noQuota = await run(() => {
+      throw new Error("AI_QUOTA_EXCEEDED: Đã hết lượt");
+    });
+    expect(noQuota.runtimeError).toContain("AI_QUOTA_EXCEEDED");
+    expect(noQuota.aiCalls).toHaveLength(1);
   }, 30000);
 
   it("pauses daily mode when 3+ recent sets are unfinished, ignores missing folder and old sets", async () => {

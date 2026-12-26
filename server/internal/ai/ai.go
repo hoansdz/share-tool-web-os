@@ -34,9 +34,11 @@ const (
 	DefaultMaxTokens      = 4000
 	DefaultOutputTokens   = 2000
 	DefaultTimeout        = 45 * time.Second
-	DefaultTimezone       = "Asia/Ho_Chi_Minh"
-	DefaultFakeText       = "[chạy thử] Câu trả lời AI mẫu"
-	DefaultFakeRemaining  = 50
+	// ScheduleTimeout applies to background schedules, where no proxy or person is waiting.
+	ScheduleTimeout      = 120 * time.Second
+	DefaultTimezone      = "Asia/Ho_Chi_Minh"
+	DefaultFakeText      = "[chạy thử] Câu trả lời AI mẫu"
+	DefaultFakeRemaining = 50
 
 	maxResponseBytes = 1 * 1024 * 1024
 	jsonSystemHint   = "Chỉ trả lời bằng đúng một đối tượng JSON hợp lệ ({...}), không kèm văn bản nào khác hay khối mã markdown."
@@ -68,6 +70,7 @@ type Request struct {
 	System    string
 	MaxTokens int
 	JSON      bool
+	Timeout   time.Duration // overrides Service.Timeout when positive
 }
 
 // Usage reports an owner's daily AI quota status.
@@ -295,7 +298,10 @@ func (s *Service) Ask(ctx context.Context, ownerID string, req Request) (string,
 		return "", 0, err
 	}
 
-	timeout := s.Timeout
+	timeout := req.Timeout
+	if timeout <= 0 {
+		timeout = s.Timeout
+	}
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}

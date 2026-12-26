@@ -343,6 +343,7 @@ func (b aiServiceBridge) Ask(ctx context.Context, ownerID, _, prompt, system str
 		System:    system,
 		MaxTokens: maxTokens,
 		JSON:      jsonMode,
+		Timeout:   ai.ScheduleTimeout,
 	})
 	return text, err
 }

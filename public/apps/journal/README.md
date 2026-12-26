@@ -13,7 +13,7 @@
 - `lib/weekly.atl` (`WeeklyDesk`) — tải bài học, lưu/nộp bài viết tuần, xử lý hai bản khác nhau, chấm bài, bật/tắt lịch, lịch sử.
 - `lib/weekly-views.atl` — màn hình **Bài học**.
 - `lib/done-marker.atl` (`DoneMarkerTracker`) — ghi/xóa dấu đã hoàn thành (`shared/done/YYYY-MM/DD.txt` cho nhật ký hoặc `shared/practice-done/YYYY-MM/DD.txt` cho luyện tập) tuần tự theo ngày, không gửi lặp khi tự lưu nháp, thử lại tối đa 5 lần ở nhịp tự lưu và đặt lại khi quay lại app.
-- `shared/practice.atl` — kiểu dữ liệu, đường dẫn và hàm ngày/kế hoạch dùng chung cho màn hình **Luyện tập** và lịch `practiceDaily`.
+- `shared/practice.atl` — kiểu dữ liệu, đường dẫn và hàm ngày/kế hoạch dùng chung cho màn hình **Luyện tập** và lịch `practiceDaily`. Lịch này thử lại mỗi lượt AI đúng một lần khi AI chậm hoặc lỗi tạm thời.
 - `lib/practice-starter.atl` — bộ đề có sẵn (Part 5/6/7) chỉ dựng khi cần.
 - `lib/practice-core.atl` — hàm thuần cho áp dụng sự kiện tiến độ, lịch ôn câu sai (+1/+3/+7/loại), chọn câu theo dạng, tốc độ đọc lướt và thống kê 20 câu gần nhất theo dạng.
 - `lib/practice.atl` (`PracticeDesk`) — quản lý lượt luyện tập, lưu phiên trong `OsData` (`practice-session.json`), hàng đợi đồng bộ (`practice-pending.json`), ghi `practice/state.json` an toàn (không ghi đè khi tệp lỗi), hẹn giờ lướt Part 7, nhờ AI soạn thêm và bật/tắt lịch tự động.

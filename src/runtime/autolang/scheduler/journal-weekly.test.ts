@@ -380,7 +380,7 @@ describe("Journal weekly schedules", () => {
     expect(lesson.execution).toMatchObject({
       maxTasks: 2,
       maxConcurrent: 1,
-      timeoutSeconds: 150,
+      timeoutSeconds: 240,
       onDuplicate: "returnExisting",
       onBusy: "queue",
       retry: 2,

@@ -263,6 +263,11 @@ func TestTimeoutAndCancellation(t *testing.T) {
 	_, _, err := svc.Ask(context.Background(), "o", Request{Prompt: "hi"})
 	assertCode(t, err, CodeTimeout)
 
+	text, _, err := svc.Ask(context.Background(), "o", Request{Prompt: "hi", Timeout: 5 * time.Second})
+	if err != nil || text != "late" {
+		t.Fatalf("request timeout should override the service timeout: text=%q err=%v", text, err)
+	}
+
 	svc.Timeout = 5 * time.Second
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {

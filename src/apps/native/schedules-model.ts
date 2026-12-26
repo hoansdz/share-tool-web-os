@@ -11,6 +11,7 @@ const SEVEN_DAYS_MS = 7 * DAY_MS;
 const SHORT_SCRIPT_TITLES: Record<string, string> = {
   "journal:remindJournal": "Nhắc viết nhật ký",
   "journal:weeklyLesson": "Soạn bài học tuần",
+  "journal:practiceDaily": "Soạn đề luyện tập",
   "journal:weeklyRemind": "Nhắc nộp bài tuần",
   "assistant:assistantRemind": "Nhắc việc",
   "assistant:assistantTopic": "Tìm chủ đề đọc",
