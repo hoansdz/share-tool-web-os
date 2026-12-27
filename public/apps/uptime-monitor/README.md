@@ -15,12 +15,15 @@ public/apps/uptime-monitor/
 │   ├── models.atl
 │   ├── formatting.atl
 │   ├── statistics.atl
-│   └── alerts.atl
+│   ├── alerts.atl
+│   └── report.atl
 └── schedule/
     ├── checkMonitor.atl
     ├── checkMonitor.manifest.json
     ├── cleanupHistory.atl
     ├── cleanupHistory.manifest.json
+    ├── weeklyReport.atl
+    ├── weeklyReport.manifest.json
     └── libs/
         ├── HttpChecker.atl
         └── IncidentManager.atl
@@ -47,6 +50,8 @@ public/apps/uptime-monitor/
 - Quản lý sự cố tự động (mở khi xác nhận ngừng hoạt động, gộp số lần lỗi liên tiếp, đóng khi phục hồi).
 - Biểu đồ phản hồi (`Chart(ChartType.AREA)`) và dải trạng thái uptime (`Sparkline`).
 - Báo tới điện thoại và máy tính đã bật thông báo khi một sự cố mở ra và khi dịch vụ chạy lại, kể cả lúc WebOS đang đóng (`OsNotify`, mỗi sự cố chỉ báo một lần cho mỗi thay đổi).
+- **Kiểm tra chữ trong trang (tùy chọn)**: với phương thức `GET`, monitor có thể yêu cầu nội dung phản hồi (trong 256 KB đầu) phải chứa một chuỗi chữ (không phân biệt hoa thường, tối đa 200 ký tự). Không lưu và không ghi nhật ký nội dung trang. Thiếu chữ báo `TEXT_MISSING` (thử lại như lỗi khác); nội dung không phải văn bản báo `UNSUPPORTED_CONTENT` (không thử lại).
+- **Thống kê ngày và báo cáo tuần**: mỗi lượt `checkMonitor` (không phải gửi thử) cập nhật `uptime/daily/<monitorId>.json` (21 ngày gần nhất theo giờ Việt Nam, luôn ghi kể cả khi tắt lưu từng lượt, tự khởi tạo từ `uptime/checks/<monitorId>.json` nếu chưa có). Lịch `schedule/weeklyReport.atl` chạy lúc 8:00 sáng thứ Hai (hoặc chạy thử từ Cài đặt) ghi `uptime/reports/weekly.json` (bản thử ghi `uptime/reports/trial.json`) và gửi một thông báo tóm tắt.
 - Tích hợp Notification Center của WebOS và lưu lịch sử thông báo cục bộ.
 
 ### Tính toán uptime và sự cố

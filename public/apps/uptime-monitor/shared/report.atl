@@ -1,0 +1,458 @@
+// Shared pure date, daily totals, and weekly report aggregation logic (Vietnam time UTC+7)
+@import("shared/models")
+
+val VN_OFFSET_MS: Int = 25200000
+val DAY_MS: Int = 86400000
+val SLOWER_MIN_SAMPLES: Int = 20
+
+fun floorDiv(a: Int, b: Int): Int {
+    if (a >= 0) {
+        return a / b
+    }
+    return (a - b + 1) / b
+}
+
+fun pad2(n: Int): String {
+    return if (n < 10) "0" + n.toString() else n.toString()
+}
+
+fun pad4(n: Int): String {
+    if (n < 10) { return "000" + n.toString() }
+    if (n < 100) { return "00" + n.toString() }
+    if (n < 1000) { return "0" + n.toString() }
+    return n.toString()
+}
+
+// Converts days since 1970-01-01 to YYYY-MM-DD (civil_from_days algorithm).
+fun epochDayToIsoDate(epochDay: Int): String {
+    val z = epochDay + 719468
+    val era = if (z >= 0) z / 146097 else (z - 146096) / 146097
+    val doe = z - era * 146097
+    val yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    var y = yoe + era * 400
+    val doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    val mp = (5 * doy + 2) / 153
+    val d = doy - (153 * mp + 2) / 5 + 1
+    val m = if (mp < 10) mp + 3 else mp - 9
+    if (m <= 2) {
+        y = y + 1
+    }
+    return pad4(y) + "-" + pad2(m) + "-" + pad2(d)
+}
+
+fun isoDateToEpochDay(dateStr: String): Int {
+    val parts = dateStr.split("-")
+    if (parts.size() != 3) {
+        return 0
+    }
+    var y: Int = 1970
+    var m: Int = 1
+    var d: Int = 1
+    try {
+        y = parts[0].toInt()
+        m = parts[1].toInt()
+        d = parts[2].toInt()
+    } catch (e) {
+        return 0
+    }
+    if (m <= 2) {
+        y = y - 1
+    }
+    val era = if (y >= 0) y / 400 else (y - 399) / 400
+    val yoe = y - era * 400
+    val mAdj = if (m > 2) m - 3 else m + 9
+    val doy = (153 * mAdj + 2) / 5 + d - 1
+    val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097 + doe - 719468
+}
+
+fun vnEpochDay(timestampMs: Int): Int {
+    return floorDiv(timestampMs + VN_OFFSET_MS, DAY_MS)
+}
+
+fun vnDayKey(timestampMs: Int): String {
+    return epochDayToIsoDate(vnEpochDay(timestampMs))
+}
+
+// 0 = Monday, 6 = Sunday (1970-01-01 was Thursday = 3)
+fun weekdayFromEpochDay(epochDay: Int): Int {
+    var w = (epochDay + 3) % 7
+    if (w < 0) {
+        w = w + 7
+    }
+    return w
+}
+
+fun vnDayStartMs(epochDay: Int): Int {
+    return epochDay * DAY_MS - VN_OFFSET_MS
+}
+
+class ReportPeriod(
+    var startDay: String,
+    var endDay: String,
+    var prevStartDay: String,
+    var prevEndDay: String,
+    var startMs: Int,
+    var endMs: Int,
+    var trial: Bool
+)
+
+fun computeReportPeriod(nowMs: Int, mode: String): ReportPeriod {
+    val todayDay = vnEpochDay(nowMs)
+    if (mode == "trial") {
+        val startEpochDay = todayDay - 6
+        val prevStartEpochDay = startEpochDay - 7
+        val prevEndEpochDay = startEpochDay - 1
+        return ReportPeriod(
+            epochDayToIsoDate(startEpochDay),
+            epochDayToIsoDate(todayDay),
+            epochDayToIsoDate(prevStartEpochDay),
+            epochDayToIsoDate(prevEndEpochDay),
+            vnDayStartMs(startEpochDay),
+            nowMs,
+            true
+        )
+    }
+    val wd = weekdayFromEpochDay(todayDay)
+    val thisMonday = todayDay - wd
+    val prevMonday = thisMonday - 7
+    val prevSunday = thisMonday - 1
+    val earlierMonday = prevMonday - 7
+    val earlierSunday = prevMonday - 1
+    return ReportPeriod(
+        epochDayToIsoDate(prevMonday),
+        epochDayToIsoDate(prevSunday),
+        epochDayToIsoDate(earlierMonday),
+        epochDayToIsoDate(earlierSunday),
+        vnDayStartMs(prevMonday),
+        vnDayStartMs(thisMonday) - 1,
+        false
+    )
+}
+
+fun sortDailyTotals(days: Array<DailyTotals>): Array<DailyTotals> {
+    var out: Array<DailyTotals> = []
+    for (item in days) {
+        out.add(item)
+    }
+    var i: Int = 1
+    while (i < out.size()) {
+        val cur = out[i]
+        val curEpoch = isoDateToEpochDay(cur.day)
+        var j = i - 1
+        while (j >= 0 && isoDateToEpochDay(out[j].day) > curEpoch) {
+            out[j + 1] = out[j]
+            j = j - 1
+        }
+        out[j + 1] = cur
+        i = i + 1
+    }
+    return out
+}
+
+fun trimDailyTotals(days: Array<DailyTotals>, maxDays: Int = MAX_DAILY_DAYS): Array<DailyTotals> {
+    val sorted = sortDailyTotals(days)
+    if (sorted.size() <= maxDays) {
+        return sorted
+    }
+    var trimmed: Array<DailyTotals> = []
+    var start = sorted.size() - maxDays
+    while (start < sorted.size()) {
+        trimmed.add(sorted[start])
+        start = start + 1
+    }
+    return trimmed
+}
+
+fun addCheckToDailyTotals(days: Array<DailyTotals>, record: CheckResult): Array<DailyTotals> {
+    if (record.status == "UNKNOWN" || record.status == "PAUSED" || record.status == "PENDING") {
+        return days
+    }
+    val dayKey = vnDayKey(record.timestamp)
+    var out: Array<DailyTotals> = []
+    var found = false
+    for (d in days) {
+        if (d.day == dayKey) {
+            var nextChecks = d.checks + 1
+            var nextDown = d.down + (if (record.status == "DOWN") 1 else 0)
+            var nextSlow = d.slow + (if (record.status == "DEGRADED") 1 else 0)
+            var nextSum = d.latencySum
+            var nextLatCount = d.latencyCount
+            if ((record.status == "UP" || record.status == "DEGRADED") && record.durationMs >= 0) {
+                nextSum = nextSum + record.durationMs
+                nextLatCount = nextLatCount + 1
+            }
+            out.add(DailyTotals(d.day, nextChecks, nextDown, nextSlow, nextSum, nextLatCount))
+            found = true
+        } else {
+            out.add(d)
+        }
+    }
+    if (!found) {
+        val isDown = if (record.status == "DOWN") 1 else 0
+        val isSlow = if (record.status == "DEGRADED") 1 else 0
+        val countLat = record.status == "UP" || record.status == "DEGRADED"
+        out.add(DailyTotals(
+            dayKey,
+            1,
+            isDown,
+            isSlow,
+            if (countLat && record.durationMs >= 0) record.durationMs else 0,
+            if (countLat && record.durationMs >= 0) 1 else 0
+        ))
+    }
+    return trimDailyTotals(out, MAX_DAILY_DAYS)
+}
+
+fun seedDailyFileFromChecks(monitorId: String, monitorName: String, checks: Array<CheckResult>): DailyFile {
+    var days: Array<DailyTotals> = []
+    for (c in checks) {
+        if (c.monitorId == monitorId || monitorId == "") {
+            days = addCheckToDailyTotals(days, c)
+        }
+    }
+    return DailyFile(monitorId, monitorName, "", trimDailyTotals(days, MAX_DAILY_DAYS))
+}
+
+fun applyCheckToDailyFile(
+    existing: DailyFile?,
+    monitorId: String,
+    monitorName: String,
+    runId: String,
+    record: CheckResult,
+    seedChecks: Array<CheckResult>
+): DailyFile? {
+    val base = if (existing != null) {
+        existing
+    } else {
+        seedDailyFileFromChecks(monitorId, monitorName, seedChecks)
+    }
+    if (runId != "" && base.lastRunId == runId) {
+        return null
+    }
+    val updatedDays = addCheckToDailyTotals(base.days, record)
+    val finalName = if (monitorName != "") monitorName else base.monitorName
+    return DailyFile(monitorId, finalName, runId, updatedDays)
+}
+
+// Rounds to 1 decimal place; never returns 100.0 when there was at least one failure.
+fun roundUptimeOneDecimal(rawPct: Double, hasFailure: Bool): Double {
+    val scaled = (rawPct * 10.0 + 0.5).toInt()
+    val rounded = scaled.toDouble() / 10.0
+    if (hasFailure && rounded >= 100.0) {
+        return 99.9
+    }
+    if (rounded > 100.0) {
+        return 100.0
+    }
+    if (rounded < 0.0) {
+        return 0.0
+    }
+    return rounded
+}
+
+fun formatVietnameseOneDecimal(value: Double): String {
+    val scaled = (value * 10.0 + 0.5).toInt()
+    val whole = scaled / 10
+    val frac = scaled % 10
+    return whole.toString() + "," + frac.toString() + "%"
+}
+
+fun aggregateMonitorWeekly(
+    monitorId: String,
+    monitorName: String,
+    daily: DailyFile?,
+    incidents: Array<IncidentRecord>,
+    period: ReportPeriod
+): WeeklyMonitorSummary {
+    val startDayNum = isoDateToEpochDay(period.startDay)
+    val endDayNum = isoDateToEpochDay(period.endDay)
+    val prevStartDayNum = isoDateToEpochDay(period.prevStartDay)
+    val prevEndDayNum = isoDateToEpochDay(period.prevEndDay)
+
+    var checks: Int = 0
+    var down: Int = 0
+    var latSum: Int = 0
+    var latCount: Int = 0
+    var prevLatSum: Int = 0
+    var prevLatCount: Int = 0
+
+    if (daily != null) {
+        for (d in daily.days) {
+            val dNum = isoDateToEpochDay(d.day)
+            if (dNum >= startDayNum && dNum <= endDayNum) {
+                checks = checks + d.checks
+                down = down + d.down
+                latSum = latSum + d.latencySum
+                latCount = latCount + d.latencyCount
+            } else if (dNum >= prevStartDayNum && dNum <= prevEndDayNum) {
+                prevLatSum = prevLatSum + d.latencySum
+                prevLatCount = prevLatCount + d.latencyCount
+            }
+        }
+    }
+
+    var outages: Int = 0
+    var downtimeMs: Int = 0
+    for (inc in incidents) {
+        if (inc.monitorId == monitorId) {
+            val incStart = inc.startedAt
+            val incEnd = if (inc.status == "OPEN" || inc.resolvedAt <= 0) period.endMs else inc.resolvedAt
+            val clipStart = if (incStart > period.startMs) incStart else period.startMs
+            val clipEnd = if (incEnd < period.endMs) incEnd else period.endMs
+            if (clipEnd > clipStart) {
+                outages = outages + 1
+                downtimeMs = downtimeMs + (clipEnd - clipStart)
+            }
+        }
+    }
+
+    val downtimeMinutes = if (downtimeMs > 0) (downtimeMs + 59999) / 60000 else 0
+    var uptime: Double? = null
+    if (checks > 0) {
+        val okCount = checks - down
+        val raw = (okCount.toDouble() / checks.toDouble()) * 100.0
+        uptime = roundUptimeOneDecimal(raw, down > 0)
+    }
+
+    val avgLatency = if (latCount > 0) latSum / latCount else 0
+    val prevAvgLatency = if (prevLatCount > 0) prevLatSum / prevLatCount else 0
+    var slower = false
+    var slowerPercent = 0
+    if (latCount >= SLOWER_MIN_SAMPLES && prevLatCount >= SLOWER_MIN_SAMPLES && prevAvgLatency > 0) {
+        if (avgLatency.toDouble() >= prevAvgLatency.toDouble() * 1.3 && avgLatency >= prevAvgLatency + 100) {
+            slower = true
+            slowerPercent = (((avgLatency - prevAvgLatency).toDouble() / prevAvgLatency.toDouble()) * 100.0 + 0.5).toInt()
+        }
+    }
+
+    val finalName = if (monitorName != "") monitorName else if (daily != null && daily.monitorName != "") daily.monitorName else monitorId
+    return WeeklyMonitorSummary(
+        monitorId,
+        finalName,
+        checks,
+        uptime,
+        outages,
+        downtimeMinutes,
+        avgLatency,
+        prevAvgLatency,
+        latCount,
+        prevLatCount,
+        slower,
+        slowerPercent
+    )
+}
+
+fun hasAnyReportData(monitors: Array<WeeklyMonitorSummary>): Bool {
+    for (m in monitors) {
+        if (m.checks > 0 || m.outages > 0) {
+            return true
+        }
+    }
+    return false
+}
+
+// Mean of per-monitor uptimes before rounding; never rounds up to 100% if any monitor failed.
+fun computeSummaryUptime(monitors: Array<WeeklyMonitorSummary>, dailies: Array<DailyFile>, period: ReportPeriod): Double? {
+    val startDayNum = isoDateToEpochDay(period.startDay)
+    val endDayNum = isoDateToEpochDay(period.endDay)
+    var sum: Double = 0.0
+    var count: Int = 0
+    var anyFailure = false
+    for (m in monitors) {
+        var mChecks: Int = 0
+        var mDown: Int = 0
+        for (df in dailies) {
+            if (df.monitorId == m.monitorId) {
+                for (d in df.days) {
+                    val dNum = isoDateToEpochDay(d.day)
+                    if (dNum >= startDayNum && dNum <= endDayNum) {
+                        mChecks = mChecks + d.checks
+                        mDown = mDown + d.down
+                    }
+                }
+            }
+        }
+        if (mChecks > 0) {
+            sum = sum + ((mChecks - mDown).toDouble() / mChecks.toDouble()) * 100.0
+            count = count + 1
+            if (mDown > 0) {
+                anyFailure = true
+            }
+        }
+    }
+    if (count == 0) {
+        return null
+    }
+    return roundUptimeOneDecimal(sum / count.toDouble(), anyFailure)
+}
+
+fun buildWeeklyReportBody(report: WeeklyReport, dailies: Array<DailyFile>, period: ReportPeriod): String {
+    val totalMonitors = report.monitors.size()
+    var missingDataCount: Int = 0
+    var totalOutages: Int = 0
+    var totalDowntimeMin: Int = 0
+    var anyFailure = false
+    var slowestName = ""
+    var slowestPct: Int = 0
+
+    for (m in report.monitors) {
+        val mUptime = m.uptime
+        if (m.checks == 0 || mUptime == null) {
+            missingDataCount = missingDataCount + 1
+        } else if (mUptime < 100.0) {
+            anyFailure = true
+        }
+        totalOutages = totalOutages + m.outages
+        totalDowntimeMin = totalDowntimeMin + m.downtimeMinutes
+        if (m.slower && m.slowerPercent > slowestPct) {
+            slowestPct = m.slowerPercent
+            slowestName = m.monitorName
+        }
+    }
+
+    val parts: Array<String> = []
+    parts.add(totalMonitors.toString() + " trang")
+
+    val summaryUptime = computeSummaryUptime(report.monitors, dailies, period)
+    if (summaryUptime != null) {
+        parts.add("hoạt động " + formatVietnameseOneDecimal(summaryUptime))
+    }
+
+    if (totalOutages > 0) {
+        parts.add(totalOutages.toString() + " lần sập (" + totalDowntimeMin.toString() + " phút)")
+    }
+
+    if (slowestName != "") {
+        parts.add(slowestName + " chậm đi " + slowestPct.toString() + "%")
+    }
+
+    if (missingDataCount == 0 && totalOutages == 0 && !anyFailure && slowestName == "") {
+        return totalMonitors.toString() + " trang · Không có sự cố"
+    }
+
+    if (missingDataCount > 0) {
+        parts.add(missingDataCount.toString() + " trang chưa có dữ liệu")
+    }
+
+    var result = ""
+    var i: Int = 0
+    while (i < parts.size()) {
+        if (i > 0) {
+            result = result + " · "
+        }
+        result = result + parts[i]
+        i = i + 1
+    }
+    return result
+}
+
+fun isNewerReport(candidate: WeeklyReport?, current: WeeklyReport?): Bool {
+    if (candidate == null) {
+        return false
+    }
+    if (current == null) {
+        return true
+    }
+    return candidate.generatedAtMs > current.generatedAtMs
+}

@@ -1,6 +1,7 @@
 // Server-only HTTP checker helper using guarded OsHttp SDK
 @import("std/json")
 @import("shared/models")
+@import("shared/formatting")
 @import("shared/statistics")
 
 class HttpAttemptResult(
@@ -19,7 +20,8 @@ fun performHttpCheckWithRetry(
     retryCount: Int,
     expectedMin: Int,
     expectedMax: Int,
-    slowThresholdMs: Int
+    slowThresholdMs: Int,
+    expectedText: String = ""
 ): HttpAttemptResult {
     var maxAttempts = retryCount + 1
     if (maxAttempts < 1) {
@@ -28,6 +30,9 @@ fun performHttpCheckWithRetry(
     if (maxAttempts > 4) {
         maxAttempts = 4
     }
+
+    val needle = expectedText.trim()
+    val checkContent = needle != ""
 
     var attempt: Int = 0
     var lastStatus: String = "UNKNOWN"
@@ -42,23 +47,40 @@ fun performHttpCheckWithRetry(
         }
         attempt = attempt + 1
         val upperMethod = method.toUpperCase()
-        val raw = if (upperMethod == "HEAD") {
+        val raw = if (checkContent) {
+            OsHttp.getText(url, timeoutSeconds, false, 262144)
+        } else if (upperMethod == "HEAD") {
             OsHttp.head(url, timeoutSeconds, false)
         } else {
             OsHttp.get(url, timeoutSeconds, false)
         }
 
+        var responseBody: String = ""
+        var responseTruncated: Bool = false
         try {
             val parsed = Json.decodeFromString<HttpCheckPayload>(raw)
             lastCode = parsed.statusCode
             lastDuration = parsed.durationMs
             lastErrType = parsed.errorType
             lastErr = parsed.error
+            responseBody = parsed.body ?? ""
+            responseTruncated = parsed.truncated ?? false
         } catch (e) {
             lastCode = 0
             lastDuration = 0
             lastErrType = "INVALID_RESPONSE"
             lastErr = "Không thể phân tích phản hồi từ bộ kiểm tra HTTP"
+        }
+
+        if (lastErrType == "UNSUPPORTED_CONTENT") {
+            return HttpAttemptResult(
+                "DOWN",
+                lastCode,
+                lastDuration,
+                attempt,
+                "UNSUPPORTED_CONTENT",
+                "Nội dung phản hồi không phải văn bản nên không thể kiểm tra chữ."
+            )
         }
 
         lastStatus = classifyCheckStatus(
@@ -71,18 +93,23 @@ fun performHttpCheckWithRetry(
         )
 
         if (lastStatus == "UP" || lastStatus == "DEGRADED") {
-            return HttpAttemptResult(lastStatus, lastCode, lastDuration, attempt, "", "")
-        }
+            if (!checkContent || matchesExpectedText(responseBody, needle)) {
+                return HttpAttemptResult(lastStatus, lastCode, lastDuration, attempt, "", "")
+            }
+            lastStatus = "DOWN"
+            lastErrType = "TEXT_MISSING"
+            lastErr = textMissingMessage(needle, responseTruncated)
+        } else {
+            // Do not retry policy rejections or invalid URLs
+            if (lastErrType == "PERMISSION_DENIED" || lastErrType == "INVALID_URL" || lastErrType == "RESTRICTED_DESTINATION") {
+                return HttpAttemptResult("DOWN", lastCode, lastDuration, attempt, lastErrType, lastErr)
+            }
 
-        // Do not retry policy rejections or invalid URLs
-        if (lastErrType == "PERMISSION_DENIED" || lastErrType == "INVALID_URL" || lastErrType == "RESTRICTED_DESTINATION") {
-            return HttpAttemptResult("DOWN", lastCode, lastDuration, attempt, lastErrType, lastErr)
-        }
-
-        // Record HTTP_ERROR when server returned unexpected status code without network error
-        if (lastErrType == "" && lastCode > 0) {
-            lastErrType = "HTTP_ERROR"
-            lastErr = "Mã phản hồi HTTP không mong đợi: " + lastCode.toString()
+            // Record HTTP_ERROR when server returned unexpected status code without network error
+            if (lastErrType == "" && lastCode > 0) {
+                lastErrType = "HTTP_ERROR"
+                lastErr = "Mã phản hồi HTTP không mong đợi: " + lastCode.toString()
+            }
         }
     }
 

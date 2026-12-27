@@ -26,7 +26,8 @@ class MonitorConfig(
     var createdAt: Int,
     var updatedAt: Int,
     var syncStatus: String? = "SYNCED",
-    var alertAfterFailures: Int? = 1
+    var alertAfterFailures: Int? = 1,
+    var expectedText: String? = ""
 )
 
 @json
@@ -134,7 +135,9 @@ class HttpCheckPayload(
     var finalUrl: String,
     var contentType: String,
     var errorType: String,
-    var error: String
+    var error: String,
+    var body: String? = null,
+    var truncated: Bool? = null
 )
 
 @json
@@ -185,6 +188,54 @@ fun defaultUptimeSettings(): UptimeSettings {
         0
     )
 }
+
+@json
+class DailyTotals(
+    var day: String,
+    var checks: Int,
+    var down: Int,
+    var slow: Int,
+    var latencySum: Int,
+    var latencyCount: Int
+)
+
+@json
+class DailyFile(
+    var monitorId: String,
+    var monitorName: String,
+    var lastRunId: String,
+    var days: Array<DailyTotals>
+)
+
+@json
+class WeeklyMonitorSummary(
+    var monitorId: String,
+    var monitorName: String,
+    var checks: Int,
+    var uptime: Double?,
+    var outages: Int,
+    var downtimeMinutes: Int,
+    var avgLatencyMs: Int,
+    var prevAvgLatencyMs: Int,
+    var latencyCount: Int,
+    var prevLatencyCount: Int,
+    var slower: Bool,
+    var slowerPercent: Int
+)
+
+@json
+class WeeklyReport(
+    var periodStart: String,
+    var periodEnd: String,
+    var generatedAtMs: Int,
+    var trial: Bool,
+    var monitors: Array<WeeklyMonitorSummary>
+)
+
+val WEEKLY_REPORT_PATH = "uptime/reports/weekly.json"
+val TRIAL_REPORT_PATH = "uptime/reports/trial.json"
+val DAILY_DIR_PATH = "uptime/daily"
+val MAX_DAILY_DAYS = 21
 
 // Interval of a monitor that is checked only when the user asks for it.
 val MANUAL_INTERVAL_SECONDS: Int = 0

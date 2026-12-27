@@ -7,6 +7,7 @@
 @import("shared/formatting")
 @import("shared/statistics")
 @import("shared/alerts")
+@import("shared/report")
 @import("lib/store")
 @import("lib/views")
 
@@ -28,10 +29,17 @@ class UptimeMonitorApp extends Application {
     var lastSyncMs: Int = rememberSaveable("lastSyncMs", 0)
     var outQueue: String[] = rememberSaveable("outQueue", [])
     var outInFlight: String[] = rememberSaveable("outInFlight", [])
-    // Results asked for by the user, as request id, task name and give-up time at the same position.
+    // Results asked for by the user, as request id, task name, script name and give-up time at the same position.
     var waitingIds: String[] = rememberSaveable("waitingIds", [])
     var waitingTasks: String[] = rememberSaveable("waitingTasks", [])
+    var waitingScripts: String[] = rememberSaveable("waitingScripts", [])
     var waitingUntil: Int[] = rememberSaveable("waitingUntil", [])
+    var weeklyState: String = rememberSaveable("weeklyState", "")
+    var weeklyPending: Bool = rememberSaveable("weeklyPending", false)
+    var weeklyNote: String = rememberSaveable("weeklyNote", "")
+    var trialNote: String = rememberSaveable("trialNote", "")
+    var weeklyReportRaw: String = rememberSaveable("weeklyReportRaw", "")
+    var trialReportRaw: String = rememberSaveable("trialReportRaw", "")
     var logsLoaded: String[] = rememberSaveable("logsLoaded", [])
     var reconciling: Bool = rememberSaveable("reconciling", false)
     var reconcilePending: String[] = rememberSaveable("reconcilePending", [])
@@ -55,6 +63,7 @@ class UptimeMonitorApp extends Application {
     var formNotifyDown: Bool = true
     var formNotifyRecovery: Bool = true
     var formAlertAfterFailuresLabel: String = "1 lượt"
+    var formExpectedText: String = ""
     var formError: String = ""
     var testResultText: String = ""
 
@@ -136,6 +145,9 @@ class UptimeMonitorApp extends Application {
             val v = OsState.get("ui.formAlertAfterFailuresLabel")
             if (v != "") { this.formAlertAfterFailuresLabel = v }
         }
+        if (OsState.has("ui.formExpectedText")) {
+            this.formExpectedText = OsState.get("ui.formExpectedText")
+        }
         if (OsState.has("ui.formError")) {
             this.formError = OsState.get("ui.formError")
         }
@@ -163,6 +175,7 @@ class UptimeMonitorApp extends Application {
         OsState.set("ui.formNotifyDown", if (this.formNotifyDown) "1" else "0")
         OsState.set("ui.formNotifyRecovery", if (this.formNotifyRecovery) "1" else "0")
         OsState.set("ui.formAlertAfterFailuresLabel", this.formAlertAfterFailuresLabel)
+        OsState.set("ui.formExpectedText", this.formExpectedText)
         OsState.set("ui.formError", this.formError)
         OsState.set("ui.testResultText", this.testResultText)
     }
@@ -172,6 +185,11 @@ class UptimeMonitorApp extends Application {
         OsWindow.setTitle("Uptime Monitor")
         OsTimer.setInterval("refresh_tick", 30000)
         this.refreshState()
+        // A request cut off by closing the app must not leave the switch locked.
+        this.weeklyPending = false
+        if (this.activeTab == "settings") {
+            this.loadSettingsReports()
+        }
     }
 
     @override
@@ -184,10 +202,11 @@ class UptimeMonitorApp extends Application {
     }
 
     // A run takes a few seconds, so its output is asked for again until it is there.
-    fun waitForOutput(requestId: String, taskName: String, timeoutSeconds: Int, retryCount: Int): Void {
+    fun waitForOutput(requestId: String, taskName: String, timeoutSeconds: Int, retryCount: Int, script: String = "checkMonitor"): Void {
         this.stopWaiting(requestId)
         this.waitingIds.add(requestId)
         this.waitingTasks.add(taskName)
+        this.waitingScripts.add(script)
         this.waitingUntil.add(OsTime.now() + (timeoutSeconds * (retryCount + 1) + 30) * 1000)
         this.requestWaitingOutput(requestId)
     }
@@ -195,7 +214,12 @@ class UptimeMonitorApp extends Application {
     fun requestWaitingOutput(requestId: String): Void {
         val at = this.waitingIds.indexOf(requestId)
         if (at >= 0) {
-            OsScheduler.getOutputAsync(requestId, "checkMonitor", this.waitingTasks[at])
+            val script = if (at < this.waitingScripts.size() && this.waitingScripts[at] != "") {
+                this.waitingScripts[at]
+            } else {
+                "checkMonitor"
+            }
+            OsScheduler.getOutputAsync(requestId, script, this.waitingTasks[at])
         }
     }
 
@@ -213,18 +237,21 @@ class UptimeMonitorApp extends Application {
         OsTimer.cancel("poll:" + requestId)
         var ids: String[] = []
         var tasks: String[] = []
+        var scripts: String[] = []
         var deadlines: Int[] = []
         var i: Int = 0
         while (i < this.waitingIds.size()) {
             if (this.waitingIds[i] != requestId) {
                 ids.add(this.waitingIds[i])
                 tasks.add(this.waitingTasks[i])
+                scripts.add(if (i < this.waitingScripts.size()) this.waitingScripts[i] else "checkMonitor")
                 deadlines.add(this.waitingUntil[i])
             }
             i = i + 1
         }
         this.waitingIds = ids
         this.waitingTasks = tasks
+        this.waitingScripts = scripts
         this.waitingUntil = deadlines
     }
 
@@ -647,7 +674,9 @@ class UptimeMonitorApp extends Application {
                     if (res.status == "UP" || res.status == "DEGRADED") {
                         this.testResultText = "Kết nối thành công từ Scheduler Server · HTTP " + res.statusCode.toString() + " · " + formatDurationMs(res.durationMs)
                     } else {
-                        this.testResultText = "Kết nối thất bại (" + res.status + "): " + res.error
+                        val reasonLabel = if (res.errorType != "") errorTypeLabel(res.errorType) else res.status
+                        val detail = if (res.error != "") ": " + res.error else ""
+                        this.testResultText = "Kết nối thất bại (" + reasonLabel + ")" + detail
                     }
                 } catch (e) {
                     this.testResultText = "Không thể kết nối Scheduler Server để kiểm tra URL."
@@ -695,6 +724,102 @@ class UptimeMonitorApp extends Application {
                 "Scheduler chưa kết nối để lên lịch dọn dẹp."
             }
             this.persistUiState()
+            return
+        }
+
+        if (id == "weekly:list") {
+            this.weeklyPending = false
+            if (!result.ok) {
+                this.weeklyState = "error"
+                this.weeklyNote = if (result.error.trim() != "") result.error.trim() else "Không đọc được trạng thái lịch báo cáo tuần."
+                return
+            }
+            var nextState = "off"
+            try {
+                val raw = if (result.text.trim() == "") "[]" else result.text
+                val tasks = Json.decodeArrayFromString<SchedulerTaskSummary>(raw)
+                for (t in tasks) {
+                    val tName = t.taskName
+                    val tEnabled = t.enabled
+                    if (tName != null && tName == "weekly" && tEnabled != null && tEnabled) {
+                        nextState = "on"
+                    }
+                }
+                this.weeklyNote = ""
+            } catch (e) {
+                this.weeklyState = "error"
+                this.weeklyNote = "Dữ liệu lịch báo cáo tuần không hợp lệ."
+                return
+            }
+            this.weeklyState = nextState
+            return
+        }
+
+        if (id == "weekly:start") {
+            this.weeklyPending = false
+            if (result.ok) {
+                this.weeklyState = "on"
+                this.weeklyNote = ""
+            } else {
+                this.weeklyNote = if (result.error.trim() != "") result.error.trim() else "Không bật được lịch báo cáo tuần."
+            }
+            return
+        }
+
+        if (id == "weekly:delete") {
+            this.weeklyPending = false
+            if (isTaskGone(result)) {
+                this.weeklyState = "off"
+                this.weeklyNote = ""
+            } else {
+                this.weeklyNote = if (result.error.trim() != "") result.error.trim() else "Không tắt được lịch báo cáo tuần."
+            }
+            return
+        }
+
+        if (id == "weekly-trial:start") {
+            if (result.ok) {
+                val taskName = if (result.text != "") result.text else "trial"
+                this.waitForOutput("weekly-trial-out", taskName, 30, 0, "weeklyReport")
+            } else {
+                this.trialNote = if (result.error.trim() != "") "Không thể gửi thử: " + result.error.trim() else "Không thể gửi thử báo cáo tuần."
+            }
+            return
+        }
+
+        if (id == "weekly-trial-out") {
+            if (result.ok && result.text != "") {
+                this.stopWaiting(id)
+                try {
+                    val out = Json.decodeFromString<WeeklyReportOutput>(result.text)
+                    if (out.status == "OK") {
+                        this.trialNote = if (out.notified) "Đã gửi thử báo cáo tuần." else "Đã tạo bản gửi thử (không gửi thông báo trùng)."
+                        readTrialReportAsync("report:trial")
+                    } else if (out.status == "EMPTY") {
+                        this.trialNote = "Chưa có dữ liệu để tạo báo cáo."
+                    } else {
+                        this.trialNote = "Không thể tạo báo cáo gửi thử."
+                    }
+                } catch (e) {
+                    this.trialNote = "Không đọc được kết quả gửi thử."
+                }
+            } else if (!this.keepWaiting(id)) {
+                this.trialNote = "Chưa nhận được kết quả gửi thử. Hãy thử lại sau."
+            }
+            return
+        }
+
+        if (id == "report:weekly") {
+            if (result.ok && result.text.trim() != "") {
+                this.weeklyReportRaw = result.text
+            }
+            return
+        }
+
+        if (id == "report:trial") {
+            if (result.ok && result.text.trim() != "") {
+                this.trialReportRaw = result.text
+            }
             return
         }
 
@@ -951,6 +1076,7 @@ class UptimeMonitorApp extends Application {
         this.formNotifyDown = true
         this.formNotifyRecovery = true
         this.formAlertAfterFailuresLabel = "1 lượt"
+        this.formExpectedText = ""
         this.formError = ""
         this.testResultText = ""
         this.editorOpen = true
@@ -977,6 +1103,7 @@ class UptimeMonitorApp extends Application {
         this.formNotifyDown = m.notifyDown
         this.formNotifyRecovery = m.notifyRecovery
         this.formAlertAfterFailuresLabel = alertAfterFailuresOptionLabel(clampAlertThreshold(m.alertAfterFailures ?? 1))
+        this.formExpectedText = m.expectedText ?? ""
         this.formError = ""
         this.testResultText = ""
         this.editorOpen = true
@@ -1003,6 +1130,13 @@ class UptimeMonitorApp extends Application {
             this.persistUiState()
             return
         }
+        val expectedTextErr = validateExpectedText(this.formExpectedText, this.formMethod)
+        if (expectedTextErr != "") {
+            this.formError = expectedTextErr
+            this.testResultText = ""
+            this.persistUiState()
+            return
+        }
         this.formError = ""
         val timeoutSec = parseTimeoutOption(this.formTimeoutLabel)
         val expMin = this.parseIntSafe(this.formExpectedMin, 200)
@@ -1012,6 +1146,7 @@ class UptimeMonitorApp extends Application {
         val testUrl = this.formUrl.trim()
         val testMethod = this.formMethod
         val testName = if (this.formName.trim() != "") this.formName.trim() else "Test"
+        val testExpectedText = this.formExpectedText.trim()
         this.cancelPendingTest()
         Scheduler.checkMonitor(
             monitorId = "test-connection",
@@ -1023,7 +1158,8 @@ class UptimeMonitorApp extends Application {
             expectedStatusMax = expMax,
             slowThresholdMs = slowMs,
             monitorName = testName,
-            testOnly = true
+            testOnly = true,
+            expectedText = testExpectedText
         ).startAsync("test")
         this.testResultText = "Đang gửi yêu cầu kiểm tra kết nối tới Scheduler Server..."
         this.persistUiState()
@@ -1042,6 +1178,13 @@ class UptimeMonitorApp extends Application {
             this.persistUiState()
             return
         }
+        val expectedTextErr = validateExpectedText(this.formExpectedText, this.formMethod)
+        if (expectedTextErr != "") {
+            this.formError = expectedTextErr
+            this.persistUiState()
+            return
+        }
+        val expectedText = this.formExpectedText.trim()
         val url = this.formUrl.trim()
         val intervalSec = parseIntervalOption(this.formIntervalLabel)
         val timeoutSec = parseTimeoutOption(this.formTimeoutLabel)
@@ -1080,7 +1223,8 @@ class UptimeMonitorApp extends Application {
                 nowMs,
                 nowMs,
                 "PENDING_CREATE",
-                alertAfterFailures
+                alertAfterFailures,
+                expectedText
             )
             this.monitors.add(created)
             saveMonitors(this.monitors)
@@ -1104,6 +1248,7 @@ class UptimeMonitorApp extends Application {
                 m.notifyDown = this.formNotifyDown
                 m.notifyRecovery = this.formNotifyRecovery
                 m.alertAfterFailures = alertAfterFailures
+                m.expectedText = expectedText
                 m.syncStatus = "PENDING_UPDATE"
                 m.updatedAt = nowMs
                 if (!m.enabled) {
@@ -1136,6 +1281,7 @@ class UptimeMonitorApp extends Application {
         val mName = m.name
         val mUrl = m.url
         val mMethod = m.method
+        val mExpectedText = m.expectedText ?? ""
         Scheduler.checkMonitor(
             monitorId = monitorId,
             url = mUrl,
@@ -1146,7 +1292,8 @@ class UptimeMonitorApp extends Application {
             expectedStatusMax = m.expectedStatusMax,
             slowThresholdMs = m.slowThresholdMs,
             monitorName = mName,
-            testOnly = false
+            testOnly = false,
+            expectedText = mExpectedText
         ).startAsync("check:" + monitorId)
         this.statusNotice = "Đã gửi lệnh kiểm tra ngay tới Scheduler cho " + mName + "."
         Os.notify("Đang kiểm tra " + mName, Tone.INFO)
@@ -1208,6 +1355,49 @@ class UptimeMonitorApp extends Application {
         this.persistUiState()
     }
 
+    fun loadSettingsReports(): Void {
+        if (!this.weeklyPending) {
+            this.weeklyPending = true
+            this.weeklyNote = ""
+            OsScheduler.listAsync("weekly:list", "weeklyReport")
+        }
+        readWeeklyReportAsync("report:weekly")
+        readTrialReportAsync("report:trial")
+    }
+
+    fun toggleWeeklyReport(on: Bool): Void {
+        if (this.weeklyPending) {
+            return
+        }
+        this.weeklyPending = true
+        this.weeklyNote = ""
+        if (on) {
+            Scheduler.weeklyReport(mode = "weekly", taskName = "weekly")
+                .cron("0 8 * * 1", "Asia/Ho_Chi_Minh")
+                .autoDelete(false)
+                .startAsync("weekly:start")
+        } else {
+            OsScheduler.deleteAsync("weekly:delete", "weeklyReport", "weekly")
+        }
+    }
+
+    fun runWeeklyTrial(): Void {
+        this.trialNote = "Đang chạy báo cáo gửi thử..."
+        val trialTaskName = "trial-" + OsTime.now().toString()
+        Scheduler.weeklyReport(mode = "trial", taskName = trialTaskName)
+            .autoDelete(true)
+            .startAsync("weekly-trial:start")
+    }
+
+    fun latestWeeklyReport(): WeeklyReport? {
+        val weekly = parseWeeklyReport(this.weeklyReportRaw)
+        val trial = parseWeeklyReport(this.trialReportRaw)
+        if (isNewerReport(trial, weekly)) {
+            return trial
+        }
+        return weekly
+    }
+
     fun reconcileScheduler(): Void {
         this.reconciling = true
         this.reconcilePending = []
@@ -1246,6 +1436,7 @@ class UptimeMonitorApp extends Application {
             return buildHistoryContent(this.history, this.monitors, nowMs)
         }
         if (this.activeTab == "settings") {
+            val isTrialPending = OsAsync.isPending("weekly-trial:start") || OsAsync.isPending("weekly-trial-out") || this.waitingIds.indexOf("weekly-trial-out") >= 0
             return buildSettingsContent(
                 this.settingsForm,
                 this.schedulerState,
@@ -1253,6 +1444,12 @@ class UptimeMonitorApp extends Application {
                 this.reconciling || OsAsync.isPending("reconcile:list"),
                 OsAsync.isPending("cleanup"),
                 OsAsync.isPending("settings"),
+                this.weeklyState,
+                this.weeklyPending,
+                this.weeklyNote,
+                isTrialPending,
+                this.trialNote,
+                this.latestWeeklyReport(),
                 onToggleDegraded = { checked ->
                     self.settingsForm.notifyOnDegraded = checked
                     saveSettingsDraft(self.settingsForm)
@@ -1277,7 +1474,9 @@ class UptimeMonitorApp extends Application {
                     runCleanupScheduleAsync("cleanup", RAW_RETENTION_DAYS, INCIDENT_RETENTION_DAYS)
                     self.statusNotice = "Đang gửi lịch dọn dẹp dữ liệu hằng ngày tới Scheduler..."
                     self.persistUiState()
-                }
+                },
+                onToggleWeekly = { checked -> self.toggleWeeklyReport(checked) },
+                onRunTrial = { self.runWeeklyTrial() }
             )
         }
 
@@ -1467,6 +1666,18 @@ class UptimeMonitorApp extends Application {
                             }
                         )
                     ], gap = 8),
+                    Input(
+                        id = "form.expectedText",
+                        label = "Trang phải chứa chữ (không bắt buộc)",
+                        value = this.formExpectedText,
+                        placeholder = "Ví dụ: Đang hoạt động",
+                        maxLength = 200,
+                        error = validateExpectedText(this.formExpectedText, this.formMethod),
+                        onChange = { v ->
+                            self.formExpectedText = v
+                            self.persistUiState()
+                        }
+                    ),
                     if (isManualInterval(parseIntervalOption(this.formIntervalLabel))) {
                         Muted("Chỉ gửi yêu cầu khi bạn bấm Kiểm tra ngay. Máy chủ không tự phát hiện khi trang ngừng hoạt động.")
                     } else {
@@ -1541,6 +1752,9 @@ class UptimeMonitorApp extends Application {
             onSelect = { id ->
                 self.activeTab = id
                 self.selectedMonitorId = ""
+                if (id == "settings") {
+                    self.loadSettingsReports()
+                }
                 self.persistUiState()
             }
         )

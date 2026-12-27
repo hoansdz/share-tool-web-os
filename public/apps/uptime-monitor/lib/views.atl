@@ -8,6 +8,7 @@
 @import("shared/models")
 @import("shared/formatting")
 @import("shared/statistics")
+@import("shared/report")
 
 fun statusTone(status: String): Tone {
     return when (status) {
@@ -269,7 +270,7 @@ fun buildMonitorDetailContent(
             val hStatus = h.status
             val hCode = if (h.httpStatus > 0) h.httpStatus.toString() else "-"
             val hDur = formatDurationMs(h.durationMs)
-            val hErr = if (h.errorType != "") h.errorType else "-"
+            val hErr = errorTypeLabel(h.errorType)
             val hRel = formatRelativeMs(nowMs, h.timestamp)
             recentRows.add(Cells([hRel, hCode, hDur, hStatus, hErr]))
             rCount = rCount + 1
@@ -291,7 +292,7 @@ fun buildMonitorDetailContent(
                 0
             }
             val incStatus = inc.status
-            val incReason = inc.reason
+            val incReason = errorTypeLabel(inc.reason)
             incRows.add(Cells([incStatus, incReason, inc.failureCount.toString(), formatDowntimeSeconds(durSec)]))
         }
         j = j - 1
@@ -367,7 +368,7 @@ fun buildIncidentsContent(incidents: Array<IncidentRecord>, nowMs: Int): Widget 
         val inc = incidents[i]
         val st = inc.status
         val mName = inc.monitorName
-        val reason = inc.reason
+        val reason = errorTypeLabel(inc.reason)
         if (st == "OPEN") {
             openCount = openCount + 1
         }
@@ -420,7 +421,7 @@ fun buildHistoryContent(history: Array<CheckResult>, monitors: Array<MonitorConf
         val hStatus = h.status
         val hCode = if (h.httpStatus > 0) h.httpStatus.toString() else "-"
         val hDur = formatDurationMs(h.durationMs)
-        val hErr = if (h.errorType != "") h.errorType else "-"
+        val hErr = errorTypeLabel(h.errorType)
         val hTime = formatRelativeMs(nowMs, h.timestamp)
         rows.add(Cells([mName, hTime, hCode, hDur, hStatus, hErr]))
         shown = shown + 1
@@ -448,6 +449,79 @@ fun buildHistoryContent(history: Array<CheckResult>, monitors: Array<MonitorConf
     ], gap = 12)
 }
 
+fun buildWeeklyReportCard(
+    weeklyState: String,
+    weeklyPending: Bool,
+    weeklyNote: String,
+    trialPending: Bool,
+    trialNote: String,
+    latestReport: WeeklyReport?,
+    onToggleWeekly: (Bool) -> Void,
+    onRunTrial: () -> Void
+): Widget {
+    var reportNodes: Array<Widget> = []
+    if (latestReport != null) {
+        val label = if (latestReport.trial) "Bản gửi thử" else "Báo cáo tuần"
+        reportNodes.add(
+            Row([
+                Muted(label + " · " + latestReport.periodStart + " đến " + latestReport.periodEnd)
+            ])
+        )
+        var rows: Array<String> = []
+        for (m in latestReport.monitors) {
+            val mUptime = m.uptime
+            val uptimeStr = if (mUptime == null) "Chưa có dữ liệu" else formatVietnameseOneDecimal(mUptime)
+            val latBase = if (m.avgLatencyMs > 0) formatDurationMs(m.avgLatencyMs) else "-"
+            val latStr = if (m.slower) latBase + " (chậm đi " + m.slowerPercent.toString() + "%)" else latBase
+            rows.add(Cells([m.monitorName, uptimeStr, m.outages.toString(), m.downtimeMinutes.toString() + " phút", latStr]))
+        }
+        if (rows.size() > 0) {
+            reportNodes.add(
+                Table(
+                    caption = "Báo cáo gần nhất",
+                    columns = ["Monitor", "Uptime", "Lần sập", "Gián đoạn", "Độ trễ TB"],
+                    rows = rows
+                )
+            )
+        } else {
+            reportNodes.add(Muted("Báo cáo gần nhất chưa có dữ liệu monitor."))
+        }
+    } else {
+        reportNodes.add(Muted("Chưa có báo cáo tuần nào."))
+    }
+
+    return Card("Báo cáo tuần", [
+        Row([
+            Switch(
+                id = "settings.weeklyEnabled",
+                label = "Gửi báo cáo sáng thứ Hai lúc 8:00",
+                checked = weeklyState == "on",
+                modifier = Modifier(disabled = weeklyPending || weeklyState == ""),
+                onChange = onToggleWeekly
+            ),
+            Spacer(modifier = Modifier(fill = 1)),
+            Button(
+                id = "btn.weekly.trial",
+                label = "Gửi thử ngay",
+                tone = ButtonTone.SECONDARY,
+                size = ButtonSize.SM,
+                disabled = trialPending,
+                loading = trialPending,
+                onClick = onRunTrial
+            )
+        ], gap = 8),
+        if (weeklyNote != "") {
+            Alert(tone = Tone.ERROR, title = "Không thể cập nhật lịch báo cáo tuần", message = weeklyNote)
+        } else if (weeklyPending) {
+            Muted("Đang đồng bộ lịch báo cáo tuần...")
+        } else {
+            Muted("Tự động tổng hợp lúc 8:00 sáng thứ Hai (giờ Việt Nam).")
+        },
+        if (trialNote != "") Muted(trialNote) else Divider(),
+        Column(reportNodes, gap = 8)
+    ])
+}
+
 fun buildSettingsContent(
     settings: UptimeSettings,
     schedulerState: String,
@@ -455,13 +529,21 @@ fun buildSettingsContent(
     reconciling: Bool,
     cleanupPending: Bool,
     savePending: Bool,
+    weeklyState: String,
+    weeklyPending: Bool,
+    weeklyNote: String,
+    trialPending: Bool,
+    trialNote: String,
+    latestReport: WeeklyReport?,
     onToggleDegraded: (Bool) -> Void,
     onRemindMinutesChange: (String) -> Void,
     onToggleSaveChecks: (Bool) -> Void,
     onMaxChecksChange: (String) -> Void,
     onSaveSettings: () -> Void,
     onReconcile: () -> Void,
-    onRunCleanup: () -> Void
+    onRunCleanup: () -> Void,
+    onToggleWeekly: (Bool) -> Void,
+    onRunTrial: () -> Void
 ): Widget {
     var notifRows: Array<String> = []
     var i: Int = notifications.size() - 1
@@ -533,6 +615,16 @@ fun buildSettingsContent(
         Card("Máy chủ Scheduler", [
             KeyValue(label = "Trạng thái kết nối", value = connValue)
         ]),
+        buildWeeklyReportCard(
+            weeklyState,
+            weeklyPending,
+            weeklyNote,
+            trialPending,
+            trialNote,
+            latestReport,
+            onToggleWeekly,
+            onRunTrial
+        ),
         Table(
             caption = "Lịch sử thông báo gần đây",
             columns = ["Mức độ", "Tiêu đề", "Nội dung"],

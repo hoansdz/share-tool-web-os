@@ -257,3 +257,52 @@ fun remindMinutesOptionLabel(minutes: Int): String {
         else -> "Tắt"
     }
 }
+
+fun errorTypeLabel(errorType: String): String {
+    return when (errorType) {
+        "" -> "-"
+        "TEXT_MISSING" -> "Thiếu chữ cần có"
+        "UNSUPPORTED_CONTENT" -> "Nội dung không phải văn bản"
+        "HTTP_ERROR" -> "Mã HTTP lỗi"
+        "TIMEOUT" -> "Quá thời gian chờ"
+        "DNS_ERROR" -> "Lỗi phân giải DNS"
+        "CONNECTION_ERROR" -> "Lỗi kết nối"
+        "TLS_ERROR" -> "Lỗi chứng chỉ TLS"
+        "RESTRICTED_DESTINATION" -> "Địa chỉ bị chặn"
+        "INVALID_URL" -> "URL không hợp lệ"
+        "PERMISSION_DENIED" -> "Không đủ quyền"
+        "CANCELLED" -> "Đã hủy"
+        "INVALID_RESPONSE" -> "Phản hồi không hợp lệ"
+        else -> errorType
+    }
+}
+
+fun matchesExpectedText(body: String, expectedText: String): Bool {
+    val needle = expectedText.trim()
+    if (needle == "") {
+        return true
+    }
+    return body.toLowerCase().contains(needle.toLowerCase())
+}
+
+fun textMissingMessage(expectedText: String, truncated: Bool): String {
+    val base = "Trang không chứa chữ cần có: " + expectedText.trim()
+    if (truncated) {
+        return base + " trong 256 KB đầu"
+    }
+    return base
+}
+
+fun validateExpectedText(expectedText: String, method: String): String {
+    val trimmed = expectedText.trim()
+    if (trimmed == "") {
+        return ""
+    }
+    if (trimmed.length() > 200) {
+        return "Chuỗi chữ cần kiểm tra tối đa 200 ký tự."
+    }
+    if (method.toUpperCase() == "HEAD") {
+        return "HEAD không trả nội dung, hãy chọn GET để kiểm tra chữ trong trang."
+    }
+    return ""
+}

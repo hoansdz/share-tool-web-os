@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "description": "Tổng hợp báo cáo tuần Uptime và gửi thông báo cho người dùng.",
+  "input": {
+    "type": "object",
+    "required": [],
+    "properties": {
+      "mode": { "type": "string", "default": "weekly" }
+    }
+  },
+  "output": {
+    "type": "object",
+    "required": ["status", "notified", "periodStart", "periodEnd"],
+    "properties": {
+      "status": { "type": "string" },
+      "notified": { "type": "boolean" },
+      "periodStart": { "type": "string" },
+      "periodEnd": { "type": "string" }
+    }
+  },
+  "execution": {
+    "maxTasks": 10,
+    "maxConcurrent": 2,
+    "timeoutSeconds": 60,
+    "onDuplicate": "returnExisting",
+    "onBusy": "queue",
+    "retry": 1
+  },
+  "permissions": ["cloud.read", "cloud.write", "notify"],
+  "test": { "input": { "mode": "trial" } }
+}

@@ -1,0 +1,140 @@
+@import("std/json")
+@import("os/notify")
+@import("shared/models")
+@import("shared/report")
+
+val input = getInput()
+val mode: String = if (input.mode == "trial") "trial" else "weekly"
+val nowMs: Int = OsTask.now()
+val runId: String = OsTask.getRunId()
+val period = computeReportPeriod(nowMs, mode)
+
+fun extractDailyMonitorId(entryName: String): String {
+    var name = entryName
+    if (name.startsWith(DAILY_DIR_PATH + "/")) {
+        name = name.substring((DAILY_DIR_PATH + "/").length(), name.length())
+    }
+    if (name.endsWith(".json")) {
+        name = name.substring(0, name.length() - 5)
+    }
+    return name
+}
+
+fun findDaily(dailies: Array<DailyFile>, monitorId: String): DailyFile? {
+    for (df in dailies) {
+        if (df.monitorId == monitorId) {
+            return df
+        }
+    }
+    return null
+}
+
+// Unreadable settings.json stops with ERROR (no push, no write); missing -> all daily files.
+var hasPolicy = false
+var policyError = false
+var policyIds: String[] = []
+
+if (OsCloud.exists(SERVER_POLICY_PATH)) {
+    try {
+        val rawPolicy = OsCloud.readText(SERVER_POLICY_PATH)
+        if (rawPolicy == "") {
+            policyError = true
+        } else {
+            val policy = normalizeServerPolicy(Json.decodeFromString<ServerPolicy>(rawPolicy))
+            val rules = policy.alerts
+            // Settings saved by older versions have no monitor list: use all daily files then.
+            if (rules != null) {
+                hasPolicy = true
+                for (r in rules) {
+                    if (r.monitorId != "" && policyIds.indexOf(r.monitorId) < 0) {
+                        policyIds.add(r.monitorId)
+                    }
+                }
+            }
+        }
+    } catch (e) {
+        policyError = true
+    }
+}
+
+if (policyError) {
+    OsTask.log("Không thể đọc " + SERVER_POLICY_PATH + ", dừng tạo báo cáo tuần.")
+    setOutput(status = "ERROR", notified = false, periodStart = period.startDay, periodEnd = period.endDay)
+} else {
+    var dailies: Array<DailyFile> = []
+    if (OsCloud.exists(DAILY_DIR_PATH)) {
+        try {
+            val rawList = OsCloud.list(DAILY_DIR_PATH)
+            if (rawList != "") {
+                val entries = Json.decodeArrayFromString<String>(rawList)
+                for (entry in entries) {
+                    if (entry != "" && entry.endsWith(".json")) {
+                        val path = if (entry.startsWith("uptime/")) entry else DAILY_DIR_PATH + "/" + entry
+                        val mid = extractDailyMonitorId(entry)
+                        if (!hasPolicy || policyIds.indexOf(mid) >= 0) {
+                            try {
+                                val rawDaily = OsCloud.readText(path)
+                                if (rawDaily != "") {
+                                    dailies.add(Json.decodeFromString<DailyFile>(rawDaily))
+                                }
+                            } catch (e) {
+                                OsTask.log("Bỏ qua tệp thống kê ngày không đọc được: " + path)
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e) {
+            OsTask.log("Không thể duyệt thư mục " + DAILY_DIR_PATH)
+        }
+    }
+
+    var incidents: Array<IncidentRecord> = []
+    var incidentsError = false
+    if (OsCloud.exists("uptime/incidents.json")) {
+        try {
+            val rawInc = OsCloud.readText("uptime/incidents.json")
+            if (rawInc != "") {
+                incidents = Json.decodeArrayFromString<IncidentRecord>(rawInc)
+            }
+        } catch (e) {
+            incidentsError = true
+            OsTask.log("Không đọc được danh sách sự cố, dừng tạo báo cáo tuần.")
+        }
+    }
+
+    var targetIds: String[] = []
+    if (hasPolicy) {
+        targetIds = policyIds
+    } else {
+        for (df in dailies) {
+            if (df.monitorId != "" && targetIds.indexOf(df.monitorId) < 0) {
+                targetIds.add(df.monitorId)
+            }
+        }
+    }
+
+    var summaries: Array<WeeklyMonitorSummary> = []
+    for (mid in targetIds) {
+        val df = findDaily(dailies, mid)
+        val mName = if (df != null && df.monitorName != "") df.monitorName else mid
+        summaries.add(aggregateMonitorWeekly(mid, mName, df, incidents, period))
+    }
+
+    // Without incidents the report would wrongly say nothing went down.
+    if (incidentsError) {
+        setOutput(status = "ERROR", notified = false, periodStart = period.startDay, periodEnd = period.endDay)
+    } else if (!hasAnyReportData(summaries)) {
+        setOutput(status = "EMPTY", notified = false, periodStart = period.startDay, periodEnd = period.endDay)
+    } else {
+        val report = WeeklyReport(period.startDay, period.endDay, nowMs, period.trial, summaries)
+        val reportPath = if (period.trial) TRIAL_REPORT_PATH else WEEKLY_REPORT_PATH
+        val reportJson: Json = report
+        OsCloud.writeText(reportPath, reportJson.toString())
+
+        val body = buildWeeklyReportBody(report, dailies, period)
+        val dedupKey = if (period.trial) "uptime-trial-" + runId else "uptime-weekly-" + period.startDay
+        val notified = OsNotify.send("Báo cáo tuần Uptime", body, dedupKey)
+        setOutput(status = "OK", notified = notified, periodStart = period.startDay, periodEnd = period.endDay)
+    }
+}

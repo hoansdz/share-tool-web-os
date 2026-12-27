@@ -241,6 +241,7 @@ fun scheduleMonitorTaskAsync(requestId: String, m: MonitorConfig): Void {
         slowThresholdMs = m.slowThresholdMs,
         monitorName = m.name,
         testOnly = false,
+        expectedText = m.expectedText ?? "",
         taskName = m.taskName
     )
         .every(m.intervalSeconds)
@@ -283,4 +284,37 @@ fun runCleanupScheduleAsync(requestId: String, retentionDays: Int, incidentReten
         .every(86400)
         .autoDelete(false)
         .startAsync(requestId)
+}
+
+@json
+class SchedulerTaskSummary(
+    val taskName: String? = null,
+    val enabled: Bool? = null
+)
+
+@json
+class WeeklyReportOutput(
+    var status: String,
+    var notified: Bool,
+    var periodStart: String,
+    var periodEnd: String
+)
+
+fun readWeeklyReportAsync(requestId: String): Void {
+    OsCloud.readTextAsync(requestId, WEEKLY_REPORT_PATH)
+}
+
+fun readTrialReportAsync(requestId: String): Void {
+    OsCloud.readTextAsync(requestId, TRIAL_REPORT_PATH)
+}
+
+fun parseWeeklyReport(raw: String): WeeklyReport? {
+    if (raw.trim() == "") {
+        return null
+    }
+    try {
+        return Json.decodeFromString<WeeklyReport>(raw)
+    } catch (e) {
+        return null
+    }
 }

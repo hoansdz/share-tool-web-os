@@ -44,7 +44,20 @@ const OLD_SETTINGS = {
 async function runCheckMonitor(
   cloud: Map<string, string>,
   statusCodes: number[],
-  options: { runId?: string; durationMs?: number; slowThresholdMs?: number } = {},
+  options: {
+    runId?: string;
+    durationMs?: number;
+    slowThresholdMs?: number;
+    expectedText?: string;
+    method?: string;
+    bodyText?: string;
+    truncated?: boolean;
+    errorType?: string;
+    error?: string;
+    nowMs?: number;
+    getTextResponses?: Array<Record<string, unknown>>;
+    failWritePath?: string;
+  } = {},
 ) {
   const files = loadUptimeMonitorFiles();
   const build = await buildProjectSchedules(files);
@@ -57,6 +70,8 @@ async function runCheckMonitor(
   compiler.setOnError((err: string) => errors.push(err));
   compiler.setOnWarning(null);
   let requests = 0;
+  let getTextCalls = 0;
+  let httpRequestCalls = 0;
   let output = "";
   const notifications: string[] = [];
   const notifyCalls: Array<{ title: string; body: string; key: string }> = [];
@@ -65,18 +80,26 @@ async function runCheckMonitor(
     setMessage: () => undefined, setProgress: () => undefined, isCancelled: () => false, fail: () => undefined,
     getCheckpoint: () => "", setCheckpoint: () => undefined,
     getInputJson: () => JSON.stringify({
-      monitorId: "m1", url: "https://example.com", method: "GET", timeoutSeconds: 10, retryCount: 2,
-      expectedStatusMin: 200, expectedStatusMax: 299, slowThresholdMs: options.slowThresholdMs ?? 3000, monitorName: "API", testOnly: false,
+      monitorId: "m1", url: "https://example.com", method: options.method ?? "GET", timeoutSeconds: 10, retryCount: 2,
+      expectedStatusMin: 200, expectedStatusMax: 299, slowThresholdMs: options.slowThresholdMs ?? 3000, monitorName: "API",
+      testOnly: false, expectedText: options.expectedText ?? "",
     }),
     setOutputJson: (json) => { output = json; },
   });
+  if (options.nowMs !== undefined) {
+    natives.__task_now_ms = () => options.nowMs!;
+  }
   const bridge = {
     readText: (p: string) => {
       const text = cloud.get(p);
       if (text === undefined) throw new Error("FILE_NOT_FOUND: " + p);
       return text;
     },
-    writeText: (p: string, text: string) => { cloud.set(p, text); return true; },
+    writeText: (p: string, text: string) => {
+      if (options.failWritePath && p === options.failWritePath) throw new Error("WRITE_FAILED");
+      cloud.set(p, text);
+      return true;
+    },
     exists: (p: string) => cloud.has(p),
   } as unknown as HostAPI["cloud"];
   compiler.registerBuiltInLibrary("os_task_sdk", OS_TASK_SERVER_SDK_SOURCE, { autoImport: true }, natives);
@@ -88,8 +111,29 @@ async function runCheckMonitor(
     __cache_get_quota: () => 0,
   });
   compiler.registerBuiltInLibrary("os_http_sdk", OS_HTTP_SERVER_SDK_SOURCE, { autoImport: true }, {
-    __http_get_text: () => '',
+    __http_get_text: () => {
+      getTextCalls += 1;
+      requests += 1;
+      if (options.getTextResponses && options.getTextResponses.length > 0) {
+        const resp = options.getTextResponses[Math.min(getTextCalls - 1, options.getTextResponses.length - 1)];
+        return JSON.stringify(resp);
+      }
+      const statusCode = statusCodes[Math.min(requests - 1, statusCodes.length - 1)];
+      return JSON.stringify({
+        ok: statusCode < 400 && !options.errorType,
+        statusCode,
+        statusText: "",
+        durationMs: options.durationMs ?? 40,
+        finalUrl: "",
+        contentType: "text/html",
+        errorType: options.errorType ?? "",
+        error: options.error ?? "",
+        body: options.bodyText ?? "",
+        truncated: options.truncated ?? false,
+      });
+    },
     __http_request: () => {
+      httpRequestCalls += 1;
       const statusCode = statusCodes[Math.min(requests, statusCodes.length - 1)];
       requests += 1;
       return JSON.stringify({
@@ -104,7 +148,7 @@ async function runCheckMonitor(
       return true;
     },
   });
-  for (const path of ["shared/models", "shared/formatting", "shared/statistics", "shared/alerts", "schedule/libs/HttpChecker", "schedule/libs/IncidentManager"]) {
+  for (const path of ["shared/models", "shared/formatting", "shared/statistics", "shared/alerts", "shared/report", "schedule/libs/HttpChecker", "schedule/libs/IncidentManager"]) {
     compiler.registerBuiltInLibrary(path, files[`${path}.atl`], { autoImport: false });
   }
   try {
@@ -115,7 +159,82 @@ async function runCheckMonitor(
   } finally {
     compiler.dispose();
   }
-  return { requests, output: JSON.parse(output), notifications, notifyCalls };
+  return { requests, getTextCalls, httpRequestCalls, output: JSON.parse(output), notifications, notifyCalls };
+}
+
+async function runWeeklyReport(
+  cloud: Map<string, string>,
+  options: { mode?: string; nowMs?: number; runId?: string } = {},
+) {
+  const files = loadUptimeMonitorFiles();
+  const build = await buildProjectSchedules(files);
+  const entry = build.discovery.schedules.find((s) => s.name === "weeklyReport")!;
+  const compiler = await ACompiler.create({
+    limits: { maxOpcodeCount: 5_000_000, maxMemoryBytes: 64 * 1024 * 1024, enableGC: true },
+    libraries: { file: { enabled: false }, http: { enabled: false } },
+  });
+  const errors: string[] = [];
+  compiler.setOnError((err: string) => errors.push(err));
+  compiler.setOnWarning(null);
+  let output = "";
+  const notifyCalls: Array<{ title: string; body: string; key: string }> = [];
+  const natives = createServerTaskNativeMethods({
+    getId: () => "task-wr", getName: () => "weekly", getRunId: () => options.runId ?? "wr-run-1", log: () => undefined,
+    setMessage: () => undefined, setProgress: () => undefined, isCancelled: () => false, fail: () => undefined,
+    getCheckpoint: () => "", setCheckpoint: () => undefined,
+    getInputJson: () => JSON.stringify({ mode: options.mode ?? "weekly" }),
+    setOutputJson: (json) => { output = json; },
+  });
+  if (options.nowMs !== undefined) {
+    natives.__task_now_ms = () => options.nowMs!;
+  }
+  const bridge = {
+    readText: (p: string) => {
+      const text = cloud.get(p);
+      if (text === undefined) throw new Error("FILE_NOT_FOUND: " + p);
+      return text;
+    },
+    writeText: (p: string, text: string) => { cloud.set(p, text); return true; },
+    exists: (p: string) => {
+      if (cloud.has(p)) return true;
+      const prefix = p.endsWith("/") ? p : `${p}/`;
+      for (const k of cloud.keys()) {
+        if (k.startsWith(prefix)) return true;
+      }
+      return false;
+    },
+    list: (dir: string) => {
+      const prefix = dir.endsWith("/") ? dir : `${dir}/`;
+      const entries: string[] = [];
+      for (const k of cloud.keys()) {
+        if (k.startsWith(prefix)) {
+          entries.push(k.slice(prefix.length));
+        }
+      }
+      return JSON.stringify(entries);
+    },
+  } as unknown as HostAPI["cloud"];
+  compiler.registerBuiltInLibrary("os_task_sdk", OS_TASK_SERVER_SDK_SOURCE, { autoImport: true }, natives);
+  compiler.registerBuiltInLibrary("__scheduler_server_weeklyReport", generateServerSdkForSchedule(entry).source, { autoImport: true });
+  compiler.registerBuiltInLibrary("os_cloud_sdk", OS_CLOUD_SDK_SOURCE, { autoImport: true }, createCloudNativeBindings(bridge));
+  compiler.registerBuiltInLibrary("os/notify", OS_NOTIFY_SDK_SOURCE, { autoImport: false }, {
+    __notify_send: (title: unknown, body: unknown, key: unknown) => {
+      notifyCalls.push({ title: String(title), body: String(body ?? ""), key: String(key ?? "") });
+      return true;
+    },
+  });
+  for (const path of ["shared/models", "shared/report"]) {
+    compiler.registerBuiltInLibrary(path, files[`${path}.atl`], { autoImport: false });
+  }
+  try {
+    const compiled = await compiler.compile(entry.sourcePath, entry.source);
+    expect(compiled && !compiler.hasCompilerError(), errors.join("\n")).toBe(true);
+    await compiler.run();
+    expect(compiler.hasException() ? compiler.getException()?.message : "").toBe("");
+  } finally {
+    compiler.dispose();
+  }
+  return { output: JSON.parse(output), notifyCalls };
 }
 
 describe("checkMonitor schedule history policy", () => {
@@ -348,6 +467,7 @@ describe("Uptime Monitor Autolang App", () => {
     expect(build.discovery.schedules.map((s) => s.name).sort()).toEqual([
       "checkMonitor",
       "cleanupHistory",
+      "weeklyReport",
     ]);
     if (!build.ok) {
       console.error("Schedule diagnostics:", JSON.stringify(build.diagnostics, null, 2));
@@ -600,7 +720,7 @@ main()
       expect(data.get("out.m1")).toBe("API cũ|SYNCED");
       expect(data.get("out.m2")).toBe("API cũ|PENDING_DELETE");
       expect(data.get("out.m3")).toBe("API cũ|SYNC_FAILED");
-      expect(JSON.parse(data.get(monitorsFile)!)[0]).toEqual({ ...monitor, syncStatus: "SYNCED", alertAfterFailures: null });
+      expect(JSON.parse(data.get(monitorsFile)!)[0]).toEqual({ ...monitor, syncStatus: "SYNCED", alertAfterFailures: null, expectedText: null });
       expect(data.get("incidents")).toBe("0");
       expect(data.get(`${incidentsFile}.unreadable`)).toBe("[{hỏng");
     } finally {
@@ -666,7 +786,7 @@ main()
       const timers = new Set<string>();
 
       const syncCalls: string[] = [];
-      let releaseList: (() => void) | null = null;
+      const releaseLists: Array<() => void> = [];
       let releaseCheckOut: (() => void) | null = null;
       let chain: Promise<unknown> = Promise.resolve();
       const pendingDeliveries: Array<Promise<unknown>> = [];
@@ -741,7 +861,7 @@ main()
             syncCalls.push(`list:${s}`);
             if (options.holdList) {
               return new Promise<string>((resolve) => {
-                releaseList = () => resolve(options.listImpl ? options.listImpl() : "[]");
+                releaseLists.push(() => resolve(options.listImpl ? options.listImpl() : "[]"));
               }) as unknown as string;
             }
             return options.listImpl ? options.listImpl() : "[]";
@@ -831,7 +951,11 @@ main()
           return queueWork(() => adapter.dispatchEvent({ seq: ++seq, type: "click", nodeId: String(nav?.id ?? ""), value: tabId }));
         },
         drain,
-        releaseList: () => releaseList?.(),
+        releaseList: () => {
+          while (releaseLists.length > 0) {
+            releaseLists.shift()?.();
+          }
+        },
         releaseCheckOut: () => releaseCheckOut?.(),
         asyncRequests,
         destroy: async () => {
@@ -856,7 +980,7 @@ main()
         expect(h.rawSchema()).toContain("Cài đặt giám sát");
         // Wait until AsyncRequests invokes host.scheduler.list in a macrotask.
         await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(h.syncCalls).toEqual(["list:checkMonitor"]);
+        expect(h.syncCalls).toEqual(["list:checkMonitor", "list:weeklyReport"]);
 
         h.releaseList();
         await h.drain();
@@ -1255,5 +1379,306 @@ main()
         await h.destroy();
       }
     }, 30000);
+
+    it("saves expectedText from form, blocks HEAD with expectedText, and passes expectedText to schedule", async () => {
+      const h = await createHarness();
+      const button = (label: string) => findNode(h.schema(), (n) => n.type === "button" && n.label === label);
+      const press = async (label: string) => {
+        expect((await h.click(String(button(label)!.id))).ok).toBe(true);
+        await h.drain();
+      };
+      try {
+        await h.run();
+        await h.drain();
+        await press("Thêm Monitor");
+        await h.change("form.name", "Blog");
+        await h.change("form.url", "https://example.com/blog");
+        await h.change("form.method", "HEAD");
+        await h.change("form.expectedText", "  Xin chào  ");
+        await press("Lưu");
+        expect(h.rawSchema()).toContain("HEAD không trả nội dung, hãy chọn GET để kiểm tra chữ trong trang.");
+        expect(JSON.parse(h.data.get("monitors.json") ?? "[]")).toHaveLength(0);
+
+        await h.change("form.method", "GET");
+        await press("Lưu");
+        const saved = JSON.parse(h.data.get("monitors.json")!);
+        expect(saved).toHaveLength(1);
+        expect(saved[0].expectedText).toBe("Xin chào");
+        expect(h.syncCalls.some((c) => c.startsWith("execute:checkMonitor:"))).toBe(true);
+      } finally {
+        await h.destroy();
+      }
+    }, 30000);
+
+    it("toggles weekly report cron schedule and runs trial polling weeklyReport", async () => {
+      let trialReady = false;
+      const h = await createHarness({
+        executeImpl: (s, _op, name) => {
+          if (s === "weeklyReport") return name || "trial-1";
+          return name || "none1";
+        },
+        getOutputImpl: (s, _name) => {
+          if (s === "weeklyReport" && trialReady) {
+            return JSON.stringify({ status: "OK", notified: true, periodStart: "2026-12-21", periodEnd: "2026-12-27" });
+          }
+          return "";
+        },
+      });
+      const button = (label: string) => findNode(h.schema(), (n) => n.type === "button" && n.label === label);
+      try {
+        await h.run();
+        await h.drain();
+        await h.selectNav("settings");
+        await h.drain();
+        expect(h.syncCalls.some((c) => c === "list:weeklyReport")).toBe(true);
+
+        h.syncCalls.length = 0;
+        await h.change("settings.weeklyEnabled", "1");
+        await h.drain();
+        expect(h.syncCalls.some((c) => c.startsWith("execute:weeklyReport:") && c.endsWith(":weekly"))).toBe(true);
+
+        h.syncCalls.length = 0;
+        await h.change("settings.weeklyEnabled", "0");
+        await h.drain();
+        expect(h.syncCalls).toContain("delete:weeklyReport:weekly");
+
+        h.syncCalls.length = 0;
+        await h.click(String(button("Gửi thử ngay")!.id));
+        await h.drain();
+        expect(h.syncCalls.some((c) => c.startsWith("execute:weeklyReport:") && c.includes(":trial-"))).toBe(true);
+        expect([...h.timers]).toContain("poll:weekly-trial-out");
+
+        trialReady = true;
+        await h.fireTimer("poll:weekly-trial-out");
+        await h.drain();
+        expect(h.syncCalls.some((c) => c.startsWith("getOutput:weeklyReport:trial-"))).toBe(true);
+        expect(h.rawSchema()).toContain("Đã gửi thử báo cáo tuần.");
+      } finally {
+        await h.destroy();
+      }
+    }, 30000);
   });
+});
+
+describe("content check and daily totals", () => {
+  it("runs pure matching, error label, and validation logic", async () => {
+    const files = loadUptimeMonitorFiles();
+    const manifest = parseManifest(JSON.parse(files["manifest.json"]), "uptime-monitor");
+    const data = new Map<string, string>();
+    const probe = `@import("shared/formatting")
+fun main() {
+    OsData.writeText("m1", if (matchesExpectedText("Hello WORLD", "world")) "1" else "0")
+    OsData.writeText("m2", if (matchesExpectedText("Hello", "missing")) "1" else "0")
+    OsData.writeText("m3", if (matchesExpectedText("Hello", "  ")) "1" else "0")
+    OsData.writeText("t1", textMissingMessage("OK", false))
+    OsData.writeText("t2", textMissingMessage("OK", true))
+    OsData.writeText("v1", validateExpectedText("abc", "HEAD"))
+    OsData.writeText("v2", validateExpectedText("abc", "GET"))
+    OsData.writeText("l1", errorTypeLabel("TEXT_MISSING"))
+    OsData.writeText("l2", errorTypeLabel("UNSUPPORTED_CONTENT"))
+}
+main()
+`;
+    const host = {
+      notify: () => undefined, log: () => undefined,
+      data: {
+        exists: (p: string) => (data.has(p) ? 1 : 0), readText: (p: string) => data.get(p) ?? "",
+        writeText: (p: string, d: string) => void data.set(p, d), remove: (p: string) => (data.delete(p) ? 1 : 0),
+        mkdir: () => 1, list: () => "[]", stat: () => "", usage: () => 0, clear: () => data.clear(),
+      },
+      json: { escape: (s: string) => JSON.stringify(s).slice(1, -1) },
+    } as unknown as HostAPI;
+    const modules = Object.fromEntries(Object.entries(files).filter(([k]) => k !== "manifest.json" && k !== manifest.entry));
+    const adapter = new AutolangEngineAdapter({ instanceId: "uptime-pure", manifest, source: probe, modules, host, setEvent: () => undefined });
+    try {
+      expect((await adapter.init()).ok).toBe(true);
+      expect((await adapter.run()).ok).toBe(true);
+      expect(data.get("m1")).toBe("1");
+      expect(data.get("m2")).toBe("0");
+      expect(data.get("m3")).toBe("1");
+      expect(data.get("t1")).toBe("Trang không chứa chữ cần có: OK");
+      expect(data.get("t2")).toBe("Trang không chứa chữ cần có: OK trong 256 KB đầu");
+      expect(data.get("v1")).toBe("HEAD không trả nội dung, hãy chọn GET để kiểm tra chữ trong trang.");
+      expect(data.get("v2")).toBe("");
+      expect(data.get("l1")).toBe("Thiếu chữ cần có");
+      expect(data.get("l2")).toBe("Nội dung không phải văn bản");
+    } finally {
+      adapter.destroy();
+    }
+  }, 30000);
+
+  it("handles TEXT_MISSING retries, UNSUPPORTED_CONTENT no-retry, and empty expectedText unchanged", async () => {
+    const emptyRes = await runCheckMonitor(new Map(), [200], { expectedText: "" });
+    expect(emptyRes.httpRequestCalls).toBe(1);
+    expect(emptyRes.getTextCalls).toBe(0);
+    expect(emptyRes.output.status).toBe("UP");
+
+    const missingRes = await runCheckMonitor(new Map(), [200], {
+      expectedText: "Đang hoạt động",
+      bodyText: "<html>Bảo trì</html>",
+      truncated: true,
+    });
+    expect(missingRes.getTextCalls).toBe(3);
+    expect(missingRes.httpRequestCalls).toBe(0);
+    expect(missingRes.output.status).toBe("DOWN");
+    expect(missingRes.output.errorType).toBe("TEXT_MISSING");
+    expect(missingRes.output.error).toBe("Trang không chứa chữ cần có: Đang hoạt động trong 256 KB đầu");
+
+    const unsupportedRes = await runCheckMonitor(new Map(), [200], {
+      expectedText: "abc",
+      errorType: "UNSUPPORTED_CONTENT",
+      error: "binary",
+    });
+    expect(unsupportedRes.getTextCalls).toBe(1);
+    expect(unsupportedRes.output.status).toBe("DOWN");
+    expect(unsupportedRes.output.errorType).toBe("UNSUPPORTED_CONTENT");
+  }, 30000);
+
+  it("seeds daily totals even when saveChecks is off, deduplicates by lastRunId, and trims to 21 days", async () => {
+    const baseMs = Date.UTC(2026, 11, 27, 2, 0, 0); // 2026-12-27 09:00 VN
+    const dayMs = 86400000;
+    const seedChecks = Array.from({ length: 22 }, (_, i) => ({
+      monitorId: "m1", runId: `old-${i}`, timestamp: baseMs - (22 - i) * dayMs,
+      status: i === 20 ? "UNKNOWN" : "UP", httpStatus: 200, durationMs: 100 + i, attempts: 1, errorType: "", errorMessage: "",
+    }));
+    const cloud = new Map<string, string>([
+      ["uptime/settings.json", JSON.stringify({ saveChecks: false, maxChecks: 500 })],
+      ["uptime/checks/m1.json", JSON.stringify(seedChecks)],
+    ]);
+    await runCheckMonitor(cloud, [200], { runId: "r-day1", nowMs: baseMs, durationMs: 150 });
+    const daily1 = JSON.parse(cloud.get("uptime/daily/m1.json")!);
+    expect(daily1.days).toHaveLength(21);
+    expect(daily1.lastRunId).toBe("r-day1");
+    expect(daily1.days.at(-1)).toMatchObject({ day: "2026-12-27", checks: 1, down: 0, slow: 0, latencySum: 150, latencyCount: 1 });
+    expect(daily1.days.some((d: { day: string }) => d.day === "2026-12-25")).toBe(false); // UNKNOWN skipped
+
+    // Same runId is deduplicated
+    await runCheckMonitor(cloud, [200], { runId: "r-day1", nowMs: baseMs, durationMs: 999 });
+    const daily2 = JSON.parse(cloud.get("uptime/daily/m1.json")!);
+    expect(daily2.days.at(-1).checks).toBe(1);
+    expect(daily2.days.at(-1).latencySum).toBe(150);
+
+    // Unreadable daily file is left untouched and does not fail the check
+    cloud.set("uptime/daily/m1.json", "{corrupt");
+    const res = await runCheckMonitor(cloud, [200], { runId: "r-day2", nowMs: baseMs });
+    expect(res.output.status).toBe("UP");
+    expect(cloud.get("uptime/daily/m1.json")).toBe("{corrupt");
+  }, 30000);
+});
+
+describe("weeklyReport schedule", () => {
+  it("returns ERROR when settings.json exists but is unreadable, without push or write", async () => {
+    const cloud = new Map<string, string>([
+      ["uptime/settings.json", "{broken"],
+    ]);
+    const res = await runWeeklyReport(cloud, { mode: "weekly", nowMs: Date.UTC(2026, 11, 28, 1, 0, 0) });
+    expect(res.output.status).toBe("ERROR");
+    expect(res.notifyCalls).toEqual([]);
+    expect(cloud.has("uptime/reports/weekly.json")).toBe(false);
+  }, 30000);
+
+  it("uses all daily files when saved settings have no monitor list yet", async () => {
+    const cloud = new Map<string, string>([
+      ["uptime/settings.json", JSON.stringify({ saveChecks: true, maxChecks: 500 })],
+      ["uptime/daily/m1.json", JSON.stringify({
+        monitorId: "m1", monitorName: "Blog", lastRunId: "r",
+        days: [{ day: "2026-12-22", checks: 10, down: 0, slow: 0, latencySum: 1000, latencyCount: 10 }],
+      })],
+    ]);
+    const res = await runWeeklyReport(cloud, { mode: "weekly", nowMs: Date.UTC(2026, 11, 28, 1, 0, 0) });
+    expect(res.output.status).toBe("OK");
+    expect(res.notifyCalls[0].body).toBe("1 trang · Không có sự cố");
+  }, 30000);
+
+  it("returns ERROR when incidents are unreadable and ignores one that ended as the week began", async () => {
+    const nowMs = Date.UTC(2026, 11, 28, 1, 0, 0);
+    const weekStart = Date.UTC(2026, 11, 20, 17, 0, 0);
+    const daily = JSON.stringify({
+      monitorId: "m1", monitorName: "Blog", lastRunId: "r",
+      days: [{ day: "2026-12-22", checks: 10, down: 0, slow: 0, latencySum: 1000, latencyCount: 10 }],
+    });
+    const broken = new Map<string, string>([["uptime/daily/m1.json", daily], ["uptime/incidents.json", "[{broken"]]);
+    const failed = await runWeeklyReport(broken, { mode: "weekly", nowMs });
+    expect(failed.output.status).toBe("ERROR");
+    expect(failed.notifyCalls).toEqual([]);
+
+    const incident = {
+      id: "i1", monitorId: "m1", monitorName: "Blog", startedAt: weekStart - 60000, resolvedAt: weekStart,
+      status: "RESOLVED", reason: "TIMEOUT", failureCount: 1,
+    };
+    const edge = new Map<string, string>([["uptime/daily/m1.json", daily], ["uptime/incidents.json", JSON.stringify([incident])]]);
+    const ok = await runWeeklyReport(edge, { mode: "weekly", nowMs });
+    expect(ok.notifyCalls[0]?.body).toBe("1 trang · Không có sự cố");
+  }, 30000);
+
+  it("returns EMPTY and sends no push when cloud is empty (weekly and trial)", async () => {
+    const r1 = await runWeeklyReport(new Map(), { mode: "weekly", nowMs: Date.UTC(2026, 11, 28, 1, 0, 0) });
+    expect(r1.output.status).toBe("EMPTY");
+    expect(r1.notifyCalls).toEqual([]);
+
+    const r2 = await runWeeklyReport(new Map(), { mode: "trial", nowMs: Date.UTC(2026, 11, 28, 1, 0, 0) });
+    expect(r2.output.status).toBe("EMPTY");
+    expect(r2.notifyCalls).toEqual([]);
+  }, 30000);
+
+  it("computes previous Mon-Sun period, clips incidents, flags slower monitor, and writes weekly vs trial files", async () => {
+    // 2026-12-28 08:00 VN = Monday -> previous Mon-Sun is 2026-12-21..2026-12-27
+    const mondayMs = Date.UTC(2026, 11, 28, 1, 0, 0);
+    const monStartMs = Date.UTC(2026, 11, 20, 17, 0, 0); // 2026-12-21 00:00 VN
+    const sunEndMs = Date.UTC(2026, 11, 27, 16, 59, 59, 999);
+    const cloud = new Map<string, string>([
+      ["uptime/settings.json", JSON.stringify({
+        saveChecks: true, maxChecks: 500,
+        alerts: [
+          { monitorId: "m1", notifyDown: true, notifyRecovery: true, alertAfterFailures: 1 },
+          { monitorId: "m2", notifyDown: true, notifyRecovery: true, alertAfterFailures: 1 },
+        ],
+      })],
+      ["uptime/daily/m1.json", JSON.stringify({
+        monitorId: "m1", monitorName: "Blog", lastRunId: "r1",
+        days: [
+          { day: "2026-12-15", checks: 25, down: 0, slow: 0, latencySum: 25 * 200, latencyCount: 25 },
+          { day: "2026-12-22", checks: 25, down: 1, slow: 0, latencySum: 24 * 350, latencyCount: 24 },
+        ],
+      })],
+      ["uptime/daily/ignored.json", JSON.stringify({
+        monitorId: "ignored", monitorName: "Deleted", lastRunId: "r0",
+        days: [{ day: "2026-12-22", checks: 10, down: 10, slow: 0, latencySum: 0, latencyCount: 0 }],
+      })],
+      ["uptime/incidents.json", JSON.stringify([
+        {
+          id: "inc-1", monitorId: "m1", monitorName: "Blog",
+          startedAt: monStartMs - 10 * 60_000, resolvedAt: monStartMs + 5 * 60_000,
+          failureCount: 2, reason: "TIMEOUT", status: "RESOLVED",
+        },
+        {
+          id: "inc-2", monitorId: "m2", monitorName: "Empty",
+          startedAt: sunEndMs - 3 * 60_000, resolvedAt: 0,
+          failureCount: 1, reason: "TEXT_MISSING", status: "OPEN",
+        },
+      ])],
+    ]);
+
+    const weekly = await runWeeklyReport(cloud, { mode: "weekly", nowMs: mondayMs, runId: "run-w1" });
+    expect(weekly.output).toMatchObject({ status: "OK", notified: true, periodStart: "2026-12-21", periodEnd: "2026-12-27" });
+    const report = JSON.parse(cloud.get("uptime/reports/weekly.json")!);
+    expect(report.trial).toBe(false);
+    expect(report.monitors).toHaveLength(2);
+    expect(report.monitors[0]).toMatchObject({
+      monitorId: "m1", checks: 25, uptime: 96, outages: 1, downtimeMinutes: 5,
+      avgLatencyMs: 350, prevAvgLatencyMs: 200, slower: true, slowerPercent: 75,
+    });
+    expect(report.monitors[1]).toMatchObject({
+      monitorId: "m2", checks: 0, uptime: null, outages: 1, downtimeMinutes: 3,
+    });
+    expect(weekly.notifyCalls[0].key).toBe("uptime-weekly-2026-12-21");
+    expect(weekly.notifyCalls[0].body).toContain("Blog chậm đi 75%");
+    expect(weekly.notifyCalls[0].body).toContain("1 trang chưa có dữ liệu");
+
+    const trial = await runWeeklyReport(cloud, { mode: "trial", nowMs: mondayMs, runId: "run-t1" });
+    expect(trial.output.status).toBe("OK");
+    expect(cloud.has("uptime/reports/trial.json")).toBe(true);
+    expect(JSON.parse(cloud.get("uptime/reports/trial.json")!).trial).toBe(true);
+    expect(trial.notifyCalls[0].key).toBe("uptime-trial-run-t1");
+  }, 30000);
 });

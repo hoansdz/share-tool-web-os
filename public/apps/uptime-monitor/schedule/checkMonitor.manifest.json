@@ -14,7 +14,8 @@
       "expectedStatusMax": { "type": "integer", "default": 299 },
       "slowThresholdMs": { "type": "integer", "default": 3000 },
       "monitorName": { "type": "string", "default": "" },
-      "testOnly": { "type": "boolean", "default": false }
+      "testOnly": { "type": "boolean", "default": false },
+      "expectedText": { "type": "string", "default": "" }
     }
   },
   "output": {
