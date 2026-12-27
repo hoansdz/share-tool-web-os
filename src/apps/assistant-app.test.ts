@@ -1700,6 +1700,19 @@ describe("Trợ lý week summary card", () => {
     h.dispose();
   });
 
+  it("shows one hint instead of a list of zeros when there is no activity", async () => {
+    const h = createAssistantHarness({
+      initialSharedCloud: { journal: { "shared/week-stats.json": makeStats("2026-12-24", {}) } },
+    });
+    await h.boot();
+    const text = JSON.stringify(h.getSchema());
+    expect(text).toContain("Chưa có hoạt động nào trong Nhật ký.");
+    expect(text).toContain("Mở Nhật ký");
+    expect(text).not.toContain("0/0 lượt");
+    expect(text).not.toContain("0 câu");
+    h.dispose();
+  });
+
   it("does not praise when few habits were done", async () => {
     const h = createAssistantHarness({
       initialCloud: {

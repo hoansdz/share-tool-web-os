@@ -99,6 +99,10 @@ fun emptyWeekPeriodMetrics(): WeekPeriodMetrics {
     return WeekPeriodMetrics(0, 0, 0.0, 0, 0, 0, 0, 0)
 }
 
+fun hasWeekActivity(m: WeekPeriodMetrics): Bool {
+    return m.journalDays > 0 || m.journalWords > 0 || m.practiceTotal > 0 || m.sentenceTotal > 0
+}
+
 fun parseWeekStats(raw: String): WeekStatsFile? {
     val trimmed = raw.trim()
     if (trimmed == "") { return null }

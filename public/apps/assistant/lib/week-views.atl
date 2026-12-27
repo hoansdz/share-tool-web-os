@@ -27,11 +27,13 @@ fun buildWeekCard(week: WeekDesk, summary: WeekSummary, onOpenJournal: () -> Voi
     } else {
         ""
     }
-    children.add(buildWeekMetricRow(
-        "Việc hằng ngày",
-        summary.habitsDone.toString() + "/" + summary.habitsDue.toString() + " lượt",
-        habitDelta
-    ))
+    if (summary.habitsDue > 0 || summary.prevHabitsDue > 0) {
+        children.add(buildWeekMetricRow(
+            "Việc hằng ngày",
+            summary.habitsDone.toString() + "/" + summary.habitsDue.toString() + " lượt",
+            habitDelta
+        ))
+    }
 
     var needOpenJournal = false
     if (s.loading && stats == null) {
@@ -45,6 +47,10 @@ fun buildWeekCard(week: WeekDesk, summary: WeekSummary, onOpenJournal: () -> Voi
     } else if (stats != null) {
         if (!summary.journalHasCurrent) {
             children.add(Muted("Nhật ký: chưa có số liệu"))
+            needOpenJournal = true
+        } else if (!hasWeekActivity(summary.cur) && !hasWeekActivity(summary.prev)) {
+            // Cả hai tuần đều trống: một câu gợi ý có ích hơn một dãy số 0.
+            children.add(Muted("Chưa có hoạt động nào trong Nhật ký. Thử bắt đầu nhẹ bằng 3 câu ở phần Đặt câu."))
             needOpenJournal = true
         } else {
             val c = summary.cur
