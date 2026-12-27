@@ -23,6 +23,7 @@
 - `lib/learning-views.atl` — màn hình **Đặt câu**, thẻ nhắc ở **Hôm nay** và nhãn kỹ năng dưới mỗi lỗi.
 - `lib/practice-views.atl` — màn hình **Luyện tập** và lời nhắc trên màn hình **Hôm nay**.
 - `lib/topic-inbox.atl` (`TopicInbox`) — đọc chủ đề chia sẻ từ Trợ lý qua `OsCloud.readSharedAsync("topic-read", "assistant", "shared/journal-topic.json")`, kiểm tra ngày/ID đã xử lý trong `OsData` (`topic-inbox.json`), điền vào ô chủ đề trống hoặc hỏi xác nhận khi đã có chủ đề khác.
+- `lib/week-stats.atl` (`WeekStatsPublisher`) — tổng hợp số liệu 14 ngày (chỉ gồm số liệu, không chứa câu chữ của người viết) và công bố lên `shared/week-stats.json` sau khi mọi nguồn đã nạp xong; gộp theo ngày với bản trên đám mây, bỏ qua nếu bản trên mây mới hơn hoặc giống hệt, thử lại tối đa 5 lần khi lỗi và đặt lại khi quay lại ứng dụng.
 - `lib/clock.atl` — phân tích độ lệch giờ máy chủ từ kết quả `OsCloud.listAsync("")` sau khi ghi `clock.txt`; giữ độ lệch giờ gần nhất nếu mất kết nối; hàm `prevDateStr`.
 - `lib/store.atl` — đọc/ghi bản nháp cục bộ `OsData`, phân tích kết quả `readTextAsync` trực tiếp (không gọi `exists` trước), phân biệt tệp chưa có với lỗi đọc, bộ đệm bài viết gần đây và các hàm tính chuỗi ngày/thống kê.
 - `lib/review.atl` — tạo lời nhắc AI tách dữ liệu khỏi hướng dẫn, ánh xạ lỗi theo `result.code`, chuẩn hóa trường thiếu và kẹp điểm 0..9 theo bước 0.5.
@@ -87,6 +88,7 @@ Trong mục **Cài đặt**, thẻ **Nhắc viết mỗi ngày** đọc và lưu
 - `draft-<YYYY-MM-DD>.json` (bản nháp cục bộ trong `OsData`, ghi trước khi ghi đám mây và chỉ xóa sau khi đồng bộ khớp nội dung).
 - `shared/done/<YYYY-MM>/<DD>.txt` (dấu đã hoàn thành trên `OsCloud`, nội dung `"1"` khi bài `done`, xóa khi không còn `done`).
 - `shared/practice-done/<YYYY-MM>/<DD>.txt` (dấu đã luyện tập hôm nay trên `OsCloud`, nội dung `"1"`).
+- `shared/week-stats.json` (số liệu tổng hợp 14 ngày chỉ gồm con số, do `WeekStatsPublisher` công bố để Trợ lý đọc).
 - `practice/sets/<YYYY-MM-DD>-<kind>-<n>.json` (bộ đề luyện tập do lịch ghi, app chỉ đọc).
 - `practice/state.json` (tiến độ luyện tập, chỉ app ghi).
 - `learning/state.json` (lỗi theo kỹ năng, lịch ôn và 150 câu đã chấm gần nhất, chỉ app ghi).

@@ -12,6 +12,8 @@
 @import("lib/views")
 @import("lib/habits")
 @import("lib/habit-views")
+@import("lib/week")
+@import("lib/week-views")
 
 @json
 class JournalTopicPayload(
@@ -26,6 +28,10 @@ class AssistantApp extends Application {
     var habitStateJson: String = rememberSaveable("habitStateJson", "")
     val habits: HabitDesk = HabitDesk()
     var habitsHydrated: Bool = false
+
+    var weekStateJson: String = rememberSaveable("weekStateJson", "")
+    val week: WeekDesk = WeekDesk()
+    var weekHydrated: Bool = false
 
     // Trạng thái tab Giao việc
     var requestText: String = rememberSaveable("requestText", "")
@@ -96,9 +102,23 @@ class AssistantApp extends Application {
         }
     }
 
+    fun hydrateWeek(): Void {
+        if (this.weekHydrated) { return }
+        this.weekHydrated = true
+        this.week.restore(this.weekStateJson)
+    }
+
+    fun persistWeek(): Void {
+        if (this.week.changed) {
+            this.weekStateJson = this.week.toText()
+            this.week.changed = false
+        }
+    }
+
     @override
     fun onCreate() {
         this.hydrateHabits()
+        this.hydrateWeek()
         OsWindow.setTitle("Trợ lý")
         // Yêu cầu đang chờ của lần mở trước không còn hợp lệ.
         this.aiPending = false
@@ -111,6 +131,7 @@ class AssistantApp extends Application {
         this.topicSendError = ""
         OsTimer.setInterval("habit_clock_tick", 600000)
         this.habits.boot()
+        this.week.boot()
         if (this.activeTab == "today") {
             this.habits.openTab()
         }
@@ -119,13 +140,17 @@ class AssistantApp extends Application {
             this.loadTopicDates()
         }
         this.persistHabits()
+        this.persistWeek()
     }
 
     @override
     fun onFocus() {
         this.hydrateHabits()
+        this.hydrateWeek()
         this.habits.onFocus()
+        this.week.onFocus()
         this.persistHabits()
+        this.persistWeek()
     }
 
     @override
@@ -826,6 +851,12 @@ class AssistantApp extends Application {
     @override
     fun onAsyncResult(id: String, result: AsyncResult) {
         this.hydrateHabits()
+        this.hydrateWeek()
+        if (id == "week-stats") {
+            this.week.onResult(id, result)
+            this.persistWeek()
+            return
+        }
         if (id.startsWith("habit-")) {
             this.habits.onResult(id, result)
             this.persistHabits()
@@ -857,6 +888,7 @@ class AssistantApp extends Application {
     @override
     fun onBuild(): Widget {
         this.hydrateHabits()
+        this.hydrateWeek()
         val self = this
         val navItems = [
             NavigationItem(id = "today", label = "Hôm nay", icon = Icons.CHECK_CIRCLE),
@@ -868,9 +900,13 @@ class AssistantApp extends Application {
         val body: Widget = when (this.activeTab) {
             "today" -> buildTodayView(
                 this.habits,
+                this.week,
+                onOpenJournal = { OsApp.open(JOURNAL_APP_ID) },
                 onRefresh = {
                     self.habits.refresh()
+                    self.week.refresh()
                     self.persistHabits()
+                    self.persistWeek()
                 },
                 onToggleTick = { hid, checked ->
                     self.habits.toggleTick(hid, checked)

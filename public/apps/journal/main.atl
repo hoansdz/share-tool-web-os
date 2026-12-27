@@ -22,6 +22,7 @@
 @import("lib/learning-views")
 @import("lib/done-marker")
 @import("lib/topic-inbox")
+@import("lib/week-stats")
 
 class JournalApp extends Application {
     var activeView: String = rememberSaveable("activeView", "today")
@@ -76,6 +77,7 @@ class JournalApp extends Application {
     var cachedEntries: Array<JournalEntry> = rememberSaveable("cachedEntries", [])
 
     var indexItems: Array<DaySummary> = rememberSaveable("indexItems", [])
+    var indexLoaded: Bool = rememberSaveable("indexLoaded", false)
     var indexLoading: Bool = rememberSaveable("indexLoading", true)
     var indexNeedsRebuild: Bool = rememberSaveable("indexNeedsRebuild", false)
     var indexMergeActive: Bool = rememberSaveable("indexMergeActive", false)
@@ -117,6 +119,9 @@ class JournalApp extends Application {
 
     var topicInboxJson: String = rememberSaveable("topicInboxJson", "")
     val topicInbox: TopicInbox = TopicInbox()
+
+    var weekStatsJson: String = rememberSaveable("weekStatsJson", "")
+    val weekStats: WeekStatsPublisher = WeekStatsPublisher()
 
     var clockSync: ClockSyncState = emptyClockSync()
     var rebuildOp: RebuildOpState = emptyRebuildOp()
@@ -231,6 +236,9 @@ class JournalApp extends Application {
         if (this.topicInboxJson != "") {
             this.topicInbox.restore(this.topicInboxJson)
         }
+        if (this.weekStatsJson != "") {
+            this.weekStats.restore(this.weekStatsJson)
+        }
         if (this.rebuildOpJson != "") {
             try {
                 this.rebuildOp = Json.decodeFromString<RebuildOpState>(this.rebuildOpJson)
@@ -292,6 +300,20 @@ class JournalApp extends Application {
             this.topicInboxJson = this.topicInbox.toText()
             this.topicInbox.changed = false
         }
+        this.offerWeekStats()
+        if (this.weekStats.changed) {
+            this.weekStatsJson = this.weekStats.toText()
+            this.weekStats.changed = false
+        }
+    }
+
+    fun offerWeekStats(): Void {
+        if (this.today == "" || this.usingDeviceClock || this.clockSync.active) { return }
+        if (!this.indexLoaded || this.indexLoading || this.indexNeedsRebuild || this.rebuildOp.active || this.indexMergeActive || this.pendingSummaries.size() > 0) { return }
+        if (this.practice.s.progressState != "ready" || this.practice.pending.size() > 0 || this.practice.s.flushing) { return }
+        if (this.learning.s.loadState != "ready" || this.learning.pending.size() > 0 || this.learning.s.flushing) { return }
+        val file = buildWeekStats(this.today, this.indexItems, this.practice.baseProgress.days, this.learning.view)
+        this.weekStats.offer(file)
     }
 
     fun withWeeklyHint(todayView: Widget): Widget {
@@ -346,6 +368,7 @@ class JournalApp extends Application {
         this.practice.onFocus()
         this.practiceDone.onFocus()
         this.doneMarkers.onFocus()
+        this.weekStats.onFocus()
         this.topicInbox.check()
         this.persistOpStates()
     }
@@ -445,6 +468,7 @@ class JournalApp extends Application {
 
         this.startClockSync("boot")
         OsCloud.readTextAsync("settings", "settings.json")
+        this.indexLoaded = false
         this.indexLoading = true
         OsCloud.readTextAsync("index", "index.json")
         this.startLoadToday(this.today)
@@ -452,6 +476,7 @@ class JournalApp extends Application {
         this.doneMarkers.reset()
         this.practiceDone.configure("practice-done", "practice")
         this.practiceDone.reset()
+        this.weekStats.reset()
         this.topicInbox.resetForBoot()
         this.topicInbox.check()
         this.weekly.boot(this.today)
@@ -489,6 +514,7 @@ class JournalApp extends Application {
             val diaryChanged = this.handleAutosaveTick()
             val markerChanged = this.doneMarkers.tick()
             val practiceMarkerChanged = this.practiceDone.tick()
+            val weekStatsChanged = this.weekStats.tick()
             val topicChanged = this.tryApplyPendingTopic()
             this.weekly.syncWeek(this.today)
             this.weekly.tick()
@@ -496,7 +522,7 @@ class JournalApp extends Application {
             val practiceChanged = this.practice.tick()
             this.learning.syncToday(this.today)
             this.learning.tick()
-            if (!diaryChanged && !markerChanged && !practiceMarkerChanged && !topicChanged && !this.weekly.changed && !practiceChanged && !this.practice.changed && !this.learning.changed) {
+            if (!diaryChanged && !markerChanged && !practiceMarkerChanged && !weekStatsChanged && !topicChanged && !this.weekly.changed && !practiceChanged && !this.practice.changed && !this.learning.changed) {
                 // Không có gì đổi: khỏi vẽ lại.
                 OsUi.skipRender()
                 return
@@ -537,6 +563,8 @@ class JournalApp extends Application {
             this.practice.onResult(id, result)
         } else if (id.startsWith("done-write:") || id.startsWith("done-delete:")) {
             this.doneMarkers.onResult(id, result)
+        } else if (id.startsWith("week-stats-")) {
+            this.weekStats.onResult(id, result)
         } else if (id == "topic-read") {
             this.checkRollover()
             if (this.topicInbox.onResult(result, this.today)) {
@@ -908,6 +936,7 @@ class JournalApp extends Application {
         val res = parseCloudIndex(result.ok, result.text, result.error, result.code)
         if (res.status == "found") {
             this.indexItems = res.items
+            this.indexLoaded = true
             this.indexNeedsRebuild = false
             return
         }
@@ -1095,6 +1124,7 @@ class JournalApp extends Application {
         val savedOk = result.ok && result.text != "false"
         if (savedOk) {
             this.indexItems = items
+            this.indexLoaded = true
             this.indexNeedsRebuild = false
             this.settingsNotice = if (items.size() == 0) {
                 "Chưa có bài viết nào để lập chỉ mục."

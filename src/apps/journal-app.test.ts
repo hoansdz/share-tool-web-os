@@ -1538,3 +1538,328 @@ describe("Dấu đã viết xong & Nhận chủ đề từ Trợ lý (journal)",
     h.dispose();
   });
 });
+
+describe("Nhật ký week stats publisher", () => {
+  const STATS_PATH = "shared/week-stats.json";
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-24T04:00:00.000Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function makeLearnState(overrides: Record<string, unknown> = {}) {
+    return {
+      version: 1,
+      revision: 3,
+      eventIds: [],
+      evidence: [],
+      dismissed: [],
+      tracks: [],
+      attempts: [],
+      ...overrides,
+    };
+  }
+
+  function makePracticeState(days: Array<{ date: string; total: number; correct: number; wpm: number }>) {
+    return {
+      version: 1,
+      revision: 2,
+      eventIds: [],
+      doneSets: [],
+      answered: [],
+      flagged: [],
+      review: [],
+      stats: [],
+      days,
+    };
+  }
+
+  it("publishes accurate 14-day numeric stats without any user text", async () => {
+    const secretJournalText = "SECRET_DIARY_CONTENT_XYZ";
+    const secretTopic = "SECRET_TOPIC_ABC";
+    const secretOriginal = "SECRET_WRONG_SENTENCE";
+    const secretCorrected = "SECRET_RIGHT_SENTENCE";
+    const secretPrompt = "SECRET_PROMPT_VI";
+    const secretAnswer = "SECRET_USER_ANSWER";
+
+    const h = createJournalHarness({
+      initialCloud: {
+        "index.json": JSON.stringify([
+          { date: "2026-12-22", status: "done", words: 120, structuresUsed: ["because"], score: 7.5 },
+          { date: "2026-12-23", status: "draft", words: 45, structuresUsed: [], score: null },
+          { date: "2026-12-24", status: "done", words: 90, structuresUsed: [], score: 8.0 },
+        ]),
+        "entries/2026/2026-12-24.json": JSON.stringify({
+          date: "2026-12-24",
+          topic: secretTopic,
+          text: secretJournalText,
+          words: 90,
+          minWords: 80,
+          status: "done",
+          revision: 1,
+          updatedAt: "2026-12-24 10:00",
+          completedAt: "2026-12-24 10:00",
+          review: null,
+          reviewStale: false,
+        }),
+        "practice/state.json": JSON.stringify(makePracticeState([
+          { date: "2026-12-23", total: 10, correct: 7, wpm: 200 },
+          { date: "2026-12-24", total: 5, correct: 4, wpm: 210 },
+        ])),
+        "learning/state.json": JSON.stringify(makeLearnState({
+          dismissed: ["ev-dismissed"],
+          evidence: [
+            { id: "ev-1", sourceId: "entry:2026-12-22", date: "2026-12-22", skill: "articles", original: secretOriginal, corrected: secretCorrected, explanation: "exp", repaired: false },
+            { id: "ev-2", sourceId: "entry:2026-12-22", date: "2026-12-22", skill: "articles", original: secretOriginal, corrected: secretCorrected, explanation: "exp", repaired: false },
+            { id: "ev-dismissed", sourceId: "entry:2026-12-22", date: "2026-12-22", skill: "tense", original: secretOriginal, corrected: secretCorrected, explanation: "exp", repaired: false },
+            { id: "ev-3", sourceId: "entry:2026-12-24", date: "2026-12-24", skill: "articles", original: secretOriginal, corrected: secretCorrected, explanation: "exp", repaired: false },
+          ],
+          attempts: [
+            { id: "a1", date: "2026-12-24", skill: "articles", kind: "translate", prompt: secretPrompt, answer: secretAnswer, corrected: secretCorrected, note: "note", outcome: "pass", prevBox: 0, prevDue: "", gapDays: 0, evidenceId: "", nextVi: "" },
+            { id: "a2", date: "2026-12-24", skill: "tense", kind: "own", prompt: secretPrompt, answer: secretAnswer, corrected: secretCorrected, note: "note", outcome: "fail", prevBox: 0, prevDue: "", gapDays: 0, evidenceId: "", nextVi: "" },
+            { id: "a3", date: "2026-12-24", skill: "tense", kind: "repair", prompt: secretPrompt, answer: secretAnswer, corrected: secretCorrected, note: "note", outcome: "pass", prevBox: 0, prevDue: "", gapDays: 0, evidenceId: "ev-1", nextVi: "" },
+            { id: "a4", date: "2026-12-24", skill: "number", kind: "translate", prompt: secretPrompt, answer: secretAnswer, corrected: secretCorrected, note: "note", outcome: "neutral", prevBox: 0, prevDue: "", gapDays: 0, evidenceId: "", nextVi: "" },
+          ],
+        })),
+      },
+    });
+    await h.boot();
+
+    const raw = h.cloud.get(STATS_PATH)?.content;
+    expect(raw).toBeTruthy();
+    expect(raw).not.toContain(secretJournalText);
+    expect(raw).not.toContain(secretTopic);
+    expect(raw).not.toContain(secretOriginal);
+    expect(raw).not.toContain(secretCorrected);
+    expect(raw).not.toContain(secretPrompt);
+    expect(raw).not.toContain(secretAnswer);
+
+    const file = JSON.parse(raw!);
+    expect(file.version).toBe(1);
+    expect(file.asOfDate).toBe("2026-12-24");
+    expect(file.days.length).toBe(14);
+    expect(file.days[0].date).toBe("2026-12-11");
+    expect(file.days[13].date).toBe("2026-12-24");
+
+    const day22 = file.days.find((d: { date: string }) => d.date === "2026-12-22");
+    expect(day22.written).toBe(true);
+    expect(day22.words).toBe(120);
+    expect(day22.score).toBe(7.5);
+    expect(day22.skills).toEqual([{ id: "articles", label: "Mạo từ (a / an / the)", count: 2 }]);
+
+    const day23 = file.days.find((d: { date: string }) => d.date === "2026-12-23");
+    expect(day23.written).toBe(false);
+    expect(day23.words).toBe(45);
+    expect(day23.score).toBeNull();
+    expect(day23.practiceTotal).toBe(10);
+    expect(day23.practiceCorrect).toBe(7);
+
+    const day24 = file.days.find((d: { date: string }) => d.date === "2026-12-24");
+    expect(day24.written).toBe(true);
+    expect(day24.words).toBe(90);
+    expect(day24.score).toBe(8);
+    expect(day24.practiceTotal).toBe(5);
+    expect(day24.practiceCorrect).toBe(4);
+    expect(day24.sentenceTotal).toBe(2);
+    expect(day24.sentenceCorrect).toBe(1);
+    expect(day24.skills).toEqual([{ id: "articles", label: "Mạo từ (a / an / the)", count: 1 }]);
+    h.dispose();
+  });
+
+  it("does not publish when index, practice, learning, or server clock is not ready or has errors/pending work", async () => {
+    // Clock unavailable
+    const hClock = createJournalHarness({ clockUnavailable: true });
+    await hClock.boot();
+    expect(hClock.cloud.has(STATS_PATH)).toBe(false);
+    hClock.dispose();
+
+    // Index read error where rebuild fails (entry unreadable) -> must NOT publish
+    const hIdx = createJournalHarness({
+      initialCloud: {
+        "entries/2026/2026-12-24.json": JSON.stringify({
+          date: "2026-12-24", topic: "", text: "old", words: 1, minWords: 80, status: "draft", revision: 1, updatedAt: "2026-12-24 09:00",
+        }),
+      },
+      cloudReadErrorPaths: new Set(["index.json", "entries/2026/2026-12-24.json"]),
+    });
+    await hIdx.boot();
+    expect(hIdx.cloud.has(STATS_PATH)).toBe(false);
+    hIdx.dispose();
+
+    // Index read error where rebuild save fails -> must NOT publish
+    const hIdxSave = createJournalHarness({
+      cloudReadErrorPaths: new Set(["index.json"]),
+      cloudWriteErrorPaths: new Set(["index.json"]),
+    });
+    await hIdxSave.boot();
+    expect(hIdxSave.cloud.has(STATS_PATH)).toBe(false);
+    hIdxSave.dispose();
+
+    // Practice read error
+    const hPrac = createJournalHarness({
+      initialCloud: { "index.json": "[]" },
+      cloudReadErrorPaths: new Set(["practice/state.json"]),
+    });
+    await hPrac.boot();
+    expect(hPrac.cloud.has(STATS_PATH)).toBe(false);
+    hPrac.dispose();
+
+    // Learning read error
+    const hLearn = createJournalHarness({
+      initialCloud: { "index.json": "[]" },
+      cloudReadErrorPaths: new Set(["learning/state.json"]),
+    });
+    await hLearn.boot();
+    expect(hLearn.cloud.has(STATS_PATH)).toBe(false);
+    hLearn.dispose();
+
+    // Pending learning event in local OsData that fails to flush
+    const hPending = createJournalHarness({
+      initialCloud: {
+        "index.json": "[]",
+        "learning/state.json": JSON.stringify(makeLearnState()),
+      },
+      initialData: {
+        "learning-pending.json": JSON.stringify([
+          { id: "ev-p1", date: "2026-12-24", type: "dismiss", targetId: "x", evidence: [], attempts: [] },
+        ]),
+      },
+      cloudWriteErrorPaths: new Set(["learning/state.json"]),
+    });
+    await hPending.boot();
+    expect(hPending.cloud.has(STATS_PATH)).toBe(false);
+    hPending.dispose();
+  });
+
+  it("merges with cloud stats, skips writing when cloud is newer or equal, and preserves larger groups", async () => {
+    // Newer cloud asOfDate -> do NOT overwrite
+    const newerCloud = {
+      version: 1,
+      asOfDate: "2026-12-25",
+      days: [],
+    };
+    const hNewer = createJournalHarness({
+      initialCloud: {
+        "index.json": "[]",
+        [STATS_PATH]: JSON.stringify(newerCloud),
+      },
+    });
+    await hNewer.boot();
+    expect(hNewer.cloudCalls.filter((c) => c === `write:${STATS_PATH}`).length).toBe(0);
+    expect(JSON.parse(hNewer.cloud.get(STATS_PATH)!.content).asOfDate).toBe("2026-12-25");
+    hNewer.dispose();
+
+    // Same date merge: cloud has written day 22 & bigger practice/sentence/skills on 23
+    const days = Array.from({ length: 14 }, (_, idx) => {
+      const dayNum = 11 + idx;
+      const date = `2026-12-${String(dayNum).padStart(2, "0")}`;
+      if (date === "2026-12-22") {
+        return { date, written: true, words: 150, score: 7.0, practiceTotal: 0, practiceCorrect: 0, sentenceTotal: 0, sentenceCorrect: 0, skills: [] };
+      }
+      if (date === "2026-12-23") {
+        return {
+          date, written: false, words: 0, score: null,
+          practiceTotal: 12, practiceCorrect: 9,
+          sentenceTotal: 4, sentenceCorrect: 3,
+          skills: [{ id: "tense", label: "Thì của động từ", count: 3 }],
+        };
+      }
+      return { date, written: false, words: 0, score: null, practiceTotal: 0, practiceCorrect: 0, sentenceTotal: 0, sentenceCorrect: 0, skills: [] };
+    });
+    const hMerge = createJournalHarness({
+      initialCloud: {
+        "index.json": JSON.stringify([
+          { date: "2026-12-24", status: "done", words: 100, structuresUsed: [], score: 8.5 },
+        ]),
+        "practice/state.json": JSON.stringify(makePracticeState([
+          { date: "2026-12-23", total: 5, correct: 4, wpm: 200 },
+        ])),
+        "learning/state.json": JSON.stringify(makeLearnState({
+          attempts: [
+            { id: "a1", date: "2026-12-23", skill: "tense", kind: "translate", prompt: "p", answer: "a", corrected: "c", note: "", outcome: "pass", prevBox: 0, prevDue: "", gapDays: 0, evidenceId: "", nextVi: "" },
+          ],
+          evidence: [
+            { id: "e1", sourceId: "entry:2026-12-23", date: "2026-12-23", skill: "tense", original: "o", corrected: "c", explanation: "", repaired: false },
+          ],
+        })),
+        [STATS_PATH]: JSON.stringify({ version: 1, asOfDate: "2026-12-24", days }),
+      },
+    });
+    await hMerge.boot();
+    const merged = JSON.parse(hMerge.cloud.get(STATS_PATH)!.content);
+    const m22 = merged.days.find((d: { date: string }) => d.date === "2026-12-22");
+    const m23 = merged.days.find((d: { date: string }) => d.date === "2026-12-23");
+    const m24 = merged.days.find((d: { date: string }) => d.date === "2026-12-24");
+    expect(m22.written).toBe(true);
+    expect(m22.words).toBe(150);
+    expect(m22.score).toBe(7.0);
+    expect(m23.practiceTotal).toBe(12);
+    expect(m23.practiceCorrect).toBe(9);
+    expect(m23.sentenceTotal).toBe(4);
+    expect(m23.sentenceCorrect).toBe(3);
+    expect(m23.skills).toEqual([{ id: "tense", label: "Thì của động từ", count: 3 }]);
+    expect(m24.written).toBe(true);
+    expect(m24.words).toBe(100);
+    expect(m24.score).toBe(8.5);
+
+    // Equal merged content -> skip write completely
+    const hSame = createJournalHarness({
+      initialCloud: {
+        "index.json": JSON.stringify([
+          { date: "2026-12-24", status: "done", words: 100, structuresUsed: [], score: 8.5 },
+        ]),
+        "practice/state.json": JSON.stringify(makePracticeState([
+          { date: "2026-12-23", total: 5, correct: 4, wpm: 200 },
+        ])),
+        "learning/state.json": JSON.stringify(makeLearnState({
+          attempts: [
+            { id: "a1", date: "2026-12-23", skill: "tense", kind: "translate", prompt: "p", answer: "a", corrected: "c", note: "", outcome: "pass", prevBox: 0, prevDue: "", gapDays: 0, evidenceId: "", nextVi: "" },
+          ],
+          evidence: [
+            { id: "e1", sourceId: "entry:2026-12-23", date: "2026-12-23", skill: "tense", original: "o", corrected: "c", explanation: "", repaired: false },
+          ],
+        })),
+        [STATS_PATH]: JSON.stringify(merged),
+      },
+    });
+    await hSame.boot();
+    expect(hSame.cloudCalls.filter((c) => c === `write:${STATS_PATH}`).length).toBe(0);
+    hSame.dispose();
+    hMerge.dispose();
+  });
+
+  it("replaces a corrupt stats file", async () => {
+    const h = createJournalHarness({
+      initialCloud: { "index.json": "[]", [STATS_PATH]: "{corrupt" },
+    });
+    await h.boot();
+    expect(JSON.parse(h.cloud.get(STATS_PATH)!.content).asOfDate).toBe("2026-12-24");
+    h.dispose();
+  });
+
+  it("caps write retries at 5 on failure and resets attempts on focus", async () => {
+    const writeErrs = new Set<string>([STATS_PATH]);
+    const h = createJournalHarness({
+      initialCloud: { "index.json": "[]" },
+      cloudWriteErrorPaths: writeErrs,
+    });
+    await h.boot();
+    expect(h.cloudCalls.filter((c) => c === `write:${STATS_PATH}`).length).toBe(1);
+
+    for (let i = 0; i < 6; i++) {
+      await h.fireTimer("autosave_tick");
+    }
+    expect(h.cloudCalls.filter((c) => c === `write:${STATS_PATH}`).length).toBe(5);
+
+    // Focus resets attempts and allows publishing once cloud recovers
+    writeErrs.delete(STATS_PATH);
+    await h.dispatch("focus", "");
+    expect(h.cloudCalls.filter((c) => c === `write:${STATS_PATH}`).length).toBe(6);
+    expect(h.cloud.has(STATS_PATH)).toBe(true);
+    h.dispose();
+  });
+});

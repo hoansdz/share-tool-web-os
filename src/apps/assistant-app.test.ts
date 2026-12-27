@@ -1277,7 +1277,7 @@ describe("Trợ lý (assistant) liên kết Nhật ký", () => {
     });
     await h.boot();
     expect(JSON.stringify(h.getSchema())).toContain("Đọc sách");
-    expect(h.sharedOps).toEqual([]);
+    expect(h.sharedOps.filter((o) => o.path !== "shared/week-stats.json")).toEqual([]);
     h.dispose();
 
     const hBad = createAssistantHarness({
@@ -1345,7 +1345,7 @@ describe("Trợ lý (assistant) liên kết Nhật ký", () => {
       },
     });
     await h.boot();
-    expect(h.sharedOps).toEqual([]);
+    expect(h.sharedOps.filter((o) => o.path !== "shared/week-stats.json")).toEqual([]);
 
     await h.clickButtonByLabel("Thêm việc");
     await h.dispatch("change", "habit.add.name", "Luyện TOEIC");
@@ -1599,5 +1599,296 @@ describe("Trợ lý (assistant) liên kết Nhật ký", () => {
     expect(typeof saved.id).toBe("string");
     expect(saved.id.length).toBeGreaterThan(0);
     h.dispose();
+  });
+});
+
+describe("Trợ lý week summary card", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-24T04:00:00.000Z")); // Thursday
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const makeStats = (
+    asOfDate: string,
+    overridesByDate: Record<string, Partial<{
+      written: boolean;
+      words: number;
+      score: number | null;
+      practiceTotal: number;
+      practiceCorrect: number;
+      sentenceTotal: number;
+      sentenceCorrect: number;
+      skills: Array<{ id: string; label: string; count: number }>;
+    }>> = {},
+  ) => {
+    const end = new Date(`${asOfDate}T00:00:00Z`).getTime();
+    const days = Array.from({ length: 14 }, (_, idx) => {
+      const dt = new Date(end - (13 - idx) * 86400000);
+      const date = dt.toISOString().slice(0, 10);
+      const ov = overridesByDate[date] ?? {};
+      return {
+        date,
+        written: ov.written ?? false,
+        words: ov.words ?? 0,
+        score: ov.score ?? null,
+        practiceTotal: ov.practiceTotal ?? 0,
+        practiceCorrect: ov.practiceCorrect ?? 0,
+        sentenceTotal: ov.sentenceTotal ?? 0,
+        sentenceCorrect: ov.sentenceCorrect ?? 0,
+        skills: ov.skills ?? [],
+      };
+    });
+    return JSON.stringify({ version: 1, asOfDate, days });
+  };
+
+  it("compares same number of days (Mon-Thu vs Mon-Thu), places card between Today and 14 days, and excludes today un-ticked habit", async () => {
+    const h = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": JSON.stringify({
+          version: 1,
+          habits: [
+            { id: "h1", name: "Đọc sách", periods: [{ from: "2026-12-10", to: "", days: [0, 1, 2, 3, 4, 5, 6] }] },
+          ],
+        }),
+        "habits/ticks/2026-12/14-h1.txt": "1",
+        "habits/ticks/2026-12/21-h1.txt": "1",
+        "habits/ticks/2026-12/22-h1.txt": "1",
+        "habits/ticks/2026-12/23-h1.txt": "1",
+      },
+      initialSharedCloud: {
+        journal: {
+          "shared/week-stats.json": makeStats("2026-12-24", {
+            // Previous week Mon-Thu (14..17): 1 day, 100 words, score 7.0
+            "2026-12-14": { written: true, words: 100, score: 7.0 },
+            // Previous week Fri (18) MUST NOT be counted when comparing Mon-Thu vs Mon-Thu!
+            "2026-12-18": { written: true, words: 500, score: 9.0 },
+            // Current week Mon-Thu (21..24): 3 days, 320 words, scores 7.0 & 8.0
+            "2026-12-21": { written: true, words: 120, score: 7.0 },
+            "2026-12-22": { written: true, words: 100, score: 8.0 },
+            "2026-12-24": { written: true, words: 100, score: null, practiceTotal: 10, practiceCorrect: 8, sentenceTotal: 3, sentenceCorrect: 2 },
+          }),
+        },
+      },
+    });
+    await h.boot();
+
+    const text = JSON.stringify(h.getSchema());
+    const idxToday = text.indexOf("Việc cần làm hôm nay");
+    const idxWeek = text.indexOf("\"title\":\"Tuần này\"");
+    const idx14 = text.indexOf("14 ngày qua");
+    expect(idxToday).toBeGreaterThan(-1);
+    expect(idxWeek).toBeGreaterThan(idxToday);
+    expect(idx14).toBeGreaterThan(idxWeek);
+
+    // Thursday not ticked yet -> NOT missed! Done = 3/3 (Mon, Tue, Wed)
+    expect(text).toContain("3/3 lượt");
+    expect(text).toContain("hơn 2 lượt");
+    // Journal: 3 days vs 1 day -> "hơn 2 ngày"; 320 words vs 100 -> "hơn 220 từ"
+    expect(text).toContain("3 ngày");
+    expect(text).toContain("hơn 2 ngày");
+    expect(text).toContain("320 từ");
+    expect(text).toContain("hơn 220 từ");
+    expect(text).toContain("7.5 (2 bài)");
+    expect(text).toContain("hơn 0.5 điểm");
+    expect(text).toContain("10 câu, 80% đúng");
+    expect(text).toContain("2/3 câu đúng");
+    expect(text).toContain("Tuần này bạn giữ nhịp khá ổn.");
+    h.dispose();
+  });
+
+  it("does not praise when few habits were done", async () => {
+    const h = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": JSON.stringify({
+          version: 1,
+          habits: [
+            { id: "h1", name: "Đọc sách", periods: [{ from: "2026-12-23", to: "", days: [0, 1, 2, 3, 4, 5, 6] }] },
+          ],
+        }),
+      },
+    });
+    await h.boot();
+    const text = JSON.stringify(h.getSchema());
+    expect(text).toContain("Mới làm 0/1 lượt việc.");
+    expect(text).not.toContain("khá ổn");
+    h.dispose();
+  });
+
+  it("shows full previous week titled Tuần trước on Monday", async () => {
+    vi.setSystemTime(new Date("2026-12-28T04:00:00.000Z")); // Monday
+    const h = createAssistantHarness({
+      serverUpdatedAt: "2026-12-28T04:00:00.000Z",
+      initialCloud: {
+        "habits/plan.json": JSON.stringify({
+          version: 1,
+          habits: [
+            { id: "h1", name: "Tập thể dục", periods: [{ from: "2026-12-10", to: "", days: [0, 1, 2, 3, 4, 5, 6] }] },
+          ],
+        }),
+        "habits/ticks/2026-12/21-h1.txt": "1",
+        "habits/ticks/2026-12/22-h1.txt": "1",
+        "habits/ticks/2026-12/23-h1.txt": "1",
+        "habits/ticks/2026-12/24-h1.txt": "1",
+        "habits/ticks/2026-12/25-h1.txt": "1",
+      },
+      initialSharedCloud: {
+        journal: {
+          "shared/week-stats.json": makeStats("2026-12-28", {
+            "2026-12-21": { written: true, words: 100 },
+            "2026-12-27": { written: true, words: 200 },
+          }),
+        },
+      },
+    });
+    await h.boot();
+
+    const text = JSON.stringify(h.getSchema());
+    expect(text).toContain("\"title\":\"Tuần trước\"");
+    expect(text).toContain("21/12 – 27/12");
+    expect(text).toContain("5/7 lượt");
+    expect(text).toContain("2 ngày");
+    expect(text).toContain("300 từ");
+    h.dispose();
+  });
+
+  it("handles missing file, stale file (including last week), and corrupt file while preserving old data", async () => {
+    const opened: string[] = [];
+    // Missing
+    const hMissing = createAssistantHarness({
+      onAppOpen: (appId) => opened.push(appId),
+    });
+    await hMissing.boot();
+    expect(JSON.stringify(hMissing.getSchema())).toContain("Chưa có số liệu từ Nhật ký.");
+    await hMissing.clickButtonByLabel("Mở Nhật ký");
+    expect(opened).toContain("journal");
+    hMissing.dispose();
+
+    // Stale from previous week (2026-12-19, Saturday of last week while today is Thu 2026-12-24)
+    const hStalePrev = createAssistantHarness({
+      initialSharedCloud: {
+        journal: {
+          "shared/week-stats.json": makeStats("2026-12-19", {
+            "2026-12-19": { written: true, words: 200 },
+          }),
+        },
+      },
+    });
+    await hStalePrev.boot();
+    const stalePrevText = JSON.stringify(hStalePrev.getSchema());
+    expect(stalePrevText).toContain("Số liệu Nhật ký tính đến 19/12. Mở Nhật ký để cập nhật.");
+    expect(stalePrevText).toContain("Nhật ký: chưa có số liệu");
+    expect(stalePrevText).toContain("Mở Nhật ký");
+    hStalePrev.dispose();
+
+    // Corrupt with no old data -> error, no crash
+    const hCorrupt = createAssistantHarness({
+      initialSharedCloud: {
+        journal: {
+          "shared/week-stats.json": "{invalid json",
+        },
+      },
+    });
+    await hCorrupt.boot();
+    expect(JSON.stringify(hCorrupt.getSchema())).toContain("không đọc được");
+    hCorrupt.dispose();
+
+    // Valid first, then corrupt on focus -> keep old data
+    const hKeep = createAssistantHarness({
+      initialSharedCloud: {
+        journal: {
+          "shared/week-stats.json": makeStats("2026-12-24", {
+            "2026-12-24": { written: true, words: 150 },
+          }),
+        },
+      },
+    });
+    await hKeep.boot();
+    expect(JSON.stringify(hKeep.getSchema())).toContain("150 từ");
+    hKeep.sharedCloud.get("journal")!.set("shared/week-stats.json", "{corrupt");
+    await hKeep.dispatch("focus", "", "");
+    expect(JSON.stringify(hKeep.getSchema())).toContain("150 từ");
+    expect(JSON.stringify(hKeep.getSchema())).toContain("đang giữ bản cũ");
+    hKeep.dispose();
+  });
+
+  it("requires >=2 distinct days for repeated skills and applies tip priority rules", async () => {
+    const h = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": JSON.stringify({
+          version: 1,
+          habits: [
+            { id: "h1", name: "Chạy bộ", periods: [{ from: "2026-12-21", to: "", days: [0, 1, 2, 3, 4, 5, 6] }] },
+          ],
+        }),
+        "habits/ticks/2026-12/21-h1.txt": "1",
+        "habits/ticks/2026-12/22-h1.txt": "1",
+        "habits/ticks/2026-12/23-h1.txt": "1",
+      },
+      initialSharedCloud: {
+        journal: {
+          "shared/week-stats.json": makeStats("2026-12-24", {
+            "2026-12-21": {
+              skills: [
+                { id: "single_day", label: "Chỉ một ngày", count: 5 },
+                { id: "articles", label: "Mạo từ", count: 2 },
+              ],
+            },
+            "2026-12-23": {
+              skills: [
+                { id: "articles", label: "Mạo từ", count: 1 },
+              ],
+              practiceTotal: 10,
+              practiceCorrect: 4,
+            },
+          }),
+        },
+      },
+    });
+    await h.boot();
+    const text1 = JSON.stringify(h.getSchema());
+    expect(text1).not.toContain("Chỉ một ngày");
+    expect(text1).toContain("Mạo từ (3 lần, 2 ngày)");
+    // Repeated skill beats TOEIC < 60%
+    expect(text1).toContain("Gợi ý: Lỗi \\\"Mạo từ\\\" lặp lại 2 ngày.");
+    h.dispose();
+
+    // Missed habit >=2 beats repeated skill
+    const hMiss = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": JSON.stringify({
+          version: 1,
+          habits: [
+            { id: "h1", name: "Chạy bộ", periods: [{ from: "2026-12-21", to: "", days: [0, 1, 2, 3, 4, 5, 6] }] },
+          ],
+        }),
+      },
+      initialSharedCloud: {
+        journal: {
+          "shared/week-stats.json": makeStats("2026-12-24", {
+            "2026-12-21": { skills: [{ id: "articles", label: "Mạo từ", count: 2 }] },
+            "2026-12-22": { skills: [{ id: "articles", label: "Mạo từ", count: 2 }] },
+          }),
+        },
+      },
+    });
+    await hMiss.boot();
+    expect(JSON.stringify(hMiss.getSchema())).toContain("Bạn lỡ \\\"Chạy bộ\\\" 3 lần.");
+    hMiss.dispose();
+
+    // No data -> no praise
+    const hEmpty = createAssistantHarness({
+      initialSharedCloud: {
+        journal: {
+          "shared/week-stats.json": makeStats("2026-12-24"),
+        },
+      },
+    });
+    await hEmpty.boot();
+    expect(JSON.stringify(hEmpty.getSchema())).not.toContain("giữ nhịp");
+    hEmpty.dispose();
   });
 });

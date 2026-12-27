@@ -1,0 +1,144 @@
+@import("ui/data")
+@import("shared/models")
+@import("lib/week")
+
+fun buildWeekMetricRow(label: String, value: String, delta: String): Widget {
+    var cols: Widget[] = [
+        Row([
+            Text(label, modifier = Modifier(fill = 1)),
+            Text(value, modifier = Modifier(fontWeight = "bold"))
+        ], gap = 8)
+    ]
+    if (delta != "") {
+        cols.add(Muted(delta))
+    }
+    return Column(cols, gap = 2)
+}
+
+fun buildWeekCard(week: WeekDesk, summary: WeekSummary, onOpenJournal: () -> Void): Widget {
+    val s = week.s
+    val stats = week.getStats()
+    val subtitle = formatShortDateVi(summary.rangeStart) + " – " + formatShortDateVi(summary.rangeEnd) +
+        (if (summary.isMonday) "" else ", so với cùng số ngày tuần trước")
+    var children: Widget[] = []
+
+    val habitDelta = if (summary.hasPrevHabitCompare && (summary.habitsDue > 0 || summary.prevHabitsDue > 0)) {
+        formatIntDelta(summary.habitsDone - summary.prevHabitsDone, "lượt")
+    } else {
+        ""
+    }
+    children.add(buildWeekMetricRow(
+        "Việc hằng ngày",
+        summary.habitsDone.toString() + "/" + summary.habitsDue.toString() + " lượt",
+        habitDelta
+    ))
+
+    var needOpenJournal = false
+    if (s.loading && stats == null) {
+        children.add(Skeleton(lines = 2))
+    } else if (s.status == "missing") {
+        children.add(Muted("Chưa có số liệu từ Nhật ký."))
+        needOpenJournal = true
+    } else if (s.status == "error" && stats == null) {
+        children.add(Muted(if (s.error != "") s.error else "Chưa tải được số liệu Nhật ký."))
+        needOpenJournal = true
+    } else if (stats != null) {
+        if (!summary.journalHasCurrent) {
+            children.add(Muted("Nhật ký: chưa có số liệu"))
+            needOpenJournal = true
+        } else {
+            val c = summary.cur
+            val p = summary.prev
+            val cmp = summary.hasPrevJournalCompare
+
+            val dayDelta = if (cmp && (c.journalDays > 0 || p.journalDays > 0)) {
+                formatIntDelta(c.journalDays - p.journalDays, "ngày")
+            } else {
+                ""
+            }
+            children.add(buildWeekMetricRow("Nhật ký", c.journalDays.toString() + " ngày", dayDelta))
+
+            val wordDelta = if (cmp && (c.journalWords > 0 || p.journalWords > 0)) {
+                formatIntDelta(c.journalWords - p.journalWords, "từ")
+            } else {
+                ""
+            }
+            children.add(buildWeekMetricRow("Số từ", c.journalWords.toString() + " từ", wordDelta))
+
+            if (c.scoreCount > 0) {
+                val curTenths = avgScoreTenths(c.scoreSum, c.scoreCount)
+                val scoreDelta = if (cmp && p.scoreCount > 0) {
+                    formatScoreDelta(curTenths, avgScoreTenths(p.scoreSum, p.scoreCount))
+                } else {
+                    ""
+                }
+                children.add(buildWeekMetricRow(
+                    "Điểm TB",
+                    formatScoreOneDecimal(curTenths) + " (" + c.scoreCount.toString() + " bài)",
+                    scoreDelta
+                ))
+            }
+
+            val practiceVal = if (c.practiceTotal > 0) {
+                c.practiceTotal.toString() + " câu, " + formatPercentInt(c.practiceCorrect, c.practiceTotal).toString() + "% đúng"
+            } else {
+                "0 câu"
+            }
+            val practiceDelta = if (cmp && (c.practiceTotal > 0 || p.practiceTotal > 0)) {
+                formatIntDelta(c.practiceTotal - p.practiceTotal, "câu")
+            } else {
+                ""
+            }
+            children.add(buildWeekMetricRow("Luyện TOEIC", practiceVal, practiceDelta))
+
+            val sentenceVal = if (c.sentenceTotal > 0) {
+                c.sentenceCorrect.toString() + "/" + c.sentenceTotal.toString() + " câu đúng"
+            } else {
+                "0 câu"
+            }
+            val sentenceDelta = if (cmp && (c.sentenceTotal > 0 || p.sentenceTotal > 0)) {
+                formatIntDelta(c.sentenceTotal - p.sentenceTotal, "câu")
+            } else {
+                ""
+            }
+            children.add(buildWeekMetricRow("Đặt câu", sentenceVal, sentenceDelta))
+        }
+
+        if (summary.isStale) {
+            children.add(Muted("Số liệu Nhật ký tính đến " + formatShortDateVi(summary.asOfDate) + ". Mở Nhật ký để cập nhật."))
+            needOpenJournal = true
+        }
+        if (s.error != "") {
+            children.add(Muted(s.error))
+        }
+    }
+
+    if (summary.repeatedSkills.size() > 0) {
+        var skillLines: Widget[] = [Text("Lỗi hay lặp", modifier = Modifier(fontWeight = "bold"))]
+        var i: Int = 0
+        while (i < summary.repeatedSkills.size()) {
+            val sk = summary.repeatedSkills[i]
+            skillLines.add(Muted(sk.label + " (" + sk.count.toString() + " lần, " + sk.days.toString() + " ngày)"))
+            i = i + 1
+        }
+        children.add(Column(skillLines, gap = 2))
+    }
+
+    if (summary.tip != "") {
+        children.add(Text("Gợi ý: " + summary.tip))
+    }
+
+    if (needOpenJournal) {
+        children.add(Row([
+            Button(
+                id = "week.open.journal",
+                label = "Mở Nhật ký",
+                tone = ButtonTone.OUTLINE,
+                size = ButtonSize.SM,
+                onClick = onOpenJournal
+            )
+        ], gap = 8))
+    }
+
+    return Card(title = summary.title, subtitle = subtitle, children = children)
+}

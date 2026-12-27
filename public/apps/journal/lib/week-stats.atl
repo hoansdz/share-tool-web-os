@@ -1,0 +1,427 @@
+@import("os/cloud")
+@import("std/json")
+@import("shared/models")
+@import("shared/practice")
+@import("lib/store")
+@import("lib/weekly")
+@import("lib/learning-seed")
+@import("lib/learning-core")
+
+val WEEK_STATS_PATH: String = "shared/week-stats.json"
+
+@json
+class WeekStatsSkill(
+    val id: String,
+    val label: String,
+    val count: Int
+)
+
+@json
+class WeekStatsDay(
+    val date: String,
+    val written: Bool = false,
+    val words: Int = 0,
+    val score: Double? = null,
+    val practiceTotal: Int = 0,
+    val practiceCorrect: Int = 0,
+    val sentenceTotal: Int = 0,
+    val sentenceCorrect: Int = 0,
+    val skills: Array<WeekStatsSkill> = []
+)
+
+@json
+class WeekStatsFile(
+    val version: Int,
+    val asOfDate: String,
+    val days: Array<WeekStatsDay>
+)
+
+@json
+class WeekStatsPublisherState(
+    var publishedText: String = "",
+    var desiredText: String = "",
+    var inFlightText: String = "",
+    var phase: String = "",
+    var attempts: Int = 0
+)
+
+fun emptyWeekStatsPublisherState(): WeekStatsPublisherState {
+    return WeekStatsPublisherState("", "", "", "", 0)
+}
+
+fun findWeekStatsDay(days: Array<WeekStatsDay>, date: String): WeekStatsDay? {
+    var i: Int = 0
+    while (i < days.size()) {
+        if (days[i].date == date) { return days[i] }
+        i = i + 1
+    }
+    return null
+}
+
+fun sumWeekStatsSkillCount(skills: Array<WeekStatsSkill>): Int {
+    var total: Int = 0
+    var i: Int = 0
+    while (i < skills.size()) {
+        total = total + skills[i].count
+        i = i + 1
+    }
+    return total
+}
+
+fun scoresEqual(a: Double?, b: Double?): Bool {
+    if (a == null && b == null) { return true }
+    if (a == null || b == null) { return false }
+    val diff = a - b
+    return diff >= -0.001 && diff <= 0.001
+}
+
+fun weekStatsSkillsEqual(a: Array<WeekStatsSkill>, b: Array<WeekStatsSkill>): Bool {
+    if (a.size() != b.size()) { return false }
+    var i: Int = 0
+    while (i < a.size()) {
+        val sa = a[i]
+        var found = false
+        var j: Int = 0
+        while (j < b.size()) {
+            val sb = b[j]
+            if (sb.id == sa.id && sb.label == sa.label && sb.count == sa.count) {
+                found = true
+                break
+            }
+            j = j + 1
+        }
+        if (!found) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fun weekStatsDayEqual(a: WeekStatsDay, b: WeekStatsDay): Bool {
+    if (a.date != b.date) { return false }
+    if (a.written != b.written) { return false }
+    if (a.words != b.words) { return false }
+    if (!scoresEqual(a.score, b.score)) { return false }
+    if (a.practiceTotal != b.practiceTotal) { return false }
+    if (a.practiceCorrect != b.practiceCorrect) { return false }
+    if (a.sentenceTotal != b.sentenceTotal) { return false }
+    if (a.sentenceCorrect != b.sentenceCorrect) { return false }
+    return weekStatsSkillsEqual(a.skills, b.skills)
+}
+
+fun weekStatsEqual(a: WeekStatsFile, b: WeekStatsFile): Bool {
+    if (a.version != b.version) { return false }
+    if (a.asOfDate != b.asOfDate) { return false }
+    if (a.days.size() != b.days.size()) { return false }
+    var i: Int = 0
+    while (i < a.days.size()) {
+        if (!weekStatsDayEqual(a.days[i], b.days[i])) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+/** Xây tệp số liệu 14 ngày kết thúc ở today (chỉ số, tuyệt đối không chứa câu chữ của người viết). */
+fun buildWeekStats(
+    today: String,
+    indexItems: Array<DaySummary>,
+    practiceDays: Array<PracticeDay>,
+    learnState: LearnState
+): WeekStatsFile {
+    if (!isValidDateStr(today)) {
+        return WeekStatsFile(1, today, [])
+    }
+    val endDay = dateToEpochDay(today)
+    val startDay = endDay - 13
+    val skillIds = learnSkillIds()
+    var days: Array<WeekStatsDay> = []
+    var curDay: Int = startDay
+    while (curDay <= endDay) {
+        val d = epochDayToDateStr(curDay)
+        var written = false
+        var words: Int = 0
+        var score: Double? = null
+        var i: Int = 0
+        while (i < indexItems.size()) {
+            val item = indexItems[i]
+            if (item.date == d) {
+                written = item.status == "done"
+                words = item.words
+                score = item.score
+            }
+            i = i + 1
+        }
+
+        var practiceTotal: Int = 0
+        var practiceCorrect: Int = 0
+        var p: Int = 0
+        while (p < practiceDays.size()) {
+            val pd = practiceDays[p]
+            if (pd.date == d) {
+                practiceTotal = practiceTotal + pd.total
+                practiceCorrect = practiceCorrect + pd.correct
+            }
+            p = p + 1
+        }
+
+        var sentenceTotal: Int = 0
+        var sentenceCorrect: Int = 0
+        var a: Int = 0
+        while (a < learnState.attempts.size()) {
+            val att = learnState.attempts[a]
+            if (att.date == d && att.kind != "repair" && (att.outcome == "pass" || att.outcome == "fail")) {
+                sentenceTotal = sentenceTotal + 1
+                if (att.outcome == "pass") {
+                    sentenceCorrect = sentenceCorrect + 1
+                }
+            }
+            a = a + 1
+        }
+
+        var skills: Array<WeekStatsSkill> = []
+        var sIdx: Int = 0
+        while (sIdx < skillIds.size()) {
+            val sid = skillIds[sIdx]
+            var count: Int = 0
+            var eIdx: Int = 0
+            while (eIdx < learnState.evidence.size()) {
+                val ev = learnState.evidence[eIdx]
+                if (ev.date == d && ev.skill == sid && !isIdInList(learnState.dismissed, ev.id)) {
+                    count = count + 1
+                }
+                eIdx = eIdx + 1
+            }
+            if (count > 0) {
+                val label = learnSkillLabel(sid)
+                if (label != "") {
+                    skills.add(WeekStatsSkill(sid, label, count))
+                }
+            }
+            sIdx = sIdx + 1
+        }
+
+        days.add(WeekStatsDay(d, written, words, score, practiceTotal, practiceCorrect, sentenceTotal, sentenceCorrect, skills))
+        curDay = curDay + 1
+    }
+    return WeekStatsFile(1, today, days)
+}
+
+/** Gộp số liệu máy này với bản trên mây cùng ngày hoặc cũ hơn. */
+fun mergeWeekStats(local: WeekStatsFile, cloud: WeekStatsFile): WeekStatsFile {
+    var mergedDays: Array<WeekStatsDay> = []
+    var i: Int = 0
+    while (i < local.days.size()) {
+        val ld = local.days[i]
+        val cd = findWeekStatsDay(cloud.days, ld.date)
+        if (cd == null) {
+            mergedDays.add(ld)
+        } else {
+            val useCloudJournal = !ld.written && cd.written
+            val written = if (useCloudJournal) cd.written else ld.written
+            val words = if (useCloudJournal) cd.words else ld.words
+            val score = if (useCloudJournal) cd.score else ld.score
+
+            val useCloudPractice = cd.practiceTotal > ld.practiceTotal
+            val practiceTotal = if (useCloudPractice) cd.practiceTotal else ld.practiceTotal
+            val practiceCorrect = if (useCloudPractice) cd.practiceCorrect else ld.practiceCorrect
+
+            val useCloudSentence = cd.sentenceTotal > ld.sentenceTotal
+            val sentenceTotal = if (useCloudSentence) cd.sentenceTotal else ld.sentenceTotal
+            val sentenceCorrect = if (useCloudSentence) cd.sentenceCorrect else ld.sentenceCorrect
+
+            val useCloudSkills = sumWeekStatsSkillCount(cd.skills) > sumWeekStatsSkillCount(ld.skills)
+            val skills = if (useCloudSkills) cd.skills else ld.skills
+
+            mergedDays.add(WeekStatsDay(ld.date, written, words, score, practiceTotal, practiceCorrect, sentenceTotal, sentenceCorrect, skills))
+        }
+        i = i + 1
+    }
+    return WeekStatsFile(1, local.asOfDate, mergedDays)
+}
+
+fun decodeWeekStatsFile(raw: String): WeekStatsFile? {
+    val trimmed = raw.trim()
+    if (trimmed == "") { return null }
+    try {
+        val parsed = Json.decodeFromString<WeekStatsFile>(trimmed)
+        if (parsed.version != 1 || !isValidDateStr(parsed.asOfDate)) { return null }
+        return parsed
+    } catch (e) {
+        return null
+    }
+}
+
+class WeekStatsPublisher {
+    var s: WeekStatsPublisherState = emptyWeekStatsPublisherState()
+    var changed: Bool = false
+
+    constructor() {}
+
+    fun reset(): Void {
+        this.s = emptyWeekStatsPublisherState()
+        this.changed = true
+    }
+
+    fun toText(): String {
+        val json: Json = this.s
+        return json.toString()
+    }
+
+    fun restore(raw: String): Void {
+        if (raw.trim() == "") {
+            this.s = emptyWeekStatsPublisherState()
+            this.changed = false
+            return
+        }
+        try {
+            this.s = Json.decodeFromString<WeekStatsPublisherState>(raw)
+        } catch (e) {
+            this.s = emptyWeekStatsPublisherState()
+        }
+        this.changed = false
+    }
+
+    fun offer(file: WeekStatsFile): Void {
+        val json: Json = file
+        val text = json.toString()
+        if (text == this.s.publishedText || text == this.s.desiredText) {
+            return
+        }
+        this.s.desiredText = text
+        this.s.attempts = 0
+        this.changed = true
+        if (this.s.phase == "") {
+            this.start()
+        }
+    }
+
+    fun start(): Void {
+        if (this.s.phase != "" || this.s.desiredText == "" || this.s.desiredText == this.s.publishedText) {
+            return
+        }
+        this.s.phase = "read"
+        this.changed = true
+        OsCloud.readTextAsync("week-stats-read", WEEK_STATS_PATH)
+    }
+
+    fun handleReadResult(result: AsyncResult): Void {
+        if (this.s.phase != "read") { return }
+        val targetText = this.s.desiredText
+        if (targetText == "" || targetText == this.s.publishedText) {
+            this.s.phase = ""
+            this.s.inFlightText = ""
+            this.changed = true
+            return
+        }
+
+        val local = decodeWeekStatsFile(targetText)
+        if (local == null) {
+            this.s.phase = ""
+            this.s.attempts = this.s.attempts + 1
+            this.changed = true
+            return
+        }
+
+        var cloud: WeekStatsFile? = null
+        if (!result.ok) {
+            if (!isMissingResult(result)) {
+                this.s.phase = ""
+                this.s.attempts = this.s.attempts + 1
+                this.changed = true
+                return
+            }
+        } else if (result.text.trim() != "") {
+            // Tệp hỏng coi như chưa có: đây là số liệu tính lại được nên ghi đè cho lành.
+            cloud = decodeWeekStatsFile(result.text)
+        }
+
+        if (cloud != null) {
+            if (compareDates(cloud.asOfDate, local.asOfDate) > 0) {
+                this.s.publishedText = targetText
+                this.s.inFlightText = ""
+                this.s.phase = ""
+                this.s.attempts = 0
+                this.changed = true
+                if (this.s.desiredText != "" && this.s.desiredText != this.s.publishedText) {
+                    this.start()
+                }
+                return
+            }
+            val merged = mergeWeekStats(local, cloud)
+            if (weekStatsEqual(merged, cloud)) {
+                this.s.publishedText = targetText
+                this.s.inFlightText = ""
+                this.s.phase = ""
+                this.s.attempts = 0
+                this.changed = true
+                if (this.s.desiredText != "" && this.s.desiredText != this.s.publishedText) {
+                    this.start()
+                }
+                return
+            }
+            this.s.inFlightText = targetText
+            this.s.phase = "write"
+            this.changed = true
+            val mergedJson: Json = merged
+            OsCloud.writeTextAsync("week-stats-write", WEEK_STATS_PATH, mergedJson.toString())
+            return
+        }
+
+        this.s.inFlightText = targetText
+        this.s.phase = "write"
+        this.changed = true
+        OsCloud.writeTextAsync("week-stats-write", WEEK_STATS_PATH, targetText)
+    }
+
+    fun handleWriteResult(result: AsyncResult): Void {
+        if (this.s.phase != "write") { return }
+        val sentText = this.s.inFlightText
+        this.s.phase = ""
+        this.s.inFlightText = ""
+        this.changed = true
+        val ok = result.ok && result.text != "false"
+        if (ok) {
+            this.s.publishedText = sentText
+            this.s.attempts = 0
+            if (this.s.desiredText != "" && this.s.desiredText != this.s.publishedText) {
+                this.start()
+            }
+            return
+        }
+        this.s.attempts = this.s.attempts + 1
+    }
+
+    fun onResult(id: String, result: AsyncResult): Void {
+        if (id == "week-stats-read") {
+            this.handleReadResult(result)
+        } else if (id == "week-stats-write") {
+            this.handleWriteResult(result)
+        }
+    }
+
+    fun tick(): Bool {
+        if (this.s.phase == "" && this.s.desiredText != "" && this.s.desiredText != this.s.publishedText && this.s.attempts < 5) {
+            this.start()
+            return true
+        }
+        return false
+    }
+
+    fun onFocus(): Bool {
+        var didChange = false
+        if (this.s.phase != "" && !OsAsync.isPending("week-stats-read") && !OsAsync.isPending("week-stats-write")) {
+            this.s.phase = ""
+            this.s.inFlightText = ""
+            this.changed = true
+            didChange = true
+        }
+        if (this.s.desiredText != "" && this.s.desiredText != this.s.publishedText) {
+            this.s.attempts = 0
+            this.changed = true
+            didChange = true
+            if (this.s.phase == "") {
+                this.start()
+            }
+        }
+        return didChange
+    }
+}

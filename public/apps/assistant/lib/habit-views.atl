@@ -6,6 +6,8 @@
 @import("shared/habits")
 @import("lib/clock")
 @import("lib/habits")
+@import("lib/week")
+@import("lib/week-views")
 
 fun habitDayChipLabel(day: Int): String {
     return when (day) {
@@ -162,6 +164,8 @@ fun buildHabitReminderCard(
 
 fun buildTodayView(
     desk: HabitDesk,
+    week: WeekDesk,
+    onOpenJournal: () -> Void,
     onRefresh: () -> Void,
     onToggleTick: (String, Bool) -> Void,
     onOpenAdd: () -> Void,
@@ -351,6 +355,16 @@ fun buildTodayView(
             }
         }
         children.add(Card(title = "Việc cần làm hôm nay", children = todayRows))
+
+        val weekSummary = buildWeekSummary(
+            plan,
+            desk.s.tickedKeys,
+            desk.linkDoneDates(HABIT_LINK_JOURNAL),
+            desk.linkDoneDates(HABIT_LINK_PRACTICE),
+            week.getStats(),
+            today
+        )
+        children.add(buildWeekCard(week, weekSummary, onOpenJournal))
 
         val activeList = getActiveHabits(plan)
         if (activeList.size() > 0) {

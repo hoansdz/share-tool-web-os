@@ -1,0 +1,527 @@
+@import("os/cloud")
+@import("std/json")
+@import("shared/models")
+@import("shared/habits")
+@import("lib/habits")
+
+val WEEK_STATS_PATH: String = "shared/week-stats.json"
+
+@json
+class WeekStatsSkill(
+    val id: String,
+    val label: String,
+    val count: Int
+)
+
+@json
+class WeekStatsDay(
+    val date: String,
+    val written: Bool = false,
+    val words: Int = 0,
+    val score: Double? = null,
+    val practiceTotal: Int = 0,
+    val practiceCorrect: Int = 0,
+    val sentenceTotal: Int = 0,
+    val sentenceCorrect: Int = 0,
+    val skills: Array<WeekStatsSkill> = []
+)
+
+@json
+class WeekStatsFile(
+    val version: Int,
+    val asOfDate: String,
+    val days: Array<WeekStatsDay>
+)
+
+@json
+class WeekDeskState(
+    var status: String = "idle",
+    var loading: Bool = false,
+    var error: String = "",
+    var statsJson: String = ""
+)
+
+class WeekRepeatSkill(
+    val id: String,
+    val label: String,
+    val count: Int,
+    val days: Int
+)
+
+class WeekSkillAccum(
+    val id: String,
+    val label: String,
+    var count: Int,
+    var dates: String[]
+)
+
+class HabitRangeResult(
+    val done: Int,
+    val due: Int,
+    val topMissedName: String,
+    val topMissedCount: Int
+)
+
+class WeekPeriodMetrics(
+    val journalDays: Int,
+    val journalWords: Int,
+    val scoreSum: Double,
+    val scoreCount: Int,
+    val practiceTotal: Int,
+    val practiceCorrect: Int,
+    val sentenceTotal: Int,
+    val sentenceCorrect: Int
+)
+
+class WeekSummary(
+    val title: String,
+    val isMonday: Bool,
+    val isStale: Bool,
+    val asOfDate: String,
+    val rangeStart: String,
+    val rangeEnd: String,
+    val dayCount: Int,
+    val habitsDone: Int,
+    val habitsDue: Int,
+    val prevHabitsDone: Int,
+    val prevHabitsDue: Int,
+    val hasPrevHabitCompare: Bool,
+    val journalHasCurrent: Bool,
+    val journalDayCount: Int,
+    val hasPrevJournalCompare: Bool,
+    val cur: WeekPeriodMetrics,
+    val prev: WeekPeriodMetrics,
+    val repeatedSkills: Array<WeekRepeatSkill>,
+    val tip: String
+)
+
+fun emptyWeekPeriodMetrics(): WeekPeriodMetrics {
+    return WeekPeriodMetrics(0, 0, 0.0, 0, 0, 0, 0, 0)
+}
+
+fun parseWeekStats(raw: String): WeekStatsFile? {
+    val trimmed = raw.trim()
+    if (trimmed == "") { return null }
+    try {
+        val parsed = Json.decodeFromString<WeekStatsFile>(trimmed)
+        if (parsed.version != 1 || !isValidDateStr(parsed.asOfDate)) { return null }
+        return parsed
+    } catch (e) {
+        return null
+    }
+}
+
+fun formatShortDateVi(date: String): String {
+    if (!isValidDateStr(date)) { return date }
+    return date.substring(8, 10) + "/" + date.substring(5, 7)
+}
+
+fun formatIntDelta(diff: Int, unit: String): String {
+    if (diff == 0) { return "như tuần trước" }
+    if (diff > 0) { return "hơn " + diff.toString() + " " + unit }
+    return "kém " + (0 - diff).toString() + " " + unit
+}
+
+fun avgScoreTenths(sum: Double, count: Int): Int {
+    if (count <= 0) { return 0 }
+    return ((sum / count) * 10.0 + 0.5).toInt()
+}
+
+fun formatScoreOneDecimal(tenths: Int): String {
+    val whole = tenths / 10
+    val frac = tenths - whole * 10
+    return whole.toString() + "." + frac.toString()
+}
+
+fun formatScoreDelta(curTenths: Int, prevTenths: Int): String {
+    val diff = curTenths - prevTenths
+    if (diff == 0) { return "như tuần trước" }
+    val absDiff = if (diff > 0) diff else 0 - diff
+    val prefix = if (diff > 0) "hơn " else "kém "
+    return prefix + formatScoreOneDecimal(absDiff) + " điểm"
+}
+
+fun formatPercentInt(correct: Int, total: Int): Int {
+    if (total <= 0) { return 0 }
+    return (correct * 100) / total
+}
+
+// 0 = thứ Hai .. 6 = Chủ nhật.
+fun mondayOffset(date: String): Int {
+    val w = weekdayOf(date)
+    return if (w == 0) 6 else w - 1
+}
+
+fun computeHabitRange(
+    plan: HabitPlan,
+    tickedKeys: String[],
+    journalDone: String[],
+    practiceDone: String[],
+    startEpoch: Int,
+    endEpoch: Int,
+    today: String
+): HabitRangeResult {
+    var done: Int = 0
+    var due: Int = 0
+    var topMissedName = ""
+    var topMissedCount: Int = 0
+    var hIdx: Int = 0
+    while (hIdx < plan.habits.size()) {
+        val h = plan.habits[hIdx]
+        var habitMissed: Int = 0
+        var ep: Int = startEpoch
+        while (ep <= endEpoch) {
+            val d = epochDayToDateStr(ep)
+            val isDue = isHabitDueOn(h, d)
+            val isDone = isHabitDoneOn(h, d, tickedKeys, journalDone, practiceDone)
+            if (isDone) {
+                done = done + 1
+                due = due + 1
+            } else if (isDue && d != today) {
+                due = due + 1
+                habitMissed = habitMissed + 1
+            }
+            ep = ep + 1
+        }
+        if (habitMissed > topMissedCount) {
+            topMissedCount = habitMissed
+            topMissedName = h.name
+        }
+        hIdx = hIdx + 1
+    }
+    return HabitRangeResult(done, due, topMissedName, topMissedCount)
+}
+
+fun computeJournalMetrics(stats: WeekStatsFile, startEpoch: Int, endEpoch: Int): WeekPeriodMetrics {
+    var journalDays: Int = 0
+    var journalWords: Int = 0
+    var scoreSum: Double = 0.0
+    var scoreCount: Int = 0
+    var practiceTotal: Int = 0
+    var practiceCorrect: Int = 0
+    var sentenceTotal: Int = 0
+    var sentenceCorrect: Int = 0
+    var i: Int = 0
+    while (i < stats.days.size()) {
+        val d = stats.days[i]
+        if (isValidDateStr(d.date)) {
+            val ep = dateToEpochDay(d.date)
+            if (ep >= startEpoch && ep <= endEpoch) {
+                if (d.written) {
+                    journalDays = journalDays + 1
+                }
+                journalWords = journalWords + d.words
+                val sc = d.score
+                if (sc != null) {
+                    scoreSum = scoreSum + sc
+                    scoreCount = scoreCount + 1
+                }
+                practiceTotal = practiceTotal + d.practiceTotal
+                practiceCorrect = practiceCorrect + d.practiceCorrect
+                sentenceTotal = sentenceTotal + d.sentenceTotal
+                sentenceCorrect = sentenceCorrect + d.sentenceCorrect
+            }
+        }
+        i = i + 1
+    }
+    return WeekPeriodMetrics(journalDays, journalWords, scoreSum, scoreCount, practiceTotal, practiceCorrect, sentenceTotal, sentenceCorrect)
+}
+
+/** Tối đa 3 kỹ năng trong 7 ngày gần nhất xuất hiện ở ít nhất 2 ngày khác nhau, xếp theo số lần. */
+fun computeRepeatedSkills(stats: WeekStatsFile, todayEpoch: Int): Array<WeekRepeatSkill> {
+    val startEpoch = todayEpoch - 6
+    var accums: Array<WeekSkillAccum> = []
+    var i: Int = 0
+    while (i < stats.days.size()) {
+        val d = stats.days[i]
+        if (isValidDateStr(d.date)) {
+            val ep = dateToEpochDay(d.date)
+            if (ep >= startEpoch && ep <= todayEpoch) {
+                var sIdx: Int = 0
+                while (sIdx < d.skills.size()) {
+                    val sk = d.skills[sIdx]
+                    if (sk.count > 0 && sk.id != "") {
+                        var foundIdx: Int = -1
+                        var aIdx: Int = 0
+                        while (aIdx < accums.size()) {
+                            if (accums[aIdx].id == sk.id) {
+                                foundIdx = aIdx
+                                break
+                            }
+                            aIdx = aIdx + 1
+                        }
+                        if (foundIdx >= 0) {
+                            val existing = accums[foundIdx]
+                            existing.count = existing.count + sk.count
+                            existing.dates = addUniqueString(existing.dates, d.date)
+                        } else {
+                            accums.add(WeekSkillAccum(sk.id, sk.label, sk.count, [d.date]))
+                        }
+                    }
+                    sIdx = sIdx + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+
+    var filtered: Array<WeekRepeatSkill> = []
+    var fIdx: Int = 0
+    while (fIdx < accums.size()) {
+        val acc = accums[fIdx]
+        if (acc.dates.size() >= 2) {
+            filtered.add(WeekRepeatSkill(acc.id, acc.label, acc.count, acc.dates.size()))
+        }
+        fIdx = fIdx + 1
+    }
+
+    var a: Int = 0
+    while (a < filtered.size()) {
+        var best = a
+        var b: Int = a + 1
+        while (b < filtered.size()) {
+            val fb = filtered[b]
+            val fBest = filtered[best]
+            val better = fb.count > fBest.count ||
+                (fb.count == fBest.count && fb.days > fBest.days) ||
+                (fb.count == fBest.count && fb.days == fBest.days && compareDates(fb.id, fBest.id) < 0)
+            if (better) {
+                best = b
+            }
+            b = b + 1
+        }
+        if (best != a) {
+            val tmp = filtered[a]
+            filtered[a] = filtered[best]
+            filtered[best] = tmp
+        }
+        a = a + 1
+    }
+
+    var top: Array<WeekRepeatSkill> = []
+    var k: Int = 0
+    while (k < filtered.size() && k < 3) {
+        top.add(filtered[k])
+        k = k + 1
+    }
+    return top
+}
+
+fun buildWeekTip(
+    isMonday: Bool,
+    curHabits: HabitRangeResult,
+    journalHasCurrent: Bool,
+    cur: WeekPeriodMetrics,
+    repeatedSkills: Array<WeekRepeatSkill>
+): String {
+    if (curHabits.topMissedCount >= 2) {
+        return "Bạn lỡ \"" + curHabits.topMissedName + "\" " + curHabits.topMissedCount.toString() + " lần. Thử chọn giờ dễ làm hơn hoặc giảm bớt ngày."
+    }
+    if (repeatedSkills.size() > 0) {
+        val topSkill = repeatedSkills[0]
+        return "Lỗi \"" + topSkill.label + "\" lặp lại " + topSkill.days.toString() + " ngày. Mở phần Đặt câu trong Nhật ký để luyện thêm."
+    }
+    if (journalHasCurrent && cur.practiceTotal >= 10 && formatPercentInt(cur.practiceCorrect, cur.practiceTotal) < 60) {
+        val pct = formatPercentInt(cur.practiceCorrect, cur.practiceTotal)
+        return "Luyện TOEIC đúng " + pct.toString() + "% (" + cur.practiceTotal.toString() + " câu). Xem lại các câu sai trước khi làm đề mới."
+    }
+    val hasData = curHabits.due > 0 || curHabits.done > 0 || (journalHasCurrent && (cur.journalDays > 0 || cur.journalWords > 0 || cur.practiceTotal > 0 || cur.sentenceTotal > 0))
+    if (!hasData) {
+        return ""
+    }
+    // Làm chưa tới 7 phần 10 số việc thì không khen.
+    if (curHabits.due > 0 && curHabits.done * 10 < curHabits.due * 7) {
+        return "Mới làm " + curHabits.done.toString() + "/" + curHabits.due.toString() + " lượt việc. Chọn một việc dễ nhất và làm trước."
+    }
+    if (isMonday) {
+        return "Tuần trước bạn giữ nhịp khá ổn. Tuần mới tiếp tục nhé."
+    }
+    return "Tuần này bạn giữ nhịp khá ổn. Tiếp tục như vậy nhé."
+}
+
+/** Tổng hợp tuần hiện tại (hoặc cả tuần trước nếu là thứ Hai), so cùng số ngày của tuần liền trước. */
+fun buildWeekSummary(
+    plan: HabitPlan,
+    tickedKeys: String[],
+    journalDone: String[],
+    practiceDone: String[],
+    stats: WeekStatsFile?,
+    today: String
+): WeekSummary {
+    if (!isValidDateStr(today)) {
+        return WeekSummary(
+            "Tuần này", false, false, "", today, today, 0,
+            0, 0, 0, 0, false,
+            false, 0, false,
+            emptyWeekPeriodMetrics(), emptyWeekPeriodMetrics(), [], ""
+        )
+    }
+
+    val todayEpoch = dateToEpochDay(today)
+    val offset = mondayOffset(today)
+    val isMonday = offset == 0
+    val curMonEpoch = todayEpoch - offset
+    val prevMonEpoch = curMonEpoch - 7
+
+    val curStart = if (isMonday) prevMonEpoch else curMonEpoch
+    val curEnd = if (isMonday) prevMonEpoch + 6 else todayEpoch
+    val dayCount = curEnd - curStart + 1
+    val prevStart = if (isMonday) prevMonEpoch - 7 else prevMonEpoch
+    val prevEnd = prevStart + dayCount - 1
+
+    val curHabits = computeHabitRange(plan, tickedKeys, journalDone, practiceDone, curStart, curEnd, today)
+    val hasPrevHabitCompare = !isMonday
+    val prevHabits = if (hasPrevHabitCompare) {
+        computeHabitRange(plan, tickedKeys, journalDone, practiceDone, prevStart, prevEnd, today)
+    } else {
+        HabitRangeResult(0, 0, "", 0)
+    }
+
+    var isStale = false
+    var asOfDate = ""
+    var journalHasCurrent = false
+    var journalDayCount: Int = 0
+    var hasPrevJournalCompare = false
+    var curMetrics = emptyWeekPeriodMetrics()
+    var prevMetrics = emptyWeekPeriodMetrics()
+    var repeatedSkills: Array<WeekRepeatSkill> = []
+
+    if (stats != null && isValidDateStr(stats.asOfDate)) {
+        asOfDate = stats.asOfDate
+        val asOfEpoch = dateToEpochDay(stats.asOfDate)
+        isStale = asOfEpoch < todayEpoch
+        repeatedSkills = computeRepeatedSkills(stats, todayEpoch)
+        if (asOfEpoch >= curStart) {
+            val jEndEpoch = if (asOfEpoch < curEnd) asOfEpoch else curEnd
+            journalHasCurrent = true
+            journalDayCount = jEndEpoch - curStart + 1
+            curMetrics = computeJournalMetrics(stats, curStart, jEndEpoch)
+            val prevEndJ = prevStart + journalDayCount - 1
+            hasPrevJournalCompare = !isMonday && (asOfEpoch - 13 <= prevStart)
+            if (hasPrevJournalCompare) {
+                prevMetrics = computeJournalMetrics(stats, prevStart, prevEndJ)
+            }
+        }
+    }
+
+    val tip = buildWeekTip(isMonday, curHabits, journalHasCurrent, curMetrics, repeatedSkills)
+    val title = if (isMonday) "Tuần trước" else "Tuần này"
+
+    return WeekSummary(
+        title,
+        isMonday,
+        isStale,
+        asOfDate,
+        epochDayToDateStr(curStart),
+        epochDayToDateStr(curEnd),
+        dayCount,
+        curHabits.done,
+        curHabits.due,
+        prevHabits.done,
+        prevHabits.due,
+        hasPrevHabitCompare,
+        journalHasCurrent,
+        journalDayCount,
+        hasPrevJournalCompare,
+        curMetrics,
+        prevMetrics,
+        repeatedSkills,
+        tip
+    )
+}
+
+class WeekDesk {
+    var s: WeekDeskState = WeekDeskState()
+    var changed: Bool = false
+
+    constructor() {}
+
+    fun toText(): String {
+        val json: Json = this.s
+        return json.toString()
+    }
+
+    fun restore(raw: String): Void {
+        if (raw.trim() == "") {
+            this.s = WeekDeskState()
+            this.changed = false
+            return
+        }
+        try {
+            this.s = Json.decodeFromString<WeekDeskState>(raw)
+            this.changed = false
+        } catch (e) {
+            this.s = WeekDeskState()
+            this.changed = true
+        }
+    }
+
+    fun getStats(): WeekStatsFile? {
+        if (this.s.statsJson == "") { return null }
+        return parseWeekStats(this.s.statsJson)
+    }
+
+    fun boot(): Void {
+        this.s.loading = false
+        this.changed = true
+        this.load()
+    }
+
+    fun onFocus(): Void {
+        this.load()
+    }
+
+    fun refresh(): Void {
+        this.load()
+    }
+
+    fun load(): Void {
+        if (this.s.loading) { return }
+        this.s.loading = true
+        if (this.s.statsJson == "" && this.s.status == "idle") {
+            this.s.status = "loading"
+        }
+        this.changed = true
+        OsCloud.readSharedAsync("week-stats", JOURNAL_APP_ID, WEEK_STATS_PATH)
+    }
+
+    fun onResult(id: String, result: AsyncResult): Void {
+        if (id != "week-stats") { return }
+        this.s.loading = false
+        this.changed = true
+
+        if (!result.ok) {
+            if (isMissingHabitCloud(result.code, result.error)) {
+                this.s.status = "missing"
+                this.s.error = ""
+                this.s.statsJson = ""
+                return
+            }
+            if (this.s.statsJson != "") {
+                this.s.status = "ready"
+                this.s.error = "Chưa tải lại được số liệu Nhật ký, đang giữ bản cũ."
+            } else {
+                this.s.status = "error"
+                this.s.error = "Chưa tải được số liệu Nhật ký."
+            }
+            return
+        }
+
+        val parsed = parseWeekStats(result.text)
+        if (parsed == null) {
+            if (this.s.statsJson != "") {
+                this.s.status = "ready"
+                this.s.error = "Số liệu Nhật ký mới bị lỗi định dạng, đang giữ bản cũ."
+            } else {
+                this.s.status = "error"
+                this.s.error = "Số liệu Nhật ký không đọc được."
+            }
+            return
+        }
+
+        val json: Json = parsed
+        this.s.statsJson = json.toString()
+        this.s.status = "ready"
+        this.s.error = ""
+    }
+}

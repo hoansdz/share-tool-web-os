@@ -98,7 +98,7 @@ export const toolManifestSchema = z
       commands: z.array(z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/)).min(1).max(16)
         .refine((names) => new Set(names).size === names.length, "duplicate terminal command"),
     }).strict().optional(),
-    modules: z.array(z.string().max(256).regex(/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.atl$/)).max(19).optional(),
+    modules: z.array(z.string().max(256).regex(/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.atl$/)).max(39).optional(),
     entry: z.string().min(1).max(256).optional(),
     description: z.string().max(280).optional(),
     icon: z.string().max(32).optional(),

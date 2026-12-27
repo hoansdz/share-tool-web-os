@@ -22,7 +22,7 @@ const SERVER_INFO = {
   version: "1.0.0",
 };
 
-const MAX_PROJECT_FILES = 20;
+const MAX_PROJECT_FILES = 40;
 const MAX_PROJECT_BYTES = 512 * 1024;
 const RESERVED_APP_IDS = new Set([...listBuiltInApps().map(app => app.id),...editorAliases]);
 const APP_ID_RE = /^[a-z][a-z0-9-]{1,39}$/;
