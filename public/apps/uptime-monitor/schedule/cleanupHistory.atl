@@ -43,21 +43,17 @@ fun pruneChecksFile(path: String, cutoff: Int): Int {
 
 deletedChecks = deletedChecks + pruneChecksFile("uptime/checks.json", checkCutoffMs)
 
-if (OsCloud.exists("uptime/checks")) {
-    try {
-        val rawList: String = OsCloud.list("uptime/checks")
-        if (rawList != "") {
-            val entries = Json.decodeArrayFromString<String>(rawList)
-            for (name in entries) {
-                if (name != "") {
-                    val path = if (name.startsWith("uptime/")) name else "uptime/checks/" + name
-                    deletedChecks = deletedChecks + pruneChecksFile(path, checkCutoffMs)
-                }
-            }
+// OsCloud.exists only answers for files, so list the folder directly (missing folder = empty list).
+try {
+    val entries = Json.decodeArrayFromString<CloudFileItem>(OsCloud.list("uptime/checks"))
+    for (entry in entries) {
+        val name = entry.name ?? ""
+        if (name.endsWith(".json") && !(entry.isDir ?? false)) {
+            deletedChecks = deletedChecks + pruneChecksFile("uptime/checks/" + name, checkCutoffMs)
         }
-    } catch (e) {
-        OsTask.log("Không thể duyệt thư mục uptime/checks để dọn dẹp")
     }
+} catch (e) {
+    OsTask.log("Không thể duyệt thư mục uptime/checks để dọn dẹp")
 }
 
 OsTask.setProgress(60)

@@ -189,6 +189,16 @@ fun defaultUptimeSettings(): UptimeSettings {
     )
 }
 
+// One entry of OsCloud.list(folder).
+@json
+class CloudFileItem(
+    val name: String? = null,
+    val path: String? = null,
+    val isDir: Bool? = null,
+    val size: Int? = null,
+    val updatedAt: String? = null
+)
+
 @json
 class DailyTotals(
     var day: String,

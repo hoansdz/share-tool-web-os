@@ -9,17 +9,6 @@ val nowMs: Int = OsTask.now()
 val runId: String = OsTask.getRunId()
 val period = computeReportPeriod(nowMs, mode)
 
-fun extractDailyMonitorId(entryName: String): String {
-    var name = entryName
-    if (name.startsWith(DAILY_DIR_PATH + "/")) {
-        name = name.substring((DAILY_DIR_PATH + "/").length(), name.length())
-    }
-    if (name.endsWith(".json")) {
-        name = name.substring(0, name.length() - 5)
-    }
-    return name
-}
-
 fun findDaily(dailies: Array<DailyFile>, monitorId: String): DailyFile? {
     for (df in dailies) {
         if (df.monitorId == monitorId) {
@@ -62,31 +51,30 @@ if (policyError) {
     setOutput(status = "ERROR", notified = false, periodStart = period.startDay, periodEnd = period.endDay)
 } else {
     var dailies: Array<DailyFile> = []
-    if (OsCloud.exists(DAILY_DIR_PATH)) {
-        try {
-            val rawList = OsCloud.list(DAILY_DIR_PATH)
-            if (rawList != "") {
-                val entries = Json.decodeArrayFromString<String>(rawList)
-                for (entry in entries) {
-                    if (entry != "" && entry.endsWith(".json")) {
-                        val path = if (entry.startsWith("uptime/")) entry else DAILY_DIR_PATH + "/" + entry
-                        val mid = extractDailyMonitorId(entry)
-                        if (!hasPolicy || policyIds.indexOf(mid) >= 0) {
-                            try {
-                                val rawDaily = OsCloud.readText(path)
-                                if (rawDaily != "") {
-                                    dailies.add(Json.decodeFromString<DailyFile>(rawDaily))
-                                }
-                            } catch (e) {
-                                OsTask.log("Bỏ qua tệp thống kê ngày không đọc được: " + path)
-                            }
+    var dailyError = false
+    // A folder that does not exist yet is an empty list; OsCloud.exists only answers for files.
+    try {
+        val entries = Json.decodeArrayFromString<CloudFileItem>(OsCloud.list(DAILY_DIR_PATH))
+        for (entry in entries) {
+            val name = entry.name ?? ""
+            if (name.endsWith(".json") && !(entry.isDir ?? false)) {
+                val mid = name.substring(0, name.length() - 5)
+                if (!hasPolicy || policyIds.indexOf(mid) >= 0) {
+                    val path = DAILY_DIR_PATH + "/" + name
+                    try {
+                        val rawDaily = OsCloud.readText(path)
+                        if (rawDaily != "") {
+                            dailies.add(Json.decodeFromString<DailyFile>(rawDaily))
                         }
+                    } catch (e) {
+                        OsTask.log("Bỏ qua tệp thống kê ngày không đọc được: " + path)
                     }
                 }
             }
-        } catch (e) {
-            OsTask.log("Không thể duyệt thư mục " + DAILY_DIR_PATH)
         }
+    } catch (e) {
+        dailyError = true
+        OsTask.log("Không thể duyệt thư mục " + DAILY_DIR_PATH + ", dừng tạo báo cáo tuần.")
     }
 
     var incidents: Array<IncidentRecord> = []
@@ -121,8 +109,8 @@ if (policyError) {
         summaries.add(aggregateMonitorWeekly(mid, mName, df, incidents, period))
     }
 
-    // Without incidents the report would wrongly say nothing went down.
-    if (incidentsError) {
+    // Without daily totals or incidents the report would be wrong.
+    if (dailyError || incidentsError) {
         setOutput(status = "ERROR", notified = false, periodStart = period.startDay, periodEnd = period.endDay)
     } else if (!hasAnyReportData(summaries)) {
         setOutput(status = "EMPTY", notified = false, periodStart = period.startDay, periodEnd = period.endDay)

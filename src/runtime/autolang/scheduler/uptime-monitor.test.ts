@@ -164,11 +164,11 @@ async function runCheckMonitor(
 
 async function runWeeklyReport(
   cloud: Map<string, string>,
-  options: { mode?: string; nowMs?: number; runId?: string } = {},
+  options: { mode?: string; nowMs?: number; runId?: string; schedule?: string; listFails?: boolean } = {},
 ) {
   const files = loadUptimeMonitorFiles();
   const build = await buildProjectSchedules(files);
-  const entry = build.discovery.schedules.find((s) => s.name === "weeklyReport")!;
+  const entry = build.discovery.schedules.find((s) => s.name === (options.schedule ?? "weeklyReport"))!;
   const compiler = await ACompiler.create({
     limits: { maxOpcodeCount: 5_000_000, maxMemoryBytes: 64 * 1024 * 1024, enableGC: true },
     libraries: { file: { enabled: false }, http: { enabled: false } },
@@ -182,7 +182,9 @@ async function runWeeklyReport(
     getId: () => "task-wr", getName: () => "weekly", getRunId: () => options.runId ?? "wr-run-1", log: () => undefined,
     setMessage: () => undefined, setProgress: () => undefined, isCancelled: () => false, fail: () => undefined,
     getCheckpoint: () => "", setCheckpoint: () => undefined,
-    getInputJson: () => JSON.stringify({ mode: options.mode ?? "weekly" }),
+    getInputJson: () => JSON.stringify(
+      options.schedule === "cleanupHistory" ? { retentionDays: 7, incidentRetentionDays: 90 } : { mode: options.mode ?? "weekly" },
+    ),
     setOutputJson: (json) => { output = json; },
   });
   if (options.nowMs !== undefined) {
@@ -195,27 +197,22 @@ async function runWeeklyReport(
       return text;
     },
     writeText: (p: string, text: string) => { cloud.set(p, text); return true; },
-    exists: (p: string) => {
-      if (cloud.has(p)) return true;
-      const prefix = p.endsWith("/") ? p : `${p}/`;
-      for (const k of cloud.keys()) {
-        if (k.startsWith(prefix)) return true;
-      }
-      return false;
-    },
+    // Like the real server: false for folders, and list returns objects.
+    exists: (p: string) => cloud.has(p),
     list: (dir: string) => {
+      if (options.listFails) throw new Error("STORAGE_UNAVAILABLE");
       const prefix = dir.endsWith("/") ? dir : `${dir}/`;
-      const entries: string[] = [];
+      const entries: Array<Record<string, unknown>> = [];
       for (const k of cloud.keys()) {
         if (k.startsWith(prefix)) {
-          entries.push(k.slice(prefix.length));
+          entries.push({ name: k.slice(prefix.length), path: k, isDir: false, size: cloud.get(k)!.length, updatedAt: "" });
         }
       }
       return JSON.stringify(entries);
     },
   } as unknown as HostAPI["cloud"];
   compiler.registerBuiltInLibrary("os_task_sdk", OS_TASK_SERVER_SDK_SOURCE, { autoImport: true }, natives);
-  compiler.registerBuiltInLibrary("__scheduler_server_weeklyReport", generateServerSdkForSchedule(entry).source, { autoImport: true });
+  compiler.registerBuiltInLibrary(`__scheduler_server_${entry.name}`, generateServerSdkForSchedule(entry).source, { autoImport: true });
   compiler.registerBuiltInLibrary("os_cloud_sdk", OS_CLOUD_SDK_SOURCE, { autoImport: true }, createCloudNativeBindings(bridge));
   compiler.registerBuiltInLibrary("os/notify", OS_NOTIFY_SDK_SOURCE, { autoImport: false }, {
     __notify_send: (title: unknown, body: unknown, key: unknown) => {
@@ -1567,6 +1564,24 @@ main()
 });
 
 describe("weeklyReport schedule", () => {
+  it("returns ERROR when the daily folder cannot be listed", async () => {
+    const res = await runWeeklyReport(new Map(), { listFails: true, nowMs: Date.UTC(2026, 11, 28, 1, 0, 0) });
+    expect(res.output.status).toBe("ERROR");
+    expect(res.notifyCalls).toEqual([]);
+  });
+
+  it("cleanupHistory prunes old checks of each monitor file", async () => {
+    const nowMs = Date.UTC(2026, 11, 28, 1, 0, 0);
+    const check = (runId: string, timestamp: number) => ({
+      monitorId: "m1", runId, timestamp, status: "UP", httpStatus: 200, durationMs: 5, attempts: 1, errorType: "", errorMessage: "",
+    });
+    const cloud = new Map([
+      ["uptime/checks/m1.json", JSON.stringify([check("old", nowMs - 8 * 86_400_000), check("new", nowMs - 86_400_000)])],
+    ]);
+    await runWeeklyReport(cloud, { schedule: "cleanupHistory", nowMs });
+    expect(JSON.parse(cloud.get("uptime/checks/m1.json")!).map((c: { runId: string }) => c.runId)).toEqual(["new"]);
+  });
+
   it("returns ERROR when settings.json exists but is unreadable, without push or write", async () => {
     const cloud = new Map<string, string>([
       ["uptime/settings.json", "{broken"],
