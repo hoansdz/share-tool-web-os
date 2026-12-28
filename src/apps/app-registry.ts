@@ -1,5 +1,6 @@
 import {
   CUSTOM_APPS_DIR,
+  isAppIncomplete,
   listCustomApps,
   loadCustomApp,
   saveCustomApp,
@@ -519,6 +520,33 @@ export async function updateAppFromPublicBundle(
   return { ok: true, manifest, snapshot };
 }
 
+/**
+ * Downloads a starter or store app again when its manifest or entry file is gone, for example
+ * after an update that was cut off. Returns false when there is nothing to repair or no
+ * released copy at least as new as the one installed.
+ */
+export async function repairIncompleteApp(appId: string): Promise<boolean> {
+  if (!(await isAppIncomplete(appId))) return false;
+  const localVersion = (await listCustomApps()).find(({ id }) => id === appId)?.version;
+  const isOlder = (version: string) => localVersion !== undefined && compareVersions(version, localVersion) < 0;
+
+  const tpl = PROJECT_TEMPLATES.find(({ id }) => id === appId);
+  const record = (await listInstalls().catch(() => [])).find((item) => item.appId === appId);
+  if (tpl && record?.source !== "public-bundle") {
+    if (isOlder(buildTemplateManifest(tpl).version)) return false;
+    return (await updateAppFromTemplate(appId, { overwriteModified: true })).ok;
+  }
+
+  if (!(await listPublicBundleIds()).has(appId)) return false;
+  const name = encodeURIComponent(appId);
+  const response = await fetch(`/apps/${name}/manifest.json`, { cache: "no-store" });
+  if (!response.ok) throw new Error(`Không tải lại được ứng dụng (${response.status}).`);
+  if (isOlder(parseManifest(await response.json(), appId).version)) return false;
+  const { ok, error } = await updateAppFromPublicBundle(appId);
+  if (!ok) throw new Error(error);
+  return true;
+}
+
 /** Hashes of every bundle version released so far, written by `npm run sync:bundles`. */
 async function loadBundleHistory(): Promise<Record<string, string[]>> {
   const response = await fetch("/apps/bundle-history.json", { cache: "no-store" });
@@ -558,6 +586,16 @@ export async function autoUpdateApps(): Promise<AutoUpdateResult> {
     }
   };
   const installById = new Map((await listInstalls()).map((record) => [record.appId, record]));
+
+  // Damaged apps first: the checks below cannot load them and would pass them over.
+  for (const id of new Set([...installById.keys(), ...(await listCustomApps()).map((app) => app.id)])) {
+    try {
+      if (!(await repairIncompleteApp(id))) continue;
+      result.updated.push((await loadCustomApp(id))?.manifest.name ?? id);
+    } catch (cause) {
+      result.failed.push({ name: id, error: cause instanceof Error ? cause.message : String(cause) });
+    }
+  }
 
   for (const tpl of PROJECT_TEMPLATES) {
     const record = installById.get(tpl.id);

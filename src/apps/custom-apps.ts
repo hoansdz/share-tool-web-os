@@ -24,8 +24,7 @@ export interface ProjectNode {
 }
 
 /**
- * A save removes the folder and writes it back file by file, so a load in between would run
- * half a package. Loads share the lock, saves and removals hold it alone, in every open tab.
+ * A save writes the folder file by file, so a load in between would run a mix of two versions. Loads share the lock, saves and removals hold it alone, in every open tab.
  * Never nest these calls for one app: the inner one would wait for the outer one forever.
  */
 function withAppLock<T>(appId: string, mode: LockMode, run: () => Promise<T>): Promise<T> {
@@ -233,6 +232,44 @@ export async function saveCustomApp(
   return withAppLock(manifest.id, "exclusive", () => writeCustomApp(manifest, source, extraFiles, options));
 }
 
+/** True when the project folder exists but its manifest or entry file is gone. */
+export function isAppIncomplete(appId: string): Promise<boolean> {
+  return withAppLock(appId, "shared", () => isFolderIncomplete(joinPath(CUSTOM_APPS_DIR, appId)));
+}
+
+async function isFolderIncomplete(dir: string): Promise<boolean> {
+  if (!(await osFs.exists(dir))) return false;
+  const manifestPath = joinPath(dir, "manifest.json");
+  if (!(await osFs.exists(manifestPath))) return true;
+  try {
+    const { entry } = parseManifest(JSON.parse(await osFs.readText(manifestPath)), "manifest.json");
+    return !(await osFs.exists(joinPath(dir, entry)));
+  } catch {
+    return false; // Present but invalid: someone may be editing it.
+  }
+}
+
+/** Removes what is in `dir` but not in `keep` (relative paths). */
+async function removeLeftovers(dir: string, keep: readonly string[], prefix = ""): Promise<void> {
+  for (const entry of await osFs.list(dir)) {
+    const rel = prefix + entry.name;
+    if (entry.kind === "dir" && keep.some((path) => path.startsWith(`${rel}/`))) {
+      await removeLeftovers(entry.path, keep, `${rel}/`);
+    } else if (entry.kind === "dir" || !keep.includes(rel)) {
+      await osFs.remove(entry.path, { recursive: true });
+    }
+  }
+}
+
+/** An old file named like a folder of the new version would block writing into it. */
+async function removeFilesInTheWay(dir: string, relPath: string): Promise<void> {
+  const folders = relPath.split("/").slice(0, -1);
+  for (let depth = 1; depth <= folders.length; depth += 1) {
+    const path = joinPath(dir, folders.slice(0, depth).join("/"));
+    if ((await osFs.stat(path))?.kind === "file") await osFs.remove(path);
+  }
+}
+
 async function writeCustomApp(
   manifest: ToolManifest,
   source: string,
@@ -240,23 +277,29 @@ async function writeCustomApp(
   options?: { replace?: boolean; templateHash?: string; source?: string },
 ): Promise<ToolManifest> {
   const dir = joinPath(CUSTOM_APPS_DIR, manifest.id);
-  if (options?.replace && (await osFs.exists(dir))) {
-    await osFs.remove(dir, { recursive: true });
-  }
-  await ensureDirRecursive(dir);
-
-  const entryPath = joinPath(dir, manifest.entry);
-  await ensureDirRecursive(dirname(entryPath));
-  await osFs.writeText(joinPath(dir, "manifest.json"), JSON.stringify(manifest, null, 2));
-  await osFs.writeText(entryPath, source);
-
+  const files = new Map<string, string>();
   for (const [relPath, content] of Object.entries(extraFiles)) {
     const cleanRel = relPath.replace(/^\/+/, "");
-    if (!cleanRel || cleanRel === "manifest.json" || cleanRel === manifest.entry) continue;
-    const fullPath = joinPath(dir, cleanRel);
+    if (cleanRel && cleanRel !== "manifest.json" && cleanRel !== manifest.entry) files.set(cleanRel, content);
+  }
+  // The manifest goes last and old files are removed only after it, so closing the tab
+  // halfway never leaves an app without its manifest or entry file.
+  files.set(manifest.entry.replace(/^\/+/, ""), source);
+  files.set("manifest.json", JSON.stringify(manifest, null, 2));
+
+  // The cloud copy of a damaged folder may miss files that are still here: send all of them again.
+  const rewriteAll = await isFolderIncomplete(dir);
+  await ensureDirRecursive(dir);
+  for (const [relPath, content] of files) {
+    const fullPath = joinPath(dir, relPath);
+    const current = await osFs.stat(fullPath);
+    if (current?.kind === "dir" && options?.replace) await osFs.remove(fullPath, { recursive: true });
+    if (current?.kind === "file" && !rewriteAll && (await osFs.readText(fullPath).catch(() => null)) === content) continue;
+    if (options?.replace) await removeFilesInTheWay(dir, relPath);
     await ensureDirRecursive(dirname(fullPath));
     await osFs.writeText(fullPath, content);
   }
+  if (options?.replace) await removeLeftovers(dir, [...files.keys()]);
 
   await recordInstall({
     appId: manifest.id,

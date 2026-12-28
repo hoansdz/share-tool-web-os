@@ -4,7 +4,7 @@ import { watchUserApps } from '@/apps/user-snapshot';
 import { editorAppId } from "@/lib/editor-links";
 import { editorChanges } from "./editor-changes";
 import { startTransition } from "react";
-import { autoUpdateApps } from "@/apps/app-registry";
+import { autoUpdateApps, repairIncompleteApp } from "@/apps/app-registry";
 import { CUSTOM_APPS_DIR, listCustomApps, removeCustomApp } from "@/apps/custom-apps";
 import { markStarterAppRemoved } from "@/apps/native/studio/templates";
 import { getDescriptor, installedPublicIds, isBuiltInDefaultApp, listBuiltInApps, loadApp, loadManifest, nativeManifest } from "@/apps/registry";
@@ -649,7 +649,7 @@ async function launchIntentHandler(
 
   if (!manifest || descriptor?.kind !== "native") {
     try {
-      manifest = await loadManifest(appId);
+      manifest = await loadManifestOrRepair(appId);
       useShellStore.getState().registerApp(manifest);
     } catch (cause) {
       return { ok: false, error: cause instanceof Error ? cause.message : String(cause) };
@@ -726,6 +726,24 @@ connectIntents({
   },
 });
 
+/** Reads the manifest; an app with missing files is downloaded again first instead of failing to open. */
+async function loadManifestOrRepair(appId: string): Promise<ToolManifest> {
+  try {
+    return await loadManifest(appId);
+  } catch (cause) {
+    if (!useAuthStore.getState().can("fs.write")) throw cause;
+    const repaired = await repairIncompleteApp(appId).catch((error: unknown) => {
+      logEvent({ level: "error", source: "update", event: "update.failed", message: `Không tải lại được ${appId}`, detail: String(error), appId });
+      return false;
+    });
+    if (!repaired) throw cause;
+    const manifest = await loadManifest(appId);
+    logEvent({ level: "warn", source: "update", event: "update.done", message: `Đã tải lại ${manifest.name} vì thiếu tệp`, detail: String(cause), appId });
+    notifySystem("info", `${manifest.name} bị thiếu tệp nên đã được tải lại.`);
+    return manifest;
+  }
+}
+
 export async function openApp(appId: string, options: OpenAppOptions = {}): Promise<void> {
   appId = editorAppId(appId);
   const descriptor = getDescriptor(appId);
@@ -736,7 +754,7 @@ export async function openApp(appId: string, options: OpenAppOptions = {}): Prom
   // khai báo hỗ trợ điện thoại (không tạo cửa sổ lỗi trên thiết bị không hỗ trợ).
   if (!manifest || descriptor?.kind !== "native") {
     try {
-      manifest = await loadManifest(appId);
+      manifest = await loadManifestOrRepair(appId);
       useShellStore.getState().registerApp(manifest);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
@@ -967,7 +985,7 @@ export async function openFileWithApp(
   let manifest: ToolManifest | undefined = useShellStore.getState().apps[appId];
   if (!manifest) {
     try {
-      manifest = await loadManifest(appId);
+      manifest = await loadManifestOrRepair(appId);
       useShellStore.getState().registerApp(manifest);
     } catch (cause) {
       notifySystem("error", cause instanceof Error ? cause.message : `Không tìm thấy ứng dụng ${appId}`);

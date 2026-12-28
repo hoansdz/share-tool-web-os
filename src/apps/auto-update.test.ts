@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { autoUpdateApps, computeFilesHash, listLocalAppSnapshots, packageFilesMap } from "@/apps/app-registry";
+import { autoUpdateApps, computeFilesHash, listLocalAppSnapshots, packageFilesMap, repairIncompleteApp } from "@/apps/app-registry";
 import { loadCustomApp, removeCustomApp, saveCustomApp } from "@/apps/custom-apps";
 import { buildProjectManifest, PROJECT_TEMPLATES, RELEASED_STARTER_HASHES } from "@/apps/native/studio/templates";
+import { osFs } from "@/lib/os-fs";
 
 const BUNDLE_APP = "uptime-monitor";
 const bundle = JSON.parse(
@@ -33,6 +34,7 @@ beforeEach(() => {
     if (url === "/api/apps/public-bundles") return Response.json([BUNDLE_APP]);
     if (url === "/apps/bundle-history.json") return Response.json({ [BUNDLE_APP]: history });
     if (url.endsWith(`${BUNDLE_APP}.webos-project.json`)) return Response.json(bundle);
+    if (url === `/apps/${BUNDLE_APP}/manifest.json`) return Response.json(bundle.manifest);
     return new Response("", { status: 404 });
   });
 });
@@ -116,4 +118,50 @@ it("updates starter apps, edited ones included, but never newer ones", async () 
   vi.spyOn(released, "includes").mockImplementation((value) => value === hash);
   await install(tpl.version ?? "1.0.0");
   expect((await autoUpdateApps()).updated).toEqual([tpl.name]);
+});
+
+it("downloads an app again when its entry file or manifest is gone", async () => {
+  for (const missing of [bundle.manifest.entry, "manifest.json"]) {
+    await installBundle("");
+    await osFs.remove(`/home/Apps/${BUNDLE_APP}/${missing}`);
+    expect(await autoUpdateApps()).toEqual({ updated: ["Uptime Monitor"], overwritten: [], failed: [], skipped: [] });
+    expect(await hashOf(BUNDLE_APP)).toBe(latestHash);
+  }
+});
+
+it("does not repair a complete app, an app that is not installed or a newer copy", async () => {
+  expect(await repairIncompleteApp(BUNDLE_APP)).toBe(false);
+  await installBundle("\n// sửa");
+  expect(await repairIncompleteApp(BUNDLE_APP)).toBe(false);
+  await installBundle("", { version: "99.0.0" });
+  await osFs.remove(`/home/Apps/${BUNDLE_APP}/${bundle.manifest.entry}`);
+  expect(await repairIncompleteApp(BUNDLE_APP)).toBe(false);
+});
+
+it("still has a complete app after an update stops at any file", async () => {
+  const write = osFs.writeText.bind(osFs);
+  for (let stopAt = 0; ; stopAt += 1) {
+    await installBundle("\n// bản cũ", { version: "0.0.1" });
+    await osFs.writeText(`/home/Apps/${BUNDLE_APP}/lib/old-only.atl`, "// cũ");
+    let writes = 0;
+    const spy = vi.spyOn(osFs, "writeText").mockImplementation(async (target, text) => {
+      if (target.startsWith(`/home/Apps/${BUNDLE_APP}/`) && writes++ === stopAt) throw new Error("đóng tab");
+      return write(target, text);
+    });
+    const { updated } = await autoUpdateApps();
+    spy.mockRestore();
+    expect(await loadCustomApp(BUNDLE_APP)).not.toBeNull();
+    if (updated.length > 0) break;
+    expect((await autoUpdateApps()).updated).toEqual(["Uptime Monitor"]);
+    expect(await hashOf(BUNDLE_APP)).toBe(latestHash);
+  }
+  expect(await osFs.exists(`/home/Apps/${BUNDLE_APP}/lib/old-only.atl`)).toBe(false);
+});
+
+it("replaces a file with a folder of the same name and the other way round", async () => {
+  const save = (extra: Record<string, string>) =>
+    saveCustomApp({ ...bundle.manifest }, "// main", extra, { replace: true });
+  await save({ "a": "file", "b/x.atl": "x" });
+  await save({ "a/y.atl": "y", "b": "file" });
+  expect((await loadCustomApp(BUNDLE_APP))!.modules).toEqual({ "a/y.atl": "y", "b": "file" });
 });
