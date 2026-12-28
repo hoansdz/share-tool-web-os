@@ -16,6 +16,30 @@ export interface InstallRecord {
   removedBy?: string;
 }
 
+/** Cloud copy of the install records. Every device of the account writes it. */
+export const INSTALLED_APPS_SYNC_PATH = "/home/.webos/installed-apps.json";
+
+/** Records in a synced list, or null when the text is not a list. */
+export function parseInstallList(text: string): InstallRecord[] | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (!Array.isArray(parsed)) return null;
+    return (parsed as InstallRecord[]).filter((item) => typeof item?.appId === "string" && item.appId !== "");
+  } catch {
+    return null;
+  }
+}
+
+/** Joins two synced lists, keeping the newest entry per app. `own` wins a tie. */
+export function mergeInstallLists(own: InstallRecord[], other: InstallRecord[]): InstallRecord[] {
+  const byId = new Map(own.map((item) => [item.appId, item]));
+  for (const item of other) {
+    const existing = byId.get(item.appId);
+    if (!existing || (item.installedAt ?? 0) > (existing.installedAt ?? 0)) byId.set(item.appId, item);
+  }
+  return [...byId.values()];
+}
+
 interface WebOSDB extends DBSchema {
   installs: {
     key: string;

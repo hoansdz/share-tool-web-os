@@ -11,9 +11,11 @@ import { getDescriptor, installedPublicIds, isBuiltInDefaultApp, listBuiltInApps
 import { notifyFromApp, notifySystem } from "@/components/notifications/notify";
 import { cancelAppSchedule, clearAppSchedulesForApp, startAppScheduler, upsertAppSchedule } from "@/lib/app-scheduler";
 import {
+  INSTALLED_APPS_SYNC_PATH,
   listInstalls,
   listSyncableInstalls,
   mergeRemoteInstalls,
+  parseInstallList,
   syncableInstalls,
   recordLaunch,
   setInstallSyncHandler,
@@ -1314,7 +1316,6 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
     }
 
     const activeUser = useAuthStore.getState().user;
-    const INSTALLED_APPS_SYNC_PATH = "/home/.webos/installed-apps.json";
 
     // Startup carries on without these steps, but the reason must stay findable.
     const warnStartup = (step: string) => (cause: unknown) => {
@@ -1365,13 +1366,8 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
       // A failed read or merge must throw: writing the list below would then drop
       // the apps that were installed on other devices.
       const raw = (await osFs.exists(INSTALLED_APPS_SYNC_PATH)) ? await osFs.readText(INSTALLED_APPS_SYNC_PATH) : "[]";
-      let remoteRecords: InstallRecord[] = [];
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        if (Array.isArray(parsed)) remoteRecords = parsed as InstallRecord[];
-      } catch {
-        /* a damaged list is replaced by the one from this device */
-      }
+      // A damaged list is replaced by the one from this device.
+      const remoteRecords = parseInstallList(raw) ?? [];
       if (remoteRecords.length > 0) {
         await mergeRemoteInstalls(remoteRecords, auth.user.id, (appId) =>
           osFs.exists(`${CUSTOM_APPS_DIR}/${appId}/manifest.json`),

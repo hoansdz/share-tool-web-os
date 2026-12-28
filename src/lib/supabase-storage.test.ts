@@ -48,6 +48,8 @@ vi.mock("@/utils/supabase/client", () => ({
 vi.mock("@/lib/supabase-tables", () => ({ indexClassifiedFileMeta: async () => {} }));
 vi.mock("@/lib/os-fs", () => ({
   osFs: {
+    getUserScope: () => "solo",
+    exists: async (path: string) => localFiles.has(path),
     writeText: (path: string, text: string) => mockWriteText(path, text),
   },
 }));
@@ -295,6 +297,43 @@ it("keeps a real conflict for the user to decide", async () => {
   await flushUserSyncQueue(userId);
   expect(await read(a)).toBe("other device");
   expect(listSyncOperations(userId)[0].status).toBe("conflict");
+});
+
+const installs = "/home/.webos/installed-apps.json";
+const list = (...items: [string, number, boolean?][]) =>
+  JSON.stringify(items.map(([appId, installedAt, removed]) => ({ appId, version: "1.0.0", installedAt, removed })));
+const times = (text: string | undefined) =>
+  Object.fromEntries((JSON.parse(text ?? "[]") as { appId: string; installedAt: number }[]).map((x) => [x.appId, x.installedAt]));
+
+it("joins the install lists of two devices instead of asking the user", async () => {
+  setRemote(installs, list(["both", 5], ["cloud-only", 2]));
+  setKnownRemoteHash(userId, installs, computeContentHash("base"));
+  save(installs, list(["both", 9], ["mine-only", 3]));
+  expect(await flushUserSyncQueue(userId)).toEqual({ synced: 1, failed: 0, conflicts: 0 });
+  const expected = { both: 9, "cloud-only": 2, "mine-only": 3 };
+  expect(times(await read(installs))).toEqual(expected);
+  expect(times(localFiles.get(installs))).toEqual(expected);
+  expect(getKnownRemoteHash(userId, installs)).toBe(computeContentHash((await read(installs))!));
+  expect(listSyncOperations(userId)).toHaveLength(0);
+});
+
+it("clears an install list conflict left from an earlier visit", async () => {
+  setRemote(installs, list(["app", 7, true]));
+  setKnownRemoteHash(userId, installs, computeContentHash("base"));
+  const op = save(installs, list(["app", 1]));
+  markSyncOperationConflict(userId, op.id, computeContentHash("older cloud copy"));
+  save(installs, list(["app", 1], ["new", 8]));
+  expect(await flushUserSyncQueue(userId)).toEqual({ synced: 1, failed: 0, conflicts: 0 });
+  expect(times(await read(installs))).toEqual({ app: 7, new: 8 });
+  expect(listSyncOperations(userId)).toHaveLength(0);
+});
+
+it("keeps the install list conflict when the copy on this device is damaged", async () => {
+  setRemote(installs, list(["app", 7]));
+  setKnownRemoteHash(userId, installs, computeContentHash("base"));
+  save(installs, "{broken");
+  expect(await flushUserSyncQueue(userId)).toMatchObject({ synced: 0, conflicts: 1 });
+  expect(times(await read(installs))).toEqual({ app: 7 });
 });
 
 it("lists every file of a folder larger than one page", async () => {

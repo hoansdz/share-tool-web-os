@@ -34,6 +34,7 @@ Thư viện các hàm tiện ích dùng chung, hệ thống tệp `os-fs.ts`, đ
 - Khi đăng nhập và bật đồng bộ, `OsFileSystem.syncAndMergeLocalWithSupabase()` kéo tệp từ đám mây về không gian tài khoản rồi gộp tệp cục bộ chưa có (bỏ qua tệp mẫu chưa sửa và phiên bản đã từng gộp).
 - Tải từ Supabase Storage luôn dùng `cacheNonce` và `cache: "no-store"`.
 - `releaseFalseConflicts()` kiểm tra mỗi xung đột một lần sau khi tải trang. Trước khi tải lên, chỉ lỗi "không tìm thấy tệp" mới coi là đám mây chưa có tệp.
+- Danh sách ứng dụng đã cài (`/home/.webos/installed-apps.json`) do WebOS ghi trên mọi thiết bị nên không hỏi người dùng khi xung đột: `mergeInstallListConflict()` gộp hai bản, giữ mục mới nhất của từng app.
 - `listWholeFolder` đọc hết thư mục theo trang `200` mục; `syncWithSupabaseUsers()` tải tối đa `6` tệp cùng lúc; `move()` trên thư mục xếp hàng xóa từng tệp cũ trên đám mây.
 - `describeOpfsError()` đổi lỗi OPFS sang câu tiếng Việt kèm đường dẫn; `stats()` đếm lại tối đa `3` lần khi cây tệp đổi giữa chừng.
 - `appRecordsClient` chỉ gửi yêu cầu đến `app_records` khi phiên Supabase trùng tài khoản hiện tại (lỗi `42501` thì kiểm tra migration `0007` và chính sách `app_records_owner_all`).

@@ -1,3 +1,9 @@
+import {
+  INSTALLED_APPS_SYNC_PATH,
+  mergeInstallLists,
+  mergeRemoteInstalls,
+  parseInstallList,
+} from "@/lib/install-repository";
 import { HOME, basename, joinPath, normalizeFsPath } from "@/lib/path";
 import { sanitizeUserScopeId } from "@/lib/permissions";
 import { decodeStorageName, encodeStoragePath } from "@/lib/storage-key";
@@ -410,7 +416,53 @@ function bindOnlineListener(userId: string): void {
   });
 }
 
+/** Writes a file on this device without queueing it for upload again. */
+async function writeWithoutUpload(scope: string, path: string, text: string): Promise<void> {
+  const { osFs } = await import("@/lib/os-fs");
+  const key = `${scope}:${normalizeFsPath(path)}`;
+  suppressedUploads.set(key, (suppressedUploads.get(key) ?? 0) + 1);
+  try {
+    await osFs.writeText(path, text);
+  } finally {
+    const remaining = (suppressedUploads.get(key) ?? 1) - 1;
+    if (remaining <= 0) suppressedUploads.delete(key);
+    else suppressedUploads.set(key, remaining);
+  }
+}
+
 const checkedConflicts = new Set<string>();
+
+/**
+ * The install list is written by WebOS on every device, so the user cannot judge
+ * which copy is right. Joins both copies into `op` and drops the uploads it replaces.
+ * Returns null for any other file, or when this device's list is damaged.
+ */
+async function mergeInstallListConflict(scope: string, op: SyncOperation, remote: string): Promise<SyncOperation | null> {
+  if (op.operation !== "upload" || op.path !== INSTALLED_APPS_SYNC_PATH) return null;
+  const { osFs } = await import("@/lib/os-fs");
+  if (sanitizeUserScopeId(osFs.getUserScope()) !== scope) return null;
+  const theirs = parseInstallList(remote) ?? [];
+  // Later saves are written from the local records, so those must know the cloud's entries first.
+  await mergeRemoteInstalls(theirs, scope, (appId) => osFs.exists(`/home/Apps/${appId}/manifest.json`));
+
+  const later = listLaterUploads(scope, op);
+  const own = parseInstallList((later.at(-1) ?? op).content ?? "");
+  if (!own) return null;
+  const content = JSON.stringify(mergeInstallLists(own, theirs));
+  const merged = updateSyncOperation(scope, op.id, {
+    // An upload in flight must stay marked as such, or a new save would be folded into it.
+    status: op.status === "syncing" ? "syncing" : "pending",
+    content,
+    localHash: computeContentHash(content),
+    remoteHash: computeContentHash(remote),
+    lastError: undefined,
+  });
+  for (const superseded of later) removeSyncOperation(scope, superseded.id);
+  await writeWithoutUpload(scope, op.path, content).catch((cause: unknown) => {
+    console.warn("Chưa ghi được danh sách ứng dụng đã gộp", cause);
+  });
+  return merged;
+}
 
 /**
  * A conflict is false when the cloud still holds the version this device last synced.
@@ -420,11 +472,16 @@ async function releaseFalseConflicts(scope: string): Promise<void> {
   for (const op of listSyncOperations(scope)) {
     if (op.status !== "conflict" || op.operation !== "upload" || checkedConflicts.has(op.id)) continue;
     const baseline = getKnownRemoteHash(scope, op.path);
-    if (!baseline) continue;
+    if (!baseline && op.path !== INSTALLED_APPS_SYNC_PATH) continue;
     const remote = await downloadFileFromSupabaseUsers(scope, op.path);
     if (remote === null) continue;
     checkedConflicts.add(op.id);
-    if (computeContentHash(remote) !== baseline) continue;
+    if (!baseline || computeContentHash(remote) !== baseline) {
+      await mergeInstallListConflict(scope, op, remote).catch((cause: unknown) => {
+        console.warn("Chưa gộp được danh sách ứng dụng đã cài", cause);
+      });
+      continue;
+    }
     const uploads = [op, ...listLaterUploads(scope, op)];
     const newest = uploads.pop()!;
     updateSyncOperation(scope, newest.id, { status: "pending", remoteHash: baseline, lastError: undefined });
@@ -460,7 +517,7 @@ export async function flushUserSyncQueue(userId: string): Promise<{ synced: numb
       let passSynced = 0;
       for (const candidate of ops) {
         // An earlier network request may have yielded to a newer save or delete.
-        const op = updateSyncOperation(scope, candidate.id, { status: "syncing" });
+        let op = updateSyncOperation(scope, candidate.id, { status: "syncing" });
         if (!op) continue;
         refreshQueueStatus(scope);
 
@@ -478,16 +535,21 @@ export async function flushUserSyncQueue(userId: string): Promise<{ synced: numb
                   if (persisted && persisted.hash === remoteNowHash && candidate.updatedAt > persisted.updatedAt) {
                     setKnownRemoteHash(scope, op.path, persisted.hash);
                   } else {
-                    markSyncOperationConflict(scope, op.id, remoteNowHash);
-                    conflicts += 1;
-                    continue;
+                    const merged = await mergeInstallListConflict(scope, op, remoteNow);
+                    if (!merged) {
+                      markSyncOperationConflict(scope, op.id, remoteNowHash);
+                      conflicts += 1;
+                      continue;
+                    }
+                    op = merged;
                   }
                 }
               }
             }
-            const ok = await uploadFileToSupabaseUsers(scope, op.path, op.content);
+            const content = op.content ?? "";
+            const ok = await uploadFileToSupabaseUsers(scope, op.path, content);
             if (ok) {
-              const uploadedHash = op.localHash ?? computeContentHash(op.content);
+              const uploadedHash = op.localHash ?? computeContentHash(content);
               setKnownRemoteHash(scope, op.path, uploadedHash);
               // Saves queued during this upload build on it, not on the version before it.
               for (const later of listLaterUploads(scope, op)) {
@@ -702,20 +764,14 @@ export async function resolveSyncConflict(
       return { ok: false, error: `Không thể sao lưu bản trên máy vào ~/Documents: ${message}` };
     }
 
-    const suppressKey = `${scope}:${normalizedPath}`;
-    suppressedUploads.set(suppressKey, (suppressedUploads.get(suppressKey) ?? 0) + 1);
     try {
-      await osFs.writeText(op.path, remoteContent);
+      await writeWithoutUpload(scope, op.path, remoteContent);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       return {
         ok: false,
         error: `Đã sao lưu bản trên máy tại ${backupPath}, nhưng chưa ghi được bản trên đám mây: ${message}`,
       };
-    } finally {
-      const remaining = (suppressedUploads.get(suppressKey) ?? 1) - 1;
-      if (remaining <= 0) suppressedUploads.delete(suppressKey);
-      else suppressedUploads.set(suppressKey, remaining);
     }
 
     clearDebounce();
