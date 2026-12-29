@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as syncQueue from "./sync-queue";
 import {
   clearSyncQueueForTests,
@@ -12,10 +12,12 @@ import {
 } from "./sync-queue";
 import {
   flushUserSyncQueue,
+  getCloudStorageStatus,
   listSupabaseUserObjects,
   queueUserFileUpload,
   resolveSyncConflict,
   retryUserSyncQueue,
+  subscribeCloudStorageStatus,
   toUsersBucketKey,
 } from "./supabase-storage";
 
@@ -37,8 +39,8 @@ const bucket = {
       .map((key) => ({ name: key.slice(prefix.length + 1), id: key, metadata: { size: 1 } }));
     return { data: names.slice(options.offset ?? 0, (options.offset ?? 0) + options.limit), error: null };
   }),
-  remove: async ([key]: string[]) => {
-    files.delete(key);
+  remove: async (keys: string[]) => {
+    for (const key of keys) files.delete(key);
     return { error: null };
   },
 };
@@ -362,4 +364,89 @@ it("uploads again when the cloud copy was deleted", async () => {
   bucket.download.mockResolvedValueOnce({ data: undefined, error: missing } as never);
   expect(await flushUserSyncQueue(userId)).toMatchObject({ synced: 1, failed: 0 });
   expect(await read(a)).toBe("mine");
+});
+
+const slowUpload = (onStart: (key: string, active: number) => void = () => {}) => {
+  let active = 0;
+  bucket.upload.mockImplementation(async (key: string, blob: Blob) => {
+    active += 1;
+    onStart(key, active);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    active -= 1;
+    if (key.includes("bad")) return { error: new Error("rejected") } as never;
+    files.set(key, blob);
+    return { error: null };
+  });
+};
+
+describe("uploading several files at once", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    bucket.upload.mockImplementation(async (key: string, blob: Blob) => {
+      files.set(key, blob);
+      return { error: null };
+    });
+  });
+
+  it("sends at most six files at a time and says synced only at the end", async () => {
+    let peak = 0;
+    slowUpload((_, active) => (peak = Math.max(peak, active)));
+    for (let i = 0; i < 20; i += 1) save(`/home/f${i}.txt`, `v${i}`);
+    const tooEarly: number[] = [];
+    const stop = subscribeCloudStorageStatus(() => {
+      const left = listSyncOperations(userId).length;
+      if (left > 0 && getCloudStorageStatus(userId).state === "synced") tooEarly.push(left);
+    });
+    expect(await flushUserSyncQueue(userId)).toEqual({ synced: 20, failed: 0, conflicts: 0 });
+    stop();
+    expect(peak).toBe(6);
+    expect(tooEarly).toEqual([]);
+    expect(getCloudStorageStatus(userId).state).toBe("synced");
+    for (let i = 0; i < 20; i += 1) expect(await read(`/home/f${i}.txt`)).toBe(`v${i}`);
+  });
+
+  it("finishes the other files when one is rejected", async () => {
+    slowUpload();
+    for (const name of ["1", "bad", "2", "3"]) save(`/home/${name}.txt`, name);
+    expect(await flushUserSyncQueue(userId)).toEqual({ synced: 3, failed: 1, conflicts: 0 });
+    const left = listSyncOperations(userId);
+    expect(left.map((op) => [op.path, op.status])).toEqual([["/home/bad.txt", "failed"]]);
+  });
+
+  it("keeps files not sent yet waiting when the network drops midway", async () => {
+    let started = 0;
+    slowUpload(() => {
+      started += 1;
+      if (started === 6) vi.stubGlobal("navigator", { onLine: false });
+    });
+    for (let i = 0; i < 15; i += 1) save(`/home/f${i}.txt`, `v${i}`);
+    expect(await flushUserSyncQueue(userId)).toEqual({ synced: 6, failed: 0, conflicts: 0 });
+    expect(listSyncOperations(userId).map((op) => op.status)).toEqual(Array(9).fill("pending"));
+    vi.unstubAllGlobals();
+    expect(await flushUserSyncQueue(userId)).toMatchObject({ synced: 9, failed: 0 });
+    expect(await read("/home/f14.txt")).toBe("v14");
+  });
+
+  it("ends with the newest text when a file is saved again while it uploads", async () => {
+    let saved = false;
+    slowUpload((key) => {
+      if (saved || !key.endsWith("/a.txt")) return;
+      saved = true;
+      save(a, "second");
+    });
+    save(a, "first");
+    save(b, "other");
+    expect(await flushUserSyncQueue(userId)).toEqual({ synced: 3, failed: 0, conflicts: 0 });
+    expect(await read(a)).toBe("second");
+    expect(await read(b)).toBe("other");
+  });
+
+  it("deletes a folder only after the uploads queued before it", async () => {
+    slowUpload();
+    for (let i = 0; i < 4; i += 1) save(`/home/dir/f${i}.txt`, "x");
+    enqueueSyncOperation({ userId, operation: "delete", path: "/home/dir" });
+    save("/home/dir/new.txt", "after");
+    expect(await flushUserSyncQueue(userId)).toMatchObject({ failed: 0, conflicts: 0 });
+    expect([...files.keys()]).toEqual(["solo/home/dir/new.txt"]);
+  });
 });
