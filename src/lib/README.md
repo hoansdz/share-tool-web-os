@@ -36,7 +36,7 @@ Thư viện các hàm tiện ích dùng chung, hệ thống tệp `os-fs.ts`, đ
 - `releaseFalseConflicts()` kiểm tra mỗi xung đột một lần sau khi tải trang. Trước khi tải lên, chỉ lỗi "không tìm thấy tệp" mới coi là đám mây chưa có tệp.
 - Danh sách ứng dụng đã cài (`/home/.webos/installed-apps.json`) do WebOS ghi trên mọi thiết bị nên không hỏi người dùng khi xung đột: `mergeInstallListConflict()` gộp hai bản, giữ mục mới nhất của từng app.
 - `listWholeFolder` đọc hết thư mục theo trang `200` mục; `syncWithSupabaseUsers()` tải về tối đa `6` tệp cùng lúc; `flushUserSyncQueue()` cũng tải lên tối đa `6` tệp cùng lúc, còn di chuyển và xóa chạy riêng từng cái theo thứ tự; `move()` trên thư mục xếp hàng xóa từng tệp cũ trên đám mây.
-- `describeOpfsError()` đổi lỗi OPFS sang câu tiếng Việt kèm đường dẫn; `stats()` đếm lại tối đa `3` lần khi cây tệp đổi giữa chừng.
+- `describeOpfsError()` đổi lỗi OPFS sang câu tiếng Việt kèm đường dẫn; `stats()` phải mở mọi tệp nên các nơi gọi cùng lúc dùng chung một lượt đếm; nơi gọi sau khi cây tệp đổi sẽ chờ lượt đếm mới.
 - `appRecordsClient` chỉ gửi yêu cầu đến `app_records` khi phiên Supabase trùng tài khoản hiện tại (lỗi `42501` thì kiểm tra migration `0007` và chính sách `app_records_owner_all`).
 
 ## Hợp đồng và giới hạn

@@ -569,6 +569,7 @@ export class OsFileSystem {
   private ready: Promise<void> | null = null;
   private cachedStats: FsStats | null = null;
   private statsVersion = 0;
+  private runningCount: { version: number; result: Promise<FsStats> } | null = null;
   private userId: string = LOCAL_SCOPE;
   private syncPromise: Promise<{ pulled: number; merged: number }> | null = null;
 
@@ -785,17 +786,29 @@ export class OsFileSystem {
 
   async stats(): Promise<FsStats> {
     await this.init();
-    if (this.cachedStats) return this.cachedStats;
-    // A file saved while the tree is being walked makes the totals stale: count again.
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const version = this.statsVersion;
-      const result = await this.countTree();
-      if (version === this.statsVersion) {
-        this.cachedStats = result;
-        return result;
-      }
+    const asked = this.statsVersion;
+    // Counting opens every file, so callers share one walk instead of each starting their own.
+    for (;;) {
+      if (this.cachedStats) return this.cachedStats;
+      const count = (this.runningCount ??= this.startCount());
+      // A walk that began before the latest change may have missed it: wait, then count again.
+      if (count.version >= asked) return count.result;
+      await count.result.catch(() => undefined);
+      await this.init();
     }
-    return this.countTree();
+  }
+
+  private startCount(): { version: number; result: Promise<FsStats> } {
+    const version = this.statsVersion;
+    const result = this.countTree()
+      .then((stats) => {
+        if (version === this.statsVersion) this.cachedStats = stats;
+        return stats;
+      })
+      .finally(() => {
+        this.runningCount = null;
+      });
+    return { version, result };
   }
 
   private async countTree(): Promise<FsStats> {

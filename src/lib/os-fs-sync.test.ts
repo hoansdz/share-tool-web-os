@@ -234,6 +234,38 @@ describe("OsFileSystem syncAndMergeLocalWithSupabase", () => {
     expect((await fs.stats()).files).toBe(before + 1);
   });
 
+  it("shares one count between callers and never answers with a count older than the call", async () => {
+    const fs = new OsFileSystem({ backend: "memory", enforcePermissions: false });
+    const before = (await fs.stats()).files;
+    const list = vi.spyOn((fs as unknown as { backend: { list: (dir: string) => unknown } }).backend, "list");
+    fs.notifyExternal();
+    await fs.stats();
+    const callsPerCount = list.mock.calls.length;
+
+    list.mockClear();
+    const answers: Array<Promise<{ files: number }>> = [];
+    const stop = fs.subscribe(() => answers.push(fs.stats()));
+    for (let i = 0; i < 20; i += 1) await fs.writeText(`/home/Documents/burst-${i}.txt`, "x");
+    stop();
+    expect((await answers[19]).files).toBe(before + 20);
+    expect(list.mock.calls.length).toBeLessThan(callsPerCount * 20);
+  });
+
+  it("counts again for a caller who joined a count that failed", async () => {
+    const fs = new OsFileSystem({ backend: "memory", enforcePermissions: false });
+    const before = (await fs.stats()).files;
+    const backend = (fs as unknown as { backend: { list: (dir: string) => Promise<unknown> } }).backend;
+    let fail: (cause: Error) => void = () => {};
+    vi.spyOn(backend, "list").mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    fs.notifyExternal();
+    const first = fs.stats().catch((cause: Error) => cause.message);
+    await fs.writeText("/home/Documents/after.txt", "x");
+    const second = fs.stats();
+    fail(new Error("folder removed"));
+    expect(await first).toBe("folder removed");
+    expect((await second).files).toBe(before + 1);
+  });
+
   it("does nothing when cloud sync is disabled", async () => {
     const fs = new OsFileSystem({ backend: "memory", enforcePermissions: true });
 

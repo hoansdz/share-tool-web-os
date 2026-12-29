@@ -11,7 +11,7 @@ Chứa các thành phần khung giao diện của hệ điều hành WebOS gồm
 | `MenuBar.tsx` | Tài khoản, chuông (`NotificationCenter.tsx`), toàn màn hình, tìm kiếm và đồng hồ 24h (`HH:mm`, `tabular-nums`, bấm để hiện/ẩn ngày `dd/MM/yyyy`) |
 | `DesktopIcons.tsx` | Biểu tượng mọi app built-in và ứng dụng đã cài ở bên trái desktop (click chọn, double-click/`Enter`/`Space` mở, mũi tên/`Home`/`End`, `Delete` gọi `requestUninstallApp`) |
 | `DesktopWindows.tsx` | Lớp riêng (`z-[2]`) hiển thị cửa sổ; cửa sổ "luôn ở trên" không che thanh tác vụ, trình khởi chạy hay hộp thoại hệ thống (`z-[9800]`) |
-| `DesktopWidgets.tsx` | Widget bên phải: lời chào + đồng hồ, bộ nhớ cá nhân trên tổng `PERSONAL_STORAGE_BYTES` (`200 MB`), lối tắt Chẩn đoán và lệnh đồng bộ |
+| `DesktopWidgets.tsx` | Widget bên phải: lời chào + đồng hồ, bộ nhớ cá nhân trên tổng `PERSONAL_STORAGE_BYTES` (`200 MB`, đếm lại tối đa mỗi `500` ms), lối tắt Chẩn đoán và lệnh đồng bộ |
 | `ContextMenu.tsx` | Menu chuột phải dùng chung: portal vào `body`, clamp trong viewport, điều khiển bàn phím (`↑`/`↓`/`Home`/`End`/`Enter`/`Esc`) |
 | `WindowFrame.tsx` | `react-rnd`: kéo, resize, min/max; lưu rect khi thả tay; giữ nguyên app khi thu nhỏ/phóng to và trả tiêu điểm về ô dùng gần nhất |
 | `WindowChrome.tsx` | Khung kính mờ bo góc nền sáng; shadow/viền đổi theo cửa sổ active |

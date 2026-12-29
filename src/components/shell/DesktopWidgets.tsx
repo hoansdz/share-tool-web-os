@@ -19,8 +19,20 @@ export const DesktopWidgets = memo(function DesktopWidgets() {
   const user = useAuthStore((state) => state.user);
 
   useEffect(() => {
-    void osFs.stats().then(setStats).catch(() => undefined);
-    return osFs.subscribe(() => void osFs.stats().then(setStats).catch(() => undefined));
+    const refresh = () => void osFs.stats().then(setStats).catch(() => undefined);
+    refresh();
+    // A sync or an app install emits one event per file: count at most every 500 ms.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = osFs.subscribe(() => {
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        refresh();
+      }, 500);
+    });
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
   }, []);
 
   const usedPercent = Math.min(100, ((stats?.bytes ?? 0) / PERSONAL_STORAGE_BYTES) * 100);
