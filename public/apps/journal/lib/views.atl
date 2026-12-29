@@ -506,7 +506,8 @@ fun buildCalendarView(
     while (i < indexItems.size()) {
         val item = indexItems[i]
         val isDone = item.status == "done"
-        val title = if (isDone) "Hoàn thành" else "Chưa hoàn thành"
+        // Ô ngày rất hẹp nên dùng nhãn ngắn; chữ đầy đủ nằm ở phần xem lại bên dưới.
+        val title = if (isDone) "Xong" else "Chưa xong"
         events.add(CalendarEvent(
             id = item.date,
             title = title,

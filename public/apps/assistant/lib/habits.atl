@@ -393,8 +393,9 @@ class HabitDesk {
         this.s.remindSaving = false
         this.s.remindPendingEnable = false
         this.s.remindPendingRecreate = false
-        this.s.screenDate = vnTodayWithDrift(this.s.driftMinutes)
-        this.startClockSync(true)
+        // Tải danh sách ngay theo độ lệch giờ đã biết; nếu giờ máy chủ cho ra ngày khác thì tự tải lại.
+        this.startLoad()
+        this.startClockSync(false)
     }
 
     fun openTab(): Void {
@@ -469,7 +470,7 @@ class HabitDesk {
             this.s.clockSyncReload = false
             this.s.usingDeviceClock = true
             this.s.clockNote = "Không kết nối được giờ máy chủ, đang tạm dùng độ lệch giờ gần nhất."
-            if (shouldReload || !this.s.loaded) {
+            if (shouldReload || (!this.s.loaded && !this.s.loading)) {
                 this.startLoad()
             }
             return
@@ -502,7 +503,7 @@ class HabitDesk {
 
         val currentDate = vnTodayWithDrift(this.s.driftMinutes)
         val dateChanged = previousDate != "" && currentDate != previousDate
-        if (shouldReload || dateChanged || !this.s.loaded) {
+        if (shouldReload || dateChanged || (!this.s.loaded && !this.s.loading)) {
             this.startLoad()
         }
     }

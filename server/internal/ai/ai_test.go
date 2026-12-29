@@ -136,7 +136,9 @@ func TestJSONRejectsArrayAndTrailingAndTruncated(t *testing.T) {
 		code    string
 	}{
 		{"array", "[1,2,3]", "stop", CodeBadResponse},
-		{"trailing", `{"a":1} extra`, "stop", CodeBadResponse},
+		{"two objects", `{"a":1} {"b":2}`, "stop", CodeBadResponse},
+		{"array of objects", `[{"a":1}]`, "stop", CodeBadResponse},
+		{"unfinished", `{"a":"b`, "stop", CodeBadResponse},
 		{"invalid", `not json`, "stop", CodeBadResponse},
 		{"empty", `   `, "stop", CodeBadResponse},
 		{"truncated", `{"a":`, "length", CodeTruncated},
@@ -154,6 +156,22 @@ func TestJSONRejectsArrayAndTrailingAndTruncated(t *testing.T) {
 				t.Fatalf("error leaked content: %v", err)
 			}
 		})
+	}
+}
+
+func TestExtractJSONObjectAcceptsCommonModelHabits(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{"plain", ` {"a":1} `, `{"a":1}`},
+		{"fence without newline", "```json{\"a\":1}```", `{"a":1}`},
+		{"sentence around", "Đây là bài học:\n```json\n{\"a\":1}\n```\nChúc bạn học tốt.", `{"a":1}`},
+		{"raw line break in string", "{\"a\":\"x\ny\"}", `{"a":"x\u000ay"}`},
+		{"braces and escaped quote in string", `{"a":"} \" {"}`, `{"a":"} \" {"}`},
+	}
+	for _, tc := range cases {
+		got, err := extractJSONObject(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %q err=%v", tc.name, got, err)
+		}
 	}
 }
 

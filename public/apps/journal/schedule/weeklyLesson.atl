@@ -537,6 +537,22 @@ fun buildLesson(
     )
 }
 
+fun isTemporaryAiError(message: String): Bool {
+    return message.contains("AI_TIMEOUT") || message.contains("AI_UNAVAILABLE") ||
+        message.contains("AI_BAD_RESPONSE") || message.contains("AI_TRUNCATED")
+}
+
+/** Hỏi AI, thử lại đúng một lần khi AI chậm hoặc trả lời hỏng: lịch này một tuần mới chạy một lần. */
+fun askAiWithRetry(userPrompt: String, systemPrompt: String, maxTokens: Int): String {
+    try {
+        return OsAi.askJson(userPrompt, systemPrompt, maxTokens)
+    } catch (e) {
+        if (!isTemporaryAiError(e.message)) { throw e }
+        OsTask.log("AI lỗi tạm thời, thử lại một lần: " + e.message)
+    }
+    return OsAi.askJson(userPrompt, systemPrompt, maxTokens)
+}
+
 fun notifyLesson(week: String, lesson: WeeklyLesson): Bool {
     val title: String = truncateText("Bài học tuần này: " + lesson.title, 120)
     val baseBody: String = if (lesson.summaryVi.trim() != "") lesson.summaryVi.trim() else lesson.summary.trim()
@@ -624,7 +640,7 @@ if (targetMinutes < 0) {
         var aiRaw: String = ""
         var noAi: Bool = false
         try {
-            aiRaw = OsAi.askJson(userPrompt, systemPrompt, 0)
+            aiRaw = askAiWithRetry(userPrompt, systemPrompt, 4000)
         } catch (e) {
             if (e.message.contains("AI_NOT_CONFIGURED")) {
                 noAi = true

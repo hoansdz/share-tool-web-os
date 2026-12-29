@@ -187,8 +187,10 @@ class UptimeMonitorApp extends Application {
         this.refreshState()
         // A request cut off by closing the app must not leave the switch locked.
         this.weeklyPending = false
+        // Mở app luôn thấy trạng thái dịch vụ, không quay lại trang cài đặt lần trước.
         if (this.activeTab == "settings") {
-            this.loadSettingsReports()
+            this.activeTab = "overview"
+            this.persistUiState()
         }
     }
 

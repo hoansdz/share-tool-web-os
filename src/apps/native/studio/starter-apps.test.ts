@@ -50,6 +50,7 @@ async function startApp(templateId: string, setup?: (host: WorkerHostAPI) => voi
   return {
     host,
     send,
+    reopen: async () => { expect(await engine.run()).toMatchObject({ ok: true }); },
     value: (id: string) => findNode(schema, id)?.value,
     screen: () => JSON.stringify(schema),
     stop: async () => {
@@ -149,6 +150,18 @@ describe("focus clock template", () => {
     expect([app!.value("cfg.focus"), app!.value("cfg.short")]).toEqual(["10", "7"]);
     await app!.send("click", "tab.timer");
     expect(app!.screen()).toContain("10:00");
+  });
+
+  it("opens on the clock after being closed on the settings tab", async () => {
+    await app!.send("click", "tab.settings");
+    expect(app!.value("cfg.focus")).toBeDefined();
+    await app!.reopen();
+    expect(app!.value("cfg.focus")).toBeUndefined();
+    expect(app!.screen()).toContain("25:00");
+    // Other tabs are still remembered.
+    await app!.send("click", "tab.history");
+    await app!.reopen();
+    expect(app!.screen()).toContain("focus.history.search");
   });
 });
 

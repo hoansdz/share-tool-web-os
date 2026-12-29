@@ -1797,7 +1797,8 @@ export const UI_MAX_NODES = 1200;
 export const UI_MAX_DEPTH = 28;
 
 export type UIValidation =
-  | { ok: true; schema: UISchema }
+  /** `repairs` lists display texts that were empty or too long and got adjusted. */
+  | { ok: true; schema: UISchema; repairs?: string[] }
   | { ok: false; error: string };
 
 function inspect(node: UINode, depth: number, counter: { n: number }): string | null {
@@ -1932,12 +1933,56 @@ function precheckShape(parsed: unknown): string | null {
   return null;
 }
 
+/** Text shown to the user. `value` counts only on these node types: elsewhere it is user data or an id. */
+const DISPLAY_TEXT_KEYS = new Set([
+  "label", "title", "subtitle", "description", "message", "hint", "placeholder", "badge", "caption", "text",
+]);
+const DISPLAY_VALUE_TYPES = new Set(["text", "heading", "muted"]);
+
+/**
+ * App data can leave a label empty or make it too long. That must not take the whole window down,
+ * so such text is blanked or shortened on a copy. Returns null when anything else is wrong.
+ */
+function repairDisplayText(parsed: unknown, issues: readonly z.core.$ZodIssue[]): { schema: unknown; repairs: string[] } | null {
+  const schema: unknown = structuredClone(parsed);
+  const repairs: string[] = [];
+  for (const issue of issues) {
+    if ((issue.code !== "too_small" && issue.code !== "too_big") || issue.origin !== "string") return null;
+    const key = issue.path[issue.path.length - 1];
+    if (typeof key !== "string") return null;
+    let owner: unknown = schema;
+    for (const part of issue.path.slice(0, -1)) {
+      if (!owner || typeof owner !== "object") return null;
+      owner = (owner as Record<PropertyKey, unknown>)[part];
+    }
+    if (!owner || typeof owner !== "object") return null;
+    const record = owner as Record<string, unknown>;
+    const text = record[key];
+    const isDisplay = DISPLAY_TEXT_KEYS.has(key) || (key === "value" && DISPLAY_VALUE_TYPES.has(String(record.type)));
+    if (!isDisplay || typeof text !== "string") return null;
+    record[key] = issue.code === "too_small"
+      ? text.padEnd(Number(issue.minimum), " ")
+      : `${text.slice(0, Math.max(0, Number(issue.maximum) - 1))}…`;
+    repairs.push(`${issue.path.join(".")}: ${issue.message}`);
+  }
+  return { schema, repairs };
+}
+
 export function validateUiSchema(parsed: unknown): UIValidation {
   try {
     const shapeError = precheckShape(parsed);
     if (shapeError) return { ok: false, error: shapeError };
 
-    const result = uiSchemaSchema.safeParse(parsed);
+    let result = uiSchemaSchema.safeParse(parsed);
+    let repairs: string[] | undefined;
+    if (!result.success) {
+      const repaired = repairDisplayText(parsed, result.error.issues);
+      const retried = repaired ? uiSchemaSchema.safeParse(repaired.schema) : null;
+      if (repaired && retried?.success) {
+        result = retried;
+        repairs = repaired.repairs;
+      }
+    }
     if (!result.success) {
       const issue = result.error.issues[0];
       const path = issue && issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
@@ -1950,7 +1995,7 @@ export function validateUiSchema(parsed: unknown): UIValidation {
     const err = inspect(result.data.root, 0, { n: 0 });
     if (err) return { ok: false, error: err };
 
-    return { ok: true, schema: result.data };
+    return repairs ? { ok: true, schema: result.data, repairs } : { ok: true, schema: result.data };
   } catch {
     return { ok: false, error: "UI schema could not be validated" };
   }

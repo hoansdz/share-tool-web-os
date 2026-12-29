@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -374,39 +373,58 @@ func (s *Service) logged(err error) error {
 	return err
 }
 
-// extractJSONObject accepts at most one surrounding markdown fence and requires
-// exactly one JSON object with no trailing data.
+// extractJSONObject returns the single JSON object in a model reply. Models wrap it in a
+// markdown fence, add a sentence around it, or leave raw line breaks inside strings; those are
+// accepted. Arrays, unfinished objects and replies with a second object are rejected.
 func extractJSONObject(s string) (string, error) {
-	s = strings.TrimSpace(s)
-	if strings.HasPrefix(s, "```") {
-		rest := s[3:]
-		if idx := strings.IndexByte(rest, '\n'); idx >= 0 {
-			header := strings.TrimSpace(strings.ToLower(rest[:idx]))
-			if header == "" || header == "json" {
-				body := rest[idx+1:]
-				if end := strings.LastIndex(body, "```"); end >= 0 {
-					after := strings.TrimSpace(body[end+3:])
-					if after == "" {
-						s = strings.TrimSpace(body[:end])
-					}
-				}
-			}
-		}
+	invalid := newError(CodeBadResponse, "Phản hồi JSON từ AI không hợp lệ")
+	s = strings.TrimPrefix(strings.TrimSpace(s), "\ufeff")
+	start := strings.IndexByte(s, '{')
+	if start < 0 {
+		return "", invalid
 	}
-	dec := json.NewDecoder(strings.NewReader(s))
-	var raw json.RawMessage
-	if err := dec.Decode(&raw); err != nil {
-		return "", newError(CodeBadResponse, "Phản hồi JSON từ AI không hợp lệ")
-	}
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
+	if strings.ContainsRune(s[:start], '[') {
 		return "", newError(CodeBadResponse, "Phản hồi từ AI không phải một đối tượng JSON")
 	}
-	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
+	body := escapeControlsInStrings(s[start:])
+	dec := json.NewDecoder(strings.NewReader(body))
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
+		return "", invalid
+	}
+	if strings.ContainsAny(body[dec.InputOffset():], "{}[]") {
 		return "", newError(CodeBadResponse, "Phản hồi JSON từ AI có dữ liệu thừa phía sau")
 	}
-	return string(trimmed), nil
+	return string(bytes.TrimSpace(raw)), nil
+}
+
+// escapeControlsInStrings escapes raw control characters inside JSON strings, which strict JSON forbids.
+func escapeControlsInStrings(s string) string {
+	var out strings.Builder
+	out.Grow(len(s))
+	inString, escaped := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inString && c < 0x20 {
+			if escaped {
+				// A backslash before a raw line break: complete it as an escaped backslash.
+				out.WriteByte('\\')
+				escaped = false
+			}
+			fmt.Fprintf(&out, "\\u%04x", c)
+			continue
+		}
+		out.WriteByte(c)
+		switch {
+		case escaped:
+			escaped = false
+		case inString && c == '\\':
+			escaped = true
+		case c == '"':
+			inString = !inString
+		}
+	}
+	return out.String()
 }
 
 // Fake serves deterministic OsAi responses for deployment trials without network or quota calls.

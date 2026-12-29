@@ -5,7 +5,7 @@ Theo dõi danh sách việc hằng ngày ở tab **Hôm nay** (tick việc trong
 ## Nội dung
 
 - `main.atl`: trạng thái, bốn tab (**Hôm nay**, **Giao việc**, **Lịch của tôi**, **Chủ đề**) và xử lý kết quả bất đồng bộ.
-- `lib/habits.atl`: đồng bộ giờ máy chủ, tải danh sách/dấu tick, lưu kế hoạch và lịch nhắc buổi tối.
+- `lib/habits.atl`: đồng bộ giờ máy chủ và tải danh sách/dấu tick cùng lúc (chỉ tải lại nếu ngày của máy chủ khác máy), lưu kế hoạch và lịch nhắc buổi tối.
 - `lib/habit-views.atl`: giao diện tab **Hôm nay**.
 - `lib/week.atl` (`WeekDesk`): đọc số liệu `shared/week-stats.json` của Nhật ký qua `cloud.readShared` và tính toán tổng hợp tuần (so cùng số ngày với tuần trước, lỗi lặp từ 2 ngày trở lên, gợi ý theo luật ưu tiên).
 - `lib/week-views.atl`: thẻ **Tuần này** (hoặc **Tuần trước** vào thứ Hai) trong tab **Hôm nay**.

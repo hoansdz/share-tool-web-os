@@ -7,7 +7,7 @@
 | Tệp | Nội dung |
 | --- | --- |
 | `manifest.ts` | `ToolManifest` (zod, `.strict()`): id slug, name, version, author, engine, entry, permissions (gồm `cloud.readShared` tùy chọn và `ai`), limits, ui, integrity, `keepAlive` và `supportsMobile` (`true` mới hỗ trợ điện thoại). `parseManifest()` là cổng duy nhất |
-| `ui.ts` | `UINode`/`UISchema`, `UIModifier`, mở rộng `Modal`, `AdaptiveScaffold`, `Split`, `SearchBar`, `StatusBar`, `TextArea`, `Calendar`, `RichTextEditor`, `Row`/`Column`/`Card`, `Toolbar`; `list`/`virtuallist` nhận `clickId`; `popover` nhận `notify`; `validateUiJson()` kèm giới hạn `512 KB` / `1200` node / sâu `28`; `ToolEvent` (gồm `windowId?`) |
+| `ui.ts` | `UINode`/`UISchema`, `UIModifier`, mở rộng `Modal`, `AdaptiveScaffold`, `Split`, `SearchBar`, `StatusBar`, `TextArea`, `Calendar`, `RichTextEditor`, `Row`/`Column`/`Card`, `Toolbar`; `list`/`virtuallist` nhận `clickId`; `popover` nhận `notify`; `validateUiJson()` kèm giới hạn `512 KB` / `1200` node / sâu `28`. Chữ hiển thị (nhãn, tiêu đề, gợi ý) bị rỗng hoặc quá dài được tự chỉnh và ghi trong `repairs` thay vì làm hỏng cả cửa sổ; id, giá trị người dùng nhập và mọi lỗi khác vẫn bị từ chối; `ToolEvent` (gồm `windowId?`) |
 | `ui-design-system.ts` | Kiểu dữ liệu, token màu ngữ nghĩa `THEME_TOKENS` / `resolvePaint()` và schema Zod cho 7 nhóm thành phần WebOS Design System |
 | `icon-names.ts` | `ICON_NAMES`: danh sách tên icon mà widget vẽ được (dùng chung cho bộ vẽ, `Icons.*` của SDK và bước kiểm mã) |
 | `fs.ts` | `FileHandle`, `HostFileSystem` (ABI sync, string), `FsChange` |

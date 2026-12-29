@@ -207,6 +207,7 @@ function allowNotify(instanceId: string): boolean {
 }
 
 function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCallbacks {
+  let loggedUiRepair = false;
   return {
     onAppOpen(appId, filePath) {
       void handleAppOpen(appId, filePath);
@@ -360,6 +361,10 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
         logEvent({ level: "error", source: "app", event: "app.ui", message: "Giao diện app gửi lên bị từ chối", detail: validated.error, appId: manifest.id });
         notifySystem("error", `${manifest.name}: UI bị từ chối (${validated.error})`);
         return;
+      }
+      if (validated.repairs && !loggedUiRepair) {
+        loggedUiRepair = true;
+        logEvent({ level: "warn", source: "app", event: "app.ui", message: "Giao diện app có chữ trống hoặc quá dài, đã tự chỉnh lại", detail: validated.repairs.slice(0, 5).join("; "), appId: manifest.id });
       }
       const store = useShellStore.getState();
       if (store.instances[instanceId]?.status === "error") store.setStatus(instanceId, "ready");

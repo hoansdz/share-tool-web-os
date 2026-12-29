@@ -7,7 +7,7 @@
 - `manifest.json` — quyền `ui`, `notifications`, `cloud` (đọc/ghi/đọc chia sẻ `readShared`), `ai`; không dùng `fs`, không mở `net`.
 - `schedule/remindJournal.atl` và `schedule/remindJournal.manifest.json` — tác vụ lịch nhắc viết mỗi ngày (quyền `cloud.read`, `notify`, không bao giờ ghi vào `OsCloud`).
 - `shared/models.atl` — các lớp `@json` cho bài viết, nhận xét, tóm tắt ngày, cài đặt, bản nháp cục bộ, các đối tượng trạng thái tác vụ (`SaveOpState`, `ReviewOpState`, `ClockSyncState`, `RebuildOpState`, `DateNote`, `SchedulerTaskItem`) và các hàm tiện ích ngày/giờ/từ.
-- `schedule/weeklyLesson.atl` — soạn bài học tuần: đọc nguồn trên mạng bằng `OsHttp.getText`, gọi AI một lần để chọn và soạn, ghi `lessons/<thứ Hai>.json`, gửi thông báo. Link nguồn luôn lấy từ kết quả tải được, không lấy từ AI.
+- `schedule/weeklyLesson.atl` — soạn bài học tuần: đọc nguồn trên mạng bằng `OsHttp.getText`, gọi AI một lần để chọn và soạn (thử lại đúng một lần nếu AI trả lời hỏng hoặc quá thời gian), ghi `lessons/<thứ Hai>.json`, gửi thông báo. Link nguồn luôn lấy từ kết quả tải được, không lấy từ AI.
 - `schedule/weeklyRemind.atl` — nhắc nếu bài viết tuần chưa nộp (chỉ đọc `OsCloud`).
 - `shared/weekly.atl` — kiểu dữ liệu và hàm ngày dùng chung cho app và hai lịch trên.
 - `lib/weekly.atl` (`WeeklyDesk`) — tải bài học, lưu/nộp bài viết tuần, xử lý hai bản khác nhau, chấm bài, bật/tắt lịch, lịch sử.

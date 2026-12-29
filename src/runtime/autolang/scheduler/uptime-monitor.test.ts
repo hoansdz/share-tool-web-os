@@ -987,6 +987,23 @@ main()
       }
     }, 30000);
 
+    it("opens on the overview after being closed on the settings tab", async () => {
+      const h = await createHarness({});
+      try {
+        await h.run();
+        await h.drain();
+        await h.selectNav("settings");
+        await h.drain();
+        expect(h.rawSchema()).toContain("Cài đặt giám sát");
+        await h.run();
+        await h.drain();
+        expect(h.rawSchema()).not.toContain("Cài đặt giám sát");
+        expect(h.state.get("ui.activeTab")).toBe("overview");
+      } finally {
+        await h.destroy();
+      }
+    }, 30000);
+
     it("applies monitor outputs returned after async refresh", async () => {
       const monitor = {
         id: "m1",

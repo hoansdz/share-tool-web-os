@@ -2679,7 +2679,7 @@ class NoteScheduleApp extends Application {
                     Row([
                         Text(s.title, Modifier(fontWeight = "600", fontSize = 14, fill = 1)),
                         Switch(
-                            label = "",
+                            label = if (sActive) "Đang bật" else "Đang tắt",
                             checked = sActive,
                             id = "auto.toggle." + s.id,
                             onChange = { checked -> this.ws.setScheduleActive(s.id, checked) }
@@ -3470,7 +3470,7 @@ export const NOTE_STUDIO_TEMPLATE: ProjectTemplate = {
   id: "note",
   name: "Lịch & Tự động hóa",
   author: "WebOS Admin",
-  version: "2.0.2",
+  version: "2.0.3",
   engine: "autolang",
   entry: "main.atl",
   description: "Đặt lịch, nhắc việc và tự động gửi thông báo, webhook hoặc tin nhắn Telegram, kèm ghi chú nhiều mục",

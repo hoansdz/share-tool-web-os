@@ -380,7 +380,7 @@ describe("Journal weekly schedules", () => {
     expect(lesson.execution).toMatchObject({
       maxTasks: 2,
       maxConcurrent: 1,
-      timeoutSeconds: 240,
+      timeoutSeconds: 420,
       onDuplicate: "returnExisting",
       onBusy: "queue",
       retry: 2,
@@ -642,6 +642,33 @@ describe("Journal weekly schedules", () => {
       body: "Máy chủ chưa cấu hình AI nên chưa có bài đọc mới.",
       key: "journal-lesson-2026-12-21",
     });
+  }, 30000);
+
+  it("asks AI again once after an unreadable reply, and only once", async () => {
+    const run = (failures: number) => {
+      let calls = 0;
+      return runSchedule({
+        script: "weeklyLesson",
+        nowIso: "2026-12-21T00:00:00.000Z",
+        input: { time: "07:00" },
+        httpGetText: () => httpFail(),
+        aiAskJson: () => {
+          calls += 1;
+          if (calls <= failures) throw new Error("AI_BAD_RESPONSE: Phản hồi JSON từ AI không hợp lệ");
+          return JSON.stringify(validAiLesson({}));
+        },
+      });
+    };
+    const recovered = await run(1);
+    expect(recovered.runtimeError).toBeNull();
+    expect(recovered.aiCalls).toHaveLength(2);
+    expect(recovered.aiCalls[0].maxTokens).toBe(4000);
+    expect(recovered.output).toMatchObject({ status: "created" });
+
+    const broken = await run(2);
+    expect(broken.aiCalls).toHaveLength(2);
+    expect(broken.cloudWrites).toEqual([]);
+    expect(broken.runtimeError).not.toBeNull();
   }, 30000);
 
   it("fails without writing when AI returns an incomplete lesson", async () => {

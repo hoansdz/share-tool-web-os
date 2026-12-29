@@ -1088,6 +1088,23 @@ describe("Trợ lý (assistant) Hôm nay / daily ticks", () => {
     h.dispose();
   });
 
+  it("loads the list while the server clock is still being read, and only once", async () => {
+    const h = createAssistantHarness({
+      initialCloud: {
+        "habits/plan.json": samplePlan([
+          { id: "h1x1", name: "Đọc sách", periods: [{ from: "2026-12-20", to: "", days: [0, 1, 2, 3, 4, 5, 6] }] },
+        ]),
+      },
+    });
+    await h.boot();
+    const ops = h.cloudOps.map((op) => JSON.stringify(op));
+    const planReads = ops.filter((op) => op.includes("habits/plan.json"));
+    expect(planReads).toHaveLength(1);
+    expect(ops.indexOf(planReads[0])).toBeLessThan(ops.findIndex((op) => op.includes("clock")) + 1);
+    expect(JSON.stringify(h.getSchema())).toContain("Đọc sách");
+    h.dispose();
+  });
+
   it("uses server date even when device clock is one day wrong", async () => {
     // Device thinks it is 2026-12-23 04:00 UTC, server says 2026-12-24 04:00 UTC
     vi.setSystemTime(new Date("2026-12-23T04:00:00.000Z"));

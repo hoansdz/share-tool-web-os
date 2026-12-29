@@ -1692,7 +1692,7 @@ class MarkdownPreviewApp extends Application {
     id: "focus-clock",
     name: "Đồng hồ tập trung",
     author: "WebOS Admin",
-    version: "1.1.2",
+    version: "1.1.3",
     engine: "autolang",
     entry: "main.atl",
     description: "Đếm giờ tập trung và nghỉ ngơi, giữ phiên khi mở lại, thống kê theo ngày, tuần, tháng",
@@ -1986,6 +1986,12 @@ class FocusClockApp extends Application {
         this.loadPreferences()
         this.sessions = migrateLegacyJsonIfNeeded()
         this.restoreSessionState()
+    }
+
+    @override
+    fun onCreate() {
+        // Mở app luôn thấy đồng hồ, không quay lại trang cấu hình lần trước.
+        if (this.activeTab == "tab.settings") { this.activeTab = "tab.timer" }
     }
 
     fun loadPreferences() {
@@ -2440,7 +2446,7 @@ class FocusClockApp extends Application {
                     Input(
                         label = "Tìm kiếm",
                         value = this.historyFilter,
-                        placeholder = "Tên công việc hoặc ngày...",
+                        placeholder = "Tên hoặc ngày",
                         modifier = Modifier(fill = 1),
                         id = "focus.history.search",
                         onChange = { next -> this.historyFilter = next }

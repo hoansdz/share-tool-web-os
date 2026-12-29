@@ -19,6 +19,7 @@ Gói này cung cấp client phía máy chủ cho các cổng chat completion tư
 
 ## Hợp đồng và giới hạn
 
+- Yêu cầu JSON nhận một đối tượng JSON kể cả khi mô hình thêm câu dẫn, khối mã hoặc để xuống dòng thô trong chuỗi; từ chối mảng, JSON bị cắt giữa chừng và câu trả lời có hai đối tượng.
 - Lỗi có kiểu `*ai.Error` định dạng `CODE: message`, không bao giờ chứa prompt, nội dung trả lời, mảnh JSON bị từ chối hay thân phản hồi lỗi của cổng.
 
 ## Cấu hình

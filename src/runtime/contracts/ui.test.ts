@@ -27,6 +27,33 @@ describe("validateUiJson", () => {
     expect(validateUiJson(JSON.stringify({ root: { type: "button", label: "no id" } })).ok).toBe(false);
   });
 
+  it("adjusts empty or overlong display text instead of rejecting the window", () => {
+    const raw = {
+      root: {
+        type: "column",
+        children: [
+          { type: "switch", id: "s", label: "", checked: true },
+          { type: "badge", label: "x".repeat(500) },
+        ],
+      },
+    };
+    const result = validateUiJson(JSON.stringify(raw));
+    if (!result.ok) throw new Error(result.error);
+    expect(result.repairs).toHaveLength(2);
+    const [toggle, badge] = (result.schema.root as unknown as { children: { label: string }[] }).children;
+    expect(toggle.label).toBe(" ");
+    expect(badge.label.endsWith("…")).toBe(true);
+    // Repairing twice gives the same tree, so patches computed on it stay valid.
+    expect(validateUiJson(JSON.stringify(result.schema))).toEqual({ ok: true, schema: result.schema });
+  });
+
+  it("does not adjust ids, user input or a schema with another error", () => {
+    const ok = (node: unknown) => validateUiJson(JSON.stringify({ root: node })).ok;
+    expect(ok({ type: "switch", id: "", label: "x", checked: true })).toBe(false);
+    expect(ok({ type: "input", id: "i", label: "x", value: "a".repeat(200_000) })).toBe(false);
+    expect(ok({ type: "switch", id: "s", label: "", checked: "yes" })).toBe(false);
+  });
+
   it("rejects schemas over the size limit", () => {
     const huge = JSON.stringify({ root: { type: "text", value: "a".repeat(UI_MAX_JSON_BYTES) } });
     expect(validateUiJson(huge).ok).toBe(false);

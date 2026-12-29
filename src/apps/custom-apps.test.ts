@@ -1055,6 +1055,17 @@ describe("shipped Autolang / QuickJS apps and custom app storage", () => {
       expect(savedSched.ok).toBe(true);
       expect(harness.schema()).toContain("Họp kiểm thử Autolang");
       expect([...harness.schedules.values()].some((item) => item.title === "Họp kiểm thử Autolang")).toBe(true);
+
+      // Every tab must render as written, without the host having to repair empty or overlong text.
+      const tabs = (scaffold.navigation as { id: string }[]).map((item) => item.id);
+      expect(tabs.length).toBeGreaterThan(2);
+      let seq = 6;
+      for (const tab of tabs) {
+        await engine.dispatchEvent({ type: "click", nodeId: scaffold.id, value: tab, seq: seq++ });
+        const parsed = validateUiJson(harness.schema());
+        expect(parsed, tab).toMatchObject({ ok: true });
+        expect(parsed.ok && parsed.repairs, tab).toBeUndefined();
+      }
     } finally {
       engine.destroy();
     }
