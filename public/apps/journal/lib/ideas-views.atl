@@ -32,7 +32,7 @@ fun buildIdeaCard(desk: IdeaDesk, source: String, text: String, language: String
         return Card(title = "Cách viết mới", children = nodes)
     }
     if (s.error != "" && s.errorSource == source) {
-        nodes.add(Alert(tone = Tone.ERROR, title = "Chưa có gợi ý mới", message = s.error))
+        nodes.add(Alert(tone = Tone.ERROR, title = if (s.error.startsWith("Mới có một phần")) "Gợi ý chưa đủ" else "Chưa có gợi ý mới", message = s.error))
     }
     if (s.unsaved == source) {
         nodes.add(Row([
@@ -75,7 +75,7 @@ fun buildIdeaCard(desk: IdeaDesk, source: String, text: String, language: String
             disabled = s.running != "" || s.loading == source,
             onClick = { desk.start(source, text, language, now) }
         ),
-        Muted("Dùng 1 lượt AI")
+        Muted(if (busy) "AI đang viết, thường mất khoảng một phút. Bạn cứ mở mục khác." else "Dùng 2 lượt AI")
     ], gap = 8))
     return Card(title = "Cách viết mới", subtitle = "Không phải lỗi, chỉ là cách khác để bài đa dạng hơn", children = nodes)
 }

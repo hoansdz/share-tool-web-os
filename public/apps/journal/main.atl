@@ -593,7 +593,7 @@ class JournalApp extends Application {
             if (id.startsWith("learn-grade:")) { OsAi.remainingAsync("review-remaining") }
         } else if (id.startsWith("ideas-")) {
             this.ideas.onResult(id, result)
-            if (id.startsWith("ideas-ai:")) { OsAi.remainingAsync("review-remaining") }
+            if (id.startsWith("ideas-ai")) { OsAi.remainingAsync("review-remaining") }
         } else if (id.startsWith("practice-done-write:") || id.startsWith("practice-done-delete:")) {
             this.practiceDone.onResult(id, result)
         } else if (id.startsWith("practice-")) {

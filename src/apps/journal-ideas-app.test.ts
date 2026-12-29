@@ -19,7 +19,10 @@ const IDEAS = [
   idea("made_up", "with my mother", "along with my mother", "unknown kind"),
   idea("collocation", "bought many vegetables", "Bought many vegetables", "same as before"),
 ];
-const isIdeas = (prompt: string) => prompt.includes("Suggest new ways to express");
+/** Trả đúng 6 mảng được hỏi trong từng lượt, như AI thật. */
+const answer = (prompt: string, used?: unknown) =>
+  JSON.stringify({ ideas: IDEAS.filter((i) => i.kind === "made_up" || prompt.includes(`- ${i.kind}:`)), used });
+const isIdeas = (prompt: string) => prompt.includes("Suggest new ways to express phrases");
 const doneEntry = (date: string, text = TEXT) =>
   JSON.stringify({
     date, topic: "", text, words: 28, minWords: 20, status: "done", revision: 1,
@@ -36,7 +39,7 @@ describe("Cách viết mới (journal)", () => {
     vi.setSystemTime(new Date(utcIso));
     const h = createJournalHarness({
       serverClockUtc: utcIso,
-      aiHandler: (prompt) => (isIdeas(prompt) ? JSON.stringify({ ideas: IDEAS }) : JSON.stringify({ score: 7, summary: "Tốt" })),
+      aiHandler: (prompt) => (isIdeas(prompt) ? answer(prompt) : JSON.stringify({ score: 7, summary: "Tốt" })),
       ...options,
       initialCloud: { "settings.json": JSON.stringify({ minWords: 20, reviewLanguage: "Tiếng Việt" }), ...options.initialCloud },
     });
@@ -62,8 +65,11 @@ describe("Cách viết mới (journal)", () => {
     expect(screen(h)).toContain("Gợi ý cách viết mới");
 
     await h.dispatch("click", "ideas.make");
-    expect(ideaCalls(h)).toHaveLength(1);
-    expect(ideaCalls(h)[0].maxTokens).toBe(4000);
+    const calls = ideaCalls(h);
+    expect(calls.map((c) => c.maxTokens)).toEqual([4000, 4000]);
+    const areas = calls.map((c) => [...c.prompt.matchAll(/^- (\w+):/gm)].map((m) => m[1]));
+    expect(areas.map((a) => a.length)).toEqual([6, 6]);
+    expect(new Set(areas.flat()).size).toBe(12);
     const ui = screen(h);
     for (const label of ["Cấu trúc câu", "Thì của động từ", "Giới từ", "Từ thay thế"]) expect(ui).toContain(label);
     expect(ui).toContain("Thử viết: I was exhausted");
@@ -89,10 +95,9 @@ describe("Cách viết mới (journal)", () => {
       initialCloud: { "ideas/recent.json": JSON.stringify(recent) },
       aiHandler: (prompt) =>
         isIdeas(prompt)
-          ? JSON.stringify({
-              ideas: IDEAS,
-              used: [{ id: "p2", evidence: "I was very tired" }, { id: "p3", evidence: "not in the text" }, { id: "p9", evidence: "I was" }],
-            })
+          ? answer(prompt, prompt.includes("Also return used")
+              ? [{ id: "p2", evidence: "I was very tired" }, { id: "p3", evidence: "not in the text" }, { id: "p9", evidence: "I was" }]
+              : undefined)
           : JSON.stringify({ score: 7, summary: "Tốt" }),
     });
     expect(screen(h)).toContain("Thử dùng trong bài hôm nay");
@@ -140,6 +145,24 @@ describe("Cách viết mới (journal)", () => {
     await h.dispatch("click", "ideas.save");
     expect(h.cloud.has(PATH)).toBe(true);
     expect(screen(h)).not.toContain("chưa lưu xong");
+    h.dispose();
+  });
+
+  it.each([
+    ["structure", ["collocation"]],
+    ["collocation", ["structure", "tense", "preposition", "word_choice"]],
+  ])("keeps the half that arrived when the half with %s fails", async (broken, kept) => {
+    const extra = idea("collocation", "cooked dinner", "made dinner", "make dinner");
+    const h = await open({
+      initialCloud: { [`entries/2026/${TODAY}.json`]: doneEntry(TODAY) },
+      aiHandler: (prompt) => {
+        if (prompt.includes(`- ${broken}:`)) return "{}";
+        return prompt.includes("- collocation:") ? JSON.stringify({ ideas: [extra] }) : answer(prompt);
+      },
+    });
+    await h.dispatch("click", "ideas.make");
+    expect(screen(h)).toContain("Mới có một phần gợi ý");
+    expect(JSON.parse(h.cloud.get(PATH)!.content).ideas.map((i: { kind: string }) => i.kind)).toEqual(kept);
     h.dispose();
   });
 
