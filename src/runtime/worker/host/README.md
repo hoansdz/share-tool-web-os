@@ -17,7 +17,7 @@ Cung cấp `WorkerHostAPI`, hệ thống tệp ảo `VirtualFileSystem`, hàng r
 
 ## Cách hoạt động
 
-- **Chờ mạng của `OsCloud` và `Scheduler`:** bản thường gọi đồng bộ nên Worker đứng yên khi chờ máy chủ; app có giao diện nên dùng bản `*Async`. `WorkerHostAPI` gửi `host.wait` quanh mỗi yêu cầu (tối đa `NETWORK_WAIT_MAX_MS` mỗi lượt chạy).
+- **Chờ mạng của `OsCloud` và `Scheduler`:** bản thường gọi đồng bộ nên Worker đứng yên khi chờ máy chủ; app có giao diện nên dùng bản `*Async`. `WorkerHostAPI` gửi `host.wait` quanh mỗi yêu cầu (tối đa `NETWORK_WAIT_MAX_MS` mỗi lượt chạy). `OsAi` chờ 55 giây ở bản thường và 100 giây ở bản `*Async`.
 - `SchedulerHostBridge` giữ mã tác vụ và lượt chạy gần nhất trong `10 s`; lệnh thay đổi tác vụ xóa bản giữ này. `execute` trả về tên tác vụ; `getOutput` trả JSON từ `setOutput` hoặc chuỗi rỗng.
 - **`VirtualFileSystem`:** gốc OPFS `storage/<userId>/<appId>`, preload tệp nhỏ (`<= 10 MB`/tệp, `<= 40 MB` tổng) vào RAM; `open(path, mode)` cấp fd tăng dần (một fd/path); `write()` chỉ đổi RAM và đặt `dirty` (tệp `>= 2 MB` flush ngay, còn lại auto-flush sau `2 s` từ lần ghi đầu; trạng thái `rememberSaveable` chờ `150 ms` yên lặng, tối đa `2 s`).
 - `flush()` / `close()` / `flushAll()` đẩy snapshot vào hàng đợi ghi OPFS và phát `onSync` → `fs.sync`; `drain()` chờ hàng đợi khi `shutdown`.

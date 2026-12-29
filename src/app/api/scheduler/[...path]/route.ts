@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 const DEFAULT_BASE_URL = "https://share-tool-web-os.onrender.com";
 const REQUEST_TIMEOUT_MS = 25_000;
-const AI_ASK_TIMEOUT_MS = 50_000;
+const AI_ASK_TIMEOUT_MS = 95_000;
 const AI_ASK_MAX_BYTES = 256 * 1024;
 const NOTIFY_MAX_BYTES = 16 * 1024;
 /** A deployment first runs every schedule once on the server (at most 100 seconds). */

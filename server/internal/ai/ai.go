@@ -33,7 +33,8 @@ const (
 	DefaultMaxPromptChars = 24000
 	DefaultMaxTokens      = 4000
 	DefaultOutputTokens   = 2000
-	DefaultTimeout        = 45 * time.Second
+	// DefaultTimeout covers a full 4000-token answer; the web proxy (95 s) and the app (100 s) wait a little longer.
+	DefaultTimeout        = 90 * time.Second
 	// ScheduleTimeout applies to background schedules, where no proxy or person is waiting.
 	ScheduleTimeout      = 120 * time.Second
 	DefaultTimezone      = "Asia/Ho_Chi_Minh"

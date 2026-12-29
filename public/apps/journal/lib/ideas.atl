@@ -89,14 +89,14 @@ fun buildIdeaPrompt(text: String, language: String, recentPatterns: String[]): P
     }
     var prompt = "Suggest new ways to express what the writer already said. This is not error correction: pick sentences worth varying, even correct ones. " +
         "Return JSON with fields: " +
-        "ideas (array of {kind, from, to, pattern, note, others}, 10 to 14 items when the writing is long enough, fewer for a short text; " +
+        "ideas (array of {kind, from, to, pattern, note, others}, 8 to 12 items when the writing is long enough, fewer for a short text; " +
         "cover as many different kinds as the writing genuinely supports, at most 2 per kind). " +
         "kind is one id from this list: " + ideaKindPromptList() + ". " +
         "from is a sentence or phrase copied exactly, character by character, from the writing. " +
         "to is the new version: correct, natural, same facts and same meaning; never change the time or facts only to show a tense. " +
         "pattern is the short reusable formula (e.g. \"used to + verb\", \"depend on + noun\", \"very tired -> exhausted\"). " +
-        "note is one short sentence saying when to use it or how its nuance differs. " +
-        "others is an array of 0 to 3 more alternatives that fit the same place. " +
+        "note is one sentence of at most 20 words saying when to use it or how its nuance differs. " +
+        "others is an array of 0 to 2 more alternatives that fit the same place. " +
         "Skip a kind rather than force it. If the writing is not in English, use the kinds that make sense in its language."
     if (earlier != "") {
         prompt = prompt + " Do not suggest any pattern from the earlier block again. " +

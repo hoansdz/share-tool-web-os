@@ -15,6 +15,8 @@ export interface SyncRequestOptions {
   service: string;
   body?: unknown;
   timeoutMs?: number;
+  /** Limit for the `*Async` form, which does not block the app. Defaults to `timeoutMs`. */
+  deferredTimeoutMs?: number;
   /** Told right before and right after the wait, so the shell does not count it as app code hanging. */
   onWait?: OnNetworkWait;
 }
@@ -136,7 +138,7 @@ async function send(request: PreparedRequest, signal: AbortSignal): Promise<Sync
 export function syncRequest(
   method: "GET" | "POST" | "DELETE",
   url: string,
-  { service, body, timeoutMs = REQUEST_TIMEOUT_MS, onWait }: SyncRequestOptions,
+  { service, body, timeoutMs = REQUEST_TIMEOUT_MS, deferredTimeoutMs = timeoutMs, onWait }: SyncRequestOptions,
 ): SyncResponse {
   if (recorder) {
     const json = body !== undefined ? JSON.stringify(body) : undefined;
@@ -144,7 +146,7 @@ export function syncRequest(
     const answer = recorder.answers.get(key);
     if (answer instanceof Error) throw answer;
     if (answer) return answer;
-    recorder.missing ??= { key, method, url, service, body: json, timeoutMs };
+    recorder.missing ??= { key, method, url, service, body: json, timeoutMs: deferredTimeoutMs };
     throw new Error("REQUEST_PENDING");
   }
   if (typeof XMLHttpRequest === "undefined") {

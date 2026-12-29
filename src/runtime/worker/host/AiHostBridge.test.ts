@@ -3,6 +3,7 @@ import { AutolangEngineAdapter } from "../engine/autolang/AutolangEngineAdapter"
 import { parseManifest } from "../../contracts/manifest";
 import type { WorkerToShell } from "../../contracts/messages";
 import { createAiHostBridge } from "./AiHostBridge";
+import { runDeferred } from "./syncXhr";
 import { WorkerHostAPI } from "./WorkerHostAPI";
 
 type FakeReply = { status?: number; body?: unknown; throws?: Error };
@@ -64,6 +65,15 @@ describe("AiHostBridge", () => {
     expect(JSON.parse(calls[0].body!)).toEqual({ prompt: "hello", system: "sys", maxTokens: 128, json: false });
     expect(JSON.parse(calls[1].body!)).toEqual({ prompt: "hello", system: "", maxTokens: 0, json: true });
     expect(waits).toEqual([true, false, true, false, true, false]);
+  });
+
+  it("lets the async form wait longer than the blocking one", async () => {
+    const limits = vi.spyOn(AbortSignal, "timeout");
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ text: "{}", remaining: 1 })));
+    const ai = createAiHostBridge({ enabled: true });
+    await expect(runDeferred(() => ai.askJson("hi", "", 4000), new AbortController().signal)).resolves.toBe("{}");
+    expect(limits).toHaveBeenCalledWith(100_000);
+    limits.mockRestore();
   });
 
   it("passes through server AI_ error codes unchanged", () => {

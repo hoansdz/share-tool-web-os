@@ -7,7 +7,9 @@ export interface AiHostBridgeOptions {
   onWait?: OnNetworkWait;
 }
 
+/** A blocking call must end before `NETWORK_WAIT_MAX_MS` stops the app; an async one may wait for a long answer. */
 const AI_TIMEOUT_MS = 55_000;
+const AI_ASYNC_TIMEOUT_MS = 100_000;
 const AI_CODE_RE = /^AI_[A-Z_]+:/;
 
 function assertAiOk(res: { ok: boolean; status: number; data: unknown }): void {
@@ -44,6 +46,7 @@ export function createAiHostBridge(options: AiHostBridgeOptions): NonNullable<Ho
         service: "AI",
         body,
         timeoutMs: AI_TIMEOUT_MS,
+        deferredTimeoutMs: AI_ASYNC_TIMEOUT_MS,
         onWait: options.onWait,
       });
     } catch (err) {

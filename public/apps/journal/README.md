@@ -61,7 +61,7 @@ Nút **Viết trong Editor** gọi `OsIntent.editText("write:<ngày>", ...)`; ô
 Nằm dưới phần nhận xét của nhật ký và bài viết tuần. Nhận xét chỉ ra chỗ sai; thẻ này viết lại chính câu của người dùng theo cách khác, kể cả câu đã đúng.
 
 - 12 mảng: cấu trúc câu, gộp câu và đổi cách mở câu, thì, giới từ, từ thay thế, tránh lặp từ, cụm từ đi với nhau, cụm động từ, từ nối, đổi từ loại, nhấn mạnh và nói giảm, trang trọng hoặc thân mật. Thêm mảng thì sửa `ideaKinds`, `ideaKindLabel` và `ideaKindPromptList`.
-- Mỗi gợi ý có câu gốc, câu viết thử, mẫu dùng lại được, lúc nào nên dùng và tối đa 3 cách khác.
+- Mỗi gợi ý có câu gốc, câu viết thử, mẫu dùng lại được, lúc nào nên dùng và vài cách khác.
 - Chỉ gọi AI khi bấm nút, mỗi lần một lượt, tách khỏi lượt nhận xét để nhận xét không bị cắt vì quá dài.
 - App bỏ gợi ý trích câu không có trong bài, mảng lạ, gợi ý trùng câu gốc và giữ tối đa 2 gợi ý mỗi mảng.
 - 24 mẫu gần nhất được gửi kèm để không gợi ý lặp. AI báo bài này đã dùng mẫu nào thì app chỉ tin khi câu trích có thật trong bài.

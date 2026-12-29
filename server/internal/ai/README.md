@@ -13,7 +13,7 @@ Gói này cung cấp client phía máy chủ cho các cổng chat completion tư
 - Yêu cầu mặc định là riêng tư trừ khi `Request.Public` được bật (các lịch có quyền `ai.public`). Yêu cầu riêng tư chỉ đi tới cổng `main` và các cổng có `_PRIVATE=true`.
 - Khi một cổng trả lỗi, phản hồi chậm, bị cắt hoặc không hợp lệ, bộ định tuyến tự chuyển sang cổng hợp lệ tiếp theo; mỗi cổng nhận phần thời gian còn lại bằng nhau.
 - Sau lỗi HTTP `429`, cổng bị đẩy xuống cuối trong `2` phút; sau HTTP `401`/`403`, cổng bị đẩy xuống cuối trong `10` phút. Nên dùng khóa riêng cho từng cổng vì hạn mức nhà cung cấp thường tính theo dự án.
-- `Ask` kiểm tra đầu vào, trừ trước một lượt từ `Counter` trước khi gọi cổng (không hoàn lại; chuyển cổng dự phòng không trừ thêm lượt), từ chối redirect, giới hạn đọc phản hồi `1 MB` và áp dụng thời gian chờ `45` giây. Các lịch truyền `Request.Timeout = ScheduleTimeout` (`120` giây).
+- `Ask` kiểm tra đầu vào, trừ trước một lượt từ `Counter` trước khi gọi cổng (không hoàn lại; chuyển cổng dự phòng không trừ thêm lượt), từ chối redirect, giới hạn đọc phản hồi `1 MB` và áp dụng thời gian chờ `90` giây. Các lịch truyền `Request.Timeout = ScheduleTimeout` (`120` giây).
 - Ghi một dòng log không chứa thông tin chủ sở hữu cho mỗi lần thử cổng, chỉ gồm nhà cung cấp, mã trạng thái, thời lượng và số token.
 - `Fake` trả kết quả tất định cho bước chạy thử khi triển khai mà không gọi mạng hoặc trừ hạn mức.
 
