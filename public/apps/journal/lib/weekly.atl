@@ -141,7 +141,7 @@ fun buildWeeklyReviewPrompt(lesson: WeeklyLesson, text: String, language: String
         "rewritten (string, an improved version that keeps the writer's ideas), " +
         "structuresUsed (array of strings), " +
         "structuresToTry (array of {structure, example}, at most 4), " +
-        "synonyms (array of {word, alternatives: string[]}, at most 6), " +
+        "synonyms (array of {word, alternatives: string[], note}, at most 6; " + synonymRule() + "), " +
         "lessonUse (array with exactly one {id, used, correct, evidence, note} for every item id in the lesson block; " +
         "inflected forms count as used; evidence is the exact words copied from the writing, or an empty string when not used; " +
         "note is one short sentence)." +

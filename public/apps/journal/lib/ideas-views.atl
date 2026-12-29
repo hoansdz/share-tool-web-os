@@ -1,0 +1,95 @@
+@import("ui/forms")
+@import("ui/data")
+@import("ui/overlay")
+@import("shared/ideas")
+@import("lib/ideas")
+
+fun buildIdeaItem(idea: WritingIdea): Widget {
+    var nodes: Widget[] = [
+        Muted("Của bạn: " + idea.from),
+        Text("Thử viết: " + idea.to)
+    ]
+    if (idea.pattern != "") { nodes.add(Text("Mẫu: " + idea.pattern)) }
+    if (idea.others.size() > 0) {
+        var joined = ""
+        for (o in idea.others) { joined = if (joined == "") o else joined + " · " + o }
+        nodes.add(Text("Cách khác: " + joined))
+    }
+    if (idea.note != "") { nodes.add(Muted(idea.note)) }
+    return Column(nodes, gap = 2)
+}
+
+/** Thẻ "Cách viết mới" dưới phần nhận xét. now là giờ máy chủ để ghi vào tệp. */
+fun buildIdeaCard(desk: IdeaDesk, source: String, text: String, language: String, now: String): Widget {
+    val s = desk.s
+    val found = desk.find(source)
+    val busy = s.running == source
+    var nodes: Widget[] = []
+
+    if (s.failed == source) {
+        nodes.add(Alert(tone = Tone.WARN, title = "Chưa tải được gợi ý cũ", message = "Bài này có thể đã có gợi ý. Hãy tải lại trước khi tạo mới."))
+        nodes.add(Row([Button(id = "ideas.reload", label = "Tải lại", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { desk.reload() })], gap = 8))
+        return Card(title = "Cách viết mới", children = nodes)
+    }
+    if (s.error != "" && s.errorSource == source) {
+        nodes.add(Alert(tone = Tone.ERROR, title = "Chưa có gợi ý mới", message = s.error))
+    }
+    if (s.unsaved == source) {
+        nodes.add(Row([
+            Muted("Gợi ý này chưa lưu xong lên đám mây.", modifier = Modifier(fill = 1)),
+            Button(id = "ideas.save", label = "Lưu lại", tone = ButtonTone.SECONDARY, size = ButtonSize.SM, onClick = { desk.save(source) })
+        ], gap = 8))
+    }
+
+    if (found != null) {
+        if (found.used.size() > 0) {
+            var lines: String[] = []
+            for (u in found.used) { lines.add(u.pattern + ": \"" + u.evidence + "\"") }
+            nodes.add(Alert(tone = Tone.INFO, title = "Bạn đã dùng được " + found.used.size().toString() + " gợi ý lần trước", message = "Các mẫu dưới đây có trong bài này."))
+            nodes.add(Items(lines))
+        }
+        for (kind in ideaKinds()) {
+            var group: Widget[] = []
+            for (idea in found.ideas) {
+                if (idea.kind == kind) { group.add(buildIdeaItem(idea)) }
+            }
+            if (group.size() > 0) {
+                nodes.add(Divider())
+                nodes.add(Title(ideaKindLabel(kind), level = 3))
+                nodes.add(Column(group, gap = 10))
+            }
+        }
+    } else if (busy) {
+        nodes.add(Skeleton(variant = "text", lines = 4))
+    } else {
+        nodes.add(Muted("Viết lại chính câu của bạn theo cách khác: cấu trúc, thì, giới từ, từ thay thế, cụm từ, từ nối và nhiều mảng nữa."))
+    }
+
+    nodes.add(Row([
+        Button(
+            id = "ideas.make",
+            label = if (found != null) "Gợi ý bộ khác" else "Gợi ý cách viết mới",
+            tone = if (found != null) ButtonTone.SECONDARY else ButtonTone.PRIMARY,
+            size = ButtonSize.SM,
+            loading = busy,
+            disabled = s.running != "" || s.loading == source,
+            onClick = { desk.start(source, text, language, now) }
+        ),
+        Muted("Dùng 1 lượt AI")
+    ], gap = 8))
+    return Card(title = "Cách viết mới", subtitle = "Không phải lỗi, chỉ là cách khác để bài đa dạng hơn", children = nodes)
+}
+
+/** Nhắc ba mẫu của bài trước ngay lúc đang viết bài mới. */
+fun buildIdeaHint(desk: IdeaDesk, todaySource: String): Widget[] {
+    val recent = desk.s.recent
+    if (recent.tries.size() == 0 || recent.source == todaySource) { return [] }
+    var nodes: Widget[] = []
+    for (idea in recent.tries) {
+        nodes.add(Column([
+            Text(idea.pattern),
+            Muted("Ví dụ: " + idea.to)
+        ], gap = 2))
+    }
+    return [Card(title = "Thử dùng trong bài hôm nay", children = nodes)]
+}

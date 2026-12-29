@@ -21,6 +21,7 @@
 - `lib/learning-core.atl` — hàm thuần: lấy lỗi từ nhận xét, áp dụng sự kiện, lịch ôn, chọn 3 câu, lời nhắc chấm và đọc kết quả chấm.
 - `lib/learning.atl` (`LearningDesk`) — lượt đặt câu đang làm, hàng đợi sự kiện và ghi `learning/state.json`.
 - `lib/learning-views.atl` — màn hình **Đặt câu**, thẻ nhắc ở **Hôm nay** và nhãn kỹ năng dưới mỗi lỗi.
+- `shared/ideas.atl`, `lib/ideas.atl` (`IdeaDesk`), `lib/ideas-views.atl` — thẻ **Cách viết mới**: 12 mảng gợi ý, lời nhắc AI, lọc kết quả, lưu tệp và màn hình.
 - `lib/practice-views.atl` — màn hình **Luyện tập** và lời nhắc trên màn hình **Hôm nay**.
 - `lib/topic-inbox.atl` (`TopicInbox`) — đọc chủ đề chia sẻ từ Trợ lý qua `OsCloud.readSharedAsync("topic-read", "assistant", "shared/journal-topic.json")`, kiểm tra ngày/ID đã xử lý trong `OsData` (`topic-inbox.json`), điền vào ô chủ đề trống hoặc hỏi xác nhận khi đã có chủ đề khác.
 - `lib/week-stats.atl` (`WeekStatsPublisher`) — tổng hợp số liệu 14 ngày (chỉ gồm số liệu, không chứa câu chữ của người viết) và công bố lên `shared/week-stats.json` sau khi mọi nguồn đã nạp xong; gộp theo ngày với bản trên đám mây, bỏ qua nếu bản trên mây mới hơn hoặc giống hệt, thử lại tối đa 5 lần khi lỗi và đặt lại khi quay lại ứng dụng.
@@ -54,6 +55,18 @@ Nút **Viết trong Editor** gọi `OsIntent.editText("write:<ngày>", ...)`; ô
 - Nộp bài lưu `done` trước rồi mới gọi AI chấm. AI báo đã dùng từ/cấu trúc nào thì app chỉ tin khi câu trích có thật trong bài.
 - Số từ tối thiểu và chủ đề yêu thích lưu ở `lesson-settings.json`, áp dụng từ bài kế tiếp.
 - Khoảng hai lượt AI mỗi tuần (soạn và chấm).
+
+### Cách viết mới
+
+Nằm dưới phần nhận xét của nhật ký và bài viết tuần. Nhận xét chỉ ra chỗ sai; thẻ này viết lại chính câu của người dùng theo cách khác, kể cả câu đã đúng.
+
+- 12 mảng: cấu trúc câu, gộp câu và đổi cách mở câu, thì, giới từ, từ thay thế, tránh lặp từ, cụm từ đi với nhau, cụm động từ, từ nối, đổi từ loại, nhấn mạnh và nói giảm, trang trọng hoặc thân mật. Thêm mảng thì sửa `ideaKinds`, `ideaKindLabel` và `ideaKindPromptList`.
+- Mỗi gợi ý có câu gốc, câu viết thử, mẫu dùng lại được, lúc nào nên dùng và tối đa 3 cách khác.
+- Chỉ gọi AI khi bấm nút, mỗi lần một lượt, tách khỏi lượt nhận xét để nhận xét không bị cắt vì quá dài.
+- App bỏ gợi ý trích câu không có trong bài, mảng lạ, gợi ý trùng câu gốc và giữ tối đa 2 gợi ý mỗi mảng.
+- 24 mẫu gần nhất được gửi kèm để không gợi ý lặp. AI báo bài này đã dùng mẫu nào thì app chỉ tin khi câu trích có thật trong bài.
+- Khi đang viết bài mới, **Hôm nay** nhắc 3 mẫu của lần gợi ý gần nhất.
+- Không đọc được tệp gợi ý cũ thì không cho tạo mới, tránh ghi đè. Ghi lỗi thì giữ lại và hiện nút **Lưu lại**.
 
 ### Đặt câu
 
@@ -91,6 +104,7 @@ Trong mục **Cài đặt**, thẻ **Nhắc viết mỗi ngày** đọc và lưu
 - `shared/week-stats.json` (số liệu tổng hợp 14 ngày chỉ gồm con số, do `WeekStatsPublisher` công bố để Trợ lý đọc).
 - `practice/sets/<YYYY-MM-DD>-<kind>-<n>.json` (bộ đề luyện tập do lịch ghi, app chỉ đọc).
 - `practice/state.json` (tiến độ luyện tập, chỉ app ghi).
+- `ideas/entry/<YYYY-MM-DD>.json`, `ideas/week/<tuần>.json` (gợi ý cách viết mới của từng bài) và `ideas/recent.json` (30 mẫu gần nhất, 3 mẫu nhắc thử).
 - `learning/state.json` (lỗi theo kỹ năng, lịch ôn và 150 câu đã chấm gần nhất, chỉ app ghi).
 - `learning-session.json`, `learning-pending.json`, `learning-cache.json` (câu đang viết, hàng đợi sự kiện và bản đệm hồ sơ trong `OsData`).
 - `practice-session.json`, `practice-pending.json`, `practice-progress.json` (lưu phiên, hàng đợi sự kiện và bản đệm tiến độ trong `OsData`).

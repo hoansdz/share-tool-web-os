@@ -1,0 +1,59 @@
+@import("std/json")
+
+/** Một cách viết khác cho đúng một câu trong bài. */
+@json
+class WritingIdea(
+    val kind: String,
+    val from: String,
+    val to: String,
+    val pattern: String,
+    val note: String,
+    val others: String[]
+)
+
+/** Gợi ý lần trước mà bài này đã dùng được. */
+@json
+class IdeaUse(
+    val pattern: String,
+    val evidence: String
+)
+
+@json
+class IdeaSet(
+    val version: Int,
+    val source: String,
+    val createdAt: String,
+    val ideas: Array<WritingIdea>,
+    val used: Array<IdeaUse>
+)
+
+/** Gợi ý mới nhất để nhắc khi viết bài sau, và các mẫu gần đây để không gợi ý lặp. */
+@json
+class IdeaRecent(
+    val version: Int,
+    val source: String,
+    val tries: Array<WritingIdea>,
+    val patterns: String[]
+)
+
+@json
+class RawIdea(
+    val kind: String? = null,
+    val from: String? = null,
+    val to: String? = null,
+    val pattern: String? = null,
+    val note: String? = null,
+    val others: String[]? = null
+)
+
+@json
+class RawIdeaUse(
+    val id: String? = null,
+    val evidence: String? = null
+)
+
+@json
+class RawIdeaBox(
+    val ideas: Array<RawIdea>? = null,
+    val used: Array<RawIdeaUse>? = null
+)

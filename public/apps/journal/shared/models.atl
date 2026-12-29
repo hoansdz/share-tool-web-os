@@ -24,7 +24,8 @@ class ReviewStructure(
 @json
 class ReviewSynonym(
     val word: String,
-    val alternatives: String[]
+    val alternatives: String[],
+    val note: String? = null
 )
 
 @json
@@ -63,7 +64,8 @@ class RawStructure(
 @json
 class RawSynonym(
     val word: String? = null,
-    val alternatives: String[]? = null
+    val alternatives: String[]? = null,
+    val note: String? = null
 )
 
 @json

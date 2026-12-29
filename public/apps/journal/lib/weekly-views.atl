@@ -247,7 +247,7 @@ fun buildWeeklyHint(desk: WeeklyDesk, onOpen: () -> Void): Widget[] {
     ])]
 }
 
-fun buildWeeklyView(desk: WeeklyDesk, onSubmit: () -> Void, mistakeTools: (ReviewMistake) -> Widget): Widget {
+fun buildWeeklyView(desk: WeeklyDesk, onSubmit: () -> Void, mistakeTools: (ReviewMistake) -> Widget, ideaCard: () -> Widget): Widget {
     val state = desk.s
     val lesson = state.lesson
     val isCurrent = state.viewWeek == state.currentWeek
@@ -303,7 +303,8 @@ fun buildWeeklyView(desk: WeeklyDesk, onSubmit: () -> Void, mistakeTools: (Revie
                 false,
                 { desk.requestReview() },
                 { },
-                mistakeTools
+                mistakeTools,
+                ideaCard
             ))
         }
     } else if (state.lessonState == "loading") {

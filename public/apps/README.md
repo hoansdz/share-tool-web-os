@@ -44,6 +44,7 @@ App chỉ hiển thị và mở được trên điện thoại khi manifest khai
 ### `assistant` (Trợ lý đặt lịch)
 
 - Quyền: `ui`, `notifications`, `cloud: { read: true, write: true }`, `ai: true`; không mở `net`.
+- Thẻ **Cách viết mới**: viết lại câu của chính người dùng theo 12 mảng (cấu trúc, thì, giới từ, từ thay thế, từ nối...), nhắc 3 mẫu khi viết bài sau.
 - Chi tiết kiến trúc và liên kết Nhật ký: [assistant/README.md](assistant/README.md).
 
 ### `uptime-monitor` (Giám sát Uptime)

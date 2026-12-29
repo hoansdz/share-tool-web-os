@@ -19,7 +19,8 @@ fun buildReviewSection(
     canSaveRetry: Bool,
     onRetry: () -> Void,
     onSaveRetry: () -> Void,
-    mistakeTools: (ReviewMistake) -> Widget
+    mistakeTools: (ReviewMistake) -> Widget,
+    ideaCard: () -> Widget
 ): Widget {
     var nodes: Widget[] = []
 
@@ -163,13 +164,15 @@ fun buildReviewSection(
                 alts = alts + sy.alternatives[aIdx]
                 aIdx = aIdx + 1
             }
-            synStrings.add(sy.word + ": " + alts)
+            val synNote = sy.note
+            synStrings.add(sy.word + ": " + alts + (if (synNote != null && synNote != "") " (" + synNote + ")" else ""))
             yIdx = yIdx + 1
         }
         nodes.add(Card(
             title = "Từ đồng nghĩa gợi ý",
             children = if (synStrings.size() > 0) [Items(synStrings)] else [Muted("Chưa có gợi ý từ đồng nghĩa.")]
         ))
+        nodes.add(ideaCard())
     } else if (reviewLoading) {
         nodes.add(Card(
             title = "Đang nhận xét",
@@ -223,7 +226,8 @@ fun buildTodayView(
     onUseCloud: () -> Void,
     onKeepLocal: () -> Void,
     onRetryReview: () -> Void,
-    mistakeTools: (ReviewMistake) -> Widget
+    mistakeTools: (ReviewMistake) -> Widget,
+    ideaCard: () -> Widget
 ): Widget {
     val words = countWords(entry.text)
     val minWords = clampMinWords(entry.minWords)
@@ -464,7 +468,8 @@ fun buildTodayView(
             false,
             onRetryReview,
             { },
-            mistakeTools
+            mistakeTools,
+            ideaCard
         ))
     }
 
@@ -498,7 +503,8 @@ fun buildCalendarView(
     onKeepPastLocal: () -> Void,
     onRetryReview: () -> Void,
     onSaveRetryReview: () -> Void,
-    mistakeTools: (ReviewMistake) -> Widget
+    mistakeTools: (ReviewMistake) -> Widget,
+    ideaCard: () -> Widget
 ): Widget {
     var events: String[] = []
     val first = firstEntryDate(indexItems)
@@ -693,7 +699,8 @@ fun buildCalendarView(
                     selectedReviewPendingSave,
                     onRetryReview,
                     onSaveRetryReview,
-                    mistakeTools
+                    mistakeTools,
+                    ideaCard
                 ))
             }
         } else {

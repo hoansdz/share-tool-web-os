@@ -20,6 +20,8 @@
 @import("lib/learning-core")
 @import("lib/learning")
 @import("lib/learning-views")
+@import("lib/ideas")
+@import("lib/ideas-views")
 @import("lib/done-marker")
 @import("lib/topic-inbox")
 @import("lib/week-stats")
@@ -110,6 +112,8 @@ class JournalApp extends Application {
     var practiceMode: String = rememberSaveable("practiceMode", "write")
     var learningJson: String = rememberSaveable("learningJson", "")
     val learning: LearningDesk = LearningDesk()
+    var ideasJson: String = rememberSaveable("ideasJson", "")
+    val ideas: IdeaDesk = IdeaDesk()
 
     var practiceDoneJson: String = rememberSaveable("practiceDoneJson", "")
     val practiceDone: DoneMarkerTracker = DoneMarkerTracker()
@@ -230,6 +234,9 @@ class JournalApp extends Application {
         if (this.learningJson != "") {
             this.learning.restore(this.learningJson)
         }
+        if (this.ideasJson != "") {
+            this.ideas.restore(this.ideasJson)
+        }
         if (this.doneMarkersJson != "") {
             this.doneMarkers.restore(this.doneMarkersJson)
         }
@@ -288,6 +295,11 @@ class JournalApp extends Application {
             this.learningJson = this.learning.toText()
             this.learning.changed = false
         }
+        this.ideas.ensure(this.openIdeaSource())
+        if (this.ideas.changed) {
+            this.ideasJson = this.ideas.toText()
+            this.ideas.changed = false
+        }
         if (this.practiceDone.changed) {
             this.practiceDoneJson = this.practiceDone.toText()
             this.practiceDone.changed = false
@@ -307,6 +319,26 @@ class JournalApp extends Application {
         }
     }
 
+    /** Bài đã hoàn thành đang hiện trên màn hình, rỗng khi không có. */
+    fun openIdeaSource(): String {
+        if (this.today == "") { return "" }
+        if (this.activeView == "today") {
+            return if (this.todayLoaded && this.currentEntry.status == "done") "entry:" + this.today else ""
+        }
+        if (this.activeView == "weekly") {
+            return if (this.weekly.s.writing.review != null) "week:" + this.weekly.s.viewWeek else ""
+        }
+        if (this.activeView == "calendar") {
+            val sel = this.getSelectedEntry()
+            return if (sel != null && sel.status == "done") "entry:" + sel.date else ""
+        }
+        return ""
+    }
+
+    fun ideaCardFor(source: String, text: String): Widget {
+        return buildIdeaCard(this.ideas, source, text, this.settings.reviewLanguage, this.nowLocalStr())
+    }
+
     fun offerWeekStats(): Void {
         if (this.today == "" || this.usingDeviceClock || this.clockSync.active) { return }
         if (!this.indexLoaded || this.indexLoading || this.indexNeedsRebuild || this.rebuildOp.active || this.indexMergeActive || this.pendingSummaries.size() > 0) { return }
@@ -322,6 +354,9 @@ class JournalApp extends Application {
             self.activeView = "weekly"
             self.weekly.openTab()
         })
+        if (this.todayLoaded && this.currentEntry.status != "done") {
+            for (node in buildIdeaHint(this.ideas, "entry:" + this.today)) { nodes.add(node) }
+        }
         for (node in buildLearningHint(this.learning, onOpen = { self.openPractice("write") })) { nodes.add(node) }
         val pNodes = buildPracticeHint(this.practice, onOpen = { self.openPractice("toeic") })
         var i: Int = 0
@@ -484,6 +519,7 @@ class JournalApp extends Application {
         this.practice.boot(this.today)
         if (this.activeView == "practice" && this.practiceMode == "toeic") { this.practice.openTab() }
         this.learning.boot(this.today)
+        this.ideas.boot()
         this.persistOpStates()
     }
 
@@ -555,6 +591,9 @@ class JournalApp extends Application {
             this.learning.syncToday(this.today)
             this.learning.onResult(id, result)
             if (id.startsWith("learn-grade:")) { OsAi.remainingAsync("review-remaining") }
+        } else if (id.startsWith("ideas-")) {
+            this.ideas.onResult(id, result)
+            if (id.startsWith("ideas-ai:")) { OsAi.remainingAsync("review-remaining") }
         } else if (id.startsWith("practice-done-write:") || id.startsWith("practice-done-delete:")) {
             this.practiceDone.onResult(id, result)
         } else if (id.startsWith("practice-")) {
@@ -1707,7 +1746,7 @@ class JournalApp extends Application {
             target.completedAt
         )
         this.persistOpStates()
-        OsAi.askJsonAsync("review:" + target.date, pair.prompt, pair.system, 3000)
+        OsAi.askJsonAsync("review:" + target.date, pair.prompt, pair.system, 4000)
     }
 
     fun handleReviewRemainingResult(result: AsyncResult): Void {
@@ -2147,7 +2186,8 @@ class JournalApp extends Application {
             "weekly" -> buildWeeklyView(
                 this.weekly,
                 onSubmit = { self.submitWeekly() },
-                mistakeTools = { m -> buildMistakeTools(self.learning, "week:" + self.weekly.s.viewWeek, self.today, m) }
+                mistakeTools = { m -> buildMistakeTools(self.learning, "week:" + self.weekly.s.viewWeek, self.today, m) },
+                ideaCard = { self.ideaCardFor("week:" + self.weekly.s.viewWeek, self.weekly.s.writing.text) }
             )
             "practice" -> this.buildPracticeBody()
             "calendar" -> buildCalendarView(
@@ -2186,7 +2226,11 @@ class JournalApp extends Application {
                     }
                 },
                 onSaveRetryReview = { self.retrySavePastReview() },
-                mistakeTools = { m -> buildMistakeTools(self.learning, "entry:" + self.selectedDate, self.selectedDate, m) }
+                mistakeTools = { m -> buildMistakeTools(self.learning, "entry:" + self.selectedDate, self.selectedDate, m) },
+                ideaCard = {
+                    val sel = self.getSelectedEntry()
+                    self.ideaCardFor("entry:" + self.selectedDate, if (sel != null) sel.text else "")
+                }
             )
             "progress" -> buildProgressView(
                 this.today,
@@ -2265,7 +2309,8 @@ class JournalApp extends Application {
                 onUseCloud = { self.resolveUseCloud() },
                 onKeepLocal = { self.resolveKeepLocal() },
                 onRetryReview = { self.startReview(self.currentEntry) },
-                mistakeTools = { m -> buildMistakeTools(self.learning, "entry:" + self.today, self.today, m) }
+                mistakeTools = { m -> buildMistakeTools(self.learning, "entry:" + self.today, self.today, m) },
+                ideaCard = { self.ideaCardFor("entry:" + self.today, self.currentEntry.text) }
             ))
         }
 
