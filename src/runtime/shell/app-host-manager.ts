@@ -61,7 +61,32 @@ export interface OpenAppOptions {
 
 /** Longer runs of one event go to the system log. */
 const SLOW_EVENT_MS = 500;
+const MAX_CLIPBOARD_CHARS = 100_000;
 const hosts = new Map<string, AppHost>();
+let sharedClipboardText = "";
+
+function clampClipboard(text: string): string {
+  return String(text ?? "").slice(0, MAX_CLIPBOARD_CHARS);
+}
+
+function broadcastClipboard(text: string, excludeInstanceId?: string): void {
+  for (const [id, host] of hosts) {
+    if (id !== excludeInstanceId) host.syncClipboard(text);
+  }
+}
+
+function syncSystemClipboard(): void {
+  if (typeof navigator === "undefined" || !navigator.clipboard?.readText) return;
+  navigator.clipboard
+    .readText()
+    .then((raw) => {
+      const next = clampClipboard(raw);
+      if (next === sharedClipboardText) return;
+      sharedClipboardText = next;
+      broadcastClipboard(next);
+    })
+    .catch(() => undefined);
+}
 const externalEventHandlers = new Map<string, (type: ToolEvent["type"], nodeId: string, value?: string) => void>();
 const sequences = new Map<string, number>();
 
@@ -86,6 +111,14 @@ let dispatchInFlight = false;
 function ensureFocusWatch(): void {
   if (focusWatchStarted) return;
   focusWatchStarted = true;
+  if (typeof window !== "undefined") {
+    window.addEventListener("focus", () => syncSystemClipboard());
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") syncSystemClipboard();
+    });
+  }
   let prevActiveId = useShellStore.getState().activeId;
   useShellStore.subscribe((state) => {
     const nextActiveId = state.activeId;
@@ -341,6 +374,15 @@ function createCallbacks(instanceId: string, manifest: ToolManifest): AppHostCal
 
     onShortcuts(shortcuts) {
       useShellStore.getState().setInstanceShortcuts(instanceId, shortcuts);
+    },
+
+    onClipboardSet(text) {
+      const next = clampClipboard(text);
+      sharedClipboardText = next;
+      if (typeof navigator !== "undefined") {
+        navigator.clipboard?.writeText(next).catch(() => undefined);
+      }
+      broadcastClipboard(next, instanceId);
     },
 
     onReady() {
@@ -978,7 +1020,7 @@ function startSandbox(instanceId: string, pkg: SandboxPackage, launchPath?: stri
   hosts.set(instanceId, host);
   runningPackages.set(host, pkg);
   const permissionMap: Record<string, boolean> = { ...currentPermissions };
-  host.start(userId, launchPath ? relativeHomePath(launchPath) : undefined, permissionMap, undefined, intentRequest);
+  host.start(userId, launchPath ? relativeHomePath(launchPath) : undefined, permissionMap, undefined, intentRequest, sharedClipboardText);
 }
 
 export async function openFileWithApp(
@@ -1503,6 +1545,6 @@ export async function startTerminalApp(
     notifyBudget.delete(id);
   }, { once: true });
   hosts.set(id, host);
-  host.start(sanitizeUserScopeId(owner), undefined, { ...auth.permissions }, { command, args });
+  host.start(sanitizeUserScopeId(owner), undefined, { ...auth.permissions }, { command, args }, undefined, sharedClipboardText);
   return host;
 }

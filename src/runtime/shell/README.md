@@ -32,6 +32,7 @@ Quản lý vòng đời Web Worker, watchdog, mở/đóng cửa sổ, phím tắ
 | `request.failed` | ghi dịch vụ, phương thức và mã trạng thái vào nhật ký hệ thống |
 | `run.result` | metrics; lỗi runtime → toast app, lỗi compile/limit/internal → toast hệ thống |
 | `fs.sync` | `markSync` |
+| `clipboard.set` | cập nhật bộ nhớ tạm dùng chung (tối đa `100_000` ký tự), ghi lên trình duyệt nếu được phép và gửi `clipboard.sync` tới các ứng dụng khác |
 
 ### Khởi động và đồng bộ
 
@@ -40,6 +41,7 @@ Quản lý vòng đời Web Worker, watchdog, mở/đóng cửa sổ, phím tắ
 - Khi khôi phục cài đặt, shell chỉ tải manifest của ID còn tồn tại trong `/api/apps/public-ids`, không xóa lịch sử khi thiếu manifest.
 - `app-host-manager.ts` kiểm tra ranh giới `instanceId` cho `window.action`, định tuyến `ui.render`/`ui.patch` theo `windowId`, chỉ tắt Worker khi đóng cửa sổ chính hoặc cuối cùng (`closeWindowOnly`).
 - `centeredRect()` giữ cửa sổ mới trong vùng desktop phía trên thanh tác vụ; khi viewport thu nhỏ, `shell-store` ghi `unclampedRect` để khôi phục khi đủ chỗ.
+- `app-host-manager.ts` giữ bản sao bộ nhớ tạm dùng chung để truyền vào `boot.clipboardText` khi mở ứng dụng mới; khi cửa sổ hoặc tab lấy lại tiêu điểm, shell cố gắng đọc từ bộ nhớ tạm hệ thống (bỏ qua lỗi quyền) và đồng bộ xuống các ứng dụng đang mở.
 
 ## Hợp đồng và giới hạn
 

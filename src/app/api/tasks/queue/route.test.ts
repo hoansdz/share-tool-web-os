@@ -224,4 +224,83 @@ describe("/api/tasks/queue and /api/tasks/dispatch HTTP handlers", () => {
       else process.env.WEBOS_TASKS_STORE_PATH = prevStore;
     }
   });
+
+  it("enforces x-webos-app-id scoping on GET and POST queue routes", async () => {
+    const prevStore = process.env.WEBOS_TASKS_STORE_PATH;
+    process.env.WEBOS_TASKS_STORE_PATH = createTempStorePath();
+    try {
+      const invalidGet = await queueGet(
+        new Request("http://localhost/api/tasks/queue?userId=test-user", {
+          headers: { "x-webos-app-id": "INVALID_ID" },
+        }),
+      );
+      expect(invalidGet.status).toBe(400);
+
+      const enqueueOwn = await queuePost(
+        new Request("http://localhost/api/tasks/queue", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-webos-app-id": "app-alpha" },
+          body: JSON.stringify({
+            action: "enqueue",
+            userId: "test-user",
+            appId: "app-alpha",
+            id: "alpha-task-1",
+            title: "Alpha",
+            actionType: "notify",
+          }),
+        }),
+      );
+      expect(enqueueOwn.status).toBe(200);
+
+      const enqueueOther = await queuePost(
+        new Request("http://localhost/api/tasks/queue", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-webos-app-id": "app-alpha" },
+          body: JSON.stringify({
+            action: "enqueue",
+            userId: "test-user",
+            appId: "app-beta",
+            id: "beta-task-1",
+            title: "Beta",
+            actionType: "notify",
+          }),
+        }),
+      );
+      expect(enqueueOther.status).toBe(403);
+
+      const enqueueMissingApp = await queuePost(
+        new Request("http://localhost/api/tasks/queue", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-webos-app-id": "app-alpha" },
+          body: JSON.stringify({
+            action: "enqueue",
+            userId: "test-user",
+            id: "missing-task-1",
+            title: "Missing",
+            actionType: "notify",
+          }),
+        }),
+      );
+      expect(enqueueMissingApp.status).toBe(403);
+
+      const getOther = await queueGet(
+        new Request("http://localhost/api/tasks/queue?userId=test-user&appId=app-beta", {
+          headers: { "x-webos-app-id": "app-alpha" },
+        }),
+      );
+      expect(getOther.status).toBe(403);
+
+      const getDefault = await queueGet(
+        new Request("http://localhost/api/tasks/queue?userId=test-user", {
+          headers: { "x-webos-app-id": "app-alpha" },
+        }),
+      );
+      expect(getDefault.status).toBe(200);
+      const listJson = (await getDefault.json()) as { tasks: Array<{ id: string; appId: string }> };
+      expect(listJson.tasks.map((t) => t.id)).toEqual(["alpha-task-1"]);
+    } finally {
+      if (prevStore === undefined) delete process.env.WEBOS_TASKS_STORE_PATH;
+      else process.env.WEBOS_TASKS_STORE_PATH = prevStore;
+    }
+  });
 });

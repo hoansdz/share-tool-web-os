@@ -231,4 +231,89 @@ describe("WorkerHostAPI shell helpers", () => {
 
     expect(api.db.get("items", "item-4")?.value).toEqual({ index: 4, group: "even" });
   });
+
+  it("denies window actions when permissions.ui is false", () => {
+    const { host, messages } = createHost({
+      manifest: makeManifest({ permissions: { ui: false, notifications: true } }),
+    });
+    expect(() => host.window.create!("sub", "Sub")).toThrow("ui permission denied");
+    expect(() => host.window.show!("sub")).toThrow("ui permission denied");
+    expect(() => host.window.hide!("sub")).toThrow("ui permission denied");
+    expect(() => host.window.close!("sub")).toThrow("ui permission denied");
+    expect(() => host.window.focus!("sub")).toThrow("ui permission denied");
+    expect(() => host.window.setSize!("sub", 400, 300)).toThrow("ui permission denied");
+    expect(() => host.window.minimize!("sub")).toThrow("ui permission denied");
+    expect(() => host.window.maximize!("sub")).toThrow("ui permission denied");
+    expect(() => host.window.restore!("sub")).toThrow("ui permission denied");
+    expect(() => host.window.setAlwaysOnTop!("sub", true)).toThrow("ui permission denied");
+    expect(messages).toHaveLength(0);
+  });
+
+  it("requires net permission and allowedOrigins for webhook schedules", () => {
+    const noNet = createHost({
+      manifest: makeManifest({ permissions: { ui: true, notifications: true } }),
+    });
+    expect(() =>
+      noNet.host.schedule.set("h1", "Hook", Date.now() + 1000, 0, "msg", {
+        actionType: "webhook",
+        targetUrl: "https://hooks.example.com/a",
+      }),
+    ).toThrow(/PERMISSION_DENIED:/);
+    expect(noNet.messages).toHaveLength(0);
+
+    const withNet = createHost({
+      manifest: makeManifest({
+        permissions: {
+          ui: true,
+          notifications: true,
+          net: { allowedOrigins: ["https://hooks.example.com"] },
+        },
+      }),
+    });
+    expect(() =>
+      withNet.host.schedule.set("h2", "Bad Origin", Date.now() + 1000, 0, "msg", {
+        actionType: "webhook",
+        targetUrl: "https://evil.example.com/steal",
+      }),
+    ).toThrow(/PERMISSION_DENIED:/);
+    expect(() =>
+      withNet.host.schedule.set("h3", "Bad URL", Date.now() + 1000, 0, "msg", {
+        actionType: "webhook",
+        targetUrl: "not-a-url",
+      }),
+    ).toThrow(/PERMISSION_DENIED:/);
+    expect(withNet.messages).toHaveLength(0);
+
+    withNet.host.schedule.set("h4", "Allowed", Date.now() + 1000, 0, "msg", {
+      actionType: "webhook",
+      targetUrl: "https://hooks.example.com/ok",
+    });
+    expect(withNet.messages.some((m) => m.kind === "schedule.set" && m.id === "h4")).toBe(true);
+  });
+
+  it("initializes, emits, clears and syncs shared clipboard text", () => {
+    const messages: WorkerToShell[] = [];
+    const host = new WorkerHostAPI({
+      instanceId: "clip-1",
+      userId: "alice",
+      manifest: makeManifest(),
+      clipboardText: "Khởi tạo",
+      post: (message) => void messages.push(message),
+    });
+
+    expect(host.clipboard.get()).toBe("Khởi tạo");
+    expect(host.clipboard.hasText!()).toBe(true);
+
+    host.clipboard.set("Đã chép");
+    expect(host.clipboard.get()).toBe("Đã chép");
+    expect(messages).toContainEqual({ kind: "clipboard.set", text: "Đã chép" });
+
+    host.clipboard.clear!();
+    expect(host.clipboard.get()).toBe("");
+    expect(host.clipboard.hasText!()).toBe(false);
+    expect(messages).toContainEqual({ kind: "clipboard.set", text: "" });
+
+    host.setClipboardText("Từ app khác");
+    expect(host.clipboard.get()).toBe("Từ app khác");
+  });
 });

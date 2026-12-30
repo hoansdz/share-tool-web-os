@@ -28,6 +28,7 @@ interface WorkerHostOptions {
   /** A background call finished; `deliver` runs the app once with its result, unless it was replaced. */
   onAsyncResult?: (deliver: AsyncDelivery) => void;
   intentRequest?: IntentRequest;
+  clipboardText?: string;
   post(message: WorkerToShell): void;
 }
 
@@ -43,6 +44,7 @@ const APP_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
 const MAX_TOAST_MS = 20_000;
 const MAX_ACTIVE_TIMERS = 32;
 const MIN_TIMER_DELAY_MS = 50;
+const MAX_CLIPBOARD_CHARS = 100_000;
 
 const ALLOWED_NET_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 
@@ -111,6 +113,10 @@ export class WorkerHostAPI implements HostAPI {
     this.intentRequest = options.intentRequest ?? null;
     this.post = options.post;
     this.launchPath = options.launchPath ?? "";
+    this.clipboardText =
+      typeof options.clipboardText === "string"
+        ? options.clipboardText.slice(0, MAX_CLIPBOARD_CHARS)
+        : "";
     this.incrementalUi = Boolean(options.incrementalUi);
     this.onTimerCallback = options.onTimer;
 
@@ -123,6 +129,7 @@ export class WorkerHostAPI implements HostAPI {
     const onWait = (waiting: boolean) => this.post({ kind: "host.wait", waiting });
     this.scheduler = createSchedulerHostBridge({
       projectId: options.manifest.id,
+      enabled: Boolean(options.manifest.permissions.scheduler),
       onWait,
     });
     const cloudPermission = options.manifest.permissions.cloud;
@@ -135,6 +142,7 @@ export class WorkerHostAPI implements HostAPI {
     });
     this.ai = createAiHostBridge({
       enabled: Boolean(options.manifest.permissions.ai),
+      appId: options.manifest.id,
       onWait,
     });
 
@@ -273,6 +281,7 @@ export class WorkerHostAPI implements HostAPI {
         this.post({ kind: "window.meta", dirty: Boolean(dirty) });
       },
       create: (windowId: string, title = "", kind = "secondary", width = 520, height = 420, alwaysOnTop = false) => {
+        if (!this.manifest.permissions.ui) throw new Error("ui permission denied");
         const cleanId = String(windowId ?? "").trim().replace(/[^A-Za-z0-9_.:-]/g, "").slice(0, 64);
         if (!cleanId || cleanId === "main") return false;
         if (this.knownWindows.size >= 8 && !this.knownWindows.has(cleanId)) return false;
@@ -297,22 +306,26 @@ export class WorkerHostAPI implements HostAPI {
         return true;
       },
       show: (windowId: string) => {
+        if (!this.manifest.permissions.ui) throw new Error("ui permission denied");
         const cleanId = String(windowId ?? "").trim();
         if (!cleanId) return;
         this.post({ kind: "window.action", payload: { action: "show", windowId: cleanId } });
       },
       hide: (windowId: string) => {
+        if (!this.manifest.permissions.ui) throw new Error("ui permission denied");
         const cleanId = String(windowId ?? "").trim();
         if (!cleanId) return;
         this.post({ kind: "window.action", payload: { action: "hide", windowId: cleanId } });
       },
       close: (windowId: string) => {
+        if (!this.manifest.permissions.ui) throw new Error("ui permission denied");
         const cleanId = String(windowId ?? "").trim();
         if (!cleanId) return;
         if (cleanId !== "main") this.knownWindows.delete(cleanId);
         this.post({ kind: "window.action", payload: { action: "close", windowId: cleanId } });
       },
       focus: (windowId: string) => {
+        if (!this.manifest.permissions.ui) throw new Error("ui permission denied");
         const cleanId = String(windowId ?? "").trim();
         if (!cleanId) return;
         this.post({ kind: "window.action", payload: { action: "focus", windowId: cleanId } });
@@ -330,6 +343,7 @@ export class WorkerHostAPI implements HostAPI {
       getCurrent: () => this.currentWindowId,
       getAll: () => Array.from(this.knownWindows),
       setSize: (windowId: string, width: number, height: number) => {
+        if (!this.manifest.permissions.ui) throw new Error("ui permission denied");
         const cleanId = String(windowId ?? "").trim();
         if (!cleanId) return;
         this.post({
@@ -343,21 +357,25 @@ export class WorkerHostAPI implements HostAPI {
         });
       },
       minimize: (windowId: string) => {
+        if (!this.manifest.permissions.ui) throw new Error("ui permission denied");
         const cleanId = String(windowId ?? "").trim();
         if (!cleanId) return;
         this.post({ kind: "window.action", payload: { action: "minimize", windowId: cleanId } });
       },
       maximize: (windowId: string) => {
+        if (!this.manifest.permissions.ui) throw new Error("ui permission denied");
         const cleanId = String(windowId ?? "").trim();
         if (!cleanId) return;
         this.post({ kind: "window.action", payload: { action: "maximize", windowId: cleanId } });
       },
       restore: (windowId: string) => {
+        if (!this.manifest.permissions.ui) throw new Error("ui permission denied");
         const cleanId = String(windowId ?? "").trim();
         if (!cleanId) return;
         this.post({ kind: "window.action", payload: { action: "restore", windowId: cleanId } });
       },
       setAlwaysOnTop: (windowId: string, alwaysOnTop: boolean) => {
+        if (!this.manifest.permissions.ui) throw new Error("ui permission denied");
         const cleanId = String(windowId ?? "").trim();
         if (!cleanId) return;
         this.post({
@@ -535,10 +553,12 @@ export class WorkerHostAPI implements HostAPI {
     this.clipboard = {
       get: () => this.clipboardText,
       set: (text: string) => {
-        this.clipboardText = String(text ?? "");
+        this.clipboardText = String(text ?? "").slice(0, MAX_CLIPBOARD_CHARS);
+        this.post({ kind: "clipboard.set", text: this.clipboardText });
       },
       clear: () => {
         this.clipboardText = "";
+        this.post({ kind: "clipboard.set", text: "" });
       },
       hasText: () => this.clipboardText.length > 0,
     };
@@ -670,6 +690,24 @@ export class WorkerHostAPI implements HostAPI {
         const targetUrl = String(options?.targetUrl ?? "").trim().slice(0, 500);
         const payloadJson = String(options?.payloadJson ?? "").trim().slice(0, 16_000) || "{}";
 
+        if (actionType === "webhook") {
+          const netPermission = this.manifest.permissions.net;
+          let originAllowed = false;
+          if (netPermission && targetUrl) {
+            try {
+              const parsedUrl = new URL(targetUrl);
+              originAllowed =
+                (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") &&
+                netPermission.allowedOrigins.includes(parsedUrl.origin);
+            } catch {
+              originAllowed = false;
+            }
+          }
+          if (!originAllowed) {
+            throw new Error("PERMISSION_DENIED: Ứng dụng chưa được cấp quyền mạng cho webhook này.");
+          }
+        }
+
         this.upsertScheduleSnapshot({
           id: cleanId,
           title: cleanTitle,
@@ -763,6 +801,10 @@ export class WorkerHostAPI implements HostAPI {
 
   setLaunchPath(filePath: string): void {
     this.launchPath = filePath;
+  }
+
+  setClipboardText(text: string): void {
+    this.clipboardText = String(text ?? "").slice(0, MAX_CLIPBOARD_CHARS);
   }
 
   setScheduleSnapshot(tasksJson: string): void {

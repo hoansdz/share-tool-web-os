@@ -52,6 +52,7 @@ export function buildProjectManifest(options: {
   description?: string;
   fsPaths?: string[];
   netOrigins?: string[];
+  scheduler?: boolean;
   multiInstance?: boolean;
   supportsMobile?: boolean;
   mode?: ToolManifest["mode"];
@@ -81,9 +82,10 @@ export function buildProjectManifest(options: {
     ...(options.mode ? { mode: options.mode } : {}),
     ...(options.terminal ? { terminal: options.terminal } : {}),
     ...(options.fileAssociations ? { fileAssociations: options.fileAssociations } : {}),
-    permissions: options.mode === "cli" ? { ui: false, notifications: false } : {
+    permissions: options.mode === "cli" ? { ui: false, notifications: false, ...(options.scheduler ? { scheduler: true } : {}) } : {
       ui: true,
       notifications: true,
+      ...(options.scheduler ? { scheduler: true } : {}),
       fs: {
         read: true,
         write: true,

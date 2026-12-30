@@ -11,18 +11,26 @@ type Answer = { status?: number; body?: unknown; throws?: Error };
 /** Stands in for the gateway. `log` holds requests and waits in the order they happened. */
 let answer: (method: string, path: string) => Answer;
 let log: string[];
+let rawRequests: Array<{ method: string; url: string; headers: Record<string, string> }>;
 
 class FakeXhr {
   status = 0;
   responseText = "";
   timeout = 0;
   private request: [string, string] = ["", ""];
+  private url = "";
+  private headers: Record<string, string> = {};
   open(method: string, url: string) {
+    this.url = url;
+    this.headers = {};
     this.request = [method, url.replace(/^\/api\/(scheduler\/v1|cloud)/, "").replace(/\?.*/, "")];
   }
-  setRequestHeader() {}
+  setRequestHeader(name: string, value: string) {
+    this.headers[name.toLowerCase()] = value;
+  }
   send() {
     log.push(this.request.join(" "));
+    rawRequests.push({ method: this.request[0], url: this.url, headers: { ...this.headers } });
     expect(this.timeout).toBeGreaterThan(0);
     const { status = 200, body = null, throws } = answer(...this.request);
     if (throws) throw throws;
@@ -41,6 +49,7 @@ const server = (path: string): Answer => {
 
 beforeEach(() => {
   log = [];
+  rawRequests = [];
   answer = (_method, path) => server(path);
   vi.stubGlobal("XMLHttpRequest", FakeXhr);
 });
@@ -99,6 +108,52 @@ describe("Scheduler host bridge", () => {
     answer = () => ({ throws: Object.assign(new Error("late"), { name: "TimeoutError" }) });
     expect(() => bridge.list("check")).toThrow(/REQUEST_TIMEOUT/);
   });
+
+  it("sends x-webos-app-id, appends projectId on task routes, and filters cross-project tasks", () => {
+    answer = (_method, path) =>
+      path === "/tasks"
+        ? { body: [task("mine", { projectId: "proj-a" }), task("other", { projectId: "proj-b" })] }
+        : server(path);
+    const bridge = createSchedulerHostBridge({ projectId: "proj-a" });
+    const listed = JSON.parse(bridge.list("check")) as Array<{ taskName: string }>;
+    expect(listed.map((item) => item.taskName)).toEqual(["mine"]);
+    expect(() => bridge.getOutput("check", "other")).toThrow(/FILE_NOT_FOUND/);
+
+    bridge.get("check", "mine");
+    bridge.cancel("check", "mine");
+    bridge.getHistory("check", "mine");
+
+    expect(rawRequests.length).toBeGreaterThan(0);
+    for (const req of rawRequests) {
+      expect(req.headers["x-webos-app-id"]).toBe("proj-a");
+    }
+    expect(rawRequests.find((r) => r.method === "GET" && r.url.includes("/tasks/id-mine?"))?.url).toContain(
+      "projectId=proj-a",
+    );
+    expect(rawRequests.find((r) => r.method === "POST" && r.url.includes("/tasks/id-mine/cancel"))?.url).toContain(
+      "projectId=proj-a",
+    );
+    expect(rawRequests.find((r) => r.method === "GET" && r.url.includes("/tasks/id-mine/runs"))?.url).toContain(
+      "projectId=proj-a",
+    );
+  });
+
+  it("denies every operation when scheduler permission is disabled", () => {
+    const bridge = createSchedulerHostBridge({ projectId: "p", enabled: false });
+    expect(() => bridge.invoke("check", "a", "{}", "")).toThrow(/PERMISSION_DENIED:/);
+    expect(() => bridge.execute("check", "start", "a", "{}", "", "", 0)).toThrow(/PERMISSION_DENIED:/);
+    expect(() => bridge.list("check")).toThrow(/PERMISSION_DENIED:/);
+    expect(() => bridge.get("check", "a")).toThrow(/PERMISSION_DENIED:/);
+    expect(() => bridge.cancel("check", "a")).toThrow(/PERMISSION_DENIED:/);
+    expect(() => bridge.restart("check", "a")).toThrow(/PERMISSION_DENIED:/);
+    expect(() => bridge.delete("check", "a")).toThrow(/PERMISSION_DENIED:/);
+    expect(() => bridge.enable("check", "a")).toThrow(/PERMISSION_DENIED:/);
+    expect(() => bridge.disable("check", "a")).toThrow(/PERMISSION_DENIED:/);
+    expect(() => bridge.getLogs("check", "a")).toThrow(/PERMISSION_DENIED:/);
+    expect(() => bridge.getHistory("check", "a")).toThrow(/PERMISSION_DENIED:/);
+    expect(() => bridge.getOutput("check", "a")).toThrow(/PERMISSION_DENIED:/);
+    expect(log).toHaveLength(0);
+  });
 });
 
 it("marks every wait for the network, also when the request fails", () => {
@@ -114,7 +169,7 @@ it("gives an app its results as typed objects through the real host", async () =
   const messages: WorkerToShell[] = [];
   const manifest = parseManifest({
     id: "result-app", name: "P", version: "1.0.0", author: { name: "T" }, engine: "autolang", entry: "main.atl",
-    permissions: { ui: true, notifications: true },
+    permissions: { ui: true, notifications: true, scheduler: true },
     limits: { maxMemoryBytes: 16_777_216, maxOpcodeCount: 2_000_000, timeoutMs: 3000 },
     ui: { width: 640, height: 480, minWidth: 320, minHeight: 240 },
   });

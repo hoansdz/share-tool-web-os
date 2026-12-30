@@ -45,6 +45,7 @@ async function boot(message: Extract<ShellToWorker, { kind: "boot" }>): Promise<
       onTimer: queueTimerEvent,
       onAsyncResult: queueAsyncResult,
       intentRequest: message.intentRequest,
+      clipboardText: message.clipboardText,
       post,
     });
     if (message.terminal) {
@@ -211,6 +212,9 @@ scope.onmessage = (event: MessageEvent<ShellToWorker>) => {
       break;
     case "schedule.sync":
       host?.setScheduleSnapshot(message.tasksJson);
+      break;
+    case "clipboard.sync":
+      host?.setClipboardText(message.text);
       break;
     case "intent.result":
       host?.handleIntentResult(message);

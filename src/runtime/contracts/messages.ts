@@ -30,6 +30,7 @@ export type ShellToWorker =
       runtimeMode?: RuntimeMode;
       previewConfig?: PreviewBackendConfig;
       intentRequest?: IntentRequest;
+      clipboardText?: string;
     }
   | { kind: "intent.result"; token: string; requestId: string; ok: boolean; text: string; error: string; code: string }
   | { kind: "event"; event: ToolEvent }
@@ -37,6 +38,7 @@ export type ShellToWorker =
   | { kind: "run" }
   | { kind: "fs.reload"; paths?: string[] }
   | { kind: "schedule.sync"; tasksJson: string }
+  | { kind: "clipboard.sync"; text: string }
   | { kind: "state.snapshot"; requestId: string }
   | { kind: "shutdown" };
 
@@ -87,6 +89,7 @@ export type WorkerToShell =
   | { kind: "window.meta"; title?: string; dirty?: boolean; windowId?: string }
   | { kind: "window.action"; payload: WindowActionPayload }
   | { kind: "keyboard.shortcuts"; shortcuts: Array<{ id: string; shortcut: string }> }
+  | { kind: "clipboard.set"; text: string }
   | { kind: "state.snapshot.result"; requestId: string; state: Record<string, string>; data?: Record<string, string> }
   | { kind: "dialog.open"; request: HostDialogRequest }
   | { kind: "intent.start"; token: string; requestId: string; action: string; data: string; appId?: string }
@@ -119,6 +122,7 @@ export const WORKER_KINDS: ReadonlyArray<WorkerToShell["kind"]> = [
   "window.meta",
   "window.action",
   "keyboard.shortcuts",
+  "clipboard.set",
   "state.snapshot.result",
   "dialog.open",
   "intent.start",

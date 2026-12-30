@@ -14,6 +14,29 @@ const DEPLOY_TIMEOUT_MS = 115_000;
 export const maxDuration = 120;
 
 const PRIVATE_NO_STORE = { "Cache-Control": "private, no-store" };
+const APP_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
+
+function parseScopedAppId(req: NextRequest): { ok: true; appId: string | null } | { ok: false } {
+  const raw = req.headers.get("x-webos-app-id");
+  if (raw === null) return { ok: true, appId: null };
+  const trimmed = raw.trim();
+  if (!APP_ID_RE.test(trimmed)) return { ok: false };
+  return { ok: true, appId: trimmed };
+}
+
+function isBlockedForScopedApp(segments: string[]): boolean {
+  if (segments[0] !== "v1") return false;
+  const joined = segments.join("/");
+  if (segments[1] === "notify") return true;
+  if (segments[1] === "deployments") return true;
+  if (segments[1] === "metrics") return true;
+  if (joined === "v1/system/resources") return true;
+  if (joined === "v1/scheduler/wake") return true;
+  if (joined === "v1/storage/usage") return true;
+  if (joined === "v1/cache" || joined === "v1/cache/usage") return true;
+  if (joined === "v1/runs/tree") return true;
+  return false;
+}
 
 function isAiRoute(segments: string[]): boolean {
   return segments.length >= 2 && segments[0] === "v1" && segments[1] === "ai";
@@ -80,9 +103,11 @@ async function proxyRequest(
 ): Promise<Response> {
   const { path } = await context.params;
   const method = req.method.toUpperCase();
-  if (!isAllowedPath(path, method)) {
-    return jsonNoStore({ error: "Đường dẫn Scheduler API không hợp lệ" }, 400);
+  const scoped = parseScopedAppId(req);
+  if (!scoped.ok) {
+    return jsonNoStore({ error: "Mã ứng dụng không hợp lệ" }, 400);
   }
+  const scopedAppId = scoped.appId;
 
   const { baseUrl, token } = getServerConfig();
   const isHealth = path.length === 1 && path[0] === "health";
@@ -120,8 +145,35 @@ async function proxyRequest(
     }
   }
 
+  if (scopedAppId && isBlockedForScopedApp(path)) {
+    console.warn(`[scheduler-proxy] 403 ${routeLabel}: blocked for app-scoped request`);
+    return jsonNoStore({ error: "Forbidden" }, 403);
+  }
+
+  if (!isAllowedPath(path, method)) {
+    return jsonNoStore({ error: "Đường dẫn Scheduler API không hợp lệ" }, 400);
+  }
+
   const targetUrl = new URL(`${baseUrl}/${path.map(encodeURIComponent).join("/")}`);
   targetUrl.search = req.nextUrl.search;
+
+  const isTasksCollection = path.length === 2 && path[0] === "v1" && path[1] === "tasks";
+  const isTasksItem = path.length >= 3 && path[0] === "v1" && path[1] === "tasks";
+  if (scopedAppId) {
+    if (method === "GET" && isTasksCollection) {
+      const requestedProject = targetUrl.searchParams.get("projectId");
+      if (requestedProject !== null && requestedProject !== scopedAppId) {
+        return jsonNoStore({ error: "Forbidden" }, 403);
+      }
+      targetUrl.searchParams.set("projectId", scopedAppId);
+    } else if (isTasksItem) {
+      const requestedProject = targetUrl.searchParams.get("projectId");
+      if (requestedProject !== null && requestedProject !== scopedAppId) {
+        return jsonNoStore({ error: "Forbidden" }, 403);
+      }
+      targetUrl.searchParams.set("projectId", scopedAppId);
+    }
+  }
 
   const headers: Record<string, string> = {
     Accept: isEvents ? "text/event-stream" : "application/json",
@@ -159,6 +211,38 @@ async function proxyRequest(
         },
         413,
       );
+    }
+
+    const joined = path.join("/");
+    const requiresProjectMatch =
+      method === "POST" && (joined === "v1/execute" || joined === "v1/call" || joined === "v1/tasks");
+    const checksOptionalProject = method === "POST" && joined === "v1/ai/ask";
+    if (scopedAppId && (requiresProjectMatch || checksOptionalProject)) {
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        const raw = JSON.parse(body) as unknown;
+        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+          parsed = raw as Record<string, unknown>;
+        }
+      } catch {
+        parsed = null;
+      }
+      if (!parsed) {
+        return jsonNoStore({ error: "Dữ liệu JSON không hợp lệ" }, 400);
+      }
+      const bodyProjectId = parsed.projectId;
+      if (requiresProjectMatch) {
+        if (typeof bodyProjectId !== "string" || bodyProjectId !== scopedAppId) {
+          return jsonNoStore({ error: "Forbidden" }, 403);
+        }
+      } else if (
+        bodyProjectId !== undefined &&
+        bodyProjectId !== null &&
+        bodyProjectId !== "" &&
+        bodyProjectId !== scopedAppId
+      ) {
+        return jsonNoStore({ error: "Forbidden" }, 403);
+      }
     }
   }
 

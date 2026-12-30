@@ -26,7 +26,9 @@ Cung cấp `WorkerHostAPI`, hệ thống tệp ảo `VirtualFileSystem`, hàng r
 
 ## Hợp đồng và giới hạn
 
-- **Quyền:** `ui` sai → từ chối render; `notifications` sai → bỏ qua notify; `fs.read/write` + `paths` → policy VFS; thiếu `permissions.net` → `403 network_permission_denied`.
+- **Quyền:** `ui` sai → từ chối `ui.render` và toàn bộ thao tác `window.create/show/hide/close/focus/setSize/minimize/maximize/restore/setAlwaysOnTop`; `notifications` sai → bỏ qua notify; `fs.read/write` + `paths` → policy VFS; thiếu `permissions.net` → `403 network_permission_denied`; `permissions.scheduler` khác `true` → `SchedulerHostBridge` ném `PERMISSION_DENIED`; `schedule.set` với `actionType = "webhook"` bắt buộc có `permissions.net` và origin của `targetUrl` nằm trong `allowedOrigins`.
+- **Phạm vi ứng dụng:** `SchedulerHostBridge`, `CloudHostBridge` và `AiHostBridge` (khi truyền `appId`) luôn gửi tiêu đề `x-webos-app-id` tới gateway; `SchedulerHostBridge` đồng thời gắn `projectId` trên các truy vấn `/tasks/:id...` và lọc bỏ tác vụ khác dự án. `WorkerHostAPI` truyền `manifest.id` cho `AiHostBridge`.
+- **Clipboard:** `WorkerHostAPI` nhận giá trị khởi tạo từ `boot.clipboardText` (giới hạn `100_000` ký tự), phát `clipboard.set` khi ứng dụng gọi `set`/`clear` và cập nhật qua `setClipboardText()` khi shell gửi `clipboard.sync`.
 - **State:** key `[A-Za-z0-9_.:-]{1,64}`, tối đa `256` key, value `<= 64 KB`.
 - **Giới hạn:** `notify` `10` / `5 s`, `log` `200` / `5 s`; schema `<= 512 KB`; chuỗi escape `<= 100 KB`.
 - **Net:** chỉ `GET`/`POST`/`PUT`/`PATCH`/`DELETE`, chỉ `http(s)`.

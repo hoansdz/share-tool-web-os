@@ -3,6 +3,7 @@ import { syncRequest, type OnNetworkWait } from "./syncXhr";
 
 export interface AiHostBridgeOptions {
   enabled: boolean;
+  appId?: string;
   gatewayBaseUrl?: string;
   onWait?: OnNetworkWait;
 }
@@ -33,6 +34,7 @@ function assertAiOk(res: { ok: boolean; status: number; data: unknown }): void {
 /** Worker-side bridge for `OsAi` calling `/api/scheduler/v1/ai/*` synchronously. */
 export function createAiHostBridge(options: AiHostBridgeOptions): NonNullable<HostAPI["ai"]> {
   const baseUrl = (options.gatewayBaseUrl ?? "/api/scheduler/v1/ai").replace(/\/+$/, "");
+  const scopedHeaders = options.appId ? { "x-webos-app-id": options.appId } : undefined;
 
   const requirePermission = () => {
     if (!options.enabled) {
@@ -45,6 +47,7 @@ export function createAiHostBridge(options: AiHostBridgeOptions): NonNullable<Ho
       return syncRequest(method, `${baseUrl}${path}`, {
         service: "AI",
         body,
+        headers: scopedHeaders,
         timeoutMs: AI_TIMEOUT_MS,
         deferredTimeoutMs: AI_ASYNC_TIMEOUT_MS,
         onWait: options.onWait,
@@ -60,7 +63,10 @@ export function createAiHostBridge(options: AiHostBridgeOptions): NonNullable<Ho
 
   const runAsk = (prompt: string, system: string, maxTokens: number, json: boolean): string => {
     requirePermission();
-    const res = callAi("POST", "/ask", { prompt, system, maxTokens, json });
+    const payload = options.appId
+      ? { prompt, system, maxTokens, json, projectId: options.appId }
+      : { prompt, system, maxTokens, json };
+    const res = callAi("POST", "/ask", payload);
     assertAiOk(res);
     const data = res.data as { text?: unknown } | null;
     if (!data || typeof data.text !== "string") {

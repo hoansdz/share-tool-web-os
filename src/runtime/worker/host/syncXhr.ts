@@ -14,6 +14,7 @@ export interface SyncRequestOptions {
   /** Shown in error messages, e.g. "Cloud Storage". */
   service: string;
   body?: unknown;
+  headers?: Record<string, string>;
   timeoutMs?: number;
   /** Limit for the `*Async` form, which does not block the app. Defaults to `timeoutMs`. */
   deferredTimeoutMs?: number;
@@ -33,6 +34,7 @@ interface PreparedRequest {
   url: string;
   service: string;
   body?: string;
+  headers?: Record<string, string>;
   timeoutMs: number;
 }
 
@@ -115,6 +117,7 @@ async function send(request: PreparedRequest, signal: AbortSignal): Promise<Sync
       headers: {
         Accept: "application/json",
         ...(request.body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(request.headers ?? {}),
       },
       body: request.body,
       signal: AbortSignal.any([signal, timeout]),
@@ -138,15 +141,17 @@ async function send(request: PreparedRequest, signal: AbortSignal): Promise<Sync
 export function syncRequest(
   method: "GET" | "POST" | "DELETE",
   url: string,
-  { service, body, timeoutMs = REQUEST_TIMEOUT_MS, deferredTimeoutMs = timeoutMs, onWait }: SyncRequestOptions,
+  { service, body, headers, timeoutMs = REQUEST_TIMEOUT_MS, deferredTimeoutMs = timeoutMs, onWait }: SyncRequestOptions,
 ): SyncResponse {
   if (recorder) {
     const json = body !== undefined ? JSON.stringify(body) : undefined;
-    const key = `${method} ${url}\n${json ?? ""}`;
+    const headerEntries = headers ? Object.entries(headers).sort(([a], [b]) => a.localeCompare(b)) : [];
+    const headerKey = headerEntries.length > 0 ? `\n${JSON.stringify(headerEntries)}` : "";
+    const key = `${method} ${url}\n${json ?? ""}${headerKey}`;
     const answer = recorder.answers.get(key);
     if (answer instanceof Error) throw answer;
     if (answer) return answer;
-    recorder.missing ??= { key, method, url, service, body: json, timeoutMs: deferredTimeoutMs };
+    recorder.missing ??= { key, method, url, service, body: json, headers, timeoutMs: deferredTimeoutMs };
     throw new Error("REQUEST_PENDING");
   }
   if (typeof XMLHttpRequest === "undefined") {
@@ -157,6 +162,11 @@ export function syncRequest(
   xhr.timeout = timeoutMs;
   xhr.setRequestHeader("Accept", "application/json");
   if (body !== undefined) xhr.setRequestHeader("Content-Type", "application/json");
+  if (headers) {
+    for (const [name, value] of Object.entries(headers)) {
+      xhr.setRequestHeader(name, value);
+    }
+  }
 
   onWait?.(true);
   try {

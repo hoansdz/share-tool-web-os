@@ -44,6 +44,7 @@ export const permissionsSchema = z
       .strict()
       .optional(),
     ai: z.boolean().optional(),
+    scheduler: z.boolean().optional(),
   })
   .strict();
 
@@ -99,6 +100,7 @@ export const toolManifestSchema = z
         .refine((names) => new Set(names).size === names.length, "duplicate terminal command"),
     }).strict().optional(),
     modules: z.array(z.string().max(256).regex(/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.atl$/)).max(39).optional(),
+    tests: z.array(z.string().min(1).max(256).regex(/^(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+\.json$/)).max(16).optional(),
     entry: z.string().min(1).max(256).optional(),
     description: z.string().max(280).optional(),
     icon: z.string().max(32).optional(),
@@ -130,6 +132,17 @@ export const toolManifestSchema = z
     }
     if (manifest.terminal && (manifest.engine === "native" || manifest.mode === "gui")) {
       ctx.addIssue({ code: "custom", path: ["terminal"], message: "terminal commands require a sandbox CLI or hybrid app" });
+    }
+    if (manifest.tests && manifest.tests.length > 0) {
+      manifest.tests.forEach((testPath, idx) => {
+        if (testPath.startsWith("/") || testPath.endsWith("/") || testPath.includes("..")) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["tests", idx],
+            message: "Đường dẫn tệp kiểm thử không hợp lệ (không được chứa '..', bắt đầu hoặc kết thúc bằng '/').",
+          });
+        }
+      });
     }
     if (manifest.engine !== "native" && manifest.fileAssociations && manifest.fileAssociations.length > 0) {
       if (!manifest.permissions.fs?.read || manifest.permissions.fs.paths.length === 0) {

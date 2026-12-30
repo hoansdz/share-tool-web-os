@@ -11,6 +11,94 @@ const DEFAULT_QUOTA_MB = 200;
 const DEFAULT_MAX_FILE_MB = 20;
 const PG_PERMISSION_DENIED = "42501";
 const APP_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
+const USAGE_CACHE_TTL_MS = 30_000;
+const USAGE_CACHE_MAX_ENTRIES = 500;
+
+interface UsageSnapshot {
+  fileSizes: Map<string, number>;
+  kvSizes: Map<string, number>;
+  usedBytes: number;
+}
+
+interface UsageCacheEntry {
+  value: UsageSnapshot;
+  expiresAt: number;
+}
+
+const usageCache = new Map<string, UsageCacheEntry>();
+
+function usageCacheKey(userId: string, appId: string): string {
+  return `${userId}:${appId}`;
+}
+
+function pruneUsageCache(now: number): void {
+  for (const [key, entry] of usageCache) {
+    if (entry.expiresAt <= now) usageCache.delete(key);
+  }
+  while (usageCache.size >= USAGE_CACHE_MAX_ENTRIES) {
+    const oldestKey = usageCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    usageCache.delete(oldestKey);
+  }
+}
+
+function setCachedUsage(userId: string, appId: string, value: UsageSnapshot): void {
+  const now = Date.now();
+  const key = usageCacheKey(userId, appId);
+  usageCache.delete(key);
+  if (usageCache.size >= USAGE_CACHE_MAX_ENTRIES) {
+    pruneUsageCache(now);
+  }
+  usageCache.set(key, { value, expiresAt: now + USAGE_CACHE_TTL_MS });
+}
+
+function invalidateCachedUsage(userId: string, appId: string): void {
+  usageCache.delete(usageCacheKey(userId, appId));
+}
+
+function updateCachedUsage(
+  userId: string,
+  appId: string,
+  mutate: (snapshot: UsageSnapshot) => boolean,
+): void {
+  const key = usageCacheKey(userId, appId);
+  const entry = usageCache.get(key);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    usageCache.delete(key);
+    return;
+  }
+  const ok = mutate(entry.value);
+  if (!ok) {
+    usageCache.delete(key);
+    return;
+  }
+  entry.value.usedBytes = sumSizes(entry.value.fileSizes.values()) + sumSizes(entry.value.kvSizes.values());
+  entry.expiresAt = Date.now() + USAGE_CACHE_TTL_MS;
+}
+
+function parseScopedAppId(req: NextRequest): { ok: true; appId: string | null } | { ok: false } {
+  const raw = req.headers.get("x-webos-app-id");
+  if (raw === null) return { ok: true, appId: null };
+  const trimmed = raw.trim();
+  if (!APP_ID_RE.test(trimmed)) return { ok: false };
+  return { ok: true, appId: trimmed };
+}
+
+function isAllowedSharedRead(route: string, rawPath: string): boolean {
+  if (route === "files/list") {
+    const trimmed = rawPath.trim();
+    if (!trimmed) return false;
+    const rel = normalizeRelativePath(trimmed);
+    if (!rel) return false;
+    return rel === "shared" || rel.startsWith("shared/");
+  }
+  if (route === "files" || route === "files/meta") {
+    const rel = normalizeRelativePath(rawPath);
+    if (!rel) return false;
+    return rel.startsWith("shared/");
+  }
+  return false;
+}
 
 /** Only a real 404 means "no file": apps create a fresh file on FILE_NOT_FOUND, so an outage must not look like one. */
 function isMissingObject(error: unknown): boolean {
@@ -66,7 +154,13 @@ async function requireUser() {
 type CloudClient = NonNullable<Awaited<ReturnType<typeof createClient>>>;
 
 /** Reads real sizes: nothing keeps the `webos_app_cloud_usage` counters up to date. */
-async function readUsage(client: CloudClient, bucket: string, userId: string, appId: string) {
+async function readUsage(client: CloudClient, bucket: string, userId: string, appId: string): Promise<UsageSnapshot> {
+  const key = usageCacheKey(userId, appId);
+  const cached = usageCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+  if (cached) usageCache.delete(key);
   const [fileSizes, kvSizes] = await Promise.all([
     collectCloudFileSizes(`${userId}/${appId}`, async (prefix, offset, limit) => {
       const { data, error } = await client.storage.from(bucket).list(prefix, { limit, offset });
@@ -86,7 +180,13 @@ async function readUsage(client: CloudClient, bucket: string, userId: string, ap
       return data ?? [];
     }).then((rows) => new Map(rows.map((row) => [String(row.key), Number(row.size_bytes ?? 0)]))),
   ]);
-  return { fileSizes, kvSizes, usedBytes: sumSizes(fileSizes.values()) + sumSizes(kvSizes.values()) };
+  const snapshot: UsageSnapshot = {
+    fileSizes,
+    kvSizes,
+    usedBytes: sumSizes(fileSizes.values()) + sumSizes(kvSizes.values()),
+  };
+  setCachedUsage(userId, appId, snapshot);
+  return snapshot;
 }
 
 /** Every app of this account that keeps a cloud file or key. */
@@ -125,12 +225,24 @@ export async function GET(
   context: { params: Promise<{ path: string[] }> },
 ): Promise<Response> {
   const { path } = await context.params;
+  const scoped = parseScopedAppId(req);
+  if (!scoped.ok) {
+    return NextResponse.json({ error: "INVALID_PATH: Mã ứng dụng không hợp lệ." }, { status: 400 });
+  }
+  const scopedAppId = scoped.appId;
+
   const auth = await requireUser();
   if (!auth.ok) return auth.error;
   const { client, userId } = auth;
   const { bucket, quotaBytes } = getCloudConfig();
   const route = path.join("/");
   if (route === "apps") {
+    if (scopedAppId) {
+      return NextResponse.json(
+        { error: "PERMISSION_DENIED: Ứng dụng không được phép liệt kê danh sách ứng dụng khác." },
+        { status: 403 },
+      );
+    }
     try {
       return NextResponse.json({ appIds: await listCloudAppIds(client, bucket, userId) });
     } catch (err) {
@@ -143,6 +255,20 @@ export async function GET(
   const appId = validateAppId(req.nextUrl.searchParams.get("appId"));
   if (!appId) {
     return NextResponse.json({ error: "INVALID_PATH: appId không hợp lệ." }, { status: 400 });
+  }
+
+  if (scopedAppId && appId !== scopedAppId) {
+    const isFileRead = route === "files" || route === "files/meta" || route === "files/list";
+    if (!isFileRead || !isAllowedSharedRead(route, req.nextUrl.searchParams.get("path") ?? "")) {
+      return NextResponse.json(
+        {
+          error: isFileRead
+            ? "PERMISSION_DENIED: Chỉ đọc được thư mục shared/ của ứng dụng khác."
+            : "PERMISSION_DENIED: Không được phép truy cập dữ liệu của ứng dụng khác.",
+        },
+        { status: 403 },
+      );
+    }
   }
 
   try {
@@ -275,17 +401,30 @@ export async function POST(
   context: { params: Promise<{ path: string[] }> },
 ): Promise<Response> {
   const { path } = await context.params;
+  const scoped = parseScopedAppId(req);
+  if (!scoped.ok) {
+    return NextResponse.json({ error: "INVALID_PATH: Mã ứng dụng không hợp lệ." }, { status: 400 });
+  }
+  const scopedAppId = scoped.appId;
+
   const auth = await requireUser();
   if (!auth.ok) return auth.error;
   const { client, userId } = auth;
   const { bucket, maxFileBytes, quotaBytes } = getCloudConfig();
   const route = path.join("/");
+  let appId: string | null = null;
 
   try {
     const body = (await req.json()) as Record<string, unknown>;
-    const appId = validateAppId(String(body.appId ?? ""));
+    appId = validateAppId(String(body.appId ?? ""));
     if (!appId) {
       return NextResponse.json({ error: "INVALID_PATH: appId không hợp lệ." }, { status: 400 });
+    }
+    if (scopedAppId && appId !== scopedAppId) {
+      return NextResponse.json(
+        { error: "PERMISSION_DENIED: Không được phép ghi dữ liệu của ứng dụng khác." },
+        { status: 403 },
+      );
     }
 
     if (route === "kv") {
@@ -313,7 +452,14 @@ export async function POST(
         },
         { onConflict: "owner_id,app_id,key" },
       );
-      if (error) return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${error.message}` }, { status: 500 });
+      if (error) {
+        invalidateCachedUsage(userId, appId);
+        return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${error.message}` }, { status: 500 });
+      }
+      updateCachedUsage(userId, appId, (snapshot) => {
+        snapshot.kvSizes.set(key, sizeBytes);
+        return true;
+      });
       return NextResponse.json({ ok: true, key, sizeBytes });
     }
 
@@ -336,7 +482,14 @@ export async function POST(
         upsert: true,
         contentType: encoding === "base64" ? "application/octet-stream" : "text/plain; charset=utf-8",
       });
-      if (error) return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${error.message}` }, { status: 500 });
+      if (error) {
+        invalidateCachedUsage(userId, appId);
+        return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${error.message}` }, { status: 500 });
+      }
+      updateCachedUsage(userId, appId, (snapshot) => {
+        snapshot.fileSizes.set(rel, buf.byteLength);
+        return true;
+      });
       return NextResponse.json({ ok: true, path: rel, size: buf.byteLength });
     }
 
@@ -356,13 +509,24 @@ export async function POST(
         route === "files/copy"
           ? await client.storage.from(bucket).copy(srcPath, dstPath)
           : await client.storage.from(bucket).move(srcPath, dstPath);
-      if (op.error) return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${op.error.message}` }, { status: 500 });
+      if (op.error) {
+        invalidateCachedUsage(userId, appId);
+        return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${op.error.message}` }, { status: 500 });
+      }
+      updateCachedUsage(userId, appId, (snapshot) => {
+        const srcSize = snapshot.fileSizes.get(src);
+        if (srcSize === undefined) return false;
+        if (route === "files/move") snapshot.fileSizes.delete(src);
+        snapshot.fileSizes.set(dst, srcSize);
+        return true;
+      });
       return NextResponse.json({ ok: true, source: src, destination: dst });
     }
 
     return NextResponse.json({ error: "Đường dẫn Cloud API không hợp lệ." }, { status: 404 });
   } catch (err) {
     if (err instanceof CloudQuotaError) return NextResponse.json({ error: err.message }, { status: 413 });
+    if (appId) invalidateCachedUsage(userId, appId);
     return NextResponse.json(
       { error: `STORAGE_UNAVAILABLE: ${err instanceof Error ? err.message : String(err)}` },
       { status: 500 },
@@ -375,6 +539,12 @@ export async function DELETE(
   context: { params: Promise<{ path: string[] }> },
 ): Promise<Response> {
   const { path } = await context.params;
+  const scoped = parseScopedAppId(req);
+  if (!scoped.ok) {
+    return NextResponse.json({ error: "INVALID_PATH: Mã ứng dụng không hợp lệ." }, { status: 400 });
+  }
+  const scopedAppId = scoped.appId;
+
   const auth = await requireUser();
   if (!auth.ok) return auth.error;
   const { client, userId } = auth;
@@ -383,6 +553,12 @@ export async function DELETE(
   const appId = validateAppId(req.nextUrl.searchParams.get("appId"));
   if (!appId) {
     return NextResponse.json({ error: "INVALID_PATH: appId không hợp lệ." }, { status: 400 });
+  }
+  if (scopedAppId && appId !== scopedAppId) {
+    return NextResponse.json(
+      { error: "PERMISSION_DENIED: Không được phép xóa dữ liệu của ứng dụng khác." },
+      { status: 403 },
+    );
   }
 
   try {
@@ -395,7 +571,14 @@ export async function DELETE(
         .eq("owner_id", userId)
         .eq("app_id", appId)
         .eq("key", key);
-      if (error) return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${error.message}` }, { status: 500 });
+      if (error) {
+        invalidateCachedUsage(userId, appId);
+        return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${error.message}` }, { status: 500 });
+      }
+      updateCachedUsage(userId, appId, (snapshot) => {
+        snapshot.kvSizes.delete(key);
+        return true;
+      });
       return NextResponse.json({ ok: true, key });
     }
 
@@ -404,12 +587,20 @@ export async function DELETE(
       if (!rel) return NextResponse.json({ error: "INVALID_PATH: Đường dẫn không hợp lệ." }, { status: 400 });
       const storagePath = `${userId}/${appId}/${encodeStoragePath(rel)}`;
       const { error } = await client.storage.from(bucket).remove([storagePath]);
-      if (error) return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${error.message}` }, { status: 500 });
+      if (error) {
+        invalidateCachedUsage(userId, appId);
+        return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${error.message}` }, { status: 500 });
+      }
+      updateCachedUsage(userId, appId, (snapshot) => {
+        snapshot.fileSizes.delete(rel);
+        return true;
+      });
       return NextResponse.json({ ok: true, path: rel });
     }
 
     return NextResponse.json({ error: "Đường dẫn Cloud API không hợp lệ." }, { status: 404 });
   } catch (err) {
+    invalidateCachedUsage(userId, appId);
     return NextResponse.json(
       { error: `STORAGE_UNAVAILABLE: ${err instanceof Error ? err.message : String(err)}` },
       { status: 500 },

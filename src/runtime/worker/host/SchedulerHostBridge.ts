@@ -3,6 +3,7 @@ import { lookupOnce, syncRequest, type OnNetworkWait, type SyncResponse } from "
 
 export interface SchedulerHostBridgeOptions {
   projectId: string;
+  enabled?: boolean;
   gatewayBaseUrl?: string;
   timeoutMs?: number;
   onWait?: OnNetworkWait;
@@ -35,8 +36,27 @@ export function createSchedulerHostBridge(options: SchedulerHostBridgeOptions): 
   const refs = new Map<string, TaskRef>();
   const refKey = (script: string, taskName: string) => `${script}\n${taskName}`;
 
+  const scopedHeaders = { "x-webos-app-id": projectId };
+
+  const requirePermission = () => {
+    if (options.enabled === false) {
+      throw new Error("PERMISSION_DENIED: Ứng dụng chưa được cấp quyền scheduler.");
+    }
+  };
+
   const request = (method: "GET" | "POST" | "DELETE", path: string, body?: unknown) =>
-    syncRequest(method, `${baseUrl}/v1${path}`, { service: "Scheduler", body, timeoutMs, onWait });
+    syncRequest(method, `${baseUrl}/v1${path}`, {
+      service: "Scheduler",
+      body,
+      headers: scopedHeaders,
+      timeoutMs,
+      onWait,
+    });
+
+  const withProject = (path: string) => {
+    const sep = path.includes("?") ? "&" : "?";
+    return `${path}${sep}projectId=${encodeURIComponent(projectId)}`;
+  };
 
   const remember = (script: unknown, taskName: unknown, taskId: unknown, runId: unknown) => {
     if (typeof taskId !== "string" || !taskId) return;
@@ -51,10 +71,20 @@ export function createSchedulerHostBridge(options: SchedulerHostBridgeOptions): 
     const qs = new URLSearchParams({ projectId });
     if (script) qs.set("script", script);
     const res = assertOk(request("GET", `/tasks?${qs.toString()}`));
-    for (const item of Array.isArray(res.data) ? (res.data as Array<Record<string, unknown> | null>) : []) {
-      if (item) remember(item.scriptName, item.taskName, item.id, item.runId);
+    const items = Array.isArray(res.data) ? (res.data as Array<Record<string, unknown> | null>) : [];
+    const filtered = items.filter((item) => {
+      if (!item) return false;
+      if (item.projectId !== undefined && item.projectId !== null && item.projectId !== "" && item.projectId !== projectId) {
+        return false;
+      }
+      return true;
+    });
+    for (const item of filtered) {
+      remember(item!.scriptName, item!.taskName, item!.id, item!.runId);
     }
-    return res;
+    return filtered.length === items.length
+      ? res
+      : { ...res, data: filtered, text: JSON.stringify(filtered) };
   };
 
   const findRef = (script: string, taskName: string): TaskRef | undefined => {
@@ -81,25 +111,27 @@ export function createSchedulerHostBridge(options: SchedulerHostBridgeOptions): 
   const change = (method: "POST" | "DELETE", script: string, taskName: string, action = ""): boolean => {
     const ref = lookupOnce(`task:${script}:${taskName}`, () => resolveTask(script, taskName));
     refs.clear();
-    assertOk(request(method, `${taskPath(ref)}${action}`, method === "POST" ? {} : undefined));
+    assertOk(request(method, withProject(`${taskPath(ref)}${action}`), method === "POST" ? {} : undefined));
     return true;
   };
 
   const latestRunId = (script: string, taskName: string): string => {
     const ref = resolveTask(script, taskName);
     if (ref.runId) return ref.runId;
-    const { data } = assertOk(request("GET", `${taskPath(ref)}/runs`));
+    const { data } = assertOk(request("GET", withProject(`${taskPath(ref)}/runs`)));
     const id = Array.isArray(data) ? (data[0] as { id?: unknown } | undefined)?.id : undefined;
     return typeof id === "string" ? id : "";
   };
 
   return {
     invoke(script, taskName, inputJson, triggerJson) {
+      requirePermission();
       return this.execute(script, "start", taskName, inputJson, triggerJson, "", 0);
     },
 
     /** Returns the task name, which the server picks when the app gave none. */
     execute(script, operation, taskName, inputJson, triggerJson, autoDeleteMode, maxAgeSeconds) {
+      requirePermission();
       const payload: Record<string, unknown> = {
         projectId,
         script,
@@ -120,31 +152,51 @@ export function createSchedulerHostBridge(options: SchedulerHostBridgeOptions): 
     },
 
     list(script) {
+      requirePermission();
       return listTasks(script).text || "[]";
     },
 
     get(script, taskName) {
-      return assertOk(request("GET", taskPath(resolveTask(script, taskName)))).text || "{}";
+      requirePermission();
+      return assertOk(request("GET", withProject(taskPath(resolveTask(script, taskName))))).text || "{}";
     },
 
-    cancel: (script, taskName) => change("POST", script, taskName, "/cancel"),
-    restart: (script, taskName) => change("POST", script, taskName, "/restart"),
-    delete: (script, taskName) => change("DELETE", script, taskName),
-    enable: (script, taskName) => change("POST", script, taskName, "/enable"),
-    disable: (script, taskName) => change("POST", script, taskName, "/disable"),
+    cancel: (script, taskName) => {
+      requirePermission();
+      return change("POST", script, taskName, "/cancel");
+    },
+    restart: (script, taskName) => {
+      requirePermission();
+      return change("POST", script, taskName, "/restart");
+    },
+    delete: (script, taskName) => {
+      requirePermission();
+      return change("DELETE", script, taskName);
+    },
+    enable: (script, taskName) => {
+      requirePermission();
+      return change("POST", script, taskName, "/enable");
+    },
+    disable: (script, taskName) => {
+      requirePermission();
+      return change("POST", script, taskName, "/disable");
+    },
 
     getLogs(script, taskName) {
+      requirePermission();
       const runId = latestRunId(script, taskName);
       if (!runId) return "[]";
       return assertOk(request("GET", `/runs/${encodeURIComponent(runId)}/logs`)).text || "[]";
     },
 
     getHistory(script, taskName) {
-      return assertOk(request("GET", `${taskPath(resolveTask(script, taskName))}/runs`)).text || "[]";
+      requirePermission();
+      return assertOk(request("GET", withProject(`${taskPath(resolveTask(script, taskName))}/runs`))).text || "[]";
     },
 
     /** The value passed to `setOutput()`, or "" while the latest run has none (unfinished, failed or expired). */
     getOutput(script, taskName) {
+      requirePermission();
       const runId = latestRunId(script, taskName);
       if (!runId) return "";
       const res = request("GET", `/runs/${encodeURIComponent(runId)}/output`);

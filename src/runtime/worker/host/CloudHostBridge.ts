@@ -65,8 +65,15 @@ export function createCloudHostBridge(options: CloudHostBridgeOptions): NonNulla
   const baseUrl = (options.gatewayBaseUrl ?? "/api/cloud").replace(/\/+$/, "");
   const appId = encodeURIComponent(options.appId);
 
+  const scopedHeaders = { "x-webos-app-id": options.appId };
+
   const callCloudApi = (method: "GET" | "POST" | "DELETE", path: string, body?: unknown) =>
-    syncRequest(method, `${baseUrl}${path}`, { service: "Cloud Storage", body, onWait: options.onWait });
+    syncRequest(method, `${baseUrl}${path}`, {
+      service: "Cloud Storage",
+      body,
+      headers: scopedHeaders,
+      onWait: options.onWait,
+    });
 
   const requireRead = () => {
     if (!options.canRead) {

@@ -13,6 +13,16 @@ import { resolveTaskAccess } from "@/lib/task-access";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const APP_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
+
+function parseScopedAppId(request: Request): { ok: true; appId: string | null } | { ok: false } {
+  const raw = request.headers.get("x-webos-app-id");
+  if (raw === null) return { ok: true, appId: null };
+  const trimmed = raw.trim();
+  if (!APP_ID_RE.test(trimmed)) return { ok: false };
+  return { ok: true, appId: trimmed };
+}
+
 function resolveLocalOptions(): ScheduledTaskOptions {
   return {
     allowLocalhost: process.env.WEBOS_ALLOW_LOCALHOST_WEBHOOK === "true",
@@ -20,8 +30,19 @@ function resolveLocalOptions(): ScheduledTaskOptions {
 }
 
 export async function GET(request: Request): Promise<Response> {
+  const scoped = parseScopedAppId(request);
+  if (!scoped.ok) {
+    return Response.json({ ok: false, error: "Mã ứng dụng không hợp lệ." }, { status: 400 });
+  }
   const url = new URL(request.url);
-  const appId = (url.searchParams.get("appId") ?? "").trim() || undefined;
+  const rawAppId = (url.searchParams.get("appId") ?? "").trim();
+  if (scoped.appId && rawAppId && rawAppId !== scoped.appId) {
+    return Response.json(
+      { ok: false, error: "PERMISSION_DENIED: Không được phép truy cập hàng đợi của ứng dụng khác." },
+      { status: 403 },
+    );
+  }
+  const appId = scoped.appId ? scoped.appId : rawAppId || undefined;
   const edgeCfg = resolveEdgeDispatcherConfig();
   const authorization = request.headers.get("authorization") ?? undefined;
   const access = await resolveTaskAccess(request, url.searchParams.get("userId") ?? "", { edge: edgeCfg.enabled });
@@ -62,6 +83,11 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  const scoped = parseScopedAppId(request);
+  if (!scoped.ok) {
+    return Response.json({ ok: false, error: "Mã ứng dụng không hợp lệ." }, { status: 400 });
+  }
+
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
@@ -71,6 +97,12 @@ export async function POST(request: Request): Promise<Response> {
 
   const action = String(body.action ?? "enqueue");
   const appId = String(body.appId ?? "").trim();
+  if (scoped.appId && appId !== scoped.appId) {
+    return Response.json(
+      { ok: false, error: "PERMISSION_DENIED: Không được phép thao tác hàng đợi của ứng dụng khác." },
+      { status: 403 },
+    );
+  }
   const id = String(body.id ?? body.taskId ?? "").trim();
   const edgeCfg = resolveEdgeDispatcherConfig();
   const authorization = request.headers.get("authorization") ?? undefined;

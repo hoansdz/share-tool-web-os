@@ -40,6 +40,7 @@ export interface AppHostCallbacks {
   onWindowMeta?(meta: { title?: string; dirty?: boolean; windowId?: string }): void;
   onWindowAction?(payload: WindowActionPayload): void;
   onShortcuts?(shortcuts: Array<{ id: string; shortcut: string }>): void;
+  onClipboardSet?(text: string): void;
   onDialogOpen?(request: HostDialogRequest): void;
   onIntentStart?(input: { token: string; requestId: string; action: string; data: string; appId?: string }): void;
   onIntentCancel?(input: { token: string; requestId: string }): void;
@@ -102,6 +103,7 @@ export class AppHost {
     permissions?: Record<string, boolean>,
     terminal?: TerminalLaunch,
     intentRequest?: IntentRequest,
+    clipboardText?: string,
   ): void {
     const worker = new Worker(new URL("../worker/tool.worker.ts", import.meta.url), {
       type: "module",
@@ -130,6 +132,7 @@ export class AppHost {
       ...(this.runtimeMode !== "production" ? { runtimeMode: this.runtimeMode } : {}),
       ...(this.previewConfig ? { previewConfig: this.previewConfig } : {}),
       ...(intentRequest ? { intentRequest } : {}),
+      ...(clipboardText !== undefined ? { clipboardText } : {}),
     });
   }
 
@@ -194,6 +197,12 @@ export class AppHost {
   syncSchedules(tasksJson: string): void {
     if (!this.worker || this.closed || !this.ready) return;
     this.post({ kind: "schedule.sync", tasksJson });
+  }
+
+  /** Push the latest shared clipboard text down to WorkerHostAPI. */
+  syncClipboard(text: string): void {
+    if (!this.worker || this.closed || !this.ready) return;
+    this.post({ kind: "clipboard.sync", text });
   }
 
   sendIntentResult(result: {
@@ -345,6 +354,9 @@ export class AppHost {
         break;
       case "keyboard.shortcuts":
         this.callbacks.onShortcuts?.(raw.shortcuts);
+        break;
+      case "clipboard.set":
+        this.callbacks.onClipboardSet?.(raw.text);
         break;
       case "state.snapshot.result": {
         const pending = this.pendingSnapshots.get(raw.requestId);

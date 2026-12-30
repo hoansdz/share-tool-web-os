@@ -23,7 +23,7 @@ const manifest = parseManifest({
   author: { name: "Test" },
   engine: "autolang",
   entry: "main.atl",
-  permissions: { ui: true, notifications: true, cloud: { read: true, write: true }, ai: true },
+  permissions: { ui: true, notifications: true, cloud: { read: true, write: true }, ai: true, scheduler: true },
   limits: { maxMemoryBytes: 16_777_216, maxOpcodeCount: 2_000_000, timeoutMs: 3000 },
   ui: { width: 640, height: 480, minWidth: 320, minHeight: 240 },
 });

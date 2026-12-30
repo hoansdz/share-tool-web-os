@@ -143,4 +143,100 @@ describe("/api/scheduler/[...path] notify proxy", () => {
     expect(forbidden.status).toBe(403);
     expect(forbidden.headers.get("cache-control")).toBe("private, no-store");
   });
+
+  it("enforces app-scoped restrictions when x-webos-app-id is present", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+
+    const invalidHeader = await GET(
+      makeReq("v1/tasks", { headers: { "x-webos-app-id": "BAD_APP" } }),
+      makeCtx("v1/tasks"),
+    );
+    expect(invalidHeader.status).toBe(400);
+
+    for (const blocked of [
+      "v1/notify/config",
+      "v1/deployments",
+      "v1/metrics",
+      "v1/metrics/scripts",
+      "v1/system/resources",
+      "v1/scheduler/wake",
+      "v1/storage/usage",
+      "v1/cache",
+      "v1/cache/usage",
+      "v1/runs/tree",
+    ]) {
+      const res = await GET(
+        makeReq(blocked, { headers: { "x-webos-app-id": "my-app" } }),
+        makeCtx(blocked),
+      );
+      expect(res.status, blocked).toBe(403);
+    }
+
+    const crossList = await GET(
+      makeReq("v1/tasks?projectId=other-app", { headers: { "x-webos-app-id": "my-app" } }),
+      makeCtx("v1/tasks"),
+    );
+    expect(crossList.status).toBe(403);
+
+    const crossExecute = await POST(
+      makeReq("v1/execute", {
+        method: "POST",
+        headers: { "x-webos-app-id": "my-app" },
+        body: JSON.stringify({ projectId: "other-app", script: "a" }),
+      }),
+      makeCtx("v1/execute"),
+    );
+    expect(crossExecute.status).toBe(403);
+
+    const missingExecute = await POST(
+      makeReq("v1/execute", {
+        method: "POST",
+        headers: { "x-webos-app-id": "my-app" },
+        body: JSON.stringify({ script: "a" }),
+      }),
+      makeCtx("v1/execute"),
+    );
+    expect(missingExecute.status).toBe(403);
+
+    const crossAi = await POST(
+      makeReq("v1/ai/ask", {
+        method: "POST",
+        headers: { "x-webos-app-id": "my-app" },
+        body: JSON.stringify({ projectId: "other-app", prompt: "hi" }),
+      }),
+      makeCtx("v1/ai/ask"),
+    );
+    expect(crossAi.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const ownList = await GET(
+      makeReq("v1/tasks", { headers: { "x-webos-app-id": "my-app" } }),
+      makeCtx("v1/tasks"),
+    );
+    expect(ownList.status).toBe(200);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("projectId=my-app");
+
+    const ownItem = await GET(
+      makeReq("v1/tasks/task-1/runs", { headers: { "x-webos-app-id": "my-app" } }),
+      makeCtx("v1/tasks/task-1/runs"),
+    );
+    expect(ownItem.status).toBe(200);
+    expect(String(fetchMock.mock.calls[1]?.[0])).toContain("projectId=my-app");
+
+    const ownExecute = await POST(
+      makeReq("v1/execute", {
+        method: "POST",
+        headers: { "x-webos-app-id": "my-app" },
+        body: JSON.stringify({ projectId: "my-app", script: "a" }),
+      }),
+      makeCtx("v1/execute"),
+    );
+    expect(ownExecute.status).toBe(200);
+  });
 });
