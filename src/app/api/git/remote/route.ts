@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { validateWebhookUrl } from "@/lib/scheduled-tasks";
+import { validateOutboundHost } from "@/lib/scheduled-tasks";
+import { createClient } from "@/utils/supabase/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -73,7 +74,31 @@ function normalizeSubPath(raw: string): string {
   return cleaned;
 }
 
-function resolveApiBase(config: z.infer<typeof configSchema>): string {
+async function requireUser() {
+  const client = await createClient();
+  if (!client) {
+    return {
+      ok: false as const,
+      response: NextResponse.json(
+        { ok: false, error: "Dịch vụ xác thực chưa được cấu hình." },
+        { status: 503 },
+      ),
+    };
+  }
+  const { data, error } = await client.auth.getUser();
+  if (error || !data.user) {
+    return {
+      ok: false as const,
+      response: NextResponse.json(
+        { ok: false, error: "Yêu cầu đăng nhập để sử dụng kết nối Git." },
+        { status: 401 },
+      ),
+    };
+  }
+  return { ok: true as const, userId: data.user.id };
+}
+
+async function resolveApiBase(config: z.infer<typeof configSchema>): Promise<string> {
   if (config.provider === "github") {
     return "https://api.github.com";
   }
@@ -86,7 +111,7 @@ function resolveApiBase(config: z.infer<typeof configSchema>): string {
   if (parsed.protocol !== "https:") {
     throw new Error("Chỉ hỗ trợ kết nối Git qua HTTPS.");
   }
-  if (parsed.hostname.replace(/\.$/, "").endsWith(".local") || !validateWebhookUrl(parsed.origin).ok) {
+  if (parsed.hostname.replace(/\.$/, "").endsWith(".local") || !(await validateOutboundHost(parsed.origin)).ok) {
     throw new Error("Không cho phép kết nối tới địa chỉ mạng nội bộ.");
   }
   return config.provider === "gitlab" ? `${parsed.origin}/api/v4` : `${parsed.origin}/api/v1`;
@@ -236,7 +261,7 @@ function assertSameHead(expected: string | undefined, actual: string): void {
 
 async function handleGithub(payload: z.infer<typeof requestSchema>) {
   const { config } = payload;
-  const api = resolveApiBase(config);
+  const api = await resolveApiBase(config);
   const headers = githubHeaders(config.token);
   const [owner, repo] = config.repo.split("/");
   const branchEnc = encodeURIComponent(config.branch);
@@ -362,7 +387,7 @@ async function handleGithub(payload: z.infer<typeof requestSchema>) {
 
 async function handleGitlab(payload: z.infer<typeof requestSchema>) {
   const { config } = payload;
-  const api = resolveApiBase(config);
+  const api = await resolveApiBase(config);
   const headers = gitlabHeaders(config.token);
   const projectEnc = encodeURIComponent(config.repo);
   const repositoryUrl = `${api}/projects/${projectEnc}/repository`;
@@ -454,7 +479,7 @@ async function handleGitlab(payload: z.infer<typeof requestSchema>) {
 
 async function handleGitea(payload: z.infer<typeof requestSchema>) {
   const { config } = payload;
-  const api = resolveApiBase(config);
+  const api = await resolveApiBase(config);
   const headers = giteaHeaders(config.token);
   const [owner, repo] = config.repo.split("/");
   const branchEnc = encodeURIComponent(config.branch);
@@ -550,6 +575,11 @@ async function handleGitea(payload: z.infer<typeof requestSchema>) {
 }
 
 export async function POST(req: Request) {
+  const auth = await requireUser();
+  if (!auth.ok) {
+    return auth.response;
+  }
+
   try {
     const raw = await req.json();
     const parsed = requestSchema.safeParse(raw);

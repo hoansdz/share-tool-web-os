@@ -1,4 +1,6 @@
+import { lookup } from "node:dns/promises";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { dirname, resolve } from "node:path";
 import { sanitizeUserScopeId } from "./permissions";
 import type { TaskActionType } from "@/runtime/contracts/host-api";
@@ -139,6 +141,25 @@ function isBlockedIpv4(host: string, allowLocalhost: boolean): boolean {
   return false;
 }
 
+function isBlockedIpv6(host: string, allowLocalhost: boolean): boolean {
+  if (host === "::1" || host === "0:0:0:0:0:0:0:1") {
+    return !allowLocalhost;
+  }
+  // "::ffff:" is an IPv4 address in IPv6 form, e.g. [::ffff:7f00:1] for 127.0.0.1.
+  if (host === "::" || /^(fe[89ab]|f[cd]|::ffff:|0:0:0:0:0:ffff:|64:ff9b:)/.test(host)) {
+    return true;
+  }
+  return false;
+}
+
+function isBlockedResolvedIp(address: string, allowLocalhost: boolean): boolean {
+  const normalized = address.toLowerCase().replace(/^\[|\]$/g, "");
+  if (normalized.includes(":")) {
+    return isBlockedIpv6(normalized, allowLocalhost);
+  }
+  return isBlockedIpv4(normalized, allowLocalhost);
+}
+
 /**
  * Validates outbound webhook URLs and rejects SSRF targets (metadata hosts,
  * private IPv4 ranges, and loopback addresses unless `allowLocalhost` is true).
@@ -186,6 +207,48 @@ export function validateWebhookUrl(
   }
 
   return { ok: true, url: parsed };
+}
+
+/**
+ * Validates outbound URLs including DNS resolution to guard against DNS rebinding
+ * onto private, loopback, link-local, metadata, CGNAT, or IPv4-mapped IPv6 addresses.
+ */
+export async function validateOutboundHost(
+  rawUrl: string,
+  options: { allowLocalhost?: boolean } = {},
+): Promise<{ ok: true; url: URL } | { ok: false; error: string }> {
+  const check = validateWebhookUrl(rawUrl, options);
+  if (!check.ok) return check;
+
+  const allowLocalhost = options.allowLocalhost === true;
+  const host = check.url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+
+  if (allowLocalhost && (host === "localhost" || host.endsWith(".localhost"))) {
+    return check;
+  }
+
+  if (isIP(host) !== 0) {
+    return check;
+  }
+
+  let resolved: Array<{ address: string; family: number }>;
+  try {
+    resolved = await lookup(host, { all: true, verbatim: true });
+  } catch {
+    return { ok: false, error: "Không thể phân giải tên miền đích." };
+  }
+
+  if (resolved.length === 0) {
+    return { ok: false, error: "Không thể phân giải tên miền đích." };
+  }
+
+  for (const entry of resolved) {
+    if (isBlockedResolvedIp(entry.address, allowLocalhost)) {
+      return { ok: false, error: "Không được phép gọi tới địa chỉ mạng nội bộ." };
+    }
+  }
+
+  return check;
 }
 
 export function resolveEdgeDispatcherConfig(options?: ScheduledTaskOptions): {
@@ -391,7 +454,9 @@ export async function executeTaskRecord(
         ? `Đã phát thông báo: ${record.title} — ${record.message}`
         : `Đã phát thông báo: ${record.title}`;
     } else if (record.actionType === "webhook") {
-      const check = validateWebhookUrl(record.targetUrl, { allowLocalhost: options?.allowLocalhost });
+      const check = options?.fetchImpl
+        ? validateWebhookUrl(record.targetUrl, { allowLocalhost: options?.allowLocalhost })
+        : await validateOutboundHost(record.targetUrl, { allowLocalhost: options?.allowLocalhost });
       if (!check.ok) {
         throw new Error(check.error);
       }

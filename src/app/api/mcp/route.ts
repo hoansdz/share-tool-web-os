@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import {
   getWebosMcpDiscoveryInfo,
   handleWebosMcpRequest,
@@ -12,11 +13,26 @@ export async function GET(): Promise<Response> {
 
 const quota = new Map<number, { until: number; used: number }>();
 
+function safeTokenEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
 function authorize(request: Request) {
-  const header = request.headers.get("authorization");
+  const header = request.headers.get("authorization") ?? "";
   const tokens = [process.env.WEBOS_MCP_READ_TOKEN, process.env.WEBOS_MCP_PREVIEW_TOKEN,
     process.env.WEBOS_MCP_WRITE_TOKEN, process.env.WEBOS_MCP_OVERWRITE_TOKEN];
-  return tokens.findIndex(token => token && header === `Bearer ${token}`);
+  let matched = -1;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    const ok = token ? safeTokenEqual(header, `Bearer ${token}`) : false;
+    if (ok && matched === -1) {
+      matched = i;
+    }
+  }
+  return matched;
 }
 
 function consume(level: number, cost: number) {

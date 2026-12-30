@@ -1,4 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { createClientMock } = vi.hoisted(() => ({
+  createClientMock: vi.fn(),
+}));
+
+vi.mock("@/utils/supabase/server", () => ({
+  createClient: createClientMock,
+}));
+
 import { GET, POST, type AutolangCompileItemResult } from "./route";
 
 interface CompileAllResponseBody {
@@ -12,6 +21,47 @@ interface CompileAllResponseBody {
 }
 
 describe("/api/autolang/compile-all Route Handler", () => {
+  beforeEach(() => {
+    createClientMock.mockResolvedValue({
+      auth: {
+        getUser: vi.fn(async () => ({
+          data: { user: { id: "a41439fe-3096-402b-873b-6c577daf454c" } },
+          error: null,
+        })),
+      },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("returns 401 when unauthenticated and no compile token matches", async () => {
+    createClientMock.mockResolvedValue({
+      auth: {
+        getUser: vi.fn(async () => ({ data: { user: null }, error: null })),
+      },
+    });
+    vi.stubEnv("AUTOLANG_COMPILE_TOKEN", "secret-token");
+
+    const getRes = await GET(new Request("http://localhost:3000/api/autolang/compile-all"));
+    expect(getRes.status).toBe(401);
+
+    const badBearerRes = await GET(
+      new Request("http://localhost:3000/api/autolang/compile-all", {
+        headers: { Authorization: "Bearer wrong-token" },
+      }),
+    );
+    expect(badBearerRes.status).toBe(401);
+
+    const okBearerRes = await GET(
+      new Request("http://localhost:3000/api/autolang/compile-all?app=notepad-pro", {
+        headers: { Authorization: "Bearer secret-token" },
+      }),
+    );
+    expect(okBearerRes.status).toBe(200);
+  }, 30_000);
+
   it("compiles every shipped Studio and public Autolang app via GET Request cleanly", async () => {
     const res = await GET(new Request("http://localhost:3000/api/autolang/compile-all"));
     const body = (await res.json()) as CompileAllResponseBody;

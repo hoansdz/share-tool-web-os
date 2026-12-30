@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import {
@@ -10,12 +11,67 @@ import { buildTerminalAutolangApp } from "@/apps/native/terminal/examples";
 import { HELLO_SAMPLE_ATL } from "@/lib/os-fs";
 import { parseManifest } from "@/runtime/contracts/manifest";
 import { sortAutolangModules } from "@/runtime/worker/engine/autolang/AutolangEngineAdapter";
+import { createClient } from "@/utils/supabase/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const MAX_POST_FILES = 40;
 const MAX_POST_TOTAL_BYTES = 512 * 1024;
+const MAX_CONCURRENT_COMPILES = 2;
+
+let activeCompiles = 0;
+
+function safeTokenEqual(expected: string, actual: string): boolean {
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(actual, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+async function authorizeCompile(request: Request): Promise<Response | null> {
+  const header = request.headers.get("authorization") ?? "";
+  const envToken = process.env.AUTOLANG_COMPILE_TOKEN?.trim() ?? "";
+  if (envToken && header.startsWith("Bearer ")) {
+    const provided = header.slice("Bearer ".length).trim();
+    if (safeTokenEqual(envToken, provided)) {
+      return null;
+    }
+  }
+
+  const client = await createClient();
+  if (client) {
+    const { data, error } = await client.auth.getUser();
+    if (!error && data.user) {
+      const configuredOwner =
+        process.env.SCHEDULER_OWNER_ID?.trim() || process.env.TERMINAL_OWNER_ID?.trim() || "";
+      if (!configuredOwner || data.user.id === configuredOwner) {
+        return null;
+      }
+    }
+  }
+
+  return Response.json(
+    { ok: false, error: "Yêu cầu xác thực để biên dịch Autolang." },
+    { status: 401 },
+  );
+}
+
+async function compileWithConcurrencyLimit(targets: AutolangTarget[]): Promise<Response> {
+  if (activeCompiles >= MAX_CONCURRENT_COMPILES) {
+    return Response.json(
+      { ok: false, error: "Hệ thống đang bận biên dịch. Vui lòng thử lại sau." },
+      { status: 429 },
+    );
+  }
+  activeCompiles += 1;
+  try {
+    const report = await compileTargets(targets);
+    return Response.json(report, { status: report.ok ? 200 : 422 });
+  } finally {
+    activeCompiles -= 1;
+  }
+}
 
 interface AutolangTarget {
   id: string;
@@ -217,6 +273,9 @@ async function compileTargets(targets: AutolangTarget[]) {
  * `?app=<id>` target) using the embedded Autolang type/syntax checker.
  */
 export async function GET(request: Request): Promise<Response> {
+  const denied = await authorizeCompile(request);
+  if (denied) return denied;
+
   const filter = new URL(request.url).searchParams.get("app")?.trim() ?? "";
   let targets = collectBuiltInAutolangApps();
 
@@ -230,8 +289,7 @@ export async function GET(request: Request): Promise<Response> {
     }
   }
 
-  const report = await compileTargets(targets);
-  return Response.json(report, { status: report.ok ? 200 : 422 });
+  return compileWithConcurrencyLimit(targets);
 }
 
 /**
@@ -239,10 +297,12 @@ export async function GET(request: Request): Promise<Response> {
  * or all built-in Autolang apps when no `files` map is provided.
  */
 export async function POST(request: Request): Promise<Response> {
+  const denied = await authorizeCompile(request);
+  if (denied) return denied;
+
   const rawBody = await request.text();
   if (!rawBody.trim()) {
-    const report = await compileTargets(collectBuiltInAutolangApps());
-    return Response.json(report, { status: report.ok ? 200 : 422 });
+    return compileWithConcurrencyLimit(collectBuiltInAutolangApps());
   }
 
   let parsed: unknown;
@@ -258,8 +318,7 @@ export async function POST(request: Request): Promise<Response> {
 
   const rec = parsed as Record<string, unknown>;
   if (rec.files === undefined) {
-    const report = await compileTargets(collectBuiltInAutolangApps());
-    return Response.json(report, { status: report.ok ? 200 : 422 });
+    return compileWithConcurrencyLimit(collectBuiltInAutolangApps());
   }
 
   if (typeof rec.files !== "object" || rec.files === null || Array.isArray(rec.files)) {
@@ -300,7 +359,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const customId = typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : "custom-check";
-  const report = await compileTargets([
+  return compileWithConcurrencyLimit([
     {
       id: customId,
       appId: customId,
@@ -310,6 +369,4 @@ export async function POST(request: Request): Promise<Response> {
       files,
     },
   ]);
-
-  return Response.json(report, { status: report.ok ? 200 : 422 });
 }
