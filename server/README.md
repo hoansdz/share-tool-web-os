@@ -49,13 +49,14 @@ Module Go `webos-autolang-scheduler` (Go `1.23.0`) cung cấp backend độc l�
 ## Hợp đồng OpenAPI và yêu cầu native
 
 - `openapi.json` (OpenAPI 3.0.3) mô tả xác thực Bearer (`SCHEDULER_API_TOKEN`); riêng `GET /health`, `GET /health/live` và `GET /health/ready` không yêu cầu xác thực.
-- Các nhóm đường dẫn trong đặc tả: `/health`, `/health/live`, `/health/ready`, `/v1/execute`, `/v1/storage/usage`, `/v1/deployments`, `/v1/tasks`, `/v1/tasks/{id}`, `/v1/tasks/{id}/{cancel,restart,enable,disable,runs}`, `/v1/runs/{id}`, `/v1/runs/{id}/{logs,output}`, `/v1/events`, `/v1/ai/{ask,usage}`, `/v1/notify/{config,subscribe,unsubscribe,test,inbox,read,clear}`.
-- Đường dẫn có thật nhưng chưa nằm trong đặc tả: `GET /v1/deployments/{id}`, `POST /v1/call`, `GET /v1/runs/tree`, `POST /v1/runs/{id}/cancel-tree`, `POST /v1/scheduler/wake`, `GET /v1/metrics`, `GET /v1/metrics/scripts`, `GET /v1/system/resources`, `GET|DELETE /v1/cache`, `GET /v1/cache/usage`.
+- Xác thực Bearer duyệt toàn bộ token bằng `crypto/subtle.ConstantTimeCompare` không thoát sớm. Thân yêu cầu HTTP được giới hạn dung lượng (`4 MB` cho `POST /v1/deployments`, `256 KB` cho `POST /v1/tasks`, `POST /v1/execute`, `POST /v1/call`, `POST /v1/ai/ask`) và trả HTTP `413` khi vượt ngưỡng.
+- Các đường dẫn trong đặc tả bao phủ toàn bộ 40 route (37 path): `/health`, `/health/live`, `/health/ready`, `/v1/execute`, `/v1/call`, `/v1/storage/usage`, `/v1/metrics`, `/v1/metrics/scripts`, `/v1/system/resources`, `/v1/scheduler/wake`, `/v1/deployments`, `/v1/deployments/{id}`, `/v1/cache`, `/v1/cache/usage`, `/v1/tasks`, `/v1/tasks/{id}`, `/v1/tasks/{id}/{cancel,restart,enable,disable,runs}`, `/v1/runs/tree`, `/v1/runs/{id}`, `/v1/runs/{id}/cancel-tree`, `/v1/runs/{id}/{logs,output}`, `/v1/events`, `/v1/ai/{ask,usage}`, `/v1/notify/{config,subscribe,unsubscribe,test,inbox,read,clear}`.
+- Các endpoint tác vụ theo `{id}` hỗ trợ `?projectId=` tùy chọn để giới hạn phạm vi sở hữu theo dự án (trả `404` nếu không khớp). `POST /v1/ai/ask` nhận thêm `projectId` tùy chọn và không ghi nhật ký nội dung `prompt`/`system`.
 - `POST /v1/tasks` trả `201` khi tạo mới và `200` khi trả về tác vụ hiện có (`onDuplicate: "returnExisting"`).
 - `POST /v1/deployments` từ chối lịch có `name` rỗng (`400`), từ chối vi phạm ranh giới hoặc lỗi chạy thử (`422`), và trả `500` khi không ghi được vào cơ sở dữ liệu.
 - Phụ thuộc chính trong `go.mod`: `github.com/hoansdz/autolang-compiler v0.0.7`, `github.com/jackc/pgx/v5 v5.7.6`, `github.com/SherClockHolmes/webpush-go v1.4.0`.
 - Build native có CGO (`CGO_ENABLED=1`) cần `gcc`/`g++` trên Linux AMD64 (kèm `libstdc++6`, `libc6`, `ca-certificates` nếu dùng HTTPS qua `libcurl`) hoặc MinGW-w64 trên Windows AMD64. Khi build có CGO, máy chủ có thể tự gọi lại chính nó làm tiến trình con nếu không có tệp tại `SCHEDULER_EXECUTOR_PATH`. Build `CGO_ENABLED=0` vẫn được nhưng bắt buộc phải có `autolang-executor` riêng.
-- Khoảng trống tích hợp executor còn lại: chưa áp dụng kiểm tra `permissions` hoặc xác thực JSON Schema `input`/`output` hoàn toàn ở phía engine Go (một phần kiểm tra schema cơ bản nằm ở `internal/store/validate.go`).
+- Xác thực JSON Schema `input`/`output` đệ quy được áp dụng phía Go (`internal/store/validate.go` cho đầu vào và `internal/worker/worker.go` cho đầu ra, từ chối kết quả thiếu hoặc không phải đối tượng khi manifest khai báo `output`). Khoảng trống tích hợp executor còn lại: chưa áp dụng kiểm tra `permissions`.
 
 ## Cơ sở dữ liệu PostgreSQL
 
@@ -90,7 +91,7 @@ Module Go `webos-autolang-scheduler` (Go `1.23.0`) cung cấp backend độc l�
 | `SCHEDULER_HEARTBEAT_SECONDS` | `15` | Chu kỳ gia hạn lease |
 | `SCHEDULER_CLEANUP_INTERVAL_SECONDS` | `60` | Chu kỳ dọn dẹp |
 | `SCHEDULER_SHUTDOWN_GRACE_SECONDS` | `10` | Thời gian chờ tắt an toàn |
-| `SCHEDULER_CORS_ORIGINS` | `*` | Danh sách origin cách nhau bằng dấu phẩy |
+| `SCHEDULER_CORS_ORIGINS` | `*` | Danh sách origin cách nhau bằng dấu phẩy (khuyến nghị cấu hình rõ trong môi trường vận hành thực tế) |
 | `SCHEDULER_QUOTA_BYTES` | `104857600` | Hạn mức kết quả `100 MB` |
 | `SCHEDULER_TEMP_ROOT` | `<os.TempDir()>/webos-scheduler-temp` | Thư mục gốc cho `OsTemp` |
 | `SCHEDULER_TEMP_QUOTA_BYTES` | `52428800` | Hạn mức tệp tạm (`50 MiB`) |

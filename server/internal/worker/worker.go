@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -265,22 +266,29 @@ func (w *Worker) executeJob(parentCtx context.Context, job *store.ClaimedJob) {
 		recordMetric(store.StatusWaitingChildren)
 	case "COMPLETED":
 		var parsedOutput any
-		if res.HasOutput && res.OutputJSON != "" {
+		hasOutputPayload := res.HasOutput && strings.TrimSpace(res.OutputJSON) != ""
+		if hasOutputPayload {
 			if err := json.Unmarshal([]byte(res.OutputJSON), &parsedOutput); err != nil {
 				parsedOutput = res.OutputJSON
 			}
-			// Validate output schema if object
-			if job.Script.Manifest != nil && len(job.Script.Manifest.Output) > 0 {
-				if obj, ok := parsedOutput.(map[string]any); ok {
-					if err := store.ValidateSchemaPayload(job.Script.Manifest.Output, obj, "output"); err != nil {
-						if failErr := w.Store.FailRunByWorkerFenced(runID, w.ID, leaseToken, store.StatusFailed, err.Error(), now); failErr == nil {
-							_ = w.Store.ResolveWaitingParents(now)
-							w.publish(ownerID, "error", taskID, runID, map[string]any{"status": store.StatusFailed, "error": err.Error()})
-							recordMetric(store.StatusFailed)
-						}
-						return
-					}
+		}
+		// Validate output schema if object
+		if job.Script.Manifest != nil && len(job.Script.Manifest.Output) > 0 {
+			var validationErr error
+			if !hasOutputPayload {
+				validationErr = store.ValidateSchemaPayload(job.Script.Manifest.Output, map[string]any{}, "output")
+			} else if obj, ok := parsedOutput.(map[string]any); !ok {
+				validationErr = fmt.Errorf("%w: output phải là đối tượng JSON", store.ErrInvalidInput)
+			} else {
+				validationErr = store.ValidateSchemaPayload(job.Script.Manifest.Output, obj, "output")
+			}
+			if validationErr != nil {
+				if failErr := w.Store.FailRunByWorkerFenced(runID, w.ID, leaseToken, store.StatusFailed, validationErr.Error(), now); failErr == nil {
+					_ = w.Store.ResolveWaitingParents(now)
+					w.publish(ownerID, "error", taskID, runID, map[string]any{"status": store.StatusFailed, "error": validationErr.Error()})
+					recordMetric(store.StatusFailed)
 				}
+				return
 			}
 		}
 		if _, err := w.Store.CompleteRunByWorkerFenced(runID, w.ID, leaseToken, parsedOutput, now); err != nil {

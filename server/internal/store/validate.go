@@ -2,7 +2,10 @@ package store
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // ValidateSchemaPayload checks input or output JSON objects against basic JSON Schema rules
@@ -14,8 +17,15 @@ func ValidateSchemaPayload(schema map[string]any, payload map[string]any, label 
 	if payload == nil {
 		payload = map[string]any{}
 	}
+	if label == "" {
+		label = "input"
+	}
+	return validateObjectSchema(schema, payload, label)
+}
 
+func validateObjectSchema(schema map[string]any, payload map[string]any, path string) error {
 	props, _ := schema["properties"].(map[string]any)
+	requiredSet := make(map[string]bool)
 
 	if reqRaw, ok := schema["required"].([]any); ok {
 		for _, item := range reqRaw {
@@ -23,20 +33,18 @@ func ValidateSchemaPayload(schema map[string]any, payload map[string]any, label 
 			if !ok || strings.TrimSpace(field) == "" {
 				continue
 			}
+			requiredSet[field] = true
+			fieldPath := joinSchemaPath(path, field)
 			val, exists := payload[field]
-			if exists && val == nil && isNullableProperty(props, field) {
-				continue
-			}
-			if !exists || val == nil {
+			if !exists {
 				// Allow fields with a declared default
-				if props != nil {
-					if propDef, ok := props[field].(map[string]any); ok {
-						if _, hasDefault := propDef["default"]; hasDefault {
-							continue
-						}
-					}
+				if hasPropertyDefault(props, field) {
+					continue
 				}
-				return fmt.Errorf("%w: %s thiếu trường bắt buộc %q", ErrInvalidInput, label, field)
+				return fmt.Errorf("%w: %s thiếu trường bắt buộc %q", ErrInvalidInput, fieldPath, field)
+			}
+			if val == nil && !isNullableProperty(props, field) {
+				return fmt.Errorf("%w: %s không được phép là null", ErrInvalidInput, fieldPath)
 			}
 		}
 	}
@@ -48,26 +56,184 @@ func ValidateSchemaPayload(schema map[string]any, payload map[string]any, label 
 				continue
 			}
 			val, exists := payload[field]
-			if !exists || val == nil {
+			if !exists {
 				continue
 			}
-			expectedType := extractSchemaType(propDef["type"])
-			if expectedType == "" {
+			fieldPath := joinSchemaPath(path, field)
+			if val == nil {
+				_, hasDefault := propDef["default"]
+				isReq := requiredSet[field]
+				nullable := isNullableSchema(propDef)
+				// The generated SDK writes null for an optional field that was left out.
+				if !isReq && !nullable && !hasDefault {
+					continue
+				}
+				if !nullable {
+					return fmt.Errorf("%w: %s không được phép là null", ErrInvalidInput, fieldPath)
+				}
 				continue
 			}
-			if !matchesJSONType(val, expectedType) {
-				return fmt.Errorf("%w: %s.%s phải có kiểu %s", ErrInvalidInput, label, field, expectedType)
+			if err := validateSchemaValue(propDef, val, fieldPath); err != nil {
+				return err
+			}
+		}
+	}
+
+	if addProps, ok := schema["additionalProperties"].(bool); ok && !addProps {
+		for key := range payload {
+			if props == nil {
+				return fmt.Errorf("%w: %s không được khai báo trong schema", ErrInvalidInput, joinSchemaPath(path, key))
+			}
+			if _, known := props[key]; !known {
+				return fmt.Errorf("%w: %s không được khai báo trong schema", ErrInvalidInput, joinSchemaPath(path, key))
 			}
 		}
 	}
 	return nil
 }
 
+func validateSchemaValue(schema map[string]any, val any, path string) error {
+	if val == nil {
+		if !isNullableSchema(schema) {
+			return fmt.Errorf("%w: %s không được phép là null", ErrInvalidInput, path)
+		}
+		return nil
+	}
+
+	expectedType := extractSchemaType(schema["type"])
+	if expectedType == "" {
+		return nil
+	}
+	if !matchesJSONType(val, expectedType) {
+		return fmt.Errorf("%w: %s phải có kiểu %s", ErrInvalidInput, path, expectedType)
+	}
+
+	switch expectedType {
+	case "string":
+		s := val.(string)
+		runeLen := float64(utf8.RuneCountInString(s))
+		if minLen, ok := asFiniteFloat(schema["minLength"]); ok && runeLen < minLen {
+			return fmt.Errorf("%w: %s có độ dài tối thiểu là %v", ErrInvalidInput, path, minLen)
+		}
+		if maxLen, ok := asFiniteFloat(schema["maxLength"]); ok && runeLen > maxLen {
+			return fmt.Errorf("%w: %s có độ dài tối đa là %v", ErrInvalidInput, path, maxLen)
+		}
+		if err := validateStringEnum(schema["enum"], s, path); err != nil {
+			return err
+		}
+	case "integer", "int", "number", "double":
+		f := val.(float64)
+		if minVal, ok := asFiniteFloat(schema["minimum"]); ok && f < minVal {
+			return fmt.Errorf("%w: %s có giá trị tối thiểu là %v", ErrInvalidInput, path, minVal)
+		}
+		if maxVal, ok := asFiniteFloat(schema["maximum"]); ok && f > maxVal {
+			return fmt.Errorf("%w: %s có giá trị tối đa là %v", ErrInvalidInput, path, maxVal)
+		}
+		if err := validateNumberEnum(schema["enum"], f, path); err != nil {
+			return err
+		}
+	case "array":
+		arr := val.([]any)
+		arrLen := float64(len(arr))
+		if minItems, ok := asFiniteFloat(schema["minItems"]); ok && arrLen < minItems {
+			return fmt.Errorf("%w: %s có số phần tử tối thiểu là %v", ErrInvalidInput, path, minItems)
+		}
+		if maxItems, ok := asFiniteFloat(schema["maxItems"]); ok && arrLen > maxItems {
+			return fmt.Errorf("%w: %s có số phần tử tối đa là %v", ErrInvalidInput, path, maxItems)
+		}
+		if itemSchema, ok := schema["items"].(map[string]any); ok {
+			for i, item := range arr {
+				if err := validateSchemaValue(itemSchema, item, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+					return err
+				}
+			}
+		}
+	case "object":
+		return validateObjectSchema(schema, val.(map[string]any), path)
+	}
+	return nil
+}
+
+func validateStringEnum(enumRaw any, val string, path string) error {
+	items, ok := enumRaw.([]any)
+	if !ok || len(items) == 0 {
+		return nil
+	}
+	allowed := make([]string, 0, len(items))
+	for _, item := range items {
+		s, ok := item.(string)
+		if !ok {
+			continue
+		}
+		if s == val {
+			return nil
+		}
+		allowed = append(allowed, s)
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s phải thuộc danh sách: %s", ErrInvalidInput, path, strings.Join(allowed, ", "))
+}
+
+func validateNumberEnum(enumRaw any, val float64, path string) error {
+	items, ok := enumRaw.([]any)
+	if !ok || len(items) == 0 {
+		return nil
+	}
+	allowed := make([]string, 0, len(items))
+	for _, item := range items {
+		f, ok := asFiniteFloat(item)
+		if !ok {
+			continue
+		}
+		if f == val {
+			return nil
+		}
+		allowed = append(allowed, strconv.FormatFloat(f, 'f', -1, 64))
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s phải thuộc danh sách: %s", ErrInvalidInput, path, strings.Join(allowed, ", "))
+}
+
+func asFiniteFloat(v any) (float64, bool) {
+	f, ok := v.(float64)
+	if !ok || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
+}
+
+func joinSchemaPath(base, field string) string {
+	if base == "" {
+		return field
+	}
+	return base + "." + field
+}
+
+func hasPropertyDefault(props map[string]any, field string) bool {
+	if props == nil {
+		return false
+	}
+	propDef, ok := props[field].(map[string]any)
+	if !ok {
+		return false
+	}
+	_, hasDefault := propDef["default"]
+	return hasDefault
+}
+
 func isNullableProperty(props map[string]any, field string) bool {
 	propDef, _ := props[field].(map[string]any)
+	return isNullableSchema(propDef)
+}
+
+func isNullableSchema(propDef map[string]any) bool {
 	types, _ := propDef["type"].([]any)
 	for _, item := range types {
-		if s, ok := item.(string); ok && s == "null" {
+		if s, ok := item.(string); ok && strings.ToLower(strings.TrimSpace(s)) == "null" {
 			return true
 		}
 	}
@@ -143,11 +309,11 @@ func matchesJSONType(val any, expected string) bool {
 		_, ok := val.(bool)
 		return ok
 	case "number", "double":
-		_, ok := val.(float64)
-		return ok
+		f, ok := val.(float64)
+		return ok && !math.IsNaN(f) && !math.IsInf(f, 0)
 	case "integer", "int":
 		f, ok := val.(float64)
-		return ok && f == float64(int64(f))
+		return ok && !math.IsNaN(f) && !math.IsInf(f, 0) && math.Trunc(f) == f
 	case "array":
 		_, ok := val.([]any)
 		return ok

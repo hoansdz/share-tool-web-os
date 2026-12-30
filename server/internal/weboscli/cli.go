@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -90,6 +91,8 @@ func Run(args []string, cfg Config, stdout, stderr io.Writer) int {
 		return handleCompile(rest, cfg, stdout, stderr)
 	case "app":
 		return handleApp(rest, cfg, stdout, stderr)
+	case "publish":
+		return handlePublish(rest, cfg, stdout, stderr)
 	case "schedule":
 		return handleSchedule(rest, cfg, stdout, stderr)
 	case "sdk", "docs":
@@ -119,9 +122,10 @@ Commands:
   version              Print CLI version
   whoami               Print current WebOS user
   system info          Show WebOS environment info
-  app list|info|open|close
+  app list|info|open|close|publish
   project list|create|info|validate|tree
   compile [file|--all] Compile Autolang source via WebOS compiler
+  publish [path] [--dry-run] Publish app from project directory
   agent list|status|install|update|launch [id]
   run <path>           Run app in WebOS
   install <path>       Install app into ~/Apps
@@ -368,10 +372,45 @@ func handleCompile(args []string, cfg Config, stdout, stderr io.Writer) int {
 
 func handleApp(args []string, cfg Config, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: webos app <list|info|open|close>")
+		fmt.Fprintln(stderr, "usage: webos app <list|info|open|close|publish>")
 		return 2
 	}
+	if args[0] == "publish" {
+		return handlePublish(args[1:], cfg, stdout, stderr)
+	}
 	return forwardAction("app", args, cfg, stdout, stderr)
+}
+
+func handlePublish(args []string, cfg Config, stdout, stderr io.Writer) int {
+	dryRun := false
+	targetPath := "."
+	hasPath := false
+	for _, a := range args {
+		if a == "--dry-run" {
+			dryRun = true
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			fmt.Fprintf(stderr, "webos publish: unknown flag %q\n", a)
+			return 2
+		}
+		if hasPath {
+			fmt.Fprintln(stderr, "usage: webos publish [path] [--dry-run]")
+			return 2
+		}
+		targetPath = a
+		hasPath = true
+	}
+	trimmed := strings.TrimSpace(targetPath)
+	if trimmed == "" {
+		trimmed = "."
+	}
+	cleanPath := path.Clean(strings.ReplaceAll(trimmed, "\\", "/"))
+	payload := map[string]any{
+		"path":   cleanPath,
+		"dryRun": dryRun,
+	}
+	return httpJSON(http.MethodPost, cfg.APIBaseURL+"/api/apps/publish", payload, cfg, stdout, stderr)
 }
 
 func handleSchedule(args []string, cfg Config, stdout, stderr io.Writer) int {
@@ -634,7 +673,7 @@ func handleCompletion(args []string, stdout io.Writer) int {
 	if len(args) > 0 && args[0] == "bash" {
 		fmt.Fprintln(stdout, `_webos_completions() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
-  local opts="help version whoami system app project compile agent run install schedule cloud docs sdk preview logs notify open studio clipboard window settings completion"
+  local opts="help version whoami system app project compile publish agent run install schedule cloud docs sdk preview logs notify open studio clipboard window settings completion"
   COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
 }
 complete -F _webos_completions webos`)

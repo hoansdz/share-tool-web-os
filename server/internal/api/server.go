@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -97,6 +98,40 @@ func writeErr(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]any{"error": message})
 }
 
+const (
+	maxDeploymentBodyBytes = 4 * 1024 * 1024
+	maxTaskBodyBytes       = 256 * 1024
+	maxExecuteBodyBytes    = 256 * 1024
+	maxCallBodyBytes       = 256 * 1024
+)
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, limit int64, dst any, tooLargeMsg string) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeErr(w, http.StatusRequestEntityTooLarge, tooLargeMsg)
+			return false
+		}
+		writeErr(w, http.StatusBadRequest, "Nội dung JSON không hợp lệ")
+		return false
+	}
+	return true
+}
+
+func (s *Server) checkTaskProjectScope(w http.ResponseWriter, r *http.Request, ownerID, taskID string) bool {
+	projectID := strings.TrimSpace(r.URL.Query().Get("projectId"))
+	if projectID == "" {
+		return true
+	}
+	sum, ok := s.Store.GetTask(ownerID, taskID)
+	if !ok || sum.ProjectID != projectID {
+		writeErr(w, http.StatusNotFound, "Không tìm thấy task")
+		return false
+	}
+	return true
+}
+
 func (s *Server) authenticate(r *http.Request) (string, bool) {
 	auth := strings.TrimSpace(r.Header.Get("Authorization"))
 	if !strings.HasPrefix(strings.ToLower(auth), "bearer ") {
@@ -106,8 +141,16 @@ func (s *Server) authenticate(r *http.Request) (string, bool) {
 	if token == "" || len(s.AuthTokens) == 0 {
 		return "", false
 	}
-	owner, ok := s.AuthTokens[token]
-	return owner, ok
+	tokenBytes := []byte(token)
+	var matchedOwner string
+	matched := 0
+	for candidate, owner := range s.AuthTokens {
+		if subtle.ConstantTimeCompare([]byte(candidate), tokenBytes) == 1 {
+			matchedOwner = owner
+			matched = 1
+		}
+	}
+	return matchedOwner, matched == 1
 }
 
 func (s *Server) withAuth(handler func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
@@ -269,8 +312,7 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request, 
 		SharedModules map[string]string `json:"sharedModules"`
 		ServerModules map[string]string `json:"serverModules"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, http.StatusBadRequest, "Nội dung JSON không hợp lệ")
+	if !decodeJSONBody(w, r, maxDeploymentBodyBytes, &body, "Nội dung bản triển khai vượt quá giới hạn 4 MB") {
 		return
 	}
 	if strings.TrimSpace(body.ProjectID) == "" || len(body.Schedules) == 0 {
@@ -377,8 +419,7 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, ownerID stri
 		Input          map[string]any `json:"input"`
 		TimeoutSeconds int            `json:"timeoutSeconds"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, http.StatusBadRequest, "Nội dung JSON không hợp lệ")
+	if !decodeJSONBody(w, r, maxCallBodyBytes, &body, "Nội dung yêu cầu gọi đồng bộ vượt quá giới hạn 256 KB") {
 		return
 	}
 	if strings.TrimSpace(body.ProjectID) == "" || strings.TrimSpace(body.Script) == "" {
@@ -624,8 +665,7 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request, ownerI
 		Input        map[string]any    `json:"input"`
 		Trigger      *cron.TriggerSpec `json:"trigger"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, http.StatusBadRequest, "Nội dung JSON không hợp lệ")
+	if !decodeJSONBody(w, r, maxTaskBodyBytes, &body, "Nội dung yêu cầu tạo tác vụ vượt quá giới hạn 256 KB") {
 		return
 	}
 	if strings.TrimSpace(body.ProjectID) == "" || strings.TrimSpace(body.Script) == "" || strings.TrimSpace(body.TaskName) == "" {
@@ -675,11 +715,19 @@ func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request, ownerID s
 		writeErr(w, http.StatusNotFound, "Không tìm thấy task")
 		return
 	}
+	if projectID := strings.TrimSpace(r.URL.Query().Get("projectId")); projectID != "" && sum.ProjectID != projectID {
+		writeErr(w, http.StatusNotFound, "Không tìm thấy task")
+		return
+	}
 	writeJSON(w, http.StatusOK, sum)
 }
 
 func (s *Server) handleDeleteTask(w http.ResponseWriter, r *http.Request, ownerID string) {
-	if !s.Store.DeleteTask(ownerID, r.PathValue("id")) {
+	taskID := r.PathValue("id")
+	if !s.checkTaskProjectScope(w, r, ownerID, taskID) {
+		return
+	}
+	if !s.Store.DeleteTask(ownerID, taskID) {
 		writeErr(w, http.StatusNotFound, "Không tìm thấy task")
 		return
 	}
@@ -687,7 +735,11 @@ func (s *Server) handleDeleteTask(w http.ResponseWriter, r *http.Request, ownerI
 }
 
 func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request, ownerID string) {
-	sum, ok := s.Store.CancelTask(ownerID, r.PathValue("id"))
+	taskID := r.PathValue("id")
+	if !s.checkTaskProjectScope(w, r, ownerID, taskID) {
+		return
+	}
+	sum, ok := s.Store.CancelTask(ownerID, taskID)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "Không tìm thấy task")
 		return
@@ -696,7 +748,11 @@ func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request, ownerI
 }
 
 func (s *Server) handleRestartTask(w http.ResponseWriter, r *http.Request, ownerID string) {
-	sum, err := s.Store.RestartTask(ownerID, r.PathValue("id"))
+	taskID := r.PathValue("id")
+	if !s.checkTaskProjectScope(w, r, ownerID, taskID) {
+		return
+	}
+	sum, err := s.Store.RestartTask(ownerID, taskID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, http.StatusNotFound, "Không tìm thấy task")
@@ -709,7 +765,11 @@ func (s *Server) handleRestartTask(w http.ResponseWriter, r *http.Request, owner
 }
 
 func (s *Server) handleEnableTask(w http.ResponseWriter, r *http.Request, ownerID string) {
-	sum, ok := s.Store.SetTaskEnabled(ownerID, r.PathValue("id"), true)
+	taskID := r.PathValue("id")
+	if !s.checkTaskProjectScope(w, r, ownerID, taskID) {
+		return
+	}
+	sum, ok := s.Store.SetTaskEnabled(ownerID, taskID, true)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "Không tìm thấy task")
 		return
@@ -718,7 +778,11 @@ func (s *Server) handleEnableTask(w http.ResponseWriter, r *http.Request, ownerI
 }
 
 func (s *Server) handleDisableTask(w http.ResponseWriter, r *http.Request, ownerID string) {
-	sum, ok := s.Store.SetTaskEnabled(ownerID, r.PathValue("id"), false)
+	taskID := r.PathValue("id")
+	if !s.checkTaskProjectScope(w, r, ownerID, taskID) {
+		return
+	}
+	sum, ok := s.Store.SetTaskEnabled(ownerID, taskID, false)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "Không tìm thấy task")
 		return
@@ -727,7 +791,11 @@ func (s *Server) handleDisableTask(w http.ResponseWriter, r *http.Request, owner
 }
 
 func (s *Server) handleTaskRuns(w http.ResponseWriter, r *http.Request, ownerID string) {
-	runs, ok := s.Store.GetTaskRuns(ownerID, r.PathValue("id"))
+	taskID := r.PathValue("id")
+	if !s.checkTaskProjectScope(w, r, ownerID, taskID) {
+		return
+	}
+	runs, ok := s.Store.GetTaskRuns(ownerID, taskID)
 	if !ok {
 		writeErr(w, http.StatusNotFound, "Không tìm thấy task")
 		return
@@ -765,8 +833,7 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request, ownerID s
 		Input         map[string]any    `json:"input"`
 		Trigger       *cron.TriggerSpec `json:"trigger"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeErr(w, http.StatusBadRequest, "Nội dung JSON không hợp lệ")
+	if !decodeJSONBody(w, r, maxExecuteBodyBytes, &body, "Nội dung yêu cầu thực thi vượt quá giới hạn 256 KB") {
 		return
 	}
 	if strings.TrimSpace(body.ProjectID) == "" || strings.TrimSpace(body.Script) == "" {

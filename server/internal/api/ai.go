@@ -36,6 +36,7 @@ func (s *Server) handleAIAsk(w http.ResponseWriter, r *http.Request, ownerID str
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxAIRequestBytes)
 	var body struct {
+		ProjectID string `json:"projectId"`
 		Prompt    string `json:"prompt"`
 		System    string `json:"system"`
 		MaxTokens int    `json:"maxTokens"`

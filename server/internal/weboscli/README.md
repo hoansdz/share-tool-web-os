@@ -10,7 +10,8 @@ Gói này cài đặt cây lệnh dòng lệnh của công cụ `webos` và cầ
 ## Cách hoạt động
 
 - Hỗ trợ cờ toàn cục `--json` ở bất kỳ vị trí nào trong đối số để xuất JSON ra `stdout`.
-- Các nhóm lệnh chính: `help`, `version`, `whoami`, `system`, `project`, `compile`, `app`, `schedule`, `sdk`/`docs`, `agent`, `preview`, `open`, `studio`, `run`, `install`, `notify`, `clipboard`, `window`, `settings`, `cloud`, `logs`, `completion`.
+- Các nhóm lệnh chính: `help`, `version`, `whoami`, `system`, `project`, `compile`, `publish`, `app`, `schedule`, `sdk`/`docs`, `agent`, `preview`, `open`, `studio`, `run`, `install`, `notify`, `clipboard`, `window`, `settings`, `cloud`, `logs`, `completion`.
+- `webos publish [path] [--dry-run]` và `webos app publish [path] [--dry-run]`: gửi yêu cầu `POST /api/apps/publish` chỉ kèm đường dẫn POSIX và cờ kiểm tra thử (mặc định `.`), không đọc hay tải mã nguồn gốc lên từ máy khách; trả mã thoát khác `0` khi máy chủ phản hồi lỗi từ HTTP `400` trở lên.
 - Phiên bản hiện tại (`Version`): `1.0.0`.
 
 ## Hợp đồng và giới hạn

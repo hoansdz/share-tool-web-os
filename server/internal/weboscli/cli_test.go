@@ -82,3 +82,53 @@ func TestCompileForwardsToGateway(t *testing.T) {
 		t.Fatalf("unexpected output: %s", out.String())
 	}
 }
+
+func TestPublishDryRunAndAppPublish(t *testing.T) {
+	var gotMethod, gotPath, gotAuth string
+	var gotBody map[string]any
+	statusCode := http.StatusOK
+	respBody := `{"ok":true,"dryRun":true}`
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		gotBody = nil
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.WriteHeader(statusCode)
+		_, _ = w.Write([]byte(respBody))
+	}))
+	defer ts.Close()
+
+	cfg := DefaultConfig()
+	cfg.APIBaseURL = ts.URL
+	cfg.SessionToken = "test-token"
+
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"publish", "Apps/demo", "--dry-run", "--json"}, cfg, &out, &errBuf); code != 0 {
+		t.Fatalf("expected exit 0, got %d (stderr=%s)", code, errBuf.String())
+	}
+	if gotMethod != http.MethodPost || gotPath != "/api/apps/publish" {
+		t.Fatalf("unexpected request: %s %s", gotMethod, gotPath)
+	}
+	if gotAuth != "Bearer test-token" {
+		t.Fatalf("expected Bearer auth header, got %q", gotAuth)
+	}
+	if len(gotBody) != 2 || gotBody["path"] != "Apps/demo" || gotBody["dryRun"] != true {
+		t.Fatalf("unexpected publish payload: %#v", gotBody)
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	statusCode = http.StatusUnprocessableEntity
+	respBody = `{"ok":false,"error":"build failed"}`
+	if code := Run([]string{"app", "publish", "Apps/demo"}, cfg, &out, &errBuf); code == 0 {
+		t.Fatalf("expected non-zero exit code on 422, got 0")
+	}
+	if gotMethod != http.MethodPost || gotPath != "/api/apps/publish" {
+		t.Fatalf("unexpected request: %s %s", gotMethod, gotPath)
+	}
+	if len(gotBody) != 2 || gotBody["path"] != "Apps/demo" || gotBody["dryRun"] != false {
+		t.Fatalf("unexpected app publish payload: %#v", gotBody)
+	}
+}

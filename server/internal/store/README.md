@@ -25,7 +25,7 @@ Gói này cung cấp giao diện `Store` với hai bản cài đặt `MemoryStor
 
 ## Hợp đồng và giới hạn
 
-- `ValidateSchemaPayload` chấp nhận `null` cho trường bắt buộc nếu kiểu cho phép `null`.
+- `ValidateSchemaPayload` xác thực đệ quy JSON Schema (`required`, `properties`, `additionalProperties: false`, `array`/`items`/`minItems`/`maxItems`, `minLength`/`maxLength`, `minimum`/`maximum`, `enum`, kiểu `nullable` và `boolean`/`integer`/`number`/`string`), chấp nhận `null` cho trường bắt buộc nếu kiểu cho phép `null`, và trả lỗi `ErrInvalidInput` kèm đường dẫn đầy đủ.
 - `ApplySchemaDefaults` trả bản sao đã điền `default` (kể cả trong object và mảng lồng nhau) và không sửa payload gốc.
 - `PostgresStore` yêu cầu chạy migration trong [`server/migrations/`](../../migrations/README.md).
 

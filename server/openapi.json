@@ -108,8 +108,61 @@
           "409": {
             "description": "Xung đột trạng thái hoặc vượt giới hạn maxTasks/maxConcurrent"
           },
+          "413": {
+            "description": "Nội dung yêu cầu vượt quá giới hạn 256 KB"
+          },
           "507": {
             "description": "Vượt quá dung lượng lưu trữ kết quả (100 MB)"
+          }
+        }
+      }
+    },
+    "/v1/call": {
+      "post": {
+        "operationId": "callSchedule",
+        "summary": "Thực thi Schedule đồng bộ theo kiểu yêu cầu/phản hồi (chờ tối đa 60 giây)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["projectId", "script"],
+                "properties": {
+                  "projectId": { "type": "string" },
+                  "deploymentId": { "type": "string" },
+                  "script": { "type": "string" },
+                  "input": { "type": "object", "additionalProperties": true },
+                  "timeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 60 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Lượt chạy hoàn tất và trả về kết quả"
+          },
+          "400": {
+            "description": "Yêu cầu không hợp lệ"
+          },
+          "401": {
+            "description": "Chưa xác thực hoặc token không hợp lệ"
+          },
+          "404": {
+            "description": "Không tìm thấy Schedule hoặc bản triển khai"
+          },
+          "409": {
+            "description": "Xung đột trạng thái hoặc vượt giới hạn thực thi"
+          },
+          "413": {
+            "description": "Nội dung yêu cầu vượt quá giới hạn 256 KB"
+          },
+          "422": {
+            "description": "Lượt chạy thất bại, bị hủy hoặc quá hạn"
+          },
+          "504": {
+            "description": "Yêu cầu vượt quá thời gian chờ"
           }
         }
       }
@@ -121,6 +174,80 @@
         "responses": {
           "200": {
             "description": "Thông tin dung lượng đã dùng và hạn mức (mặc định 100 MB)"
+          }
+        }
+      }
+    },
+    "/v1/metrics": {
+      "get": {
+        "operationId": "getMetrics",
+        "summary": "Lấy chỉ số vận hành theo thời gian thực của máy chủ điều phối",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" },
+            "description": "Lọc chỉ số tác vụ và cache theo mã dự án"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Chỉ số worker, tác vụ, cache, tệp tạm và giới hạn tài nguyên"
+          },
+          "401": {
+            "description": "Chưa xác thực hoặc token không hợp lệ"
+          }
+        }
+      }
+    },
+    "/v1/metrics/scripts": {
+      "get": {
+        "operationId": "getScriptMetrics",
+        "summary": "Lấy thống kê thực thi theo từng Schedule",
+        "parameters": [
+          {
+            "name": "script",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" },
+            "description": "Lọc theo tên Schedule"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Báo cáo tổng hợp hiệu năng các Schedule"
+          },
+          "401": {
+            "description": "Chưa xác thực hoặc token không hợp lệ"
+          }
+        }
+      }
+    },
+    "/v1/system/resources": {
+      "get": {
+        "operationId": "getSystemResources",
+        "summary": "Lấy trạng thái tài nguyên bộ nhớ container và mức worker cho phép",
+        "responses": {
+          "200": {
+            "description": "Thông tin tài nguyên hệ thống hiện tại"
+          },
+          "401": {
+            "description": "Chưa xác thực hoặc token không hợp lệ"
+          }
+        }
+      }
+    },
+    "/v1/scheduler/wake": {
+      "post": {
+        "operationId": "wakeScheduler",
+        "summary": "Kích hoạt một chu kỳ quét lịch đến hạn, khôi phục lease và thử lại",
+        "responses": {
+          "200": {
+            "description": "Số lượng tác vụ và lượt chạy đã được xử lý"
+          },
+          "401": {
+            "description": "Chưa xác thực hoặc token không hợp lệ"
           }
         }
       }
@@ -196,6 +323,16 @@
                 }
               }
             }
+          },
+          "413": {
+            "description": "Nội dung bản triển khai vượt quá giới hạn 4 MB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -236,6 +373,119 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/v1/deployments/{id}": {
+      "get": {
+        "operationId": "getDeployment",
+        "summary": "Lấy chi tiết bản triển khai và danh sách Schedule bên trong",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Thông tin bản triển khai kèm scripts và scriptDetails"
+          },
+          "401": {
+            "description": "Chưa xác thực hoặc token không hợp lệ"
+          },
+          "404": {
+            "description": "Không tìm thấy deployment"
+          }
+        }
+      }
+    },
+    "/v1/cache": {
+      "get": {
+        "operationId": "listCache",
+        "summary": "Liệt kê các khóa cache thuộc dự án",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Danh sách mục cache trong phạm vi (ownerId, projectId)"
+          },
+          "400": {
+            "description": "Thiếu projectId"
+          },
+          "401": {
+            "description": "Chưa xác thực hoặc token không hợp lệ"
+          },
+          "503": {
+            "description": "Dịch vụ cache chưa sẵn sàng"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteCache",
+        "summary": "Xóa một khóa hoặc toàn bộ cache của dự án",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "key",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kết quả xóa cache"
+          },
+          "400": {
+            "description": "Thiếu projectId"
+          },
+          "401": {
+            "description": "Chưa xác thực hoặc token không hợp lệ"
+          },
+          "503": {
+            "description": "Dịch vụ cache chưa sẵn sàng"
+          }
+        }
+      }
+    },
+    "/v1/cache/usage": {
+      "get": {
+        "operationId": "getCacheUsage",
+        "summary": "Lấy dung lượng cache đang sử dụng và hạn mức của dự án",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dung lượng cache đã dùng và hạn mức"
+          },
+          "400": {
+            "description": "Thiếu projectId"
+          },
+          "401": {
+            "description": "Chưa xác thực hoặc token không hợp lệ"
+          },
+          "503": {
+            "description": "Dịch vụ cache chưa sẵn sàng"
           }
         }
       }
@@ -363,6 +613,16 @@
                 }
               }
             }
+          },
+          "413": {
+            "description": "Nội dung yêu cầu tạo tác vụ vượt quá giới hạn 256 KB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -453,6 +713,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Nếu truyền vào, bắt buộc tác vụ phải thuộc đúng projectId này"
           }
         ],
         "responses": {
@@ -516,6 +785,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Nếu truyền vào, bắt buộc tác vụ phải thuộc đúng projectId này"
           }
         ],
         "responses": {
@@ -567,6 +845,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Nếu truyền vào, bắt buộc tác vụ phải thuộc đúng projectId này"
           }
         ],
         "responses": {
@@ -615,6 +902,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Nếu truyền vào, bắt buộc tác vụ phải thuộc đúng projectId này"
           }
         ],
         "responses": {
@@ -673,6 +969,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Nếu truyền vào, bắt buộc tác vụ phải thuộc đúng projectId này"
           }
         ],
         "responses": {
@@ -721,6 +1026,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Nếu truyền vào, bắt buộc tác vụ phải thuộc đúng projectId này"
           }
         ],
         "responses": {
@@ -769,6 +1083,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Nếu truyền vào, bắt buộc tác vụ phải thuộc đúng projectId này"
           }
         ],
         "responses": {
@@ -804,6 +1127,28 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/v1/runs/tree": {
+      "get": {
+        "operationId": "getRunTree",
+        "summary": "Lấy cây phân cấp các lượt chạy cha/con",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Danh sách lượt chạy theo cấu trúc cây"
+          },
+          "401": {
+            "description": "Chưa xác thực hoặc token không hợp lệ"
           }
         }
       }
@@ -852,6 +1197,28 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/v1/runs/{id}/cancel-tree": {
+      "post": {
+        "operationId": "cancelRunTree",
+        "summary": "Hủy một lượt chạy cùng toàn bộ các lượt chạy con của nó",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Số lượng lượt chạy đã được hủy"
+          },
+          "401": {
+            "description": "Chưa xác thực hoặc token không hợp lệ"
           }
         }
       }
@@ -998,6 +1365,7 @@
                 "type": "object",
                 "required": ["prompt"],
                 "properties": {
+                  "projectId": { "type": "string" },
                   "prompt": { "type": "string" },
                   "system": { "type": "string" },
                   "maxTokens": { "type": "integer", "minimum": 0 },

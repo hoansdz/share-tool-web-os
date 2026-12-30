@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -196,5 +197,126 @@ func TestClaimLeaseRecoveryAndCron(t *testing.T) {
 	next := cron.ComputeNextCronRun("0 8 * * *", "Asia/Ho_Chi_Minh", base)
 	if next == nil || next.Format(time.RFC3339) != "2026-01-01T01:00:00Z" {
 		t.Fatalf("expected 2026-01-01T01:00:00Z, got %v", next)
+	}
+}
+
+func TestRequestBodySizeLimits(t *testing.T) {
+	srv := NewServer(store.NewMemoryStore(), map[string]string{"tok-limit": "owner-limit"})
+	oversized := strings.Repeat("a", 256*1024+1024)
+
+	res := doReq(srv, http.MethodPost, "/v1/execute", "tok-limit", map[string]any{
+		"projectId": "proj-limit",
+		"script":    "job",
+		"input":     map[string]any{"blob": oversized},
+	})
+	if res.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 on oversized /v1/execute, got %d: %s", res.Code, res.Body.String())
+	}
+
+	res = doReq(srv, http.MethodPost, "/v1/tasks", "tok-limit", map[string]any{
+		"projectId": "proj-limit",
+		"script":    "job",
+		"taskName":  "big-task",
+		"input":     map[string]any{"blob": oversized},
+	})
+	if res.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 on oversized /v1/tasks, got %d: %s", res.Code, res.Body.String())
+	}
+
+	res = doReq(srv, http.MethodPost, "/v1/call", "tok-limit", map[string]any{
+		"projectId": "proj-limit",
+		"script":    "job",
+		"input":     map[string]any{"blob": oversized},
+	})
+	if res.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 on oversized /v1/call, got %d: %s", res.Code, res.Body.String())
+	}
+
+	oversizedDep := strings.Repeat("x", 4*1024*1024+1024)
+	res = doReq(srv, http.MethodPost, "/v1/deployments", "tok-limit", map[string]any{
+		"projectId": "proj-limit",
+		"schedules": []map[string]any{{"name": "big", "source": oversizedDep}},
+	})
+	if res.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 on oversized /v1/deployments, got %d: %s", res.Code, res.Body.String())
+	}
+}
+
+func TestTaskProjectIDScoping(t *testing.T) {
+	srv := NewServer(store.NewMemoryStore(), map[string]string{"tok-scope": "owner-scope"})
+
+	depBody := map[string]any{
+		"projectId": "app-a",
+		"schedules": []map[string]any{
+			{"name": "job", "source": "val x = 1"},
+		},
+	}
+	if res := doReq(srv, http.MethodPost, "/v1/deployments", "tok-scope", depBody); res.Code != http.StatusCreated {
+		t.Fatalf("deployment failed: %d %s", res.Code, res.Body.String())
+	}
+
+	res := doReq(srv, http.MethodPost, "/v1/tasks", "tok-scope", map[string]any{
+		"projectId": "app-a",
+		"script":    "job",
+		"taskName":  "task-a",
+	})
+	if res.Code != http.StatusCreated {
+		t.Fatalf("create task failed: %d %s", res.Code, res.Body.String())
+	}
+	var created store.TaskSummary
+	if err := json.Unmarshal(res.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode task failed: %v", err)
+	}
+
+	// Mismatched projectId must return 404 on every task endpoint without mutating state
+	mismatchCases := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/v1/tasks/" + created.ID + "?projectId=app-b"},
+		{http.MethodGet, "/v1/tasks/" + created.ID + "/runs?projectId=app-b"},
+		{http.MethodPost, "/v1/tasks/" + created.ID + "/disable?projectId=app-b"},
+		{http.MethodPost, "/v1/tasks/" + created.ID + "/enable?projectId=app-b"},
+		{http.MethodPost, "/v1/tasks/" + created.ID + "/cancel?projectId=app-b"},
+		{http.MethodPost, "/v1/tasks/" + created.ID + "/restart?projectId=app-b"},
+		{http.MethodDelete, "/v1/tasks/" + created.ID + "?projectId=app-b"},
+	}
+	for _, tc := range mismatchCases {
+		r := doReq(srv, tc.method, tc.path, "tok-scope", nil)
+		if r.Code != http.StatusNotFound {
+			t.Fatalf("%s %s: expected 404 on projectId mismatch, got %d: %s", tc.method, tc.path, r.Code, r.Body.String())
+		}
+	}
+
+	// Confirm task was neither deleted nor disabled by mismatched requests
+	res = doReq(srv, http.MethodGet, "/v1/tasks/"+created.ID+"?projectId=app-a", "tok-scope", nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected 200 with matching projectId, got %d: %s", res.Code, res.Body.String())
+	}
+	var verified store.TaskSummary
+	if err := json.Unmarshal(res.Body.Bytes(), &verified); err != nil {
+		t.Fatalf("decode verified task failed: %v", err)
+	}
+	if !verified.Enabled {
+		t.Fatalf("expected task to remain enabled after mismatched disable request")
+	}
+
+	// Matching projectId succeeds across operations
+	matchCases := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/v1/tasks/" + created.ID + "/runs?projectId=app-a"},
+		{http.MethodPost, "/v1/tasks/" + created.ID + "/disable?projectId=app-a"},
+		{http.MethodPost, "/v1/tasks/" + created.ID + "/enable?projectId=app-a"},
+		{http.MethodPost, "/v1/tasks/" + created.ID + "/cancel?projectId=app-a"},
+		{http.MethodPost, "/v1/tasks/" + created.ID + "/restart?projectId=app-a"},
+		{http.MethodDelete, "/v1/tasks/" + created.ID + "?projectId=app-a"},
+	}
+	for _, tc := range matchCases {
+		r := doReq(srv, tc.method, tc.path, "tok-scope", nil)
+		if r.Code != http.StatusOK {
+			t.Fatalf("%s %s: expected 200 with matching projectId, got %d: %s", tc.method, tc.path, r.Code, r.Body.String())
+		}
 	}
 }
