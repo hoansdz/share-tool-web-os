@@ -308,6 +308,7 @@ function formatHelp(): string {
     "  atl build [appId|path] [--deploy]  Kiểm tra, nén gọn, xuất gói (thêm --deploy để đẩy schedule/)",
     "  atl bundle [appId|path]  Xuất gói dự án nguyên bản (không nén)",
     "  atl deploy [appId|path]  Triển khai các tác vụ schedule/ lên dịch vụ lập lịch",
+    "  atl publish [appId|path] [--dry-run]  Kiểm thử, đóng gói và phát hành lên App Store",
     "  atl run [appId]          Mở và chạy ứng dụng",
     "  atl version              Xem thông tin Autolang CLI cục bộ",
     "",
@@ -361,6 +362,7 @@ async function runAtl(args: string[], ctx: LocalShellContext): Promise<LocalComm
         "  build [appId|path] [--deploy]  Kiểm tra, làm gọn, xuất gói (thêm --deploy để đẩy schedule/)",
         "  bundle [appId|path]  Xuất gói <appId>.webos-project.json nguyên bản",
         "  deploy [appId|path]  Triển khai schedule/ lên dịch vụ lập lịch",
+        "  publish [appId|path] [--dry-run]  Kiểm thử, đóng gói sạch và phát hành lên App Store",
         "  run [appId]          Mở ứng dụng",
         "  version              Phiên bản công cụ atl",
       ].join("\n"),
@@ -390,12 +392,13 @@ async function runAtl(args: string[], ctx: LocalShellContext): Promise<LocalComm
     return { output: `Đã mở ứng dụng: ${appId}` };
   }
 
-  if (sub === "check" || sub === "build" || sub === "bundle" || sub === "deploy") {
+  if (sub === "check" || sub === "build" || sub === "bundle" || sub === "deploy" || sub === "publish") {
     const rest = args.slice(1);
     const flags = new Set(rest.filter((a) => a.startsWith("-")));
     const positionals = rest.filter((a) => !a.startsWith("-"));
     const targetArg = positionals[0];
     const shouldDeployAfterBuild = sub === "build" && (flags.has("--deploy") || flags.has("-d"));
+    const dryRun = sub === "publish" && flags.has("--dry-run");
 
     const appId = await resolveProjectIdFromArg(ctx.cwd, targetArg);
     if (!appId) {
@@ -409,6 +412,64 @@ async function runAtl(args: string[], ctx: LocalShellContext): Promise<LocalComm
     const rawManifest = files["manifest.json"];
     if (!rawManifest) return { output: `Dự án ${appId} thiếu manifest.json.`, error: true };
     const manifest = parseManifest(JSON.parse(rawManifest), appId);
+
+    if (sub === "publish") {
+      const response = await fetch("/api/apps/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ files, dryRun }),
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        stage?: string;
+        error?: string;
+        dryRun?: boolean;
+        id?: string;
+        version?: string;
+        fileName?: string;
+        sha256?: string;
+        rawBytes?: number;
+        compactBytes?: number;
+        savedBytes?: number;
+        excludedPaths?: string[];
+        tests?: Array<{ file: string; name?: string; ok: boolean; error?: string; failedStep?: number }>;
+        diagnostics?: Array<{ file?: string; line?: number; column?: number; severity?: string; message?: string }>;
+        releasePath?: string;
+      } | null;
+
+      if (!response.ok || !payload?.ok) {
+        const lines = [
+          `Phát hành thất bại (${payload?.stage ?? `HTTP ${response.status}`}): ${payload?.error ?? "Không thể hoàn tất phát hành."}`,
+        ];
+        for (const t of payload?.tests ?? []) {
+          lines.push(`  [${t.ok ? "ĐẠT" : "LỖI"}] ${t.name ?? t.file}${t.error ? ` — ${t.error}` : ""}`);
+        }
+        for (const d of payload?.diagnostics ?? []) {
+          lines.push(`  [${d.severity ?? "error"}] ${d.file ?? ""}${d.line ? `:${d.line}:${d.column ?? 1}` : ""} ${d.message ?? ""}`);
+        }
+        return { output: lines.join("\n"), error: true };
+      }
+
+      const lines = [
+        `${payload.dryRun ? "Kiểm duyệt phát hành đạt (dry-run)" : "Đã phát hành lên App Store"}: ${payload.id ?? appId} v${payload.version ?? manifest.version}`,
+        `  Tệp xuất ra:  ${payload.fileName ?? `${appId}.webos-project.json`}`,
+        `  Dung lượng:   ${formatBytes(payload.rawBytes ?? 0)} -> ${formatBytes(payload.compactBytes ?? 0)} (tiết kiệm ${payload.savedBytes ?? 0} B)`,
+        `  Đã loại bỏ:   ${(payload.excludedPaths ?? []).length} tệp nội bộ/kiểm thử`,
+        `  Mã băm:       ${payload.sha256 ?? ""}`,
+      ];
+      if ((payload.tests ?? []).length > 0) {
+        lines.push(`  Kiểm thử:     ${payload.tests?.length ?? 0} kịch bản đạt`);
+        for (const t of payload.tests ?? []) {
+          lines.push(`    [ĐẠT] ${t.name ?? t.file}`);
+        }
+      } else {
+        lines.push("  Kiểm thử:     Không khai báo manifest.tests");
+      }
+      if (payload.releasePath) {
+        lines.push(`  Bản phát hành: ${payload.releasePath}`);
+      }
+      return { output: lines.join("\n") };
+    }
 
     if (sub === "bundle") {
       const res = serializeProjectBundle({ manifest, files });

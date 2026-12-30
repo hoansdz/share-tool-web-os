@@ -23,7 +23,8 @@
 
 ## Cách hoạt động
 
-- **Chế độ cục bộ (mặc định):** chạy trực tiếp trên trình duyệt, thao tác thẳng trên `osFs` và hỗ trợ nhóm lệnh `atl` (`build`, `check`, `bundle`, `deploy`, `list`, `run`, `version`).
+- **Chế độ cục bộ (mặc định):** chạy trực tiếp trên trình duyệt, thao tác thẳng trên `osFs` và hỗ trợ nhóm lệnh `atl` (`build`, `check`, `bundle`, `deploy`, `publish`, `list`, `run`, `version`).
+- Lệnh `atl publish [appId|path] [--dry-run]` đọc tệp dự án từ `~/Apps/<appId>`, gửi tới `POST /api/apps/publish` để kiểm tra tĩnh, biên dịch, chạy thử giao diện, chạy các kịch bản trong `manifest.tests`, đóng gói sạch và lưu phiên bản bất biến lên App Store (dùng `--dry-run` để kiểm duyệt mà chưa ghi bản phát hành).
 - **Chế độ Cloud:** dùng lệnh `terminal --cloud` (hoặc `cloud`, hay mở tác vụ AGY từ App Studio) để chuyển sang xterm.js; xem trạng thái bằng `terminal --status` hoặc quay về bằng nút **Về Local**.
 - Trong Local Terminal: nối lệnh bằng `&&` hoặc `;`; dấu nháy giữ nguyên ký tự đặc biệt; `|`, `||`, `&` bị từ chối trước khi chạy; `*` và `?` ngoài nháy được thay bằng tên khớp ở `ls`, `cat`, `wc`, `rm`, `cp`, `mv`, `grep` (chỉ phần tên cuối); `rm -r` từ chối khi mẫu bao trùm toàn bộ `~`; `cp`/`mv` nhận nhiều nguồn khi đích là thư mục và không ghi đè tệp có sẵn; `atl list` nêu lý do với manifest hỏng.
 - Trong đồng bộ workspace: tệp không đọc được bị bỏ qua, thư mục không liệt kê được sẽ dừng lượt đồng bộ (cả hai không bao giờ coi là đã xóa); tệp trên máy được kiểm lại ngay trước khi ghi đè hoặc xóa.

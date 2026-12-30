@@ -1,6 +1,7 @@
 import { listBuiltInApps, nativeManifest } from "@/apps/registry";
 import { editorAliases, editorAppId } from "@/lib/editor-links";
 import { inspect, inspectorTools, testSteps } from "./inspector";
+import { stepsSchema } from "./scenario";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, readdirSync, readFileSync, lstatSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
@@ -831,6 +832,75 @@ async function handleToolCall(
         if (!test.ok) return formatToolResult({...test, stage:"test"}, true);
         testTrace = test.trace;
       }
+
+      let declaredTests: string[] = manifest.tests ? [...manifest.tests] : [];
+      if (declaredTests.length === 0 && cleanFiles["manifest.json"]) {
+        try {
+          const parsedExtraManifest = parseManifest(JSON.parse(cleanFiles["manifest.json"]));
+          if (parsedExtraManifest.tests) declaredTests = [...parsedExtraManifest.tests];
+        } catch {
+          /* ignore invalid extra manifest */
+        }
+      }
+      if (declaredTests.length > 0) {
+        const declaredResults = [];
+        for (const testPath of declaredTests) {
+          const rawTest = cleanFiles[testPath];
+          if (rawTest === undefined) {
+            declaredResults.push({ file: testPath, ok: false, error: `Không tìm thấy tệp kiểm thử "${testPath}".` });
+            continue;
+          }
+          let parsedJson: unknown;
+          try {
+            parsedJson = JSON.parse(rawTest);
+          } catch {
+            declaredResults.push({ file: testPath, ok: false, error: `Tệp kiểm thử "${testPath}" không phải JSON hợp lệ.` });
+            continue;
+          }
+          const testRecord = parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)
+            ? (parsedJson as { name?: unknown; launchPath?: unknown; seedFiles?: unknown; steps?: unknown })
+            : null;
+          const parsedSteps = stepsSchema.safeParse(testRecord?.steps);
+          if (!parsedSteps.success) {
+            declaredResults.push({ file: testPath, ok: false, error: `Cấu trúc kiểm thử không hợp lệ trong "${testPath}".` });
+            continue;
+          }
+          const hasAssert = parsedSteps.data.some((s) => s.action === "assert_ui" || s.action === "assert_file");
+          if (!hasAssert) {
+            declaredResults.push({ file: testPath, ok: false, error: `Tệp kiểm thử "${testPath}" phải có ít nhất một assert_ui hoặc assert_file.` });
+            continue;
+          }
+          const seedFiles =
+            testRecord?.seedFiles && typeof testRecord.seedFiles === "object" && !Array.isArray(testRecord.seedFiles)
+              ? (testRecord.seedFiles as Record<string, string>)
+              : {};
+          const testRes = await inspect("run_app_tests", { steps: parsedSteps.data }, {
+            manifest,
+            files: cleanFiles,
+            seedFiles,
+            launchPath: typeof testRecord?.launchPath === "string" ? testRecord.launchPath : undefined,
+          });
+          declaredResults.push({
+            file: testPath,
+            name: typeof testRecord?.name === "string" ? testRecord.name : testPath,
+            ok: Boolean(testRes.ok),
+            ...(testRes.error ? { error: String(testRes.error) } : {}),
+            ...(typeof testRes.failedStep === "number" ? { failedStep: testRes.failedStep } : {}),
+          });
+        }
+        if (declaredResults.some((item) => !item.ok)) {
+          return formatToolResult(
+            {
+              ok: false,
+              stage: "test",
+              error: "Kiểm thử khai báo trong manifest.tests thất bại.",
+              tests: declaredResults,
+            },
+            true,
+          );
+        }
+      }
+
       installPackage(appDir, manifestText, cleanFiles, overwrite, args.expectedRevision);
       const filesWritten = ["manifest.json", ...Object.keys(cleanFiles)];
 

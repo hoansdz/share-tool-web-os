@@ -3,16 +3,22 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Download, History, Package, RefreshCw, RotateCcw, Search, Share2, Trash2 } from "lucide-react";
 import {
+  compareVersions,
+  computeFilesHash,
   detectPublicBundleUpdates,
+  fetchStoreReleaseBundle,
   listAppRegistryEntries,
   listLocalAppSnapshots,
   listPublicBundleIds,
+  listStoreReleases,
   rollbackLocalApp,
   updateAppFromPublicBundle,
+  updateAppFromStoreRelease,
   updateAppFromTemplate,
   type AppRegistryEntry,
   type AppVersionSnapshot,
   type PublicBundleDiff,
+  type StoreReleaseEntry,
 } from "@/apps/app-registry";
 import { resolveAppVisual } from "@/apps/app-visual";
 import { isBuiltInDefaultApp, loadManifest } from "@/apps/registry";
@@ -39,6 +45,7 @@ export function StoreAppView() {
   const [installed, setInstalled] = useState<Set<string>>(new Set());
   const [installsLoaded, setInstallsLoaded] = useState(false);
   const [registryById, setRegistryById] = useState<Record<string, AppRegistryEntry>>({});
+  const [storeReleases, setStoreReleases] = useState<StoreReleaseEntry[]>([]);
   const [publicUpdates, setPublicUpdates] = useState<Record<string, PublicBundleDiff>>({});
   const [confirmUpdateApp, setConfirmUpdateApp] = useState<AppRegistryEntry | null>(null);
   const [historyApp, setHistoryApp] = useState<AppRegistryEntry | null>(null);
@@ -56,10 +63,12 @@ export function StoreAppView() {
       listInstalls().catch(() => []),
       listAppRegistryEntries().catch(() => []),
       detectPublicBundleUpdates().catch(() => []),
-    ]).then(([records, entries, updates]) => {
+      listStoreReleases().catch(() => []),
+    ]).then(([records, entries, updates, releases]) => {
       setInstalled(new Set(records.map((record) => record.appId)));
       setRegistryById(Object.fromEntries(entries.map((entry) => [entry.id, entry])));
       setPublicUpdates(Object.fromEntries(updates.map((item) => [item.appId, item])));
+      setStoreReleases(releases);
       setInstallsLoaded(true);
     });
   };
@@ -67,9 +76,16 @@ export function StoreAppView() {
   const handlePublicUpdate = async (diff: PublicBundleDiff) => {
     setBusy(diff.appId);
     try {
-      const res = await updateAppFromPublicBundle(diff.appId, { closeWindows: closeAllAppWindows });
+      const res =
+        diff.source === "store-release"
+          ? await updateAppFromStoreRelease(diff.appId, {
+              version: diff.remoteVersion,
+              closeWindows: closeAllAppWindows,
+            })
+          : await updateAppFromPublicBundle(diff.appId, { closeWindows: closeAllAppWindows });
       if (res.ok) {
-        notifySystem("info", `Đã cập nhật ${diff.name} lên gói mới nhất (đã sao lưu bản cũ).`);
+        const versionLabel = res.manifest?.version ?? diff.remoteVersion;
+        notifySystem("info", `Đã cập nhật ${diff.name} lên v${versionLabel} (đã sao lưu bản cũ).`);
         refreshStore();
       } else {
         notifySystem("error", res.error ?? `Không cập nhật được ${diff.name}.`);
@@ -113,10 +129,48 @@ export function StoreAppView() {
     setSnapshots(await listLocalAppSnapshots(entry.id));
   };
 
+  const storeReleaseById = useMemo(
+    () => new Map(storeReleases.map((item) => [item.id, item])),
+    [storeReleases],
+  );
+
   const apps = useMemo(() => {
     const catalogIds = new Set(STORE_APPS.map((item) => item.id));
+    const releaseIds = new Set(storeReleases.map((item) => item.id));
+
+    const catalogApps: StoreApp[] = STORE_APPS.map((item) => {
+      const release = storeReleaseById.get(item.id);
+      if (!release || compareVersions(release.latestVersion, item.version) <= 0) return item;
+      return { ...item, version: release.latestVersion };
+    });
+
+    const releasedApps: StoreApp[] = storeReleases
+      .filter((release) => !catalogIds.has(release.id) && !isBuiltInDefaultApp(release.id))
+      .map((release) => {
+        const manifest = shellApps[release.id];
+        return {
+          id: release.id,
+          name: release.name || manifest?.name || release.id,
+          author: manifest?.author?.name || "WebOS Store",
+          version: release.latestVersion,
+          tagline: manifest?.description ?? "Ứng dụng đã phát hành trên Kho ứng dụng",
+          category: "utility",
+          ...resolveAppVisual(release.id, manifest),
+          available: true,
+          builtIn: false,
+          supportsMobile: manifest ? manifestSupportsMobile(manifest) : true,
+          badge: "Đã phát hành",
+        };
+      });
+
     const userApps: StoreApp[] = Object.values(shellApps)
-      .filter((manifest) => !catalogIds.has(manifest.id) && !isBuiltInDefaultApp(manifest.id) && manifest.engine !== "native")
+      .filter(
+        (manifest) =>
+          !catalogIds.has(manifest.id) &&
+          !releaseIds.has(manifest.id) &&
+          !isBuiltInDefaultApp(manifest.id) &&
+          manifest.engine !== "native",
+      )
       .map((manifest) => ({
         id: manifest.id,
         name: manifest.name,
@@ -131,7 +185,7 @@ export function StoreAppView() {
         badge: manifest.engine === "autolang" ? "Autolang" : "App Studio",
       }));
 
-    const combined = [...STORE_APPS, ...userApps];
+    const combined = [...catalogApps, ...releasedApps, ...userApps];
     const needle = query.trim().toLowerCase();
     return combined.filter((app) => {
       // Trên điện thoại chỉ hiển thị ứng dụng có khai báo hỗ trợ mobile.
@@ -140,7 +194,7 @@ export function StoreAppView() {
       if (!needle) return true;
       return `${app.name} ${app.tagline} ${app.author}`.toLowerCase().includes(needle);
     });
-  }, [category, mobile, query, shellApps]);
+  }, [category, mobile, query, shellApps, storeReleaseById, storeReleases]);
 
   const install = async (app: StoreApp) => {
     if (!app.available) return;
@@ -150,26 +204,40 @@ export function StoreAppView() {
     }
     setBusy(app.id);
     try {
-      const seeded = await seedStarterApp(app.id, { force: true }).catch(() => null);
-      if (seeded) {
-        useShellStore.getState().registerApp(seeded);
+      const release = storeReleaseById.get(app.id);
+      if (release) {
+        const parsed = await fetchStoreReleaseBundle(app.id, release.latestVersion);
+        if (!parsed.ok) {
+          throw new Error(parsed.error);
+        }
+        const payload = bundleToSavePayload(parsed.bundle);
+        await saveCustomApp(payload.manifest, payload.source, payload.extraFiles, {
+          replace: true,
+          templateHash: computeFilesHash(parsed.bundle.files),
+          source: "store-release",
+        });
       } else {
-        if ((await listPublicBundleIds()).has(app.id)) {
-          const bundleRes = await fetch(`/apps/${app.id}/${app.id}.webos-project.json`, { cache: "no-store" });
-          if (!bundleRes.ok) throw new Error(`Không tải được gói (${bundleRes.status}).`);
-          const parsed = parseProjectBundle(await bundleRes.text());
-          if (!parsed.ok) {
-            throw new Error(parsed.error);
-          }
-          const payload = bundleToSavePayload(parsed.bundle);
-          await saveCustomApp(payload.manifest, payload.source, payload.extraFiles, {
-            replace: true,
-            source: "store-bundle",
-          });
+        const seeded = await seedStarterApp(app.id, { force: true }).catch(() => null);
+        if (seeded) {
+          useShellStore.getState().registerApp(seeded);
         } else {
-          await recordInstall({ appId: app.id, version: app.version, installedAt: Date.now() });
-          const manifest = await loadManifest(app.id).catch(() => null);
-          if (manifest) useShellStore.getState().registerApp(manifest);
+          if ((await listPublicBundleIds()).has(app.id)) {
+            const bundleRes = await fetch(`/apps/${app.id}/${app.id}.webos-project.json`, { cache: "no-store" });
+            if (!bundleRes.ok) throw new Error(`Không tải được gói (${bundleRes.status}).`);
+            const parsed = parseProjectBundle(await bundleRes.text());
+            if (!parsed.ok) {
+              throw new Error(parsed.error);
+            }
+            const payload = bundleToSavePayload(parsed.bundle);
+            await saveCustomApp(payload.manifest, payload.source, payload.extraFiles, {
+              replace: true,
+              source: "store-bundle",
+            });
+          } else {
+            await recordInstall({ appId: app.id, version: app.version, installedAt: Date.now() });
+            const manifest = await loadManifest(app.id).catch(() => null);
+            if (manifest) useShellStore.getState().registerApp(manifest);
+          }
         }
       }
       setInstalled((current) => new Set(current).add(app.id));
@@ -295,7 +363,12 @@ export function StoreAppView() {
                         {app.badge}
                       </span>
                     ) : null}
-                    {regEntry?.updateAvailable ? (
+                    {storeReleaseById.get(app.id) ? (
+                      <span className="shrink-0 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800">
+                        v{storeReleaseById.get(app.id)!.latestVersion}
+                      </span>
+                    ) : null}
+                    {regEntry?.updateAvailable && !publicUpdates[app.id] ? (
                       <span className="shrink-0 rounded-full bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-800">
                         Có bản mới
                       </span>
@@ -305,7 +378,9 @@ export function StoreAppView() {
                         title={`Chênh lệch ${publicUpdates[app.id].byteDiff > 0 ? "+" : ""}${publicUpdates[app.id].byteDiff} B (${publicUpdates[app.id].changedFiles.join(", ")})`}
                         className="shrink-0 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-800"
                       >
-                        Có cập nhật ({publicUpdates[app.id].byteDiff > 0 ? "+" : ""}{publicUpdates[app.id].byteDiff} B)
+                        {publicUpdates[app.id].source === "store-release"
+                          ? `Có bản mới v${publicUpdates[app.id].remoteVersion}`
+                          : `Có cập nhật (${publicUpdates[app.id].byteDiff > 0 ? "+" : ""}${publicUpdates[app.id].byteDiff} B)`}
                       </span>
                     ) : regEntry?.modified ? (
                       <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
