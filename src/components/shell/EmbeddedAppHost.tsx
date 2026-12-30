@@ -1,7 +1,7 @@
 "use client";
 
 import { Component, memo, type ErrorInfo, type ReactNode } from "react";
-import type { UISchema } from "@/runtime/contracts/ui";
+import type { AssetEntry, UISchema } from "@/runtime/contracts/ui";
 import { SchemaRenderer } from "@/components/ui-renderer/SchemaRenderer";
 
 export type PreviewDevicePreset = "desktop" | "tablet" | "mobile";
@@ -51,6 +51,7 @@ export interface EmbeddedAppHostProps {
   instanceId: string;
   schema: UISchema | null;
   allowedOrigins?: readonly string[];
+  assets?: Readonly<Record<string, AssetEntry>>;
   device?: PreviewDevicePreset;
   theme?: PreviewThemeMode;
   zoom?: number;
@@ -72,6 +73,7 @@ export const EmbeddedAppHost = memo(function EmbeddedAppHost({
   instanceId,
   schema,
   allowedOrigins,
+  assets,
   device = "desktop",
   theme = "system",
   zoom = 1,
@@ -108,6 +110,7 @@ export const EmbeddedAppHost = memo(function EmbeddedAppHost({
               instanceId={instanceId}
               schema={schema}
               allowedOrigins={allowedOrigins as string[] | undefined}
+              assets={assets}
             />
           ) : (
             <div className="flex h-full min-h-[200px] items-center justify-center p-4 text-center text-xs text-[var(--os-muted)]">

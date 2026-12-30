@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { autoUpdateApps, computeFilesHash, listLocalAppSnapshots, packageFilesMap, repairIncompleteApp } from "@/apps/app-registry";
+import { autoUpdateApps, computeFilesHash, detectPublicBundleUpdates, listLocalAppSnapshots, packageFilesMap, repairIncompleteApp } from "@/apps/app-registry";
 import { loadCustomApp, removeCustomApp, saveCustomApp } from "@/apps/custom-apps";
 import { buildProjectManifest, PROJECT_TEMPLATES, RELEASED_STARTER_HASHES } from "@/apps/native/studio/templates";
 import { osFs } from "@/lib/os-fs";
@@ -164,4 +164,87 @@ it("replaces a file with a folder of the same name and the other way round", asy
   await save({ "a": "file", "b/x.atl": "x" });
   await save({ "a/y.atl": "y", "b": "file" });
   expect((await loadCustomApp(BUNDLE_APP))!.modules).toEqual({ "a/y.atl": "y", "b": "file" });
+});
+
+it("updates an installed app from a newer published store release", async () => {
+  const releaseVersion = "2.5.0";
+  const releaseEntry = {
+    id: BUNDLE_APP,
+    name: "Uptime Monitor",
+    latestVersion: releaseVersion,
+    sha256: "sha-demo",
+    publishedAt: "2026-12-30T00:00:00.000Z",
+    fileName: `${BUNDLE_APP}.webos-project.json`,
+    rawBytes: 100,
+    compactBytes: 90,
+    savedBytes: 10,
+    excludedPaths: [],
+    testsPassed: 1,
+    versions: [releaseVersion],
+  };
+  const releaseBundle = {
+    format: "webos-project",
+    formatVersion: 1,
+    exportedAt: "2026-12-30T00:00:00.000Z",
+    manifest: { ...bundle.manifest, version: releaseVersion },
+    files: { ...bundle.files, [bundle.manifest.entry]: `${bundle.files[bundle.manifest.entry]}\n// release ${releaseVersion}` },
+  };
+  const releaseHash = computeFilesHash(releaseBundle.files);
+
+  await installBundle("", { version: bundle.manifest.version });
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url === "/api/apps/store-releases") return Response.json({ apps: [releaseEntry] });
+    if (url === `/api/apps/store-releases?id=${BUNDLE_APP}&version=${releaseVersion}`) {
+      return Response.json(releaseBundle);
+    }
+    if (url === "/api/apps/public-bundles") return Response.json([BUNDLE_APP]);
+    if (url === "/apps/bundle-history.json") return Response.json({ [BUNDLE_APP]: history });
+    if (url.endsWith(`${BUNDLE_APP}.webos-project.json`)) return Response.json(bundle);
+    if (url === `/apps/${BUNDLE_APP}/manifest.json`) return Response.json(bundle.manifest);
+    return new Response("", { status: 404 });
+  });
+
+  const diffs = await detectPublicBundleUpdates([BUNDLE_APP]);
+  expect(diffs).toHaveLength(1);
+  expect(diffs[0]).toMatchObject({
+    appId: BUNDLE_APP,
+    remoteVersion: releaseVersion,
+    source: "store-release",
+  });
+
+  expect(await autoUpdateApps()).toMatchObject({ updated: ["Uptime Monitor"], failed: [], skipped: [] });
+  expect((await loadCustomApp(BUNDLE_APP))!.manifest.version).toBe(releaseVersion);
+  expect(await hashOf(BUNDLE_APP)).toBe(releaseHash);
+  expect(await autoUpdateApps()).toEqual({ updated: [], overwritten: [], failed: [], skipped: [] });
+});
+
+it("does not downgrade an installed app from an older published store release", async () => {
+  const olderVersion = "0.0.1";
+  const releaseEntry = {
+    id: BUNDLE_APP,
+    name: "Uptime Monitor",
+    latestVersion: olderVersion,
+    sha256: "sha-old",
+    publishedAt: "2026-12-30T00:00:00.000Z",
+    fileName: `${BUNDLE_APP}.webos-project.json`,
+    rawBytes: 100,
+    compactBytes: 90,
+    savedBytes: 10,
+    excludedPaths: [],
+    testsPassed: 1,
+    versions: [olderVersion],
+  };
+
+  await installBundle("", { version: "99.0.0" });
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url === "/api/apps/store-releases") return Response.json({ apps: [releaseEntry] });
+    if (url === "/api/apps/public-bundles") return Response.json([BUNDLE_APP]);
+    if (url === "/apps/bundle-history.json") return Response.json({ [BUNDLE_APP]: history });
+    if (url.endsWith(`${BUNDLE_APP}.webos-project.json`)) return Response.json(bundle);
+    if (url === `/apps/${BUNDLE_APP}/manifest.json`) return Response.json(bundle.manifest);
+    return new Response("", { status: 404 });
+  });
+
+  expect((await autoUpdateApps()).updated).toEqual([]);
+  expect((await loadCustomApp(BUNDLE_APP))!.manifest.version).toBe("99.0.0");
 });

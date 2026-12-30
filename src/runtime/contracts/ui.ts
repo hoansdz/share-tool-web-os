@@ -496,8 +496,30 @@ const CONTEXT_MENU = z
   .max(16)
   .optional();
 
+export type AssetEntry = { mime: string; data: string };
+
 export function isInlineImage(src: string) {
   return /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[a-z0-9+/]+={0,2}$/i.test(src);
+}
+
+const ASSET_IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|avif)$/i;
+
+export function isAssetImage(src: string): boolean {
+  if (!src.startsWith("asset:")) return false;
+  const relPath = src.slice("asset:".length);
+  if (relPath.length === 0 || relPath.length > 512) return false;
+  if (relPath.startsWith("/") || relPath.endsWith("/")) return false;
+  if (relPath.includes("\\") || relPath.includes("..")) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(relPath)) return false;
+
+  const segments = relPath.split("/");
+  for (const segment of segments) {
+    if (!segment || segment === "." || segment === "..") return false;
+    if (segment.trim() !== segment) return false;
+  }
+  const fileName = segments[segments.length - 1];
+  return ASSET_IMAGE_EXT_RE.test(fileName) && !/^\.(?:png|jpe?g|gif|webp|avif)$/i.test(fileName);
 }
 
 export function imageOrigin(src: string): string | null {
@@ -826,7 +848,10 @@ export const uiNodeSchema: z.ZodType<UINode> = z.lazy(() =>
     z.object({
       type: z.literal("image"),
       id: OPTIONAL_ID,
-      src: z.string().max(400_000).refine((src) => isInlineImage(src) || imageOrigin(src) !== null),
+      src: z
+        .string()
+        .max(400_000)
+        .refine((src) => isInlineImage(src) || isAssetImage(src) || imageOrigin(src) !== null),
       alt: z.string().max(512).optional(),
       fit: z.enum(["contain", "cover", "fill", "none", "scale-down"]).optional(),
       modifier: MODIFIER,

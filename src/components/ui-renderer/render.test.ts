@@ -1,10 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { loadRemoteImage } from "./ImageNode";
+import { ImageNode, loadRemoteImage } from "./ImageNode";
 import { expect, it, vi } from "vitest";
 import { ContextMenuProvider } from "@/components/shell/ContextMenu";
 import { SchemaRenderer } from "./SchemaRenderer";
-import { validateUiJson } from "@/runtime/contracts/ui";
+import { isAssetImage, validateUiJson } from "@/runtime/contracts/ui";
 
 it("renders the standalone app content without shell chrome and applies styles directly to text", () => {
   const result = validateUiJson(JSON.stringify({ root: {
@@ -41,9 +41,59 @@ it("renders inline images but blocks unlisted image origins inside columns", () 
 });
 
 it("rejects unsafe image sources", () => {
-  for (const src of ["javascript:alert(1)", "data:image/svg+xml;base64,AAAA", "http://example.org/a.png", "https://x:y@example.org/image"]) {
+  for (const src of [
+    "javascript:alert(1)",
+    "data:image/svg+xml;base64,AAAA",
+    "http://example.org/a.png",
+    "https://x:y@example.org/image",
+    "asset:../secret.png",
+    "asset:assets/x.svg",
+    "asset:./logo.png",
+    "asset:/assets/logo.png",
+    "asset:assets\\logo.png",
+    "asset:",
+  ]) {
     expect(validateUiJson(JSON.stringify({ root: { type: "image", src } })).ok).toBe(false);
   }
+});
+
+it("validates and renders bundled asset: images and shows fallback when missing or unsafe", () => {
+  expect(isAssetImage("asset:assets/logo.png")).toBe(true);
+  expect(isAssetImage("asset:../secret.png")).toBe(false);
+  expect(isAssetImage("asset:assets/x.svg")).toBe(false);
+
+  const validSchema = validateUiJson(JSON.stringify({
+    root: { type: "image", src: "asset:assets/logo.png", alt: "logo" },
+  }));
+  if (!validSchema.ok) throw new Error(validSchema.error);
+  if (validSchema.schema.root.type !== "image") throw new Error("Expected image node");
+
+  const html = renderToStaticMarkup(createElement(ImageNode, {
+    node: validSchema.schema.root,
+    assets: { "assets/logo.png": { mime: "image/png", data: "AAAA" } },
+  }));
+  expect(html).toContain('src="data:image/png;base64,AAAA"');
+  expect(html).toContain('alt="logo"');
+
+  const shortKeyHtml = renderToStaticMarkup(createElement(ImageNode, {
+    node: { type: "image", src: "asset:logo.png", alt: "short" },
+    assets: { "assets/logo.png": { mime: "image/png", data: "AAAA" } },
+  }));
+  expect(shortKeyHtml).toContain('src="data:image/png;base64,AAAA"');
+
+  const missingHtml = renderToStaticMarkup(createElement(ImageNode, {
+    node: validSchema.schema.root,
+    assets: {},
+  }));
+  expect(missingHtml).toContain("Không tìm thấy tài nguyên ảnh");
+  expect(missingHtml).toContain("logo");
+
+  const unsafeMimeHtml = renderToStaticMarkup(createElement(ImageNode, {
+    node: validSchema.schema.root,
+    assets: { "assets/logo.png": { mime: "image/svg+xml", data: "AAAA" } },
+  }));
+  expect(unsafeMimeHtml).toContain("Không tìm thấy tài nguyên ảnh");
+  expect(unsafeMimeHtml).not.toContain("data:image/svg+xml");
 });
 
 it("omits credentials, rejects redirects and only accepts supported image responses", async () => {

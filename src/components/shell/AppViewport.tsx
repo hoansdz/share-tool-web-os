@@ -3,6 +3,7 @@
 import { Component, Suspense, memo, useEffect, useRef, type ErrorInfo, type ReactNode } from "react";
 import { TriangleAlert } from "lucide-react";
 import { getNativeApp } from "@/apps/native";
+import { getAppAssets } from "@/runtime/shell/app-assets";
 import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
 import { findMatchingShortcut, isEditableTarget } from "@/runtime/shell/keyboard-shortcuts";
 import { useShellStore } from "@/store/shell-store";
@@ -100,6 +101,7 @@ export const AppViewport = memo(function AppViewport({ instanceId }: { instanceI
       state.windows[instanceId]?.visible !== false,
   );
   const NativeApp = getNativeApp(cli ? "terminal" : appId);
+  const assets = appId ? getAppAssets(appId) : undefined;
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -177,7 +179,7 @@ export const AppViewport = memo(function AppViewport({ instanceId }: { instanceI
               <NativeApp cliAppId={cli ? appId : undefined} instanceId={instanceId} launchPath={launchPath} />
             </Suspense>
           ) : schema ? (
-            <SchemaRenderer instanceId={instanceId} schema={schema} allowedOrigins={allowedOrigins} />
+            <SchemaRenderer instanceId={instanceId} schema={schema} allowedOrigins={allowedOrigins} assets={assets} />
           ) : (
             <AppLoading label={status === "booting" ? "Đang nạp runtime" : "Đang chờ giao diện từ ứng dụng"} />
           )}

@@ -2,10 +2,13 @@ import { recordInstall, removeInstall } from "@/lib/install-repository";
 import { osFs } from "@/lib/os-fs";
 import { dirname, joinPath } from "@/lib/path";
 import { parseManifest, type ToolManifest } from "@/runtime/contracts/manifest";
+import type { AssetEntry } from "@/runtime/contracts/ui";
+import { clearAppAssets, setAppAssets } from "@/runtime/shell/app-assets";
 import { useShellStore } from "@/store/shell-store";
 
 export const CUSTOM_APPS_DIR = "/home/Apps";
 
+const ASSETS_FILE = ".assets.json";
 const MAX_PROJECT_FILES = 64;
 const MAX_PROJECT_BYTES = 1024 * 1024;
 
@@ -13,6 +16,32 @@ export interface CustomAppPackage {
   manifest: ToolManifest;
   source: string;
   modules?: Record<string, string>;
+  assets?: Record<string, AssetEntry>;
+}
+
+function parseAssetsFile(raw: string): Record<string, AssetEntry> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    const assets: Record<string, AssetEntry> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (
+        value &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+        typeof (value as { mime?: unknown }).mime === "string" &&
+        typeof (value as { data?: unknown }).data === "string"
+      ) {
+        assets[key] = {
+          mime: (value as { mime: string }).mime,
+          data: (value as { data: string }).data,
+        };
+      }
+    }
+    return Object.keys(assets).length > 0 ? assets : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface ProjectNode {
@@ -64,7 +93,7 @@ async function collectModules(
         await walk(entry.path, rel);
         continue;
       }
-      if (skipFiles.has(rel)) continue;
+      if (rel === ASSETS_FILE || skipFiles.has(rel)) continue;
       if (totalBytes + entry.size > MAX_PROJECT_BYTES) continue;
       try {
         const text = await osFs.readText(entry.path);
@@ -205,11 +234,18 @@ async function readCustomApp(
     if (manifest.id !== appId) throw new Error(`Manifest ${appId} khai báo sai id`);
     const entryRel = manifest.entry.replace(/^\/+/, "");
     const source = await osFs.readText(joinPath(dir, entryRel));
-    const modules = await collectModules(dir, new Set(["manifest.json", entryRel]));
+    const modules = await collectModules(dir, new Set(["manifest.json", entryRel, ASSETS_FILE]));
+    let assets: Record<string, AssetEntry> | undefined;
+    const assetsPath = joinPath(dir, ASSETS_FILE);
+    if (await osFs.exists(assetsPath)) {
+      assets = parseAssetsFile(await osFs.readText(assetsPath).catch(() => ""));
+      if (assets) setAppAssets(appId, assets);
+    }
     return {
       manifest,
       source,
       ...(Object.keys(modules).length > 0 ? { modules } : {}),
+      ...(assets ? { assets } : {}),
     };
   } catch (cause) {
     if (options?.strict && await osFs.exists(dir)) {
@@ -223,7 +259,12 @@ export async function saveCustomApp(
   rawManifest: unknown,
   source: string,
   extraFiles: Record<string, string> = {},
-  options?: { replace?: boolean; templateHash?: string; source?: string },
+  options?: {
+    replace?: boolean;
+    templateHash?: string;
+    source?: string;
+    assets?: Readonly<Record<string, AssetEntry>>;
+  },
 ): Promise<ToolManifest> {
   const manifest = parseManifest(rawManifest, "custom-app");
   if (manifest.engine === "native") {
@@ -274,13 +315,24 @@ async function writeCustomApp(
   manifest: ToolManifest,
   source: string,
   extraFiles: Record<string, string>,
-  options?: { replace?: boolean; templateHash?: string; source?: string },
+  options?: {
+    replace?: boolean;
+    templateHash?: string;
+    source?: string;
+    assets?: Readonly<Record<string, AssetEntry>>;
+  },
 ): Promise<ToolManifest> {
   const dir = joinPath(CUSTOM_APPS_DIR, manifest.id);
   const files = new Map<string, string>();
   for (const [relPath, content] of Object.entries(extraFiles)) {
     const cleanRel = relPath.replace(/^\/+/, "");
-    if (cleanRel && cleanRel !== "manifest.json" && cleanRel !== manifest.entry) files.set(cleanRel, content);
+    if (cleanRel && cleanRel !== "manifest.json" && cleanRel !== manifest.entry && cleanRel !== ASSETS_FILE) {
+      files.set(cleanRel, content);
+    }
+  }
+  const hasAssets = Boolean(options?.assets && Object.keys(options.assets).length > 0);
+  if (hasAssets) {
+    files.set(ASSETS_FILE, JSON.stringify(options!.assets));
   }
   // The manifest goes last and old files are removed only after it, so closing the tab
   // halfway never leaves an app without its manifest or entry file.
@@ -308,6 +360,11 @@ async function writeCustomApp(
     ...(options?.templateHash ? { templateHash: options.templateHash } : {}),
     ...(options?.source ? { source: options.source } : {}),
   });
+  if (hasAssets) {
+    setAppAssets(manifest.id, options!.assets);
+  } else if (options?.replace) {
+    clearAppAssets(manifest.id);
+  }
   useShellStore.getState().registerApp(manifest);
   return manifest;
 }
@@ -317,5 +374,6 @@ export async function removeCustomApp(appId: string): Promise<void> {
   await withAppLock(appId, "exclusive", async () => {
     if (await osFs.exists(dir)) await osFs.remove(dir, { recursive: true });
   });
+  clearAppAssets(appId);
   await removeInstall(appId, osFs.getUserScope());
 }

@@ -15,9 +15,30 @@ export const PROJECT_BUNDLE_EXTENSION = ".webos-project.json";
 export const MAX_BUNDLE_FILES = 64;
 export const MAX_BUNDLE_FILE_BYTES = MAX_STUDIO_FILE_BYTES;
 export const MAX_BUNDLE_TOTAL_BYTES = 8 * 1024 * 1024;
+export const MAX_BUNDLE_ASSET_BYTES = 2 * 1024 * 1024;
+export const MAX_BUNDLE_ASSETS_TOTAL_BYTES = 6 * 1024 * 1024;
 export const MAX_BUNDLE_JSON_BYTES = 14 * 1024 * 1024;
 const MAX_REL_PATH_LENGTH = 512;
 const MAX_REL_SEGMENT_LENGTH = 120;
+
+export const ALLOWED_ASSET_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "font/woff2",
+  "font/woff",
+  "font/ttf",
+  "font/otf",
+]);
+
+const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+export interface ProjectAsset {
+  mime: string;
+  data: string;
+}
 
 export interface ProjectBundle {
   format: typeof PROJECT_BUNDLE_FORMAT;
@@ -25,6 +46,7 @@ export interface ProjectBundle {
   exportedAt: string;
   manifest: ToolManifest;
   files: Record<string, string>;
+  assets?: Record<string, ProjectAsset>;
 }
 
 export type BundleParseResult =
@@ -105,8 +127,66 @@ function validateBundleFiles(raw: unknown): { ok: true; files: Record<string, st
   return { ok: true, files };
 }
 
-function fsDuplicateKey(target: Record<string, string>, key: string): boolean {
+function fsDuplicateKey(target: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(target, key);
+}
+
+function decodedBase64Bytes(data: string): number | null {
+  if (typeof data !== "string" || data.length === 0) return null;
+  if (!BASE64_RE.test(data)) return null;
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  return Math.floor((data.length * 3) / 4) - padding;
+}
+
+export function validateBundleAssets(
+  raw: unknown,
+): { ok: true; assets: Record<string, ProjectAsset> } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "Danh sách tài nguyên đính kèm không hợp lệ." };
+  }
+  const entries = Object.entries(raw as Record<string, unknown>);
+  const assets: Record<string, ProjectAsset> = {};
+  let totalBytes = 0;
+
+  for (const [rawPath, rawEntry] of entries) {
+    const relPath = validateBundleRelPath(rawPath);
+    if (!relPath || !relPath.startsWith("assets/")) {
+      return { ok: false, error: `Đường dẫn tài nguyên không hợp lệ: ${String(rawPath)}` };
+    }
+    if (fsDuplicateKey(assets, relPath)) {
+      return { ok: false, error: `Tài nguyên trùng lặp trong gói dự án: ${relPath}` };
+    }
+    if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) {
+      return { ok: false, error: `Dữ liệu tài nguyên ${relPath} không hợp lệ.` };
+    }
+    const record = rawEntry as Record<string, unknown>;
+    if (typeof record.mime !== "string") {
+      return { ok: false, error: `Định dạng MIME của tài nguyên ${relPath} không hợp lệ.` };
+    }
+    const mime = record.mime.trim().toLowerCase();
+    if (!ALLOWED_ASSET_MIMES.has(mime)) {
+      return { ok: false, error: `Định dạng tài nguyên không được hỗ trợ cho ${relPath}: ${mime}` };
+    }
+    const bytes = decodedBase64Bytes(record.data as string);
+    if (bytes === null) {
+      return { ok: false, error: `Dữ liệu mã hóa của tài nguyên ${relPath} không hợp lệ.` };
+    }
+    if (bytes > MAX_BUNDLE_ASSET_BYTES) {
+      return {
+        ok: false,
+        error: `Tài nguyên ${relPath} quá lớn (${formatByteSize(bytes)}). Giới hạn mỗi tài nguyên là ${formatByteSize(MAX_BUNDLE_ASSET_BYTES)}.`,
+      };
+    }
+    totalBytes += bytes;
+    if (totalBytes > MAX_BUNDLE_ASSETS_TOTAL_BYTES) {
+      return {
+        ok: false,
+        error: `Tổng dung lượng tài nguyên vượt quá giới hạn ${formatByteSize(MAX_BUNDLE_ASSETS_TOTAL_BYTES)}.`,
+      };
+    }
+    assets[relPath] = { mime, data: record.data as string };
+  }
+  return { ok: true, assets };
 }
 
 function validateManifestAndEntry(
@@ -145,6 +225,7 @@ export function suggestedBundleFileName(manifest: Pick<ToolManifest, "id" | "ver
 export function serializeProjectBundle(input: {
   manifest: ToolManifest;
   files: Record<string, string>;
+  assets?: Record<string, ProjectAsset>;
   exportedAt?: string;
 }): BundleSerializeResult {
   const cleanFiles: Record<string, string> = {};
@@ -154,6 +235,14 @@ export function serializeProjectBundle(input: {
   }
   const checkedFiles = validateBundleFiles(cleanFiles);
   if (!checkedFiles.ok) return checkedFiles;
+  let validatedAssets: Record<string, ProjectAsset> | undefined;
+  if (input.assets !== undefined) {
+    const checkedAssets = validateBundleAssets(input.assets);
+    if (!checkedAssets.ok) return checkedAssets;
+    if (Object.keys(checkedAssets.assets).length > 0) {
+      validatedAssets = checkedAssets.assets;
+    }
+  }
   const checkedManifest = validateManifestAndEntry(input.manifest, checkedFiles.files);
   if (!checkedManifest.ok) return checkedManifest;
 
@@ -167,6 +256,7 @@ export function serializeProjectBundle(input: {
     exportedAt,
     manifest: checkedManifest.manifest,
     files: checkedFiles.files,
+    ...(validatedAssets ? { assets: validatedAssets } : {}),
   };
   const json = JSON.stringify(bundle, null, 2);
   if (byteLengthOfText(json) > MAX_BUNDLE_JSON_BYTES) {
@@ -205,6 +295,12 @@ export function parseProjectBundle(rawJson: unknown): BundleParseResult {
 
   const checkedFiles = validateBundleFiles(record.files);
   if (!checkedFiles.ok) return checkedFiles;
+  let validatedAssets: Record<string, ProjectAsset> | undefined;
+  if (record.assets !== undefined) {
+    const checkedAssets = validateBundleAssets(record.assets);
+    if (!checkedAssets.ok) return checkedAssets;
+    validatedAssets = checkedAssets.assets;
+  }
   const checkedManifest = validateManifestAndEntry(record.manifest, checkedFiles.files);
   if (!checkedManifest.ok) return checkedManifest;
 
@@ -216,6 +312,7 @@ export function parseProjectBundle(rawJson: unknown): BundleParseResult {
       exportedAt: record.exportedAt,
       manifest: checkedManifest.manifest,
       files: checkedFiles.files,
+      ...(validatedAssets !== undefined ? { assets: validatedAssets } : {}),
     },
   };
 }

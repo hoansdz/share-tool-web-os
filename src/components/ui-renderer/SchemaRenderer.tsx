@@ -2,8 +2,10 @@
 
 import { childKey } from "./child-key";
 import {
+  createContext,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -23,7 +25,8 @@ import { cn } from "@/lib/cn";
 import { osFs, type FsEntry } from "@/lib/os-fs";
 import { HOME, dirname, displayPath, isInside, joinPath, normalizeFsPath } from "@/lib/path";
 import { useLazyList } from "@/lib/use-lazy-list";
-import { resolvePaint, type UIContextMenuItem, type UINode, type UISchema, type UITextVariant, type UITreeNode } from "@/runtime/contracts/ui";
+import { resolvePaint, type AssetEntry, type UIContextMenuItem, type UINode, type UISchema, type UITextVariant, type UITreeNode } from "@/runtime/contracts/ui";
+import { extractFontAssets } from "@/runtime/shell/app-assets";
 import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
 import { MarkdownNode } from "@/components/editor/MarkdownNode";
 import { editorChanges } from "@/runtime/shell/editor-changes";
@@ -1542,7 +1545,7 @@ function renderNode(
       );
 
     case "image":
-      return <ImageNode key={node.src} node={node} allowedOrigins={allowedOrigins} />;
+      return <BundledImageNode key={node.src} node={node} allowedOrigins={allowedOrigins} />;
 
     case "webview":
       return <WebViewNode node={node} allowedOrigins={allowedOrigins} />;
@@ -2072,18 +2075,83 @@ const NodeView = memo(function NodeView({
   );
 });
 
+const AssetsContext = createContext<Readonly<Record<string, AssetEntry>> | undefined>(undefined);
+const SAFE_FONT_DATA_MIME_RE = /^font\/(woff2|woff|ttf|otf)$/i;
+
+const BundledImageNode = memo(function BundledImageNode({
+  node,
+  allowedOrigins,
+}: {
+  node: Extract<UINode, { type: "image" }>;
+  allowedOrigins?: readonly string[];
+}) {
+  const assets = useContext(AssetsContext);
+  return <ImageNode node={node} allowedOrigins={allowedOrigins} assets={assets} />;
+});
+
+function useBundledFonts(assets?: Readonly<Record<string, AssetEntry>>): void {
+  useEffect(() => {
+    if (!assets) return;
+    if (typeof FontFace === "undefined" || typeof document === "undefined" || !document.fonts) {
+      return;
+    }
+    const fontAssets = extractFontAssets(assets);
+    if (fontAssets.length === 0) return;
+
+    const loadedFaces: FontFace[] = [];
+    let cancelled = false;
+
+    for (const font of fontAssets) {
+      if (!SAFE_FONT_DATA_MIME_RE.test(font.mime)) continue;
+      try {
+        const source = `url("data:${font.mime};base64,${font.data}")`;
+        const face = new FontFace(font.family, source);
+        document.fonts.add(face);
+        loadedFaces.push(face);
+        void face.load().catch(() => {
+          if (!cancelled) {
+            try {
+              document.fonts.delete(face);
+            } catch {
+              /* ignore cleanup errors */
+            }
+          }
+        });
+      } catch {
+        /* ignore invalid font payloads */
+      }
+    }
+
+    return () => {
+      cancelled = true;
+      for (const face of loadedFaces) {
+        try {
+          document.fonts.delete(face);
+        } catch {
+          /* ignore cleanup errors */
+        }
+      }
+    };
+  }, [assets]);
+}
+
 export const SchemaRenderer = memo(function SchemaRenderer({
   instanceId,
   schema,
   allowedOrigins,
+  assets,
 }: {
   instanceId: string;
   schema: UISchema;
   allowedOrigins?: readonly string[];
+  assets?: Readonly<Record<string, AssetEntry>>;
 }) {
+  useBundledFonts(assets);
   return (
-    <div className="os-schema os-scroll flex h-full min-h-0 flex-col overflow-auto">
-      <NodeView node={schema.root} instanceId={instanceId} allowedOrigins={allowedOrigins} />
-    </div>
+    <AssetsContext.Provider value={assets}>
+      <div className="os-schema os-scroll flex h-full min-h-0 flex-col overflow-auto">
+        <NodeView node={schema.root} instanceId={instanceId} allowedOrigins={allowedOrigins} />
+      </div>
+    </AssetsContext.Provider>
   );
 });

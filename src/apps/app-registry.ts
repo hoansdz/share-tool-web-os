@@ -7,12 +7,14 @@ import {
   type CustomAppPackage,
 } from "@/apps/custom-apps";
 import { buildProjectManifest, PROJECT_TEMPLATES, RELEASED_STARTER_HASHES, type ProjectTemplate } from "@/apps/native/studio/templates";
+import { bundleToSavePayload, parseProjectBundle, type BundleParseResult } from "@/apps/native/studio/studio-project-bundle";
 import { listBuiltInApps, nativeManifest } from "@/apps/registry";
 import { editorAliases, editorAppId } from "@/lib/editor-links";
 import { listInstalls, recordInstall, type InstallRecord } from "@/lib/install-repository";
 import { osFs } from "@/lib/os-fs";
 import { joinPath } from "@/lib/path";
 import { parseManifest, type ToolManifest } from "@/runtime/contracts/manifest";
+import { setAppAssets } from "@/runtime/shell/app-assets";
 
 export type AppRegistrySource = "system" | "studio-template" | "custom";
 
@@ -355,6 +357,21 @@ export async function updateAppFromTemplate(
   return { ok: true, status: "updated", manifest, snapshot };
 }
 
+export interface StoreReleaseEntry {
+  id: string;
+  name: string;
+  latestVersion: string;
+  sha256: string;
+  publishedAt: string;
+  fileName: string;
+  rawBytes: number;
+  compactBytes: number;
+  savedBytes: number;
+  excludedPaths: string[];
+  testsPassed: number;
+  versions: string[];
+}
+
 export interface PublicBundleDiff {
   appId: string;
   name: string;
@@ -367,6 +384,7 @@ export interface PublicBundleDiff {
   bundleUrl: string;
   /** `computeFilesHash` of the installed files. */
   localHash: string;
+  source?: "public-bundle" | "store-release";
 }
 
 const UTF8_ENCODER = new TextEncoder();
@@ -426,22 +444,140 @@ export async function listPublicBundleIds(): Promise<Set<string>> {
   return new Set(Array.isArray(list) ? list.filter((id): id is string => typeof id === "string") : []);
 }
 
+/** Lists published App Store releases from the server; returns `[]` when unavailable. */
+export async function listStoreReleases(): Promise<StoreReleaseEntry[]> {
+  if (typeof fetch !== "function") return [];
+  try {
+    const response = await fetch("/api/apps/store-releases", { cache: "no-store" });
+    if (!response.ok) return [];
+    const body = (await response.json()) as { apps?: unknown };
+    if (!body || !Array.isArray(body.apps)) return [];
+    return body.apps.filter(
+      (item): item is StoreReleaseEntry =>
+        Boolean(item) &&
+        typeof item === "object" &&
+        typeof (item as StoreReleaseEntry).id === "string" &&
+        typeof (item as StoreReleaseEntry).latestVersion === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+/** Downloads and validates a published App Store bundle using `parseProjectBundle`. */
+export async function fetchStoreReleaseBundle(
+  appId: string,
+  version?: string,
+): Promise<BundleParseResult> {
+  if (typeof fetch !== "function") {
+    return { ok: false, error: "Môi trường hiện tại không hỗ trợ tải gói phát hành." };
+  }
+  const params = new URLSearchParams({ id: appId });
+  if (version) params.set("version", version);
+  try {
+    const response = await fetch(`/api/apps/store-releases?${params.toString()}`, { cache: "no-store" });
+    if (!response.ok) {
+      return { ok: false, error: `Không tìm thấy gói phát hành (${response.status}).` };
+    }
+    return parseProjectBundle(await response.text());
+  } catch (cause) {
+    return {
+      ok: false,
+      error: cause instanceof Error ? cause.message : "Không thể tải gói phát hành.",
+    };
+  }
+}
+
+/** Installs or updates an app directly from a published App Store release. */
+export async function updateAppFromStoreRelease(
+  appId: string,
+  options?: { version?: string; closeWindows?: (id: string) => void },
+): Promise<{ ok: boolean; manifest?: ToolManifest; snapshot?: AppVersionSnapshot; error?: string }> {
+  const parsed = await fetchStoreReleaseBundle(appId, options?.version);
+  if (!parsed.ok) {
+    return { ok: false, error: parsed.error };
+  }
+
+  const existing = await loadCustomApp(appId);
+  const snapshot = existing ? await saveLocalAppSnapshot(appId, existing, "pre-update") : undefined;
+
+  options?.closeWindows?.(appId);
+
+  const payload = bundleToSavePayload(parsed.bundle);
+  const templateHash = computeFilesHash(parsed.bundle.files);
+  const manifest = await saveCustomApp(payload.manifest, payload.source, payload.extraFiles, {
+    replace: true,
+    templateHash,
+    source: "store-release",
+    ...(parsed.bundle.assets ? { assets: parsed.bundle.assets } : {}),
+  });
+  if (parsed.bundle.assets) {
+    setAppAssets(parsed.bundle.manifest.id, parsed.bundle.assets);
+  }
+  return { ok: true, manifest, snapshot };
+}
+
 /**
- * Checks installed apps in `~/Apps/<id>` against public `<id>.webos-project.json` bundles
- * by measuring UTF-8 byte counts and file hashes without overwriting local changes.
+ * Checks installed apps in `~/Apps/<id>` against published store releases and public
+ * `<id>.webos-project.json` bundles by measuring UTF-8 byte counts and file hashes
+ * without overwriting local changes.
  */
 export async function detectPublicBundleUpdates(appIds?: string[]): Promise<PublicBundleDiff[]> {
   if (typeof fetch !== "function") return [];
   const customManifests = await listCustomApps().catch(() => []);
   if (customManifests.length === 0) return [];
-  const published = await listPublicBundleIds().catch(() => new Set<string>());
+  const [published, storeReleases, installs] = await Promise.all([
+    listPublicBundleIds().catch(() => new Set<string>()),
+    listStoreReleases(),
+    listInstalls().catch(() => []),
+  ]);
+  const releasesById = new Map(storeReleases.map((entry) => [entry.id, entry]));
+  const installById = new Map(installs.map((rec) => [rec.appId, rec]));
   const targets = customManifests.filter(
-    (m) => published.has(m.id) && (!appIds?.length || appIds.includes(m.id)),
+    (m) => (published.has(m.id) || releasesById.has(m.id)) && (!appIds?.length || appIds.includes(m.id)),
   );
   const updates: PublicBundleDiff[] = [];
 
   for (const manifest of targets) {
     if (editorAppId(manifest.id) !== manifest.id) continue;
+
+    const release = releasesById.get(manifest.id);
+    if (release) {
+      const releaseCmp = compareVersions(release.latestVersion, manifest.version);
+      if (releaseCmp <= 0 && installById.get(manifest.id)?.source === "store-release") {
+        continue;
+      }
+      if (releaseCmp > 0) {
+        try {
+          const parsed = await fetchStoreReleaseBundle(manifest.id, release.latestVersion);
+          if (parsed.ok) {
+            const localPkg = await loadCustomApp(manifest.id);
+            if (!localPkg) continue;
+            const localFiles = packageFilesMap(localPkg);
+            const diff = compareFilesMaps(localFiles, parsed.bundle.files);
+            const params = new URLSearchParams({ id: manifest.id, version: release.latestVersion });
+            updates.push({
+              appId: manifest.id,
+              name: manifest.name,
+              localVersion: manifest.version,
+              remoteVersion: release.latestVersion,
+              localBytes: diff.localBytes,
+              remoteBytes: diff.remoteBytes,
+              byteDiff: diff.byteDiff,
+              changedFiles: diff.changedFiles,
+              bundleUrl: `/api/apps/store-releases?${params.toString()}`,
+              localHash: computeFilesHash(localFiles),
+              source: "store-release",
+            });
+            continue;
+          }
+        } catch {
+          /* fall back to static public bundle if available */
+        }
+      }
+    }
+
+    if (!published.has(manifest.id)) continue;
     const bundleUrl = `/apps/${encodeURIComponent(manifest.id)}/${encodeURIComponent(manifest.id)}.webos-project.json`;
     try {
       const response = await fetch(bundleUrl, { cache: "no-store" });
@@ -471,6 +607,7 @@ export async function detectPublicBundleUpdates(appIds?: string[]): Promise<Publ
           changedFiles: diff.changedFiles,
           bundleUrl,
           localHash: computeFilesHash(localFiles),
+          source: "public-bundle",
         });
       }
     } catch {
@@ -597,7 +734,30 @@ export async function autoUpdateApps(): Promise<AutoUpdateResult> {
     }
   }
 
+  // Published store releases take precedence whenever their version is newer.
+  const storeReleases = await listStoreReleases();
+  const handledByStoreRelease = new Set<string>();
+  for (const release of storeReleases) {
+    if (editorAppId(release.id) !== release.id) continue;
+    const pkg = await loadCustomApp(release.id).catch(() => null);
+    if (!pkg) continue;
+    const record = installById.get(release.id);
+    const newer = compareVersions(release.latestVersion, pkg.manifest.version);
+    if (newer === 0 && record?.source === "store-release") {
+      handledByStoreRelease.add(release.id);
+      continue;
+    }
+    if (newer <= 0) continue;
+    handledByStoreRelease.add(release.id);
+    const localHash = computeFilesHash(packageFilesMap(pkg));
+    const edited = Boolean(record?.templateHash && record.templateHash !== localHash);
+    await attempt(pkg.manifest.name || release.name, edited, () =>
+      updateAppFromStoreRelease(release.id, { version: release.latestVersion }),
+    );
+  }
+
   for (const tpl of PROJECT_TEMPLATES) {
+    if (handledByStoreRelease.has(tpl.id)) continue;
     const record = installById.get(tpl.id);
     if (record?.source === "public-bundle") continue;
     const pkg = await loadCustomApp(tpl.id).catch(() => null);
@@ -624,7 +784,10 @@ export async function autoUpdateApps(): Promise<AutoUpdateResult> {
 
   const templateIds = new Set(PROJECT_TEMPLATES.map((tpl) => tpl.id));
   const diffs = (await detectPublicBundleUpdates()).filter(
-    ({ appId }) => !templateIds.has(appId) || installById.get(appId)?.source === "public-bundle",
+    (diff) =>
+      !handledByStoreRelease.has(diff.appId) &&
+      diff.source !== "store-release" &&
+      (!templateIds.has(diff.appId) || installById.get(diff.appId)?.source === "public-bundle"),
   );
   if (diffs.length === 0) return result;
   const history = await loadBundleHistory();

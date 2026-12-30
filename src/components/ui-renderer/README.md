@@ -4,7 +4,8 @@
 
 ## Nội dung
 
-- `SchemaRenderer.tsx`: bộ kết xuất chính.
+- `SchemaRenderer.tsx`: bộ kết xuất chính; nhận prop tùy chọn `assets`, truyền xuống `ImageNode` qua `AssetsContext` (tránh truyền thủ công qua từng nhánh đệ quy) và đăng ký phông chữ đóng gói (`font/woff2`, `font/woff`, `font/ttf`, `font/otf`) qua `FontFace` API kèm dọn dẹp khi gỡ component.
+- `ImageNode.tsx`: hiển thị node `image` từ chuỗi base64 nội tuyến, URL HTTPS thuộc `allowedOrigins`, hoặc tài nguyên đóng gói `asset:<đường-dẫn>` thông qua `AssetsContext` / prop `assets` (chỉ cho phép ảnh raster `png`/`jpeg`/`gif`/`webp`/`avif`, hiển thị thông báo dự phòng khi thiếu hoặc sai định dạng).
 - `child-key.ts`: sinh key React cho danh sách con; id trùng được thêm hậu tố để tránh React lẫn các dòng.
 - `modifier-style.ts`: ánh xạ `Modifier` (`minWidth`, `maxWidth`, `minHeight`, `maxHeight`, `paddingHorizontal`, `paddingVertical`, `overflow`, `cursor`, `visible`, `disabled`, `fontSize`, `fontWeight`, `textAlign`, `fontFamily`, `noWrap` cùng các khóa gốc) và chuyển màu ngữ nghĩa `theme:*` sang biến CSS tương ứng.
 - `design-system/`: bộ widget WebOS Design System — xem [design-system/README.md](design-system/README.md).
