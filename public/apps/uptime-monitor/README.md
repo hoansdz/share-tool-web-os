@@ -33,7 +33,12 @@ public/apps/uptime-monitor/
 
 - Quản lý monitor (thêm, sửa, tạm dừng, tiếp tục, xóa) không chặn giao diện qua các lệnh `*Async` của `OsScheduler` và `Scheduler`.
 - Trạng thái kết nối Scheduler (`Đang kết nối`, `Đã kết nối`, `Chưa kết nối`) và thời điểm đồng bộ gần nhất được giữ qua `rememberSaveable`; khi mở ứng dụng sẽ hiển thị dữ liệu cục bộ ngay và làm mới ở nền (tối đa 8 yêu cầu lấy kết quả cùng lúc).
-- Lịch chạy trên máy chủ cả khi app đóng. Khi mở app hoặc có lượt mới, app tải nhật ký `uptime/checks/<monitorId>.json` (mặc định 500 lượt mỗi monitor) và `uptime/incidents.json` từ `OsCloud` rồi gộp vào lịch sử trên máy (tối đa 2.000 lượt).
+- Lịch chạy trên máy chủ cả khi app đóng. Khi mở app hoặc có lượt mới, app tải danh sách monitor từ `uptime/monitors.json`, nhật ký `uptime/checks/<monitorId>.json` (mặc định 500 lượt mỗi monitor) và `uptime/incidents.json` từ `OsCloud` rồi gộp vào dữ liệu trên máy (tối đa 2.000 lượt). Khi khôi phục từ Cloud, các mục đang chờ tạo/sửa/xóa trên máy (`PENDING_CREATE`, `PENDING_UPDATE`, `PENDING_DELETE`) luôn được giữ nguyên.
+- Mọi thay đổi monitor (tạo, sửa, tạm dừng, tiếp tục, xóa) được ghi lên `uptime/monitors.json` theo cơ chế gộp lượt ghi (`monitorsDirty`) để tránh ghi đè dữ liệu mới hơn.
+- Khi làm mới hoặc đồng bộ lại Scheduler, app phân tích danh sách tác vụ `checkMonitor` từ Scheduler: tự dựng lại monitor còn thiếu ngay cả khi chưa có `uptime/monitors.json` trên Cloud (bỏ qua tác vụ kiểm tra thử), và đồng bộ trạng thái bật/tắt (`enabled`) cho các monitor `SYNCED` khi bị thay đổi từ ứng dụng Lịch chạy.
+- Tab **Monitors** được tách riêng khỏi **Tổng quan**, chỉ tập trung vào quản lý monitor (số lượng tóm tắt, bộ lọc trạng thái và danh sách thao tác).
+- Khi mở **Cài đặt**, app kiểm tra trạng thái tác vụ `cleanupHistory` (`uptime-cleanup-daily`) và hiển thị trực tiếp (`Đã bật hằng ngày`, `Chưa bật`, `Không rõ` hoặc `Đang kiểm tra`).
+- Bật `"keepAlive": true` trong `manifest.json` (phiên bản `1.2.0`) để giữ ứng dụng sống giữa các sự kiện và giảm chi phí dựng lại giao diện; không lưu `Widget` trong trường của ứng dụng.
 - App luôn mở ở **Tổng quan** nếu lần trước đóng ở **Cài đặt**; các trang khác được nhớ lại.
 - **Cài đặt > Lưu lịch sử kiểm tra** bật/tắt việc lưu từng lượt và chọn giữ 50–1.000 lượt gần nhất cho mỗi monitor. Lựa chọn cùng quy tắc cảnh báo (`notifyOnDegraded`, `remindMinutes`, `alerts`) được ghi vào `uptime/settings.json` trên `OsCloud` mỗi khi lưu cài đặt, tạo/sửa/xóa monitor hoặc chạy **Đồng bộ lịch** / **Đồng bộ lại Scheduler**, để các tác vụ `checkMonitor` hiện có áp dụng ngay mà không cần tạo lại lịch.
 - **Quy tắc cảnh báo phía máy chủ**: `checkMonitor` tuân thủ `notifyDown`, `notifyRecovery` và ngưỡng **Báo sau số lượt lỗi liên tiếp** (1/2/3 lượt, mặc định 1) của từng monitor. Sự cố vẫn mở ngay từ lượt lỗi đầu tiên để tính đúng thời gian gián đoạn; chỉ thông báo mới chờ đủ ngưỡng.
@@ -81,7 +86,7 @@ public/apps/uptime-monitor/
 
 - Kết quả kiểm tra chi tiết: không quá số lượt đã chọn trong Cài đặt.
 - Cấu hình monitor: giữ đến khi người dùng xóa.
-- Nút **Bật dọn dẹp hằng ngày** kích hoạt tác vụ `schedule/cleanupHistory.atl` để xóa lượt kiểm tra cũ hơn 7 ngày và sự cố đã đóng cũ hơn 90 ngày.
+- Nút **Bật dọn dẹp hằng ngày** kích hoạt tác vụ `schedule/cleanupHistory.atl` (`uptime-cleanup-daily`) để xóa lượt kiểm tra cũ hơn 7 ngày và sự cố đã đóng cũ hơn 90 ngày; trạng thái được kiểm tra tự động mỗi khi mở **Cài đặt**.
 
 ## Cấu hình
 

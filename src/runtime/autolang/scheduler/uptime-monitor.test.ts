@@ -747,7 +747,7 @@ main()
 
     async function createHarness(options: {
       initialMonitors?: Array<Record<string, unknown>>;
-      listImpl?: () => string;
+      listImpl?: (script: string) => string;
       getOutputImpl?: (script: string, taskName: string) => string;
       executeImpl?: (script: string, op: string, name: string) => string;
       deleteImpl?: (script: string, taskName: string) => boolean;
@@ -858,10 +858,10 @@ main()
             syncCalls.push(`list:${s}`);
             if (options.holdList) {
               return new Promise<string>((resolve) => {
-                releaseLists.push(() => resolve(options.listImpl ? options.listImpl() : "[]"));
+                releaseLists.push(() => resolve(options.listImpl ? options.listImpl(s) : "[]"));
               }) as unknown as string;
             }
-            return options.listImpl ? options.listImpl() : "[]";
+            return options.listImpl ? options.listImpl(s) : "[]";
           },
           get: (s, name) => { syncCalls.push(`get:${s}:${name}`); return ""; },
           cancel: (s, name) => { syncCalls.push(`cancel:${s}:${name}`); return true; },
@@ -977,7 +977,7 @@ main()
         expect(h.rawSchema()).toContain("Cài đặt giám sát");
         // Wait until AsyncRequests invokes host.scheduler.list in a macrotask.
         await new Promise((resolve) => setTimeout(resolve, 20));
-        expect(h.syncCalls).toEqual(["list:checkMonitor", "list:weeklyReport"]);
+        expect(h.syncCalls).toEqual(["list:checkMonitor", "list:weeklyReport", "list:cleanupHistory"]);
 
         h.releaseList();
         await h.drain();
@@ -1467,6 +1467,228 @@ main()
         await h.drain();
         expect(h.syncCalls.some((c) => c.startsWith("getOutput:weeklyReport:trial-"))).toBe(true);
         expect(h.rawSchema()).toContain("Đã gửi thử báo cáo tuần.");
+      } finally {
+        await h.destroy();
+      }
+    }, 30000);
+
+    it("restores missing monitors from Scheduler task list on a fresh device, skips test tasks, and syncs enabled toggle", async () => {
+      let enabledFlag = true;
+      const h = await createHarness({
+        listImpl: (script) => {
+          if (script === "checkMonitor") {
+            return JSON.stringify([
+              {
+                taskName: "uptime-remote-1",
+                scriptName: "checkMonitor",
+                enabled: enabledFlag,
+                triggerType: "interval",
+                triggerConfig: { type: "interval", intervalSeconds: 300 },
+                input: {
+                  monitorId: "remote-1",
+                  url: "https://status.example.com/health",
+                  method: "GET",
+                  timeoutSeconds: 10,
+                  retryCount: 2,
+                  expectedStatusMin: 200,
+                  expectedStatusMax: 299,
+                  slowThresholdMs: 2500,
+                  monitorName: "Status Page",
+                  testOnly: false,
+                  expectedText: "OK",
+                },
+              },
+              {
+                taskName: "test-1",
+                scriptName: "checkMonitor",
+                enabled: true,
+                input: {
+                  monitorId: "test-connection",
+                  url: "https://ignored.example.com",
+                  testOnly: true,
+                },
+              },
+            ]);
+          }
+          if (script === "cleanupHistory") {
+            return JSON.stringify([{ taskName: "uptime-cleanup-daily", enabled: true }]);
+          }
+          return "[]";
+        },
+      });
+      try {
+        await h.run();
+        await h.drain();
+        const saved = JSON.parse(h.data.get("monitors.json") ?? "[]");
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({
+          id: "remote-1",
+          name: "Status Page",
+          url: "https://status.example.com/health",
+          intervalSeconds: 300,
+          slowThresholdMs: 2500,
+          enabled: true,
+          expectedText: "OK",
+          syncStatus: "SYNCED",
+          taskName: "uptime-remote-1",
+        });
+
+        // Toggling off in native Schedules updates local SYNCED monitor on refresh
+        enabledFlag = false;
+        const refresh = findNode(h.schema(), (n) => n.type === "button" && n.label === "Làm mới");
+        await h.click(String(refresh!.id));
+        await h.drain();
+        const updated = JSON.parse(h.data.get("monitors.json") ?? "[]");
+        expect(updated[0]).toMatchObject({
+          id: "remote-1",
+          enabled: false,
+          lastStatus: "PAUSED",
+        });
+
+        // Settings tab checks cleanupHistory status
+        await h.selectNav("settings");
+        await h.drain();
+        expect(h.rawSchema()).toContain("Đã bật hằng ngày");
+      } finally {
+        await h.destroy();
+      }
+    }, 30000);
+
+    it("loads monitors from Cloud uptime/monitors.json without clobbering local pending edits", async () => {
+      const baseMonitor = {
+        id: "m-cloud",
+        name: "Cloud API",
+        url: "https://cloud.example.com",
+        method: "GET",
+        intervalSeconds: 600,
+        timeoutSeconds: 15,
+        retryCount: 2,
+        expectedStatusMin: 200,
+        expectedStatusMax: 299,
+        slowThresholdMs: 3000,
+        enabled: true,
+        notifyDown: false,
+        notifyRecovery: true,
+        taskName: "uptime-m-cloud",
+        lastStatus: "UP",
+        lastHttpStatus: 200,
+        lastDurationMs: 120,
+        lastCheckedAt: 1000,
+        lastError: "",
+        consecutiveFailures: 0,
+        createdAt: 100,
+        updatedAt: 100,
+        syncStatus: "SYNCED",
+        alertAfterFailures: 3,
+        expectedText: "healthy",
+      };
+      const localPendingUpdate = {
+        ...baseMonitor,
+        id: "m-upd",
+        name: "Local Edited",
+        taskName: "uptime-m-upd",
+        syncStatus: "PENDING_UPDATE",
+      };
+      const localPendingCreate = {
+        ...baseMonitor,
+        id: "m-new",
+        name: "Local New",
+        taskName: "uptime-m-new",
+        syncStatus: "PENDING_CREATE",
+      };
+      const localPendingDelete = {
+        ...baseMonitor,
+        id: "m-del",
+        name: "Local Deleting",
+        taskName: "uptime-m-del",
+        enabled: false,
+        syncStatus: "PENDING_DELETE",
+      };
+      const h = await createHarness({
+        initialMonitors: [localPendingUpdate, localPendingCreate, localPendingDelete],
+        cloudFiles: {
+          "uptime/monitors.json": JSON.stringify([
+            baseMonitor,
+            { ...localPendingUpdate, name: "Stale Cloud Name" },
+            { ...localPendingDelete, enabled: true, syncStatus: "SYNCED" },
+          ]),
+        },
+      });
+      try {
+        await h.run();
+        await h.drain();
+        const saved = JSON.parse(h.data.get("monitors.json") ?? "[]") as Array<Record<string, unknown>>;
+        const byId = new Map(saved.map((m) => [String(m.id), m]));
+        expect(byId.size).toBe(4);
+        expect(byId.get("m-cloud")).toMatchObject({ name: "Cloud API", notifyDown: false, alertAfterFailures: 3, expectedText: "healthy" });
+        expect(byId.get("m-upd")).toMatchObject({ name: "Local Edited", syncStatus: "PENDING_UPDATE" });
+        expect(byId.get("m-new")).toMatchObject({ name: "Local New", syncStatus: "PENDING_CREATE" });
+        expect(byId.get("m-del")).toMatchObject({ name: "Local Deleting", enabled: false, syncStatus: "PENDING_DELETE" });
+      } finally {
+        await h.destroy();
+      }
+    }, 30000);
+
+    it("renders dedicated Monitors tab distinct from Overview", async () => {
+      const monitor = {
+        id: "m1",
+        name: "Web Prod",
+        url: "https://web.example.com",
+        method: "GET",
+        intervalSeconds: 300,
+        timeoutSeconds: 10,
+        retryCount: 1,
+        expectedStatusMin: 200,
+        expectedStatusMax: 299,
+        slowThresholdMs: 1000,
+        enabled: true,
+        notifyDown: true,
+        notifyRecovery: true,
+        taskName: "uptime-m1",
+        lastStatus: "UP",
+        lastHttpStatus: 200,
+        lastDurationMs: 80,
+        lastCheckedAt: Date.now(),
+        lastError: "",
+        consecutiveFailures: 0,
+        createdAt: 1,
+        updatedAt: 1,
+        syncStatus: "SYNCED",
+      };
+      const paused = {
+        ...monitor,
+        id: "m2",
+        name: "Staging",
+        taskName: "uptime-m2",
+        enabled: false,
+        lastStatus: "PAUSED",
+      };
+      const h = await createHarness({ initialMonitors: [monitor, paused] });
+      try {
+        await h.run();
+        await h.drain();
+        // Overview contains summary stats and scheduler banner
+        expect(h.rawSchema()).toContain("Tổng monitor");
+        expect(h.rawSchema()).toContain("Đã kết nối Scheduler");
+        expect(h.rawSchema()).not.toContain("Quản lý monitor");
+
+        // Monitors tab focuses on management list & filter without overview cards/banner
+        await h.selectNav("monitors");
+        await h.drain();
+        expect(h.rawSchema()).toContain("Quản lý monitor");
+        expect(h.rawSchema()).toContain("2 monitor · 1 đang bật · 1 tạm dừng");
+        expect(h.rawSchema()).not.toContain("Tổng monitor");
+        expect(h.rawSchema()).not.toContain("Đã kết nối Scheduler");
+        expect(h.rawSchema()).toContain("Web Prod");
+        expect(h.rawSchema()).toContain("Staging");
+
+        // Filter to paused only
+        const pausedBtn = findNode(h.schema(), (n) => n.type === "button" && String(n.label).startsWith("Tạm dừng ("));
+        expect(pausedBtn).not.toBeNull();
+        await h.click(String(pausedBtn!.id));
+        await h.drain();
+        expect(h.rawSchema()).not.toContain("Web Prod");
+        expect(h.rawSchema()).toContain("Staging");
       } finally {
         await h.destroy();
       }

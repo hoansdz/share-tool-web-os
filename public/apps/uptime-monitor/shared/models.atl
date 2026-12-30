@@ -96,6 +96,7 @@ class ServerPolicy(
 )
 
 val SERVER_POLICY_PATH = "uptime/settings.json"
+val MONITORS_CLOUD_PATH = "uptime/monitors.json"
 val DEFAULT_MAX_CHECKS = 500
 val RAW_RETENTION_DAYS = 7
 val INCIDENT_RETENTION_DAYS = 90

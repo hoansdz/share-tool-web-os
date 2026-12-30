@@ -1,9 +1,10 @@
 {
   "id": "uptime-monitor",
   "name": "Uptime Monitor",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "author": { "name": "WebOS Team", "id": "a41439fe-3096-402b-873b-6c577daf454c" },
   "engine": "autolang",
+  "keepAlive": true,
   "entry": "main.atl",
   "modules": [
     "shared/models.atl",
@@ -22,6 +23,7 @@
     "ui": true,
     "notifications": true,
     "cloud": { "read": true, "write": true },
+    "scheduler": true,
     "net": { "allowedOrigins": [] }
   },
   "limits": {

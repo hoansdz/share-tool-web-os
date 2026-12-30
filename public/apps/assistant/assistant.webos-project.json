@@ -37,6 +37,7 @@
         "readShared": true
       },
       "ai": true,
+      "scheduler": true,
       "net": {
         "allowedOrigins": []
       }

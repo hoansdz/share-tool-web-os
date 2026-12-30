@@ -127,6 +127,72 @@ fun buildSchedulerStatusCard(schedulerState: String, activeCount: Int, coverageP
     return Alert(tone = tone, title = label, message = detail)
 }
 
+fun buildMonitorCard(
+    m: MonitorConfig,
+    history: Array<CheckResult>,
+    waitingIds: String[],
+    nowMs: Int,
+    onOpenDetail: (String) -> Void,
+    onCheckNow: (String) -> Void,
+    onEdit: (String) -> Void,
+    onTogglePause: (String) -> Void,
+    onDelete: (String) -> Void
+): Widget {
+    val mId = m.id
+    val mStatus = if (!m.enabled) "PAUSED" else m.lastStatus
+    val mHttp = if (m.lastHttpStatus > 0) m.lastHttpStatus.toString() else "-"
+    val sparkVals = buildUptimeSparkValues(history, mId, 24)
+    val uptime24 = computeUptimePercentForWindow(history, mId, nowMs - 86400000, nowMs)
+    val uptimeText = if (sparkVals.size() > 0) formatPercentValue(uptime24) else "-"
+    val pauseLabel = if (m.enabled) "Tạm dừng" else "Tiếp tục"
+    val statusColor = when (mStatus) {
+        "UP" -> "#16a34a"
+        "DEGRADED" -> "#d97706"
+        "DOWN" -> "#dc2626"
+        else -> "#64748b"
+    }
+
+    val isChecking = OsAsync.isPending("check:" + mId) || OsAsync.isPending("check-out:" + mId) || waitingIds.indexOf("check-out:" + mId) >= 0
+    val isToggling = OsAsync.isPending("pause:" + mId) || OsAsync.isPending("resume:" + mId)
+    val isDeleting = OsAsync.isPending("delete:" + mId) || m.syncStatus == "PENDING_DELETE"
+    return Card(
+        title = m.name,
+        subtitle = extractHostname(m.url) + " · " + formatIntervalSummary(m.intervalSeconds) + " · HTTP " + mHttp + " · " + formatRelativeMs(nowMs, m.lastCheckedAt),
+        children = [
+            Row([
+                Badge(label = statusDisplayLabel(mStatus), tone = statusTone(mStatus)),
+                Text("Phản hồi: " + formatDurationMs(m.lastDurationMs)),
+                Text("Uptime 24 giờ: " + uptimeText),
+                Spacer(modifier = Modifier(fill = 1)),
+                Button(label = "Kiểm tra ngay", size = ButtonSize.SM, tone = ButtonTone.SECONDARY, disabled = isChecking, loading = isChecking, onClick = {
+                    onCheckNow(mId)
+                }),
+                Button(label = "Chi tiết", size = ButtonSize.SM, tone = ButtonTone.GHOST, onClick = {
+                    onOpenDetail(mId)
+                }),
+                if (!isManualInterval(m.intervalSeconds)) {
+                    Button(label = pauseLabel, size = ButtonSize.SM, tone = ButtonTone.GHOST, disabled = isToggling, loading = isToggling, onClick = {
+                        onTogglePause(mId)
+                    })
+                } else {
+                    Muted("Không chạy theo lịch")
+                },
+                Button(label = "Sửa", size = ButtonSize.SM, tone = ButtonTone.GHOST, onClick = {
+                    onEdit(mId)
+                }),
+                Button(label = "Xóa", size = ButtonSize.SM, tone = ButtonTone.DANGER, disabled = isDeleting, loading = isDeleting, onClick = {
+                    onDelete(mId)
+                })
+            ], gap = 8),
+            if (sparkVals.size() > 0) {
+                Sparkline(seriesJson = buildChartSeriesJson("Uptime", sparkVals, statusColor), height = 28)
+            } else {
+                Muted("Chưa có dữ liệu kiểm tra thực tế từ Scheduler.")
+            }
+        ]
+    )
+}
+
 fun buildOverviewContent(
     monitors: Array<MonitorConfig>,
     history: Array<CheckResult>,
@@ -164,59 +230,17 @@ fun buildOverviewContent(
         )
     } else {
         for (m in monitors) {
-            val mId = m.id
-            val mStatus = if (!m.enabled) "PAUSED" else m.lastStatus
-            val mHttp = if (m.lastHttpStatus > 0) m.lastHttpStatus.toString() else "-"
-            val sparkVals = buildUptimeSparkValues(history, mId, 24)
-            val uptime24 = computeUptimePercentForWindow(history, mId, nowMs - 86400000, nowMs)
-            val uptimeText = if (sparkVals.size() > 0) formatPercentValue(uptime24) else "-"
-            val pauseLabel = if (m.enabled) "Tạm dừng" else "Tiếp tục"
-            val statusColor = when (mStatus) {
-                "UP" -> "#16a34a"
-                "DEGRADED" -> "#d97706"
-                "DOWN" -> "#dc2626"
-                else -> "#64748b"
-            }
-
-            val isChecking = OsAsync.isPending("check:" + mId) || OsAsync.isPending("check-out:" + mId) || waitingIds.indexOf("check-out:" + mId) >= 0
-            val isToggling = OsAsync.isPending("pause:" + mId) || OsAsync.isPending("resume:" + mId)
-            val isDeleting = OsAsync.isPending("delete:" + mId) || m.syncStatus == "PENDING_DELETE"
             listNodes.add(
-                Card(
-                    title = m.name,
-                    subtitle = extractHostname(m.url) + " · " + formatIntervalSummary(m.intervalSeconds) + " · HTTP " + mHttp + " · " + formatRelativeMs(nowMs, m.lastCheckedAt),
-                    children = [
-                        Row([
-                            Badge(label = statusDisplayLabel(mStatus), tone = statusTone(mStatus)),
-                            Text("Phản hồi: " + formatDurationMs(m.lastDurationMs)),
-                            Text("Uptime 24 giờ: " + uptimeText),
-                            Spacer(modifier = Modifier(fill = 1)),
-                            Button(label = "Kiểm tra ngay", size = ButtonSize.SM, tone = ButtonTone.SECONDARY, disabled = isChecking, loading = isChecking, onClick = {
-                                onCheckNow(mId)
-                            }),
-                            Button(label = "Chi tiết", size = ButtonSize.SM, tone = ButtonTone.GHOST, onClick = {
-                                onOpenDetail(mId)
-                            }),
-                            if (!isManualInterval(m.intervalSeconds)) {
-                                Button(label = pauseLabel, size = ButtonSize.SM, tone = ButtonTone.GHOST, disabled = isToggling, loading = isToggling, onClick = {
-                                    onTogglePause(mId)
-                                })
-                            } else {
-                                Muted("Không chạy theo lịch")
-                            },
-                            Button(label = "Sửa", size = ButtonSize.SM, tone = ButtonTone.GHOST, onClick = {
-                                onEdit(mId)
-                            }),
-                            Button(label = "Xóa", size = ButtonSize.SM, tone = ButtonTone.DANGER, disabled = isDeleting, loading = isDeleting, onClick = {
-                                onDelete(mId)
-                            })
-                        ], gap = 8),
-                        if (sparkVals.size() > 0) {
-                            Sparkline(seriesJson = buildChartSeriesJson("Uptime", sparkVals, statusColor), height = 28)
-                        } else {
-                            Muted("Chưa có dữ liệu kiểm tra thực tế từ Scheduler.")
-                        }
-                    ]
+                buildMonitorCard(
+                    m,
+                    history,
+                    waitingIds,
+                    nowMs,
+                    onOpenDetail,
+                    onCheckNow,
+                    onEdit,
+                    onTogglePause,
+                    onDelete
                 )
             )
         }
@@ -230,6 +254,112 @@ fun buildOverviewContent(
             Spacer(modifier = Modifier(fill = 1)),
             Muted("24 giờ gần nhất")
         ]),
+        Column(listNodes, gap = 10)
+    ], gap = 12)
+}
+
+fun buildMonitorsListContent(
+    monitors: Array<MonitorConfig>,
+    history: Array<CheckResult>,
+    waitingIds: String[],
+    filter: String,
+    nowMs: Int,
+    onFilterChange: (String) -> Void,
+    onAddClick: () -> Void,
+    onOpenDetail: (String) -> Void,
+    onCheckNow: (String) -> Void,
+    onEdit: (String) -> Void,
+    onTogglePause: (String) -> Void,
+    onDelete: (String) -> Void
+): Widget {
+    var enabledCount: Int = 0
+    var pausedCount: Int = 0
+    var downCount: Int = 0
+    var manualCount: Int = 0
+    var filtered: Array<MonitorConfig> = []
+
+    for (m in monitors) {
+        val manual = isManualInterval(m.intervalSeconds)
+        val st = if (!m.enabled) "PAUSED" else m.lastStatus
+        if (m.enabled) {
+            enabledCount = enabledCount + 1
+        } else {
+            pausedCount = pausedCount + 1
+        }
+        if (st == "DOWN" || st == "DEGRADED") {
+            downCount = downCount + 1
+        }
+        if (manual) {
+            manualCount = manualCount + 1
+        }
+
+        val matches = when (filter) {
+            "active" -> m.enabled
+            "issue" -> st == "DOWN" || st == "DEGRADED"
+            "paused" -> !m.enabled
+            "manual" -> manual
+            else -> true
+        }
+        if (matches) {
+            filtered.add(m)
+        }
+    }
+
+    var listNodes: Array<Widget> = []
+    if (monitors.size() == 0) {
+        listNodes.add(
+            EmptyState(
+                title = "Chưa có monitor nào",
+                description = "Thêm website, API hoặc máy chủ để quản lý lịch kiểm tra và cấu hình cảnh báo.",
+                actionLabel = "Thêm monitor đầu tiên",
+                onAction = onAddClick
+            )
+        )
+    } else if (filtered.size() == 0) {
+        listNodes.add(
+            EmptyState(
+                title = "Không có monitor phù hợp bộ lọc",
+                description = "Đổi bộ lọc trạng thái để xem các monitor khác.",
+                actionLabel = "Hiện tất cả",
+                onAction = { onFilterChange("all") }
+            )
+        )
+    } else {
+        for (m in filtered) {
+            listNodes.add(
+                buildMonitorCard(
+                    m,
+                    history,
+                    waitingIds,
+                    nowMs,
+                    onOpenDetail,
+                    onCheckNow,
+                    onEdit,
+                    onTogglePause,
+                    onDelete
+                )
+            )
+        }
+    }
+
+    val summaryText = monitors.size().toString() + " monitor · " + enabledCount.toString() + " đang bật · " + pausedCount.toString() + " tạm dừng · " + manualCount.toString() + " thủ công"
+
+    return Column([
+        Row([
+            Column([
+                Title("Quản lý monitor", level = 2),
+                Muted(summaryText)
+            ], gap = 2),
+            Spacer(modifier = Modifier(fill = 1)),
+            Badge(label = downCount.toString() + " cần chú ý", tone = if (downCount > 0) Tone.WARN else Tone.INFO)
+        ], gap = 8),
+        Row([
+            Button(label = "Tất cả (" + monitors.size().toString() + ")", size = ButtonSize.SM, tone = if (filter == "all") ButtonTone.PRIMARY else ButtonTone.GHOST, onClick = { onFilterChange("all") }),
+            Button(label = "Đang bật (" + enabledCount.toString() + ")", size = ButtonSize.SM, tone = if (filter == "active") ButtonTone.PRIMARY else ButtonTone.GHOST, onClick = { onFilterChange("active") }),
+            Button(label = "Sự cố (" + downCount.toString() + ")", size = ButtonSize.SM, tone = if (filter == "issue") ButtonTone.PRIMARY else ButtonTone.GHOST, onClick = { onFilterChange("issue") }),
+            Button(label = "Tạm dừng (" + pausedCount.toString() + ")", size = ButtonSize.SM, tone = if (filter == "paused") ButtonTone.PRIMARY else ButtonTone.GHOST, onClick = { onFilterChange("paused") }),
+            Button(label = "Thủ công (" + manualCount.toString() + ")", size = ButtonSize.SM, tone = if (filter == "manual") ButtonTone.PRIMARY else ButtonTone.GHOST, onClick = { onFilterChange("manual") })
+        ], gap = 6),
         Column(listNodes, gap = 10)
     ], gap = 12)
 }
@@ -528,6 +658,7 @@ fun buildSettingsContent(
     notifications: Array<NotificationRecord>,
     reconciling: Bool,
     cleanupPending: Bool,
+    cleanupState: String,
     savePending: Bool,
     weeklyState: String,
     weeklyPending: Bool,
@@ -562,6 +693,12 @@ fun buildSettingsContent(
         "Connected" -> "Đã kết nối"
         "Connecting" -> "Đang kết nối"
         else -> "Chưa kết nối"
+    }
+    val cleanupValue = when (cleanupState) {
+        "on" -> "Đã bật hằng ngày"
+        "off" -> "Chưa bật"
+        "error" -> "Không rõ"
+        else -> "Đang kiểm tra"
     }
     val saveChecks = settings.saveChecks ?? true
     val maxChecks = settings.maxChecks ?? DEFAULT_MAX_CHECKS
@@ -613,7 +750,8 @@ fun buildSettingsContent(
             Muted("Bật dọn dẹp hằng ngày sẽ xóa các lượt kiểm tra cũ hơn 7 ngày và sự cố đã đóng cũ hơn 90 ngày.")
         ], gap = 6),
         Card("Máy chủ Scheduler", [
-            KeyValue(label = "Trạng thái kết nối", value = connValue)
+            KeyValue(label = "Trạng thái kết nối", value = connValue),
+            KeyValue(label = "Dọn dẹp tự động", value = cleanupValue)
         ]),
         buildWeeklyReportCard(
             weeklyState,

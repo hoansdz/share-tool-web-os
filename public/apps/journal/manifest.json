@@ -40,6 +40,7 @@
     "notifications": true,
     "cloud": { "read": true, "write": true, "readShared": true },
     "ai": true,
+    "scheduler": true,
     "net": { "allowedOrigins": [] }
   },
   "limits": {

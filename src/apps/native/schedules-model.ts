@@ -18,6 +18,7 @@ const SHORT_SCRIPT_TITLES: Record<string, string> = {
   "assistant:habitRemind": "Nhắc tick việc hằng ngày",
   "uptime-monitor:checkMonitor": "Kiểm tra trang web",
   "uptime-monitor:cleanupHistory": "Dọn lịch sử",
+  "uptime-monitor:weeklyReport": "Báo cáo tuần",
 };
 
 const WEEKDAY_NAMES: readonly string[] = [

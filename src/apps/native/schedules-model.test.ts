@@ -138,6 +138,9 @@ describe("scheduleTitle", () => {
     expect(scheduleTitle({ projectId: "assistant", scriptName: "assistantTopic" })).toBe(
       "Tìm chủ đề đọc",
     );
+    expect(scheduleTitle({ projectId: "uptime-monitor", scriptName: "weeklyReport" })).toBe(
+      "Báo cáo tuần",
+    );
     expect(scheduleTitle({ projectId: "other", scriptName: "customJob" })).toBe("customJob");
   });
 });

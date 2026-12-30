@@ -25,6 +25,9 @@ class UptimeMonitorApp extends Application {
     var settingsForm: UptimeSettings = defaultUptimeSettings()
     var serverPolicy: ServerPolicy = defaultServerPolicy()
     var policyDirty: Bool = rememberSaveable("policyDirty", false)
+    var monitorsDirty: Bool = rememberSaveable("monitorsDirty", false)
+    var monitorFilter: String = rememberSaveable("monitorFilter", "all")
+    var cleanupState: String = rememberSaveable("cleanupState", "")
     var schedulerState: String = rememberSaveable("schedulerState", "Connecting")
     var lastSyncMs: Int = rememberSaveable("lastSyncMs", 0)
     var outQueue: String[] = rememberSaveable("outQueue", [])
@@ -185,6 +188,7 @@ class UptimeMonitorApp extends Application {
         OsWindow.setTitle("Uptime Monitor")
         OsTimer.setInterval("refresh_tick", 30000)
         this.refreshState()
+        readServerMonitorsAsync("cloud:monitors")
         // A request cut off by closing the app must not leave the switch locked.
         this.weeklyPending = false
         // Mở app luôn thấy trạng thái dịch vụ, không quay lại trang cài đặt lần trước.
@@ -446,7 +450,22 @@ class UptimeMonitorApp extends Application {
         if (id == "sched:list") {
             if (result.ok && result.text != "") {
                 this.schedulerState = "Connected"
-                this.lastSyncMs = OsTime.now()
+                val nowMs = OsTime.now()
+                this.lastSyncMs = nowMs
+                try {
+                    val tasks = Json.decodeArrayFromString<SchedulerCheckTaskFull>(result.text)
+                    val merged = mergeSchedulerTasks(this.monitors, tasks, nowMs)
+                    if (merged.changed) {
+                        this.monitors = merged.monitors
+                        saveMonitors(this.monitors)
+                        this.serverPolicy = buildServerPolicy(this.settings, this.monitors)
+                        if (!OsAsync.isPending("cloud:monitors")) {
+                            this.pushServerMonitors()
+                        }
+                    }
+                } catch (e) {
+                    // Keep local monitors when the Scheduler list payload is unreadable
+                }
                 var queue: String[] = []
                 for (m in this.monitors) {
                     if (m.syncStatus != "PENDING_DELETE" && m.lastStatus != "PENDING_DELETE") {
@@ -462,6 +481,43 @@ class UptimeMonitorApp extends Application {
             } else {
                 this.schedulerState = "Disconnected"
                 this.outQueue = []
+            }
+            return
+        }
+
+        if (id == "cloud:monitors") {
+            if (result.ok && result.text.trim() != "") {
+                try {
+                    val server = Json.decodeArrayFromString<MonitorConfig>(result.text)
+                    this.monitors = mergeServerMonitors(this.monitors, server)
+                    saveMonitors(this.monitors)
+                    this.serverPolicy = buildServerPolicy(this.settings, this.monitors)
+                    var queue: String[] = this.outQueue
+                    for (m in this.monitors) {
+                        if (m.syncStatus != "PENDING_DELETE" && m.lastStatus != "PENDING_DELETE") {
+                            if (!isManualInterval(m.intervalSeconds)) {
+                                if (this.schedulerState == "Connected" && this.logsLoaded.indexOf(m.id) < 0 && queue.indexOf(m.id) < 0 && this.outInFlight.indexOf(m.id) < 0) {
+                                    queue.add(m.id)
+                                }
+                            } else if (this.logsLoaded.indexOf(m.id) < 0) {
+                                this.loadServerLog(m.id)
+                            }
+                        }
+                    }
+                    this.outQueue = queue
+                    if (this.schedulerState == "Connected") {
+                        this.pumpOutputQueue()
+                    }
+                } catch (e) {
+                    // Keep local monitors when the Cloud copy is unreadable
+                }
+            }
+            return
+        }
+
+        if (id == "cloud:monitors:write") {
+            if (this.monitorsDirty) {
+                this.pushServerMonitors("cloud:monitors:write")
             }
             return
         }
@@ -577,6 +633,7 @@ class UptimeMonitorApp extends Application {
                 m.updatedAt = OsTime.now()
                 this.monitors[idx] = m
                 saveMonitors(this.monitors)
+                this.pushServerMonitors()
                 this.statusNotice = "Đã tạm dừng " + m.name + "."
             } else {
                 this.statusNotice = "Không thể tạm dừng " + m.name + " trên Scheduler. Vui lòng thử lại."
@@ -603,6 +660,7 @@ class UptimeMonitorApp extends Application {
                 m.updatedAt = OsTime.now()
                 this.monitors[idx] = m
                 saveMonitors(this.monitors)
+                this.pushServerMonitors()
                 this.statusNotice = "Đã tiếp tục giám sát " + m.name + "."
             } else {
                 this.statusNotice = "Không thể tiếp tục " + m.name + " trên Scheduler. Vui lòng thử lại."
@@ -628,6 +686,7 @@ class UptimeMonitorApp extends Application {
                 }
                 this.monitors = nextMonitors
                 saveMonitors(this.monitors)
+                this.pushServerMonitors()
                 this.pushServerPolicy("policy")
                 if (this.selectedMonitorId == mid) {
                     this.selectedMonitorId = ""
@@ -720,12 +779,37 @@ class UptimeMonitorApp extends Application {
         }
 
         if (id == "cleanup") {
-            this.statusNotice = if (result.ok) {
-                "Đã lên lịch dọn dẹp dữ liệu hằng ngày trên Scheduler."
+            if (result.ok) {
+                this.cleanupState = "on"
+                this.statusNotice = "Đã lên lịch dọn dẹp dữ liệu hằng ngày trên Scheduler."
             } else {
-                "Scheduler chưa kết nối để lên lịch dọn dẹp."
+                this.statusNotice = "Scheduler chưa kết nối để lên lịch dọn dẹp."
             }
             this.persistUiState()
+            return
+        }
+
+        if (id == "cleanup:list") {
+            if (!result.ok) {
+                this.cleanupState = "error"
+                return
+            }
+            var nextState = "off"
+            try {
+                val raw = if (result.text.trim() == "") "[]" else result.text
+                val tasks = Json.decodeArrayFromString<SchedulerTaskSummary>(raw)
+                for (t in tasks) {
+                    val tName = t.taskName
+                    val tEnabled = t.enabled
+                    if (tName != null && tName == "uptime-cleanup-daily" && (tEnabled == null || tEnabled)) {
+                        nextState = "on"
+                    }
+                }
+            } catch (e) {
+                this.cleanupState = "error"
+                return
+            }
+            this.cleanupState = nextState
             return
         }
 
@@ -828,7 +912,22 @@ class UptimeMonitorApp extends Application {
         if (id == "reconcile:list") {
             if (result.ok && result.text != "") {
                 this.schedulerState = "Connected"
-                this.lastSyncMs = OsTime.now()
+                val nowMs = OsTime.now()
+                this.lastSyncMs = nowMs
+                try {
+                    val tasks = Json.decodeArrayFromString<SchedulerCheckTaskFull>(result.text)
+                    val merged = mergeSchedulerTasks(this.monitors, tasks, nowMs)
+                    if (merged.changed) {
+                        this.monitors = merged.monitors
+                        saveMonitors(this.monitors)
+                        this.serverPolicy = buildServerPolicy(this.settings, this.monitors)
+                        if (!OsAsync.isPending("cloud:monitors")) {
+                            this.pushServerMonitors()
+                        }
+                    }
+                } catch (e) {
+                    // Keep local monitors when the Scheduler list payload is unreadable
+                }
             } else {
                 this.schedulerState = "Disconnected"
             }
@@ -862,6 +961,7 @@ class UptimeMonitorApp extends Application {
                 }
                 this.monitors = remaining
                 saveMonitors(this.monitors)
+                this.pushServerMonitors()
                 this.pushServerPolicy("policy")
                 this.reconcileDeleted = this.reconcileDeleted + 1
             }
@@ -1230,6 +1330,7 @@ class UptimeMonitorApp extends Application {
             )
             this.monitors.add(created)
             saveMonitors(this.monitors)
+            this.pushServerMonitors()
             this.pushServerPolicy("policy")
             syncMonitorTaskAsync("schedule:" + newId, created)
             this.statusNotice = "Đang đồng bộ monitor " + name + " với Scheduler..."
@@ -1260,6 +1361,7 @@ class UptimeMonitorApp extends Application {
                 }
                 this.monitors[idx] = m
                 saveMonitors(this.monitors)
+                this.pushServerMonitors()
                 this.pushServerPolicy("policy")
                 syncMonitorTaskAsync("schedule:" + m.id, m)
                 this.statusNotice = "Đang đồng bộ thay đổi " + name + " với Scheduler..."
@@ -1345,6 +1447,16 @@ class UptimeMonitorApp extends Application {
         writeServerPolicyAsync(requestId, this.serverPolicy)
     }
 
+    // Coalesces concurrent monitor list writes so an older snapshot never overwrites a newer one.
+    fun pushServerMonitors(requestId: String = "cloud:monitors:write"): Void {
+        if (OsAsync.isPending("cloud:monitors:write")) {
+            this.monitorsDirty = true
+            return
+        }
+        this.monitorsDirty = false
+        writeServerMonitorsAsync(requestId, this.monitors)
+    }
+
     fun saveSettingsFromForm(): Void {
         this.settings = this.settingsForm
         saveSettings(this.settings)
@@ -1363,6 +1475,7 @@ class UptimeMonitorApp extends Application {
             this.weeklyNote = ""
             OsScheduler.listAsync("weekly:list", "weeklyReport")
         }
+        OsScheduler.listAsync("cleanup:list", "cleanupHistory")
         readWeeklyReportAsync("report:weekly")
         readTrialReportAsync("report:trial")
     }
@@ -1431,6 +1544,27 @@ class UptimeMonitorApp extends Application {
             }
         }
 
+        if (this.activeTab == "monitors") {
+            return buildMonitorsListContent(
+                this.monitors,
+                this.history,
+                this.waitingIds,
+                this.monitorFilter,
+                nowMs,
+                onFilterChange = { nextFilter ->
+                    self.monitorFilter = nextFilter
+                },
+                onAddClick = { self.openCreateModal() },
+                onOpenDetail = { mid ->
+                    self.selectedMonitorId = mid
+                    self.persistUiState()
+                },
+                onCheckNow = { mid -> self.triggerCheckNow(mid) },
+                onEdit = { mid -> self.openEditModal(mid) },
+                onTogglePause = { mid -> self.togglePauseMonitor(mid) },
+                onDelete = { mid -> self.deleteMonitor(mid) }
+            )
+        }
         if (this.activeTab == "incidents") {
             return buildIncidentsContent(this.incidents, nowMs)
         }
@@ -1445,6 +1579,7 @@ class UptimeMonitorApp extends Application {
                 this.notifications,
                 this.reconciling || OsAsync.isPending("reconcile:list"),
                 OsAsync.isPending("cleanup"),
+                this.cleanupState,
                 OsAsync.isPending("settings"),
                 this.weeklyState,
                 this.weeklyPending,

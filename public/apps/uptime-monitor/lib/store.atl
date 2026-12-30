@@ -13,13 +13,18 @@ val NOTIFICATIONS_FILE = "notifications.json"
 val SETTINGS_FILE = "settings.json"
 val MAX_LOCAL_HISTORY = 2000
 
+fun normalizeLoadedMonitor(m: MonitorConfig): MonitorConfig {
+    val rawSync = m.syncStatus
+    if (rawSync == null || rawSync == "") {
+        m.syncStatus = if (m.lastStatus == "PENDING_DELETE") "PENDING_DELETE" else "SYNCED"
+    }
+    return m
+}
+
 fun loadMonitors(): Array<MonitorConfig> {
     val items = OsData.readJsonList<MonitorConfig>(MONITORS_FILE)
     for (m in items) {
-        val rawSync = m.syncStatus
-        if (rawSync == null || rawSync == "") {
-            m.syncStatus = if (m.lastStatus == "PENDING_DELETE") "PENDING_DELETE" else "SYNCED"
-        }
+        normalizeLoadedMonitor(m)
     }
     return items
 }
@@ -86,6 +91,57 @@ fun readServerChecksAsync(requestId: String, monitorId: String): Void {
 
 fun readServerIncidentsAsync(requestId: String): Void {
     OsCloud.readTextAsync(requestId, "uptime/incidents.json")
+}
+
+fun readServerMonitorsAsync(requestId: String): Void {
+    OsCloud.readTextAsync(requestId, MONITORS_CLOUD_PATH)
+}
+
+fun writeServerMonitorsAsync(requestId: String, items: Array<MonitorConfig>): Void {
+    val payload: String = Json.encodeToString(items)
+    OsCloud.writeTextAsync(requestId, MONITORS_CLOUD_PATH, payload)
+}
+
+// Preserves local pending mutations when restoring monitor definitions from Cloud.
+fun mergeServerMonitors(local: Array<MonitorConfig>, server: Array<MonitorConfig>): Array<MonitorConfig> {
+    var merged: Array<MonitorConfig> = []
+    var seenIds: String[] = []
+    for (mine in local) {
+        val mid = mine.id
+        seenIds.add(mid)
+        val st = mine.syncStatus ?? "SYNCED"
+        val isPending = st == "PENDING_CREATE" || st == "PENDING_UPDATE" || st == "PENDING_DELETE" || mine.lastStatus == "PENDING_DELETE"
+        if (isPending) {
+            merged.add(mine)
+        } else {
+            var found: MonitorConfig? = null
+            for (theirs in server) {
+                if (theirs.id == mid) {
+                    found = theirs
+                }
+            }
+            if (found != null) {
+                val remote = normalizeLoadedMonitor(found)
+                if (mine.lastCheckedAt > remote.lastCheckedAt) {
+                    remote.lastStatus = mine.lastStatus
+                    remote.lastHttpStatus = mine.lastHttpStatus
+                    remote.lastDurationMs = mine.lastDurationMs
+                    remote.lastCheckedAt = mine.lastCheckedAt
+                    remote.lastError = mine.lastError
+                    remote.consecutiveFailures = mine.consecutiveFailures
+                }
+                merged.add(remote)
+            } else {
+                merged.add(mine)
+            }
+        }
+    }
+    for (theirs in server) {
+        if (seenIds.indexOf(theirs.id) < 0) {
+            merged.add(normalizeLoadedMonitor(theirs))
+        }
+    }
+    return merged
 }
 
 // Both lists run from oldest to newest. The server log replaces local rows inside the period it covers.
@@ -291,6 +347,174 @@ class SchedulerTaskSummary(
     val taskName: String? = null,
     val enabled: Bool? = null
 )
+
+@json
+class SchedulerCheckTaskInput(
+    val monitorId: String? = null,
+    val url: String? = null,
+    val method: String? = null,
+    val intervalSeconds: Int? = null,
+    val timeoutSeconds: Int? = null,
+    val retryCount: Int? = null,
+    val expectedStatusMin: Int? = null,
+    val expectedStatusMax: Int? = null,
+    val slowThresholdMs: Int? = null,
+    val monitorName: String? = null,
+    val testOnly: Bool? = null,
+    val expectedText: String? = null
+)
+
+@json
+class SchedulerTaskTriggerConfig(
+    val type: String? = null,
+    val intervalSeconds: Int? = null
+)
+
+@json
+class SchedulerCheckTaskFull(
+    val taskName: String? = null,
+    val scriptName: String? = null,
+    val enabled: Bool? = null,
+    val triggerType: String? = null,
+    val triggerConfig: SchedulerTaskTriggerConfig? = null,
+    val input: SchedulerCheckTaskInput? = null
+)
+
+class SchedulerMergeResult(
+    val monitors: Array<MonitorConfig>,
+    val changed: Bool
+)
+
+fun monitorFromSchedulerTask(task: SchedulerCheckTaskFull, nowMs: Int): MonitorConfig? {
+    val taskName = (task.taskName ?? "").trim()
+    val sName = (task.scriptName ?? "").trim()
+    if (sName != "" && sName != "checkMonitor") {
+        return null
+    }
+    val inp = task.input
+    if (taskName == "" || inp == null) {
+        return null
+    }
+    val monitorId = (inp.monitorId ?? "").trim()
+    val url = (inp.url ?? "").trim()
+    val testOnly = inp.testOnly ?? false
+    if (monitorId == "" || url == "" || monitorId == "test-connection" || testOnly) {
+        return null
+    }
+    val trig = task.triggerConfig
+    val trigInterval = if (trig != null) (trig.intervalSeconds ?? 0) else 0
+    val intervalSec = if (trigInterval > 0) trigInterval else (inp.intervalSeconds ?? 600)
+    val rawName = (inp.monitorName ?? "").trim()
+    val name = if (rawName != "") rawName else extractHostname(url)
+    val rawMethod = (inp.method ?? "GET").trim().toUpperCase()
+    val method = if (rawMethod == "HEAD") "HEAD" else "GET"
+    val timeoutSec = inp.timeoutSeconds ?? 15
+    val normTimeout = if (timeoutSec > 0) timeoutSec else 15
+    val retryCnt = inp.retryCount ?? 2
+    val normRetry = if (retryCnt >= 0) retryCnt else 2
+    val expMin = inp.expectedStatusMin ?? 200
+    val normExpMin = if (expMin > 0) expMin else 200
+    val expMax = inp.expectedStatusMax ?? 299
+    val normExpMax = if (expMax > 0) expMax else 299
+    val slowMs = inp.slowThresholdMs ?? 3000
+    val normSlow = if (slowMs > 0) slowMs else 3000
+    val enabled = task.enabled ?? true
+    val expectedText = (inp.expectedText ?? "").trim()
+    return MonitorConfig(
+        monitorId,
+        name,
+        url,
+        method,
+        intervalSec,
+        normTimeout,
+        normRetry,
+        normExpMin,
+        normExpMax,
+        normSlow,
+        enabled,
+        true,
+        true,
+        taskName,
+        if (enabled) "PENDING" else "PAUSED",
+        0,
+        0,
+        0,
+        "",
+        0,
+        nowMs,
+        nowMs,
+        "SYNCED",
+        1,
+        expectedText
+    )
+}
+
+// Reconstructs missing monitors from Scheduler tasks and syncs enabled state for SYNCED entries.
+fun mergeSchedulerTasks(
+    local: Array<MonitorConfig>,
+    tasks: Array<SchedulerCheckTaskFull>,
+    nowMs: Int
+): SchedulerMergeResult {
+    var next: Array<MonitorConfig> = []
+    for (m in local) {
+        next.add(m)
+    }
+    var changed: Bool = false
+
+    for (task in tasks) {
+        val inp = task.input
+        val isTestTask = inp != null && ((inp.testOnly ?? false) || (inp.monitorId ?? "").trim() == "test-connection")
+        if (!isTestTask) {
+            val rawTaskName = (task.taskName ?? "").trim()
+            val candidate = monitorFromSchedulerTask(task, nowMs)
+            var idx: Int = -1
+            if (candidate != null) {
+                var i: Int = 0
+                while (i < next.size()) {
+                    val cur = next[i]
+                    if (cur.id == candidate.id) {
+                        idx = i
+                    }
+                    i = i + 1
+                }
+                if (idx < 0) {
+                    next.add(candidate)
+                    changed = true
+                }
+            } else if (rawTaskName != "") {
+                var i: Int = 0
+                while (i < next.size()) {
+                    val cur = next[i]
+                    if (cur.taskName == rawTaskName) {
+                        idx = i
+                    }
+                    i = i + 1
+                }
+            }
+
+            if (idx >= 0) {
+                val existing = next[idx]
+                val syncSt = existing.syncStatus ?? "SYNCED"
+                val taskEnabled = task.enabled
+                if (syncSt == "SYNCED" && existing.lastStatus != "PENDING_DELETE" && taskEnabled != null) {
+                    if (existing.enabled != taskEnabled) {
+                        existing.enabled = taskEnabled
+                        if (!taskEnabled) {
+                            existing.lastStatus = "PAUSED"
+                        } else if (existing.lastStatus == "PAUSED") {
+                            existing.lastStatus = "PENDING"
+                        }
+                        existing.updatedAt = nowMs
+                        next[idx] = existing
+                        changed = true
+                    }
+                }
+            }
+        }
+    }
+
+    return SchedulerMergeResult(next, changed)
+}
 
 @json
 class WeeklyReportOutput(
