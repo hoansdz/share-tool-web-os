@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import {
   ArrowUp,
   ClipboardPaste,
@@ -148,6 +148,8 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
   const [editingPath, setEditingPath] = useState(false);
   const pathInputRef = useRef<HTMLInputElement>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
+  const dragDepthRef = useRef(0);
+  const [dragOver, setDragOver] = useState(false);
   const auth = useAuthStore();
   const [quickAccess, setQuickAccess] = useState<string[]>(() => loadQuickAccess(auth.user.id));
   const clipboardFiles = useClipboardStore((state) => state.files);
@@ -602,9 +604,13 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
     });
   };
 
-  const upload = async (event: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files ?? []);
-    event.target.value = "";
+  const uploadFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+    if (!auth.can("fs.write")) {
+      setError("Bạn không có quyền ghi tệp vào thư mục hiện tại.");
+      return;
+    }
     const problems: string[] = [];
     for (const file of files) {
       const invalid = validateName(file.name);
@@ -630,6 +636,50 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
       }
     }
     setError(problems.length > 0 ? problems.join(" · ") : null);
+  };
+
+  const upload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    await uploadFiles(files);
+  };
+
+  const hasDraggedFiles = (event: ReactDragEvent<HTMLElement>) =>
+    Boolean(event.dataTransfer?.types?.includes("Files"));
+
+  const handleDragEnter = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDragOver(true);
+  };
+
+  const handleDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = canWrite ? "copy" : "none";
+    }
+    if (!dragOver) setDragOver(true);
+  };
+
+  const handleDragLeave = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(event)) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragOver(false);
+  };
+
+  const handleDrop = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragDepthRef.current = 0;
+    setDragOver(false);
+    if (!auth.can("fs.write")) {
+      setError("Bạn không có quyền ghi tệp vào thư mục hiện tại.");
+      return;
+    }
+    void uploadFiles(event.dataTransfer.files);
   };
 
   const toggleSort = (key: SortKey) => {
@@ -888,31 +938,53 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
           ) : null}
 
           <div
-            className="os-scroll min-h-0 flex-1 overflow-auto"
-            tabIndex={0}
-            onContextMenu={openAreaMenu}
-            onKeyDown={(event) => {
-              if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v" && clipboardFiles && canWrite) {
-                event.preventDefault();
-                void pasteInto(cwd);
-                return;
-              }
-              if (!selectedEntry) return;
-              if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") {
-                event.preventDefault();
-                useClipboardStore.getState().setFiles([selectedEntry.path], "copy");
-                return;
-              }
-              if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "x" && canWrite && canDelete) {
-                event.preventDefault();
-                useClipboardStore.getState().setFiles([selectedEntry.path], "cut");
-                return;
-              }
-              if (event.key === "Enter") open(selectedEntry);
-              if (event.key === "Delete" && canDelete) setConfirmDelete(selectedEntry);
-              if (event.key === "F2" && canWrite) setDialog({ kind: "rename", value: selectedEntry.name });
-            }}
+            className="relative flex min-h-0 flex-1 flex-col"
+            onDragEnter={handleDragEnter}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
           >
+            {dragOver ? (
+              <div
+                aria-live="polite"
+                className={cn(
+                  "pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed px-4 text-center text-sm font-medium backdrop-blur-[1px]",
+                  canWrite
+                    ? "border-[var(--os-accent)] bg-[var(--os-accent)]/10 text-[var(--os-fg)]"
+                    : "border-[#dc2626]/60 bg-[#fef2f2]/90 text-[#b91c1c]",
+                )}
+              >
+                {canWrite
+                  ? "Thả tệp để tải lên thư mục hiện tại"
+                  : "Không có quyền ghi vào thư mục hiện tại"}
+              </div>
+            ) : null}
+            <div
+              className="os-scroll min-h-0 flex-1 overflow-auto"
+              tabIndex={0}
+              onContextMenu={openAreaMenu}
+              onKeyDown={(event) => {
+                if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v" && clipboardFiles && canWrite) {
+                  event.preventDefault();
+                  void pasteInto(cwd);
+                  return;
+                }
+                if (!selectedEntry) return;
+                if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") {
+                  event.preventDefault();
+                  useClipboardStore.getState().setFiles([selectedEntry.path], "copy");
+                  return;
+                }
+                if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "x" && canWrite && canDelete) {
+                  event.preventDefault();
+                  useClipboardStore.getState().setFiles([selectedEntry.path], "cut");
+                  return;
+                }
+                if (event.key === "Enter") open(selectedEntry);
+                if (event.key === "Delete" && canDelete) setConfirmDelete(selectedEntry);
+                if (event.key === "F2" && canWrite) setDialog({ kind: "rename", value: selectedEntry.name });
+              }}
+            >
             <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--os-line-soft)] bg-[var(--os-surface-strong)] px-3 py-1 text-[11px] font-semibold text-[var(--os-muted)]">
               <button type="button" className="flex flex-1 items-center gap-1 hover:text-[var(--os-fg)]" onClick={() => toggleSort("name")}>
                 Tên {sort === "name" ? (ascending ? "↑" : "↓") : ""}
@@ -985,6 +1057,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
                 </ToolButton>
               </div>
             ) : null}
+            </div>
           </div>
 
           <footer className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-[var(--os-line-soft)] px-2.5 py-1.5 text-xs text-[var(--os-muted)]">

@@ -5,7 +5,7 @@ import { CUSTOM_APPS_DIR, readProjectFiles, readProjectFilesWithDrafts, removeCu
 import { isBuiltInDefaultApp } from "@/apps/registry";
 import { notifySystem } from "@/components/notifications/notify";
 import { osFs } from "@/lib/os-fs";
-import { dirname, joinPath } from "@/lib/path";
+import { basename, dirname, joinPath } from "@/lib/path";
 import { parseManifest } from "@/runtime/contracts/manifest";
 import { closeAllAppWindows, openApp } from "@/runtime/shell/app-host-manager";
 import { useAuthStore } from "@/store/auth-store";
@@ -64,6 +64,7 @@ import { useWorkspaceSync } from "../terminal/use-workspace-sync";
 import { TERMINAL_OWNER_ID } from "@/lib/terminal-owner";
 import type { AgentLaunchRequest } from "../terminal/terminal";
 import { recordFileSnapshot } from "./studio-local-history";
+import { validateManifestText } from "./manifest-intelligence";
 import { PROJECT_TEMPLATES, markStarterAppRemoved, type ProjectDiagnostic } from "./templates";
 import { isInsideStudioHome } from "./studio-limits";
 import { compactProjectFiles } from "./studio-build";
@@ -312,21 +313,6 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     },
     [activeAppContext, canWrite, saveAllFiles, setBottomTab, setPanelOpen, setTerminalCwd, workspaceRoot, workspaceSync],
   );
-
-  const mergedDiagnostics: ProjectDiagnostic[] =
-    runningInstanceError && activeAppContext
-      ? [
-          ...diagnostics,
-          parseRuntimeErrorDiagnostic(runningInstanceError, {
-            appId: activeAppContext.appId,
-            appDir: activeAppContext.appDir,
-            appEntry: activeAppEntry,
-          }),
-        ]
-      : diagnostics;
-
-  const errorCount = mergedDiagnostics.filter((item) => item.severity === "error").length;
-  const warningCount = mergedDiagnostics.filter((item) => item.severity !== "error").length;
 
   const readLocalProjectFilesRelative = useCallback(async (): Promise<Record<string, string>> => {
     if (!activeAppContext) return {};
@@ -634,6 +620,55 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
   const getOpenProjectFiles = useCallback((): Record<string, string> => {
     return { ...cachedProjectFilesRef.current, ...draftFilesRef.current };
   }, []);
+
+  const mergedDiagnostics: ProjectDiagnostic[] = useMemo(() => {
+    const base: ProjectDiagnostic[] =
+      runningInstanceError && activeAppContext
+        ? [
+            ...diagnostics,
+            parseRuntimeErrorDiagnostic(runningInstanceError, {
+              appId: activeAppContext.appId,
+              appDir: activeAppContext.appDir,
+              appEntry: activeAppEntry,
+            }),
+          ]
+        : diagnostics;
+
+    if (!activeTab || basename(activeTab) !== "manifest.json") {
+      return base;
+    }
+
+    const text = draftFilesRef.current[activeTab];
+    if (text === undefined) {
+      return base;
+    }
+
+    const dirPrefix = `${activeAppContext ? activeAppContext.appDir : dirname(activeTab)}/`;
+    const allFiles = getOpenProjectFiles();
+    const projectFiles = Object.keys(allFiles)
+      .filter((fullPath) => fullPath.startsWith(dirPrefix))
+      .map((fullPath) => fullPath.slice(dirPrefix.length));
+
+    const manifestIssues = validateManifestText(
+      text,
+      projectFiles.length > 0 ? projectFiles : undefined,
+    ).map((issue) => ({
+      ...issue,
+      file: activeTab,
+    }));
+
+    const filtered = base.filter(
+      (item) =>
+        !(
+          item.file === activeTab &&
+          (item.id === "manifest-invalid" || item.id === "entry-missing")
+        ),
+    );
+    return [...filtered, ...manifestIssues];
+  }, [activeAppContext, activeAppEntry, activeTab, bufferRevision, diagnostics, getOpenProjectFiles, runningInstanceError]);
+
+  const errorCount = mergedDiagnostics.filter((item) => item.severity === "error").length;
+  const warningCount = mergedDiagnostics.filter((item) => item.severity !== "error").length;
 
   const readAllContextFiles = useCallback(async (): Promise<Record<string, string>> => {
     const merged: Record<string, string> = { ...draftFilesRef.current };

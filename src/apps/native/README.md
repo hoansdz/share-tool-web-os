@@ -29,7 +29,7 @@ Chứa các ứng dụng tin cậy chạy trực tiếp trong shell WebOS (khôn
 ### Tệp tin
 
 - Tệp và thư mục có tên bắt đầu bằng dấu chấm được ẩn. Nút hình con mắt hoặc `Ctrl+H` hiện lại.
-- Tải lên nhận văn bản UTF-8 và UTF-16 (`src/lib/decode-text.ts`); bảng mã khác bị từ chối.
+- Tải lên nhận văn bản UTF-8 và UTF-16 (`src/lib/decode-text.ts`); bảng mã khác bị từ chối. Hỗ trợ kéo-thả tệp trực tiếp từ máy tính vào vùng danh sách tệp để tải lên thư mục hiện tại (dùng chung quy trình kiểm tra quyền ghi và giải mã với nút tải lên).
 - Chép hoặc chuyển thư mục bị lỗi giữa chừng thì phần đã chép được dọn đi, thư mục gốc giữ nguyên.
 - Dán nhiều lần tạo tên bản sao mới, không ghi đè. Lỗi tải lên được báo theo tệp. Phím `Delete` và `F2` tuân theo quyền giống các nút.
 - Thanh đường dẫn gộp chung với breadcrumb (tên thân thiện cho thư mục mặc định, giữ đường dẫn thật ở `title`); bấm vùng trống, nút **Nhập đường dẫn** hoặc `Ctrl+L` để nhập đường dẫn (`~`, tuyệt đối, tương đối). Bộ lọc không phân biệt dấu tiếng Việt. Kết quả đọc chậm của thư mục cũ không thay danh sách của thư mục đang mở.

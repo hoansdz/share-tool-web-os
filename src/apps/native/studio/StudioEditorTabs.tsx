@@ -50,6 +50,7 @@ import {
   type SignatureHelpInfo,
 } from "./autolang-language-service";
 import { LanguageRequestManager, resolveVirtualProjectPath } from "./language-request-manager";
+import { getManifestCompletions, type ManifestCompletionKind } from "./manifest-intelligence";
 import { findMatchesInText, replaceAllMatchesInText, replaceMatchAt, type SearchOptions } from "./studio-search";
 import { languageLabel, type ProjectDiagnostic } from "./templates";
 
@@ -215,6 +216,7 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
   const lastExternalRevealSeqRef = useRef(-1);
   const lastFindCmdSeqRef = useRef(-1);
   const isAutolangActive = Boolean(activeTab && detectLanguage(activeTab) === "atl");
+  const isManifestActive = Boolean(activeTab && basename(activeTab).toLowerCase() === "manifest.json");
 
   useEffect(() => {
     const manager = reqManagerRef.current!;
@@ -489,7 +491,7 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
       },
       force = false,
     ) => {
-      if (!activeTab || !isAutolangActive) {
+      if (!activeTab || (!isAutolangActive && !isManifestActive)) {
         setCompletion(null);
         setSignatureHelp(null);
         setCompilerSignatureHelp(null);
@@ -501,6 +503,58 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
         setCompletion(null);
       }
       const projectFiles = getProjectFiles?.() ?? {};
+      if (isManifestActive) {
+        setSignatureHelp(null);
+        setCompilerSignatureHelp(null);
+        setHoverInfo(null);
+        if (!allowCompletion) return;
+        const manifestKindMap: Record<ManifestCompletionKind, CompletionItem["kind"]> = {
+          property: "property",
+          enum: "enum-member",
+          value: "variable",
+          file: "variable",
+          boolean: "keyword",
+        };
+        const projectPaths = Object.keys(projectFiles).map((k) => k.replace(/\\/g, "/").replace(/^\/+/, ""));
+        const rawItems = getManifestCompletions(info.text, info.offset, { projectFiles: projectPaths });
+        if (rawItems.length === 0) {
+          setCompletion(null);
+          return;
+        }
+        const wordMatch = info.text.slice(0, info.offset).match(/[A-Za-z0-9_./-]+$/);
+        const replaceStart = wordMatch ? info.offset - wordMatch[0].length : info.offset;
+        const rect = editorInputRef.current?.getBoundingClientRect();
+        const popupWidth = 320;
+        const popupMaxHeight = 240;
+        const lineStep = Math.round(fontSize * 1.6 * 10) / 10;
+        let nextTop = info.topPx;
+        let nextLeft = info.leftPx;
+        if (rect) {
+          const belowTop = rect.top + info.topPx;
+          const aboveTop = belowTop - lineStep - popupMaxHeight;
+          nextTop =
+            belowTop + popupMaxHeight > window.innerHeight - 12 && aboveTop >= 8
+              ? aboveTop
+              : Math.max(8, Math.min(belowTop, window.innerHeight - popupMaxHeight - 12));
+          nextLeft = Math.max(8, Math.min(rect.left + info.leftPx, window.innerWidth - popupWidth - 8));
+        }
+        setCompletion({
+          items: rawItems.map((it, idx) => ({
+            label: it.label,
+            insertText: it.insertText,
+            kind: manifestKindMap[it.kind],
+            detail: it.detail,
+            documentation: it.documentation,
+            sortKey: `${String(idx).padStart(3, "0")}-${it.label}`,
+          })),
+          replaceStart,
+          replaceEnd: info.offset,
+          activeIndex: 0,
+          topPx: nextTop,
+          leftPx: nextLeft,
+        });
+        return;
+      }
       const sig = getSignatureHelp(info.text, info.offset, projectFiles, activeTab);
       setSignatureHelp(sig);
       const hover = getHoverInfo(info.text, info.offset, projectFiles, activeTab);
@@ -687,7 +741,7 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
         });
       }, 90);
     },
-    [activeTab, compilerSymbols, fontSize, getProjectFiles, isAutolangActive],
+    [activeTab, compilerSymbols, fontSize, getProjectFiles, isAutolangActive, isManifestActive],
   );
 
   const handleEditorKeyIntercept = useCallback(
@@ -1070,7 +1124,7 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
             onFindShortcut={(selected) => openFindWidget("find", selected)}
             onReplaceShortcut={(selected) => openFindWidget("replace", selected)}
             overlay={
-              isAutolangActive && (completion || signatureHelp || compilerSignatureHelp) ? (
+              (isAutolangActive || isManifestActive) && (completion || signatureHelp || compilerSignatureHelp) ? (
                 <>
                   {compilerSignatureHelp && compilerSignatureHelp.signatures.length > 0 ? (() => {
                     const activeSig =

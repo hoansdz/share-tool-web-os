@@ -9,7 +9,7 @@ Môi trường phát triển tích hợp trong WebOS để tạo, chỉnh sửa,
 - `scheduler/`: triển khai Schedule, dashboard tác vụ và bảng tài nguyên — xem [scheduler/README.md](scheduler/README.md).
 - `templates.ts`: `PROJECT_TEMPLATES` (mục đầu tiên và mặc định là `blank-app` — "Ứng dụng trống").
 - `studio-build.ts`, `studio-search.ts`, `studio-state.ts`, `agent-docs-generator.ts`.
-- `autolang-check.ts`, `autolang-check.worker.ts`, `autolang-check-client.ts`, `autolang-analysis-shadow.ts`, `autolang-source-mask.ts`, `autolang-brackets.ts`, `autolang-undeclared.ts`, `autolang-icons.ts`, `autolang-startup.ts`, `language-request-manager.ts`.
+- `autolang-check.ts`, `autolang-check.worker.ts`, `autolang-check-client.ts`, `autolang-analysis-shadow.ts`, `autolang-source-mask.ts`, `autolang-brackets.ts`, `autolang-undeclared.ts`, `autolang-icons.ts`, `autolang-startup.ts`, `language-request-manager.ts`, `manifest-intelligence.ts`.
 
 ## Cách hoạt động
 
@@ -90,6 +90,12 @@ Thanh tiêu đề (`StudioHeader.tsx`) hiển thị hai nút chính khi mở d�
 - Popup gợi ý mở sau thao tác gõ/xóa, dấu chấm hoặc `Ctrl+Space`; tự đóng khi di chuyển con trỏ, mất tiêu điểm hoặc bắt đầu đổi tên (`F2`). Gợi ý tham số hỗ trợ đối số có tên (`ten = `) và ẩn trong thân lambda; `this.` gợi ý thành viên lớp và lớp cha; `@import("` gợi ý tệp dự án và F12 mở tệp đó.
 - Mô tả dịch vụ `Os*` lấy từ `AUTOLANG_SERVICE_DOCS`. Kết quả/từ chối F12 và đổi tên hiện qua thông báo hệ thống. Trạng thái **Đã lưu / Chưa lưu** đồng bộ đúng sau khi tự động lưu.
 
+### IntelliSense cho `manifest.json`
+
+- `manifest-intelligence.ts` cung cấp `getManifestCompletions(text, cursorOffset, context?)` và `validateManifestText(text, projectFiles?)` dựa trên `toolManifestSchema` và `APP_ICONS`.
+- Gợi ý theo ngữ cảnh JSON (khóa cấp cao, `author`, `permissions`, `permissions.fs`, `permissions.net`, `permissions.cloud`, `limits`, `ui`, `terminal`, `integrity`, `fileAssociations[]`, `intents[]`), giá trị liệt kê (`engine`, `mode`, `icon`, `fileAssociations[].role`), boolean và tệp dự án cho `entry`, `modules[]`, `tests[]` (loại trừ `manifest.json`, ưu tiên `tests/`).
+- `validateManifestText` được gắn vào `app-studio.tsx` khi tab đang mở có tên `manifest.json`, trả chẩn đoán tiếng Việt kèm dòng/cột cho lỗi cú pháp JSON, lỗi cấu trúc/khóa lạ, biểu tượng không hợp lệ và tệp `entry`/`modules[]`/`tests[]` bị thiếu (thay cho chẩn đoán `manifest-invalid`/`entry-missing` chung khi trùng tệp). Popup gợi ý mã hiện nằm ở `StudioEditorTabs.tsx`.
+
 ## Hợp đồng và giới hạn
 
 - Live Preview chỉ khôi phục trạng thái qua native binding (`OsState`, `OsData` cô lập, trạng thái UI phía renderer); chưa khôi phục biến thuần Autolang trong RAM, closure, callback, execution stack, timer hay tác vụ bất đồng bộ đang chạy.
@@ -103,3 +109,4 @@ Thanh tiêu đề (`StudioHeader.tsx`) hiển thị hai nút chính khi mở d�
 - `src/apps/native/studio/starter-apps.test.ts` (biên dịch và chạy thử các app mẫu)
 - `src/apps/native/studio/autolang-check.test.ts`
 - `src/apps/native/studio/autolang-docs.test.ts`
+- `src/apps/native/studio/manifest-intelligence.test.ts`
