@@ -1,6 +1,6 @@
 # WebOS Autolang Agent & MCP Specification Guide
 
-Tài liệu đặc tả ngữ cảnh chuẩn cho AI Agent, Skill hoặc MCP Server khi tạo mới, nâng cấp hoặc kiểm lỗi ứng dụng **Autolang** (`.atl`) chạy trên nền tảng WebOS. Ngôn ngữ và bề mặt SDK trong tài liệu này khớp 1-1 với bộ kiểm thử và trình biên dịch tích hợp (`autolang-compiler` 0.0.39).
+Tài liệu đặc tả ngữ cảnh chuẩn cho AI Agent, Skill hoặc MCP Server khi tạo mới, nâng cấp hoặc kiểm lỗi ứng dụng **Autolang** (`.atl`) chạy trên nền tảng WebOS. Ngôn ngữ và bề mặt SDK trong tài liệu này khớp 1-1 với bộ kiểm thử và trình biên dịch tích hợp (`autolang-compiler` 0.0.41).
 
 ---
 
@@ -58,7 +58,7 @@ Valid `icon` values: `notebook`, `plug`, `folder`, `editor`, `terminal`, `store`
 - Bắt buộc khai báo `constructor() { super() }`. WebOS chạy lại toàn bộ chương trình ở mỗi lần bấm hoặc gõ phím, nên `constructor()` chạy lại mỗi lần: chỉ đọc dữ liệu trên máy (`OsData`, `OsState`) ở đó. `onCreate()` chỉ chạy một lần khi mở app: bắt đầu tải mạng ở đây. Build cảnh báo khi `constructor()` gọi `OsCloud`, `OsScheduler`, `Scheduler` hoặc `OsAi`.
 - Trả cây giao diện trong `fun onBuild(): Widget`. Hệ điều hành tự khởi chạy và thực hiện cơ chế hai lượt để xử lý callback trực tiếp trên widget (`onClick`, `onChange`, `onSelect`, `onClose`, `onRightClick`).
 - Các hàm vòng đời có thể `@override`: `fun onCreate()`, `fun onOpenFile(path: String)`, `fun onFocus()`, `fun onBlur()`, `fun onFileChanged(path: String)`, `fun onClose()`, `fun onEvent(eventType: String, nodeId: String, value: String)`, `fun onResize(width: Int, height: Int)`, `fun onTimer(id: String)`, `fun onAsyncResult(id: String, result: AsyncResult)`, `fun onShortcut(id: String)`, `fun onThemeChanged()`, `fun onBuild(): Widget`.
-- `"keepAlive": true` trong `manifest.json` (tùy chọn, cần compiler 0.0.39): WebOS giữ chương trình sống và gọi thẳng callback của widget, mỗi sự kiện chỉ dựng giao diện một lần. Khi bật:
+- `"keepAlive": true` trong `manifest.json` (tùy chọn, cần compiler 0.0.39+): WebOS giữ chương trình sống và gọi thẳng callback của widget, mỗi sự kiện chỉ dựng giao diện một lần. Khi bật:
   - `constructor()` không chạy lại ở mỗi sự kiện và trường `var` thường giữ giá trị. Dữ liệu cần giữ vẫn phải dùng `rememberSaveable`: khi callback lỗi, vượt giới hạn hoặc bộ nhớ đã dùng quá nửa `maxMemoryBytes`, sự kiện kế tiếp chạy lại từ giá trị đã lưu gần nhất.
   - Callback chạy là callback của lần dựng gần nhất. Dựng widget trong `onBuild()`, không cất `Widget` vào trường của app.
   - Opcode và thời gian tính riêng cho từng sự kiện; bộ nhớ tính cho cả chương trình đang sống.
@@ -146,7 +146,7 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 | Lớp | Phương thức chính | Ghi chú / Quyền |
 | --- | --- | --- |
 | `Os` | `notify(message: String, level: Tone = Tone.INFO, durationMs: Int = 0): Void`, `log(line: String): Void` | Thông báo cần quyền `notifications` |
-| `OsUi` | `render(schemaJson: String)`, `event(): EventInfo`, `clicked(id: String): Bool`, `changed(id: String): Bool`, `rightClicked(id: String): Bool`, `resized(): Bool`, `viewport(): Viewport`, `value(): String` | |
+| `OsUi` | `render(schemaJson: String)`, `event(): EventInfo`, `clicked(id: String): Bool`, `changed(id: String): Bool`, `rightClicked(id: String): Bool`, `resized(): Bool`, `viewport(): Viewport`, `value(): String` | `viewport()` lưu và trả kích thước khung gần nhất sau lần đo đầu tiên hoặc sự kiện `resize` (kể cả khi đổi cỡ khung xem trước) |
 | `OsWindow` | `setTitle(title, windowId = "")`, `setDirty(dirty: Bool)`, `create(windowId, title = "", kind = "secondary", width = 520, height = 420, alwaysOnTop = false): Bool`, `show(windowId)`, `hide(windowId)`, `close(windowId)`, `focus(windowId)`, `render(windowId, schemaJson)`, `getCurrent(): String`, `getAll(): String[]`, `setSize(windowId, width, height)`, `minimize(windowId)`, `maximize(windowId)`, `restore(windowId)`, `setAlwaysOnTop(windowId, alwaysOnTop: Bool)` | Quản lý cửa sổ chính/phụ trong cùng phiên chạy (giới hạn an toàn theo `instanceId`) và chỉ báo chưa lưu |
 | `OsDialog` | `openFile(requestId = "dialog.open", startDir = "", title = "")`, `saveFile(requestId = "dialog.save", initialPath = "", startDir = "", title = "")`, `selectFolder(requestId = "dialog.folder", startDir = "", title = "")`, `confirm(requestId, title, message, confirmLabel = "Xác nhận", cancelLabel = "Hủy", danger = false)`, `responded(requestId): Bool`, `result(requestId): String`, `confirmed(requestId): Bool` | Hộp thoại hệ thống dùng chung (kiểm tra quyền `fs` / `ui`) |
 | `OsState` | `get(key: String, fallback: String = ""): String`, `getOrNull(key: String): String?`, `has(key: String): Bool`, `keys(): String[]`, `set(key: String, value: String)`, `remove(key: String)`, `clear()` | Lưu trạng thái giao diện, còn nguyên khi mở lại app (`state.json`, tách khỏi `OsData`); phân biệt khóa không tồn tại với chuỗi rỗng |
@@ -243,7 +243,8 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
   - **Phản hồi & Lớp phủ**: `Spinner`, `LoadingOverlay`, `Snackbar`, `Popover`, `BottomSheet`, `SideSheet`, `Banner`, `ConfirmDialog`, `ProgressRing`.
   - **Biểu đồ & Đồ họa**: `Chart(ChartType.LINE | BAR | PIE | DONUT | AREA, ...)`, `Sparkline`, `Gauge`, `Canvas`. Trục giá trị tự co theo dữ liệu, kể cả số âm. Truyền `max` cho `Chart` để nâng trần của trục; bỏ trống hoặc `0.0` là tự động. Riêng `Gauge` dùng `max = 100.0` khi không khai báo.
   - **Sửa ô trong `DataGrid`**: `editable = true` cho sửa mọi cột; dùng `GridColumn("Tên", editable = false)` để khóa một cột. `onCellEdit` nhận JSON `{"row", "col", "value"}` khi nhấn Enter hoặc rời ô.
-  - **Đóng bằng bàn phím**: phím Escape gọi `onClose` của `Modal`, `Drawer`, `BottomSheet`, `SideSheet` và `onCancel` của `ConfirmDialog`. App phải đổi biến trạng thái trong callback này thì hộp thoại mới đóng.
+  - **Đóng bằng bàn phím & chạm ngoài**: phím Escape gọi `onClose` của `Modal`, `Drawer`, `BottomSheet`, `SideSheet` và `onCancel` của `ConfirmDialog`. Chạm vùng nền mờ bên ngoài cũng gọi `onClose` với `Drawer`, `BottomSheet` và `SideSheet`. App phải đổi biến trạng thái trong callback này thì hộp thoại mới đóng.
+  - **Hiển thị trên màn hình hẹp (`< 620px`)**: `Grid` từ 3–6 cột tự thu về 2 cột; `Split` ngang xếp chồng dọc; `BottomNavigation` và thanh điều hướng dưới của `AdaptiveScaffold` hiển thị `badge` (tối đa 5 mục ở thanh dưới của `AdaptiveScaffold`, toàn bộ mục nằm trong ngăn kéo menu); `BottomSheet`, `Snackbar` và chế độ chia sẻ toàn màn hình chừa vùng an toàn (`safe-area-inset`).
 
 Với cây thư mục, dùng `Tree(nodes = OsFs.treeNodes(""))`. SDK đọc theo quyền của app, tối đa 4 cấp, 200 mục mỗi thư mục và tổng cộng 800 mục. Các mục vượt giới hạn không hiện trong cây.
 
@@ -257,9 +258,9 @@ Các hàm và overload dưới đây **sẽ báo lỗi biên dịch**, tuyệt �
 
 ---
 
-## 5. Quy tắc bắt buộc cho `autolang-compiler` 0.0.39
+## 5. Quy tắc bắt buộc cho `autolang-compiler` 0.0.41
 
-Các quy tắc dưới đây đã kiểm chứng trên `autolang-compiler` 0.0.39 (NPM/WASM) và v0.0.7 (Golang).
+Các quy tắc dưới đây đã kiểm chứng trên `autolang-compiler` 0.0.41 (NPM/WASM) và v0.0.9 (Golang).
 
 1. **Dữ liệu JSON luôn đi qua lớp `@json`**, không tự ghép chuỗi JSON và không tự viết hàm escape:
    - Đọc: `Json.decodeFromString<T>(raw)`, `Json.decodeArrayFromString<T>(raw)`, hoặc gán `val item: T = json` khi đã có `Json`.
@@ -285,6 +286,21 @@ Các quy tắc dưới đây đã kiểm chứng trên `autolang-compiler` 0.0.3
    - Lỗi hỏng chuỗi con khi kết hợp DTO đệ quy và `String[]` trên `0.0.32` đã được khắc phục ở `0.0.34` (`node scripts/check-autolang-native-strings.mjs`).
    - Tuy vậy, để dựng cây thư mục cho `Tree`, nên ưu tiên `OsFs.treeNodes("")` vì SDK dựng sẵn node giới hạn an toàn bằng Widget Handle, giảm cấp phát trong WASM.
 9. **Khai báo biến bằng `var` hoặc `val`**: gán cho một tên chưa khai báo sẽ tạo biến mới, nên gõ sai tên vẫn biên dịch được. Bước kiểm mã cảnh báo `UNDECLARED_ASSIGNMENT` tại đó; sửa lại tên, hoặc viết `var ten = ...` nếu muốn có biến mới.
+10. **Ngôn ngữ & thư viện chuẩn (đối chiếu `AutolangC/docs`)**:
+    - So sánh thứ tự `String` dùng `a.compareTo(b) < 0` (hoặc `ignoreCase = true`); không dùng `<`, `<=`, `>`, `>=` trực tiếp trên hai `String`.
+    - `assert(found != null)` **không** thực hiện smart cast; hãy dùng `if (found != null)` hoặc `found?.prop`.
+    - Tạo chuỗi nhiều đoạn nên dùng `StringBuilder` / `buildString { |sb| ... }`; tạo tập hợp dùng `buildList`, `buildMap`, `buildSet`.
+    - Chuỗi thô `"""..."""` hỗ trợ nhiều dòng và nội suy `$name` / `${expr}`; `$` ở cuối không kèm định danh hợp lệ được giữ nguyên.
+    - Hàm bậc cao chuẩn: `map`, `filter`, `any`, `all`, `none`, `count`, `contains`, `forEach` (cả `Array`, `Map`, `Set`); `first`, `firstOrNull`, `sorted`, `distinct`, `groupBy`, `sum`, `sumOf`, `min`, `max`, `joinToString` (`Array`, `Set`); `reduce`, `fold`, `find`, `findIndex`, `sortedBy`, `reversed`, `associate` (`Array`).
+    - Lambda cốt lõi Autolang dùng cú pháp `{ |param: Type| expr }`; hàm `std/date` dùng giờ cục bộ (`localtime_s`/`localtime_r`), chưa hỗ trợ múi giờ riêng; chưa có `Duration`, `interface`, `abstract class`, `data class`, `fun` lồng trong `fun`, hay `Iterator` tùy chỉnh cho lớp người dùng.
+    - `@import` gộp biểu tượng vào bảng toàn cục (chưa có namespace riêng); tránh đặt trùng tên hàm/biến toàn cục giữa các tệp.
+    - Cột trong chẩn đoán (`line`, `col`, `endCol` exclusive) tính theo **Unicode code point**; IDE cần quy đổi sang UTF-16 khi dòng có emoji ngoài BMP.
+11. **Tính năng mới trên `autolang-compiler` `0.0.41` (`src/runtime/worker/engine/autolang/compiler-compat.ts`)**:
+    - WebOS đã cài `autolang-compiler@0.0.41` và `github.com/hoansdz/autolang-compiler v0.0.9`, tích hợp sẵn:
+      - `getStructuredDiagnostics()` (mã `AL_*`, `range`, `suggestions`, `relatedInformation`), `getExecutionReport()` (phân loại lỗi giới hạn `opcode_limit_exceeded`, `memory_limit_exceeded`, `execution_timeout`, `native_call_limit_exceeded`, `cancelled`), `takeOutput()`, `requestCancel()`.
+      - `disposeAnalysis(analysisId)` dùng `AAnalysisResult.id` để giải phóng đúng snapshot; `lintAnalysis(analysisId)` / `lint()` (`AL_LINT_*`), `getCodeActionsAnalysis()` / `getCodeActions()`, `format()` / `formatRange()` (trả về `string`, idempotent).
+      - `analyzeDependencies()` / `getDependencies()`, `getRequiredCapabilities()`, `getSideEffects()`, `exportApiSchema()` / `exportApiMarkdown()` / `exportCompactSchema()`, `dryRun()`, `compileProgram()` (`runValue`, `callValue`, `runBatch`, `runBatchAsync`, `runBatchColumns`).
+    - Lưu ý bản `0.0.41`: gói tách riêng `dist/autolang.wasm` (~7.9 MB) thay vì nhúng base64; `format()` trả `string`; đã khắc phục lỗi `Bool` biến thành `Null@0x437a8`, `AL_LINT_VARIABLE_SHADOWING` báo sai/lặp, `import("node:fs/promises")` tĩnh trong bản đóng gói, tên mã lỗi `AErrorCode` và `takeOutput()` với `println`.
 
 ---
 
@@ -316,7 +332,7 @@ Route Handler đặt tại `src/app/api/autolang/compile-all/route.ts` cho phép
 ### 6.3. Quy trình chuẩn dành cho Agent khi sửa hoặc tạo ứng dụng `.atl`
 
 1. Kiểm tra mục tiêu: GUI (`Application`), CLI (`TerminalApplication`), hay Hybrid; xác định quyền cần thiết cho `manifest.json`.
-2. Soạn mã chỉ dùng dịch vụ tĩnh `Os*`, enum chuẩn (`Tone`, `ButtonTone`, `SplitDirection`, `TreeNodeKind`, `ImageFit`, `FilePickerMode`), kiểu `Bool`, và tuân thủ đầy đủ các quy tắc `autolang-compiler` 0.0.39 ở mục 5.
+2. Soạn mã chỉ dùng dịch vụ tĩnh `Os*`, enum chuẩn (`Tone`, `ButtonTone`, `SplitDirection`, `TreeNodeKind`, `ImageFit`, `FilePickerMode`), kiểu `Bool`, và tuân thủ đầy đủ các quy tắc `autolang-compiler` 0.0.41 ở mục 5.
 3. Gửi mã qua `POST /api/autolang/compile-all` (hoặc `GET /api/autolang/compile-all` nếu sửa app có sẵn) để xác nhận `errorCount == 0` và `warningCount == 0`.
 4. Chạy `npm run test:autolang` và `npm run typecheck` để xác nhận không chỉ biên dịch sạch mà còn dựng schema giao diện hợp lệ khi chạy thực tế.
 

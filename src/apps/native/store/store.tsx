@@ -158,7 +158,7 @@ export function StoreAppView() {
           ...resolveAppVisual(release.id, manifest),
           available: true,
           builtIn: false,
-          supportsMobile: manifest ? manifestSupportsMobile(manifest) : true,
+          supportsMobile: manifest ? manifestSupportsMobile(manifest) : manifestSupportsMobile(release),
           badge: "Đã phát hành",
         };
       });

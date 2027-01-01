@@ -86,6 +86,7 @@ export class WorkerHostAPI implements HostAPI {
   private launchPath: string;
   private clipboardText = "";
   private event: ToolEvent | null = null;
+  private lastViewport: { width: number; height: number } | null = null;
   private lastRenderedSchema: UISchema | null = null;
   private lastRenderedSchemaBytes = 0;
   private readonly incrementalUi: boolean;
@@ -524,6 +525,7 @@ export class WorkerHostAPI implements HostAPI {
       eventType: () => this.event?.type ?? "",
       eventNode: () => this.event?.nodeId ?? "",
       eventValue: () => this.event?.value ?? "",
+      viewport: () => this.lastViewport,
       toast: (message: string, level: string, durationMs: number) => {
         if (!this.manifest.permissions.notifications) return;
         if (!this.allow(this.toastTimes, 10)) return;
@@ -786,6 +788,26 @@ export class WorkerHostAPI implements HostAPI {
 
   setEvent(event: ToolEvent | null): void {
     this.event = event;
+    if (event?.type === "resize" && event.value) {
+      try {
+        const parsed = JSON.parse(event.value) as { width?: unknown; height?: unknown };
+        if (
+          typeof parsed.width === "number" &&
+          Number.isFinite(parsed.width) &&
+          parsed.width > 0 &&
+          typeof parsed.height === "number" &&
+          Number.isFinite(parsed.height) &&
+          parsed.height > 0
+        ) {
+          this.lastViewport = {
+            width: Math.round(parsed.width),
+            height: Math.round(parsed.height),
+          };
+        }
+      } catch {
+        /* ignore malformed resize payload */
+      }
+    }
     if (event?.windowId) {
       const prefix = `${this.instanceId}:`;
       this.currentWindowId =

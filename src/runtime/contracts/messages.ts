@@ -26,6 +26,7 @@ export type ShellToWorker =
       modules?: Record<string, string>;
       launchPath?: string;
       terminal?: TerminalLaunch;
+      backgroundService?: { id: string; mode: "once" | "interval" };
       permissions?: Record<string, boolean>;
       runtimeMode?: RuntimeMode;
       previewConfig?: PreviewBackendConfig;

@@ -370,6 +370,7 @@ export interface StoreReleaseEntry {
   excludedPaths: string[];
   testsPassed: number;
   versions: string[];
+  supportsMobile?: boolean;
 }
 
 export interface PublicBundleDiff {
@@ -384,7 +385,30 @@ export interface PublicBundleDiff {
   bundleUrl: string;
   /** `computeFilesHash` of the installed files. */
   localHash: string;
+  /** True when the remote manifest declares different permissions than the installed copy. */
+  permissionsChanged?: boolean;
   source?: "public-bundle" | "store-release";
+}
+
+function canonicalPermissions(permissions: unknown): string {
+  const normalize = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(normalize).sort();
+    if (value && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>)
+          .filter(([, entry]) => entry !== undefined && entry !== false)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([k, entry]) => [k, normalize(entry)]),
+      );
+    }
+    return value;
+  };
+  return JSON.stringify(normalize(permissions));
+}
+
+function hasPermissionsChange(localPermissions: unknown, remotePermissions: unknown): boolean {
+  if (!remotePermissions || typeof remotePermissions !== "object") return false;
+  return canonicalPermissions(localPermissions) !== canonicalPermissions(remotePermissions);
 }
 
 const UTF8_ENCODER = new TextEncoder();
@@ -542,12 +566,13 @@ export async function detectPublicBundleUpdates(appIds?: string[]): Promise<Publ
     if (editorAppId(manifest.id) !== manifest.id) continue;
 
     const release = releasesById.get(manifest.id);
+    let sameVersionStoreRelease = false;
     if (release) {
       const releaseCmp = compareVersions(release.latestVersion, manifest.version);
       if (releaseCmp <= 0 && installById.get(manifest.id)?.source === "store-release") {
-        continue;
-      }
-      if (releaseCmp > 0) {
+        // Still fall through to public-bundle below to detect permission-only updates at the same version.
+        sameVersionStoreRelease = true;
+      } else if (releaseCmp > 0) {
         try {
           const parsed = await fetchStoreReleaseBundle(manifest.id, release.latestVersion);
           if (parsed.ok) {
@@ -555,6 +580,7 @@ export async function detectPublicBundleUpdates(appIds?: string[]): Promise<Publ
             if (!localPkg) continue;
             const localFiles = packageFilesMap(localPkg);
             const diff = compareFilesMaps(localFiles, parsed.bundle.files);
+            const permissionsChanged = hasPermissionsChange(localPkg.manifest.permissions, parsed.bundle.manifest.permissions);
             const params = new URLSearchParams({ id: manifest.id, version: release.latestVersion });
             updates.push({
               appId: manifest.id,
@@ -567,6 +593,7 @@ export async function detectPublicBundleUpdates(appIds?: string[]): Promise<Publ
               changedFiles: diff.changedFiles,
               bundleUrl: `/api/apps/store-releases?${params.toString()}`,
               localHash: computeFilesHash(localFiles),
+              ...(permissionsChanged ? { permissionsChanged: true } : {}),
               source: "store-release",
             });
             continue;
@@ -583,7 +610,7 @@ export async function detectPublicBundleUpdates(appIds?: string[]): Promise<Publ
       const response = await fetch(bundleUrl, { cache: "no-store" });
       if (!response.ok) continue;
       const bundle = (await response.json()) as {
-        manifest?: { version?: string; name?: string };
+        manifest?: { version?: string; name?: string; permissions?: unknown };
         files?: Record<string, string>;
       };
       if (!bundle?.files || typeof bundle.files !== "object") continue;
@@ -594,8 +621,12 @@ export async function detectPublicBundleUpdates(appIds?: string[]): Promise<Publ
       const localFiles = packageFilesMap(localPkg);
       const diff = compareFilesMaps(localFiles, bundle.files);
       const remoteVersion = String(bundle.manifest?.version ?? manifest.version);
-      // A release may change only the manifest, which the file comparison leaves out.
-      if (diff.changed || compareVersions(remoteVersion, manifest.version) > 0) {
+      const versionCmp = compareVersions(remoteVersion, manifest.version);
+      const permissionsChanged =
+        versionCmp >= 0 && hasPermissionsChange(localPkg.manifest.permissions, bundle.manifest?.permissions);
+      if (sameVersionStoreRelease && !permissionsChanged) continue;
+      // A release may change only the manifest (for example permissions or version).
+      if (diff.changed || versionCmp > 0 || permissionsChanged) {
         updates.push({
           appId: manifest.id,
           name: manifest.name,
@@ -607,6 +638,7 @@ export async function detectPublicBundleUpdates(appIds?: string[]): Promise<Publ
           changedFiles: diff.changedFiles,
           bundleUrl,
           localHash: computeFilesHash(localFiles),
+          ...(permissionsChanged ? { permissionsChanged: true } : {}),
           source: "public-bundle",
         });
       }
@@ -737,6 +769,7 @@ export async function autoUpdateApps(): Promise<AutoUpdateResult> {
   // Published store releases take precedence whenever their version is newer.
   const storeReleases = await listStoreReleases();
   const handledByStoreRelease = new Set<string>();
+  const sameVersionStoreReleases = new Set<string>();
   for (const release of storeReleases) {
     if (editorAppId(release.id) !== release.id) continue;
     const pkg = await loadCustomApp(release.id).catch(() => null);
@@ -744,7 +777,7 @@ export async function autoUpdateApps(): Promise<AutoUpdateResult> {
     const record = installById.get(release.id);
     const newer = compareVersions(release.latestVersion, pkg.manifest.version);
     if (newer === 0 && record?.source === "store-release") {
-      handledByStoreRelease.add(release.id);
+      sameVersionStoreReleases.add(release.id);
       continue;
     }
     if (newer <= 0) continue;
@@ -787,6 +820,7 @@ export async function autoUpdateApps(): Promise<AutoUpdateResult> {
     (diff) =>
       !handledByStoreRelease.has(diff.appId) &&
       diff.source !== "store-release" &&
+      (!sameVersionStoreReleases.has(diff.appId) || diff.permissionsChanged === true) &&
       (!templateIds.has(diff.appId) || installById.get(diff.appId)?.source === "public-bundle"),
   );
   if (diffs.length === 0) return result;
@@ -795,7 +829,7 @@ export async function autoUpdateApps(): Promise<AutoUpdateResult> {
     const newer = compareVersions(diff.remoteVersion, diff.localVersion);
     const released = Boolean(history[diff.appId]?.includes(diff.localHash));
     const untouched = released || installById.get(diff.appId)?.templateHash === diff.localHash;
-    if (newer < 0 || (newer === 0 && untouched && !released)) {
+    if (newer < 0 || (newer === 0 && untouched && !released && !diff.permissionsChanged)) {
       result.skipped.push({
         name: diff.name,
         reason: newerHere(diff.localVersion, diff.remoteVersion),

@@ -40,11 +40,33 @@ export interface RunError {
   exception?: RuntimeExceptionInfo;
 }
 
+export interface RuntimeExecutionReport {
+  success: boolean;
+  terminationReason: string;
+  compilationTimeMs: number;
+  executionTimeMs: number;
+  totalTimeMs: number;
+  executedOpcodes: number;
+  peakMemoryBytes: number;
+  currentMemoryBytes: number;
+  allocatedBytes: number;
+  freedBytes: number;
+  gcCount: number;
+  nativeCallCount: number;
+  rejectedNativeCallCount: number;
+  maxCallDepth: number;
+  remainingOpcodeBudget?: number;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
 export interface RunResult {
   ok: boolean;
   error?: RunError;
   durationMs: number;
   memoryBytes: number;
+  /** Populated when the active compiler exposes `getExecutionReport()` (0.0.40+). */
+  report?: RuntimeExecutionReport;
 }
 
 export interface RuntimeEngine {

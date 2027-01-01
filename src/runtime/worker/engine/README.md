@@ -7,7 +7,7 @@
 | Tệp / Thư mục | Vai trò |
 | --- | --- |
 | `factory.ts` | `createEngine(ctx)` — map `manifest.engine` → adapter; thêm engine là thêm một mục |
-| `autolang/AutolangEngineAdapter.ts` | Engine Autolang (WASM, `autolang-compiler` `0.0.39`) — xem [autolang/README.md](autolang/README.md) |
+| `autolang/AutolangEngineAdapter.ts` | Engine Autolang (WASM, `autolang-compiler` `0.0.41`) — xem [autolang/README.md](autolang/README.md) |
 | `quickjs/QuickJSEngineAdapter.ts` | Engine QuickJS (WASM, `quickjs-emscripten`), sandbox kèm giới hạn bộ nhớ/stack/timeout — xem [quickjs/README.md](quickjs/README.md) |
 
 ## Cách hoạt động

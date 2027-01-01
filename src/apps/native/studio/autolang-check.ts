@@ -21,6 +21,22 @@ import {
 import { ALL_AUTOLANG_MODULES } from "@/runtime/worker/engine/autolang/framework/registry";
 import { registerAutolangModules, validateModuleImports } from "@/runtime/worker/engine/autolang/framework/resolver";
 import {
+  asCompatCompiler,
+  disposeCompilerAnalysis,
+  formatStructuredDiagnosticMessage,
+  normalizeLintDiagnostics,
+  readStructuredDiagnostics,
+  resolveAutolangWasmConfig,
+  type CompatApiSchemaOptions,
+  type CompatCapabilityManifest,
+  type CompatCodeAction,
+  type CompatDependencyReport,
+  type CompatFormatOptions,
+  type CompatLintDiagnostic,
+  type CompatSideEffectReport,
+  type CompatStructuredDiagnostic,
+} from "@/runtime/worker/engine/autolang/compiler-compat";
+import {
   buildProjectSchedules,
   discoverScheduleProject,
   generateClientSdk,
@@ -116,6 +132,7 @@ function makeSupersededResult(droppedCount: number): AutolangCheckResult {
 
 export interface LanguageServiceCapabilities {
   diagnostics: boolean;
+  structuredDiagnostics: boolean;
   symbols: boolean;
   symbolRanges: boolean;
   typeResolution: boolean;
@@ -125,12 +142,25 @@ export interface LanguageServiceCapabilities {
   rename: boolean;
   signatureHelp: boolean;
   analysisSession: boolean;
+  formatter: boolean;
+  linter: boolean;
+  codeActions: boolean;
+  dryRun: boolean;
+  dependencyAnalysis: boolean;
+  capabilityAnalysis: boolean;
+  sideEffectAnalysis: boolean;
+  apiSchemaExport: boolean;
+  executionReport: boolean;
+  executionTrace: boolean;
+  nativeCallLimits: boolean;
+  compiledProgram: boolean;
 }
 
 export function detectLanguageServiceCapabilities(compiler: ACompiler | null): LanguageServiceCapabilities {
   if (!compiler) {
     return {
       diagnostics: false,
+      structuredDiagnostics: false,
       symbols: false,
       symbolRanges: false,
       typeResolution: false,
@@ -140,12 +170,26 @@ export function detectLanguageServiceCapabilities(compiler: ACompiler | null): L
       rename: false,
       signatureHelp: false,
       analysisSession: false,
+      formatter: false,
+      linter: false,
+      codeActions: false,
+      dryRun: false,
+      dependencyAnalysis: false,
+      capabilityAnalysis: false,
+      sideEffectAnalysis: false,
+      apiSchemaExport: false,
+      executionReport: false,
+      executionTrace: false,
+      nativeCallLimits: false,
+      compiledProgram: false,
     };
   }
+  const compat = asCompatCompiler(compiler);
   const hasAnalysisSession =
     typeof compiler.analyzeProject === "function" && typeof compiler.disposeAnalysis === "function";
   return {
     diagnostics: typeof compiler.getDiagnostics === "function",
+    structuredDiagnostics: typeof compat.getStructuredDiagnostics === "function",
     symbols: typeof compiler.getScriptSymbols === "function",
     symbolRanges: hasAnalysisSession,
     typeResolution:
@@ -158,21 +202,33 @@ export function detectLanguageServiceCapabilities(compiler: ACompiler | null): L
       typeof compiler.prepareRename === "function" && typeof compiler.getRenameEdits === "function",
     signatureHelp: typeof compiler.getSignatureHelp === "function",
     analysisSession: hasAnalysisSession,
+    formatter: typeof compat.format === "function",
+    linter: typeof compat.lint === "function" || typeof compat.lintAnalysis === "function",
+    codeActions:
+      typeof compat.getCodeActions === "function" || typeof compat.getCodeActionsAnalysis === "function",
+    dryRun: typeof compat.dryRun === "function",
+    dependencyAnalysis:
+      typeof compat.getDependencies === "function" || typeof compat.analyzeDependencies === "function",
+    capabilityAnalysis: typeof compat.getRequiredCapabilities === "function",
+    sideEffectAnalysis: typeof compat.getSideEffects === "function",
+    apiSchemaExport: typeof compat.exportApiSchema === "function",
+    executionReport: typeof compat.getExecutionReport === "function",
+    executionTrace: typeof compat.getExecutionTrace === "function",
+    nativeCallLimits: typeof compat.setMaxNativeCalls === "function",
+    compiledProgram: typeof compat.compileProgram === "function",
   };
 }
 
 let cachedAnalysisKey = "";
+let cachedAnalysisId = 0;
 let cachedAnalysisResult: AAnalysisResult | null = null;
 
 function disposeCachedAnalysis(): void {
-  if (cachedCompiler && typeof cachedCompiler.disposeAnalysis === "function") {
-    try {
-      cachedCompiler.disposeAnalysis();
-    } catch {
-      /* ignore teardown errors */
-    }
+  if (cachedCompiler) {
+    disposeCompilerAnalysis(cachedCompiler, cachedAnalysisId);
   }
   cachedAnalysisKey = "";
+  cachedAnalysisId = 0;
   cachedAnalysisResult = null;
 }
 
@@ -802,6 +858,7 @@ async function ensureCompiler(
 
   const { ACompiler: ACompilerClass } = await import("autolang-compiler");
   const compiler = await ACompilerClass.create({
+    ...resolveAutolangWasmConfig(),
     limits: {
       maxOpcodeCount: 1_000_000,
       maxMemoryBytes: 16_777_216,
@@ -848,6 +905,116 @@ function resolveDiagnosticFile(
     return `${cleaned}.atl`;
   }
   return cleaned;
+}
+
+export function adaptLintDiagnostic(
+  diag: CompatLintDiagnostic,
+  entryFile: string,
+  relFiles: Record<string, string>,
+  index: number,
+): ProjectDiagnostic {
+  const severity: ProjectDiagnostic["severity"] =
+    diag.severity === "error"
+      ? "error"
+      : diag.severity === "warning"
+        ? "warn"
+        : "info";
+  const resolvedFile = resolveDiagnosticFile(diag.file ?? "", entryFile, relFiles);
+  const targetSource = relFiles[resolvedFile];
+
+  const rawStartLine = diag.range?.line ?? 0;
+  const rawStartCol = diag.range?.col ?? 0;
+  const rawEndLine = diag.range?.endLine ?? 0;
+  const rawEndCol = diag.range?.endCol ?? 0;
+  const hasStart = Number.isFinite(rawStartLine) && rawStartLine > 0;
+  const hasEnd = Number.isFinite(rawEndLine) && rawEndLine > 0 && Number.isFinite(rawEndCol) && rawEndCol > 0;
+
+  let line: number | undefined = hasStart ? rawStartLine : undefined;
+  let column: number | undefined = hasStart && rawStartCol > 0 ? rawStartCol : undefined;
+  let endLine: number | undefined = hasEnd ? rawEndLine : undefined;
+  let endColumn: number | undefined = hasEnd ? rawEndCol : undefined;
+
+  if (targetSource !== undefined && hasStart) {
+    const converted = autolangRangeToUtf16Range(targetSource, {
+      startLine: rawStartLine,
+      startColumn: rawStartCol > 0 ? rawStartCol : 1,
+      ...(hasEnd ? { endLine: rawEndLine, endColumn: rawEndCol } : {}),
+    });
+    line = converted.line;
+    column = converted.column;
+    if (hasEnd) {
+      endLine = converted.endLine;
+      endColumn = converted.endColumn;
+    }
+  }
+
+  return {
+    id: `atl-lint-${diag.code || "rule"}-${resolvedFile}-${line ?? 0}-${column ?? 0}-${index}`,
+    source: "autolang-linter",
+    ...(diag.code ? { code: diag.code } : {}),
+    severity,
+    file: resolvedFile,
+    ...(line !== undefined ? { line } : {}),
+    ...(column !== undefined ? { column } : {}),
+    ...(endLine !== undefined ? { endLine } : {}),
+    ...(endColumn !== undefined ? { endColumn } : {}),
+    message: (diag.message || "").trim(),
+  };
+}
+
+export function adaptStructuredV40Diagnostic(
+  diag: CompatStructuredDiagnostic,
+  entryFile: string,
+  relFiles: Record<string, string>,
+  index: number,
+): ProjectDiagnostic {
+  const severity: ProjectDiagnostic["severity"] =
+    diag.severity === "warning"
+      ? "warn"
+      : diag.severity === "info" || diag.severity === "hint"
+        ? "info"
+        : "error";
+  const resolvedFile = resolveDiagnosticFile(diag.file ?? "", entryFile, relFiles);
+  const targetSource = relFiles[resolvedFile];
+
+  const rawStartLine = diag.range?.start.line ?? 0;
+  const rawStartCol = diag.range?.start.column ?? 0;
+  const rawEndLine = diag.range?.end.line ?? 0;
+  const rawEndCol = diag.range?.end.column ?? 0;
+  const hasStart = Number.isFinite(rawStartLine) && rawStartLine > 0;
+  const hasEnd = Number.isFinite(rawEndLine) && rawEndLine > 0 && Number.isFinite(rawEndCol) && rawEndCol > 0;
+
+  let line: number | undefined = hasStart ? rawStartLine : undefined;
+  let column: number | undefined = hasStart && rawStartCol > 0 ? rawStartCol : undefined;
+  let endLine: number | undefined = hasEnd ? rawEndLine : undefined;
+  let endColumn: number | undefined = hasEnd ? rawEndCol : undefined;
+
+  if (targetSource !== undefined && hasStart) {
+    const converted = autolangRangeToUtf16Range(targetSource, {
+      startLine: rawStartLine,
+      startColumn: rawStartCol > 0 ? rawStartCol : 1,
+      ...(hasEnd ? { endLine: rawEndLine, endColumn: rawEndCol } : {}),
+    });
+    line = converted.line;
+    column = converted.column;
+    if (hasEnd) {
+      endLine = converted.endLine;
+      endColumn = converted.endColumn;
+    }
+  }
+
+  return {
+    id: `atl-${severity}-${diag.code || "diag"}-${resolvedFile}-${line ?? 0}-${column ?? 0}-${index}`,
+    source: "autolang-compiler",
+    ...(diag.code ? { code: diag.code } : {}),
+    severity,
+    file: resolvedFile,
+    ...(line !== undefined ? { line } : {}),
+    ...(column !== undefined ? { column } : {}),
+    ...(endLine !== undefined ? { endLine } : {}),
+    ...(endColumn !== undefined ? { endColumn } : {}),
+    message: formatStructuredDiagnosticMessage(diag, explainAutolangMessage),
+  };
 }
 
 export function adaptStructuredDiagnostic(
@@ -1059,13 +1226,18 @@ async function executeCheck(
     const prepared = prepareAutolangEntrySource(entrySource);
     const compileStarted = performance.now();
     const compiled = await ensured.compiler.compile(entryFile, prepared);
+    const v40Diags = readStructuredDiagnostics(ensured.compiler);
     const structuredDiags =
-      typeof ensured.compiler.getDiagnostics === "function"
+      !v40Diags && typeof ensured.compiler.getDiagnostics === "function"
         ? ensured.compiler.getDiagnostics()
         : [];
-    const hasStructuredError = structuredDiags.some(
-      (d) => d.severity !== "warning" && d.severity !== "info" && d.severity !== "hint",
-    );
+    const hasStructuredError =
+      (v40Diags ?? []).some(
+        (d) => d.severity !== "warning" && d.severity !== "info" && d.severity !== "hint",
+      ) ||
+      structuredDiags.some(
+        (d) => d.severity !== "warning" && d.severity !== "info" && d.severity !== "hint",
+      );
     if (
       (!compiled || ensured.compiler.hasCompilerError()) &&
       !hasStructuredError &&
@@ -1077,11 +1249,13 @@ async function executeCheck(
     memoryBytes = ensured.compiler.getCurrentManagedMemory();
 
     const compilerDiagnostics: ProjectDiagnostic[] =
-      structuredDiags.length > 0
-        ? structuredDiags.map((diag, idx) => adaptStructuredDiagnostic(diag, entryFile, files, idx))
-        : collectedMessages.map((item, idx) =>
-            parseAutolangCompilerMessage(item.text, entryFile, files, item.severity, idx),
-          );
+      v40Diags && v40Diags.length > 0
+        ? v40Diags.map((diag, idx) => adaptStructuredV40Diagnostic(diag, entryFile, files, idx))
+        : structuredDiags.length > 0
+          ? structuredDiags.map((diag, idx) => adaptStructuredDiagnostic(diag, entryFile, files, idx))
+          : collectedMessages.map((item, idx) =>
+              parseAutolangCompilerMessage(item.text, entryFile, files, item.severity, idx),
+            );
 
     const diagnostics = [
       ...locateUnclosedBrackets([...extraDiagnostics, ...compilerDiagnostics], files),
@@ -1396,6 +1570,7 @@ async function ensureAnalysisSession(
       result = await compiler.analyzeProject({ entry, files: analysisFiles });
     }
     if (result) {
+      const resultId = (result as { id?: number }).id;
       const mapped: AAnalysisResult = {
         ...result,
         file: mapModulePathToProjectFile(result.file, entry, clientFiles),
@@ -1403,6 +1578,7 @@ async function ensureAnalysisSession(
         symbols: mapSymbolsToProjectFiles(result.symbols, entry, clientFiles),
       };
       cachedAnalysisKey = key;
+      cachedAnalysisId = typeof resultId === "number" && resultId > 0 ? resultId : 0;
       cachedAnalysisResult = mapped;
       return mapped;
     }
@@ -1430,6 +1606,7 @@ export async function getAutolangCapabilities(options?: {
       typeof proto.analyzeProject === "function" && typeof proto.disposeAnalysis === "function";
     return {
       diagnostics: typeof proto.getDiagnostics === "function",
+      structuredDiagnostics: typeof proto.getStructuredDiagnostics === "function",
       symbols: typeof proto.getScriptSymbols === "function",
       symbolRanges: hasAnalysisSession,
       typeResolution:
@@ -1442,6 +1619,20 @@ export async function getAutolangCapabilities(options?: {
         typeof proto.prepareRename === "function" && typeof proto.getRenameEdits === "function",
       signatureHelp: typeof proto.getSignatureHelp === "function",
       analysisSession: hasAnalysisSession,
+      formatter: typeof proto.format === "function",
+      linter: typeof proto.lint === "function" || typeof proto.lintAnalysis === "function",
+      codeActions:
+        typeof proto.getCodeActions === "function" || typeof proto.getCodeActionsAnalysis === "function",
+      dryRun: typeof proto.dryRun === "function",
+      dependencyAnalysis:
+        typeof proto.getDependencies === "function" || typeof proto.analyzeDependencies === "function",
+      capabilityAnalysis: typeof proto.getRequiredCapabilities === "function",
+      sideEffectAnalysis: typeof proto.getSideEffects === "function",
+      apiSchemaExport: typeof proto.exportApiSchema === "function",
+      executionReport: typeof proto.getExecutionReport === "function",
+      executionTrace: typeof proto.getExecutionTrace === "function",
+      nativeCallLimits: typeof proto.setMaxNativeCalls === "function",
+      compiledProgram: typeof proto.compileProgram === "function",
     };
   } catch {
     return detectLanguageServiceCapabilities(null);
@@ -1666,6 +1857,212 @@ export async function getAutolangSignatureHelpAt(options: {
     if (!analyzed) return null;
     const normEntry = options.entryFile.replace(/\\/g, "/").replace(/^\/+/, "");
     return await compiler.getSignatureHelp(normEntry, options.line, options.column);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Format Autolang source using the official idempotent token-aware formatter
+ * (`autolang-compiler` 0.0.40+). Returns `null` when unavailable so callers can
+ * fall back to the generic formatter.
+ */
+export async function formatAutolangSource(
+  source: string,
+  options?: CompatFormatOptions,
+): Promise<string | null> {
+  try {
+    const compiler = cachedCompiler ?? (await ensureCompiler([])).compiler;
+    const compat = asCompatCompiler(compiler);
+    if (typeof compat.format !== "function") return null;
+    const result = compat.format(source, options);
+    return typeof result === "string" ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function formatAutolangRange(
+  source: string,
+  startLine: number,
+  endLine: number,
+  options?: CompatFormatOptions,
+): Promise<string | null> {
+  try {
+    const compiler = cachedCompiler ?? (await ensureCompiler([])).compiler;
+    const compat = asCompatCompiler(compiler);
+    if (typeof compat.formatRange !== "function") return null;
+    const result = compat.formatRange(source, startLine, endLine, options);
+    return typeof result === "string" ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Run static Autolang lint rules (`AL_LINT_*`) when supported by the active compiler.
+ * Reuses the cached analysis snapshot via `lintAnalysis(analysisId)` when available.
+ */
+export async function lintAutolangSource(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  includeShadowing?: boolean;
+}): Promise<CompatLintDiagnostic[]> {
+  try {
+    const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+    const compat = asCompatCompiler(compiler);
+    if (typeof compat.lintAnalysis !== "function" && typeof compat.lint !== "function") {
+      return [];
+    }
+    const { entry, clientFiles } = normalizeProjectFilesMap(options.entryFile, options.files);
+    const source = clientFiles[entry];
+    if (source === undefined) return [];
+    let raw: CompatLintDiagnostic[] = [];
+    let usedSnapshot = false;
+    if (typeof compat.lintAnalysis === "function") {
+      const analyzed = await ensureAnalysisSession(compiler, entry, clientFiles);
+      if (analyzed && cachedAnalysisId > 0) {
+        raw = compat.lintAnalysis(cachedAnalysisId);
+        usedSnapshot = true;
+      }
+    }
+    if (!usedSnapshot && typeof compat.lint === "function") {
+      raw = compat.lint(entry, source);
+    }
+    return normalizeLintDiagnostics(Array.isArray(raw) ? raw : [], {
+      includeShadowing: options.includeShadowing,
+    }).map((item) => ({
+      ...item,
+      file: mapModulePathToProjectFile(item.file, entry, clientFiles),
+      range: {
+        ...item.range,
+        file: mapModulePathToProjectFile(item.range.file, entry, clientFiles),
+      },
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Compute code actions / quick fixes (`AL_LINT_*`, `AL_FORMAT`) when supported by
+ * `autolang-compiler` 0.0.40+.
+ */
+export async function getAutolangCodeActions(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  startLine?: number;
+  endLine?: number;
+}): Promise<CompatCodeAction[]> {
+  try {
+    const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+    const compat = asCompatCompiler(compiler);
+    if (
+      typeof compat.getCodeActionsAnalysis !== "function" &&
+      typeof compat.getCodeActions !== "function"
+    ) {
+      return [];
+    }
+    const { entry, clientFiles } = normalizeProjectFilesMap(options.entryFile, options.files);
+    const source = clientFiles[entry];
+    if (source === undefined) return [];
+    let actions: CompatCodeAction[] = [];
+    let usedSnapshot = false;
+    if (typeof compat.getCodeActionsAnalysis === "function") {
+      const analyzed = await ensureAnalysisSession(compiler, entry, clientFiles);
+      if (analyzed && cachedAnalysisId > 0) {
+        actions = compat.getCodeActionsAnalysis(
+          cachedAnalysisId,
+          options.startLine ?? 0,
+          options.endLine ?? 0,
+        );
+        usedSnapshot = true;
+      }
+    }
+    if (!usedSnapshot && typeof compat.getCodeActions === "function") {
+      actions = compat.getCodeActions(entry, source, options.startLine ?? 0, options.endLine ?? 0);
+    }
+    return Array.isArray(actions) ? actions : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function analyzeAutolangDependencies(options: {
+  entryFile: string;
+  files: Record<string, string>;
+}): Promise<CompatDependencyReport | null> {
+  try {
+    const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+    const compat = asCompatCompiler(compiler);
+    const { entry, clientFiles } = normalizeProjectFilesMap(options.entryFile, options.files);
+    const source = clientFiles[entry];
+    if (source === undefined) return null;
+    if (typeof compat.getDependencies === "function") {
+      const analyzed = await ensureAnalysisSession(compiler, entry, clientFiles);
+      if (analyzed && cachedAnalysisId > 0) {
+        return compat.getDependencies(cachedAnalysisId);
+      }
+    }
+    if (typeof compat.analyzeDependencies === "function") {
+      return compat.analyzeDependencies(entry, source);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getAutolangCapabilitiesManifest(options: {
+  entryFile: string;
+  files: Record<string, string>;
+}): Promise<CompatCapabilityManifest | null> {
+  try {
+    const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+    const compat = asCompatCompiler(compiler);
+    if (typeof compat.getRequiredCapabilities !== "function") return null;
+    const { entry, clientFiles } = normalizeProjectFilesMap(options.entryFile, options.files);
+    const analyzed = await ensureAnalysisSession(compiler, entry, clientFiles);
+    if (!analyzed || cachedAnalysisId <= 0) return null;
+    return compat.getRequiredCapabilities(cachedAnalysisId);
+  } catch {
+    return null;
+  }
+}
+
+export async function getAutolangSideEffects(options: {
+  entryFile: string;
+  files: Record<string, string>;
+}): Promise<CompatSideEffectReport | null> {
+  try {
+    const compiler = await ensureCompilerForProject(options.entryFile, options.files);
+    const compat = asCompatCompiler(compiler);
+    if (typeof compat.getSideEffects !== "function") return null;
+    const { entry, clientFiles } = normalizeProjectFilesMap(options.entryFile, options.files);
+    const analyzed = await ensureAnalysisSession(compiler, entry, clientFiles);
+    if (!analyzed || cachedAnalysisId <= 0) return null;
+    return compat.getSideEffects(cachedAnalysisId);
+  } catch {
+    return null;
+  }
+}
+
+export async function exportAutolangApiSchema(
+  options?: CompatApiSchemaOptions,
+): Promise<string | null> {
+  try {
+    const compiler = cachedCompiler ?? (await ensureCompiler([])).compiler;
+    const compat = asCompatCompiler(compiler);
+    if (options?.format === "markdown" && typeof compat.exportApiMarkdown === "function") {
+      return compat.exportApiMarkdown(options);
+    }
+    if (options?.format === "compact" && typeof compat.exportCompactSchema === "function") {
+      return compat.exportCompactSchema(options);
+    }
+    if (typeof compat.exportApiSchema === "function") {
+      return compat.exportApiSchema(options);
+    }
+    return null;
   } catch {
     return null;
   }

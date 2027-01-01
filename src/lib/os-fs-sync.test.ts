@@ -37,7 +37,9 @@ describe("OsFileSystem syncAndMergeLocalWithSupabase", () => {
   beforeEach(() => {
     remoteFiles.clear();
     queuedUploads.length = 0;
+    queuedDeletes.length = 0;
     flushMock.mockClear();
+    vi.mocked(downloadFileFromSupabaseUsers).mockClear();
     storage.clear();
     vi.stubGlobal("localStorage", {
       getItem: (key: string) => storage.get(key) ?? null,
@@ -279,5 +281,110 @@ describe("OsFileSystem syncAndMergeLocalWithSupabase", () => {
     expect(await fs.syncAndMergeLocalWithSupabase()).toEqual({ pulled: 0, merged: 0 });
     expect(await fs.exists("/home/Documents/local.txt")).toBe(false);
     expect(queuedUploads).toHaveLength(0);
+  });
+
+  it("populates list, exists, and stat with synthesized folders during lazy sync without downloading files", async () => {
+    const userId = "user-lazy-index";
+    const fs = new OsFileSystem({ backend: "memory", enforcePermissions: true });
+    useAuthStore.getState().setSupabaseUser({ id: userId, role: "editor" });
+    await fs.setUserScope(userId);
+
+    const updatedAt = Date.now() + 10_000;
+    remoteFiles.set("/home/Projects/nested/deep/note.md", { text: "hello deep", updatedAt });
+    remoteFiles.set("/home/Documents/only-cloud.txt", { text: "cloud doc", updatedAt });
+
+    const events: string[] = [];
+    const unsubscribe = fs.subscribe((event) => events.push(`${event.source}:${event.path}`));
+    try {
+      const result = await fs.syncAndMergeLocalWithSupabase({ lazy: true });
+      expect(result).toEqual({ pulled: 0, merged: 0 });
+      expect(vi.mocked(downloadFileFromSupabaseUsers)).not.toHaveBeenCalled();
+      expect(events).toContain("supabase:/home");
+
+      expect(await fs.exists("/home/Projects/nested")).toBe(true);
+      expect(await fs.stat("/home/Projects/nested")).toMatchObject({ kind: "dir", size: 0 });
+      expect(await fs.exists("/home/Projects/nested/deep/note.md")).toBe(true);
+      expect(await fs.stat("/home/Projects/nested/deep/note.md")).toEqual({
+        kind: "file",
+        size: "hello deep".length,
+        modifiedAt: updatedAt,
+      });
+
+      const projectsEntries = await fs.list("/home/Projects");
+      expect(projectsEntries.find((entry) => entry.name === "nested")?.kind).toBe("dir");
+
+      const docEntries = await fs.list("/home/Documents");
+      expect(docEntries.find((entry) => entry.name === "only-cloud.txt")).toMatchObject({
+        kind: "file",
+        size: "cloud doc".length,
+        modifiedAt: updatedAt,
+      });
+      expect(vi.mocked(downloadFileFromSupabaseUsers)).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+      clearSyncQueueForTests(userId);
+    }
+  });
+
+  it("downloads only the requested remote-only file on demand, caches it, and deduplicates concurrent reads", async () => {
+    const userId = "user-lazy-read";
+    const fs = new OsFileSystem({ backend: "memory", enforcePermissions: true });
+    useAuthStore.getState().setSupabaseUser({ id: userId, role: "editor" });
+    await fs.setUserScope(userId);
+
+    const updatedAt = Date.now() + 60_000;
+    remoteFiles.set("/home/Documents/target.txt", { text: "on-demand-content", updatedAt });
+    remoteFiles.set("/home/Documents/other.txt", { text: "unused-content", updatedAt });
+
+    await fs.syncAndMergeLocalWithSupabase({ lazy: true });
+    expect(vi.mocked(downloadFileFromSupabaseUsers)).not.toHaveBeenCalled();
+
+    let release!: (value: string | null) => void;
+    vi.mocked(downloadFileFromSupabaseUsers).mockImplementationOnce(
+      () => new Promise<string | null>((resolve) => {
+        release = resolve;
+      }),
+    );
+
+    try {
+      const read1 = fs.readText("/home/Documents/target.txt");
+      const read2 = fs.readText("/home/Documents/target.txt");
+      await vi.waitFor(() => {
+        expect(vi.mocked(downloadFileFromSupabaseUsers)).toHaveBeenCalledTimes(1);
+      });
+      release("on-demand-content");
+
+      expect(await Promise.all([read1, read2])).toEqual(["on-demand-content", "on-demand-content"]);
+      expect(vi.mocked(downloadFileFromSupabaseUsers)).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(downloadFileFromSupabaseUsers)).toHaveBeenCalledWith(userId, "/home/Documents/target.txt");
+
+      // Subsequent read uses the cached local copy even with a future remote timestamp.
+      expect(await fs.readText("/home/Documents/target.txt")).toBe("on-demand-content");
+      expect(vi.mocked(downloadFileFromSupabaseUsers)).toHaveBeenCalledTimes(1);
+    } finally {
+      clearSyncQueueForTests(userId);
+    }
+  });
+
+  it("never overwrites a file with an unsynced local edit when reading after lazy sync", async () => {
+    const userId = "user-lazy-unsynced";
+    const path = "/home/Documents/draft.txt";
+    const fs = new OsFileSystem({ backend: "memory", enforcePermissions: true });
+    useAuthStore.getState().setSupabaseUser({ id: userId, role: "editor" });
+    await fs.setUserScope(userId);
+
+    await fs.writeText(path, "local-unsynced-edit");
+    enqueueSyncOperation({ userId, path, operation: "upload", content: "local-unsynced-edit" });
+    remoteFiles.set(path, { text: "older-or-other-cloud", updatedAt: Date.now() + 60_000 });
+
+    try {
+      await fs.syncAndMergeLocalWithSupabase({ lazy: true });
+      vi.mocked(downloadFileFromSupabaseUsers).mockClear();
+
+      expect(await fs.readText(path)).toBe("local-unsynced-edit");
+      expect(vi.mocked(downloadFileFromSupabaseUsers)).not.toHaveBeenCalled();
+    } finally {
+      clearSyncQueueForTests(userId);
+    }
   });
 });

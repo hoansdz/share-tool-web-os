@@ -27,12 +27,14 @@ let host: WorkerHostAPI | null = null;
 let backend: RuntimeBackendHandle | null = null;
 let outputBudget = 0;
 let booted = false;
+let isBackgroundService = false;
 let shuttingDown = false;
 let runChain: Promise<void> = Promise.resolve();
 
 async function boot(message: Extract<ShellToWorker, { kind: "boot" }>): Promise<void> {
   if (booted) return;
   booted = true;
+  isBackgroundService = Boolean(message.backgroundService);
 
   try {
     host = new WorkerHostAPI({
@@ -113,8 +115,8 @@ const queuedTimers = new Set<string>();
 
 /** Deliver an `OsTimer` tick. Ticks still waiting are merged so a slow app never builds a backlog. */
 function queueTimerEvent(id: string): void {
-  // Terminal programs have no onTimer; an event would reach them as user input.
-  if (shuttingDown || host?.terminal || queuedTimers.has(id)) return;
+  // Terminal programs and one-shot background services have no UI timer loop.
+  if (shuttingDown || host?.terminal || isBackgroundService || queuedTimers.has(id)) return;
   queuedTimers.add(id);
   runChain = runChain
     .then(async () => {
@@ -156,7 +158,7 @@ async function shutdown(): Promise<void> {
   shuttingDown = true;
   await runChain.catch(() => undefined);
   try {
-    if (engine && !host?.terminal) {
+    if (engine && !host?.terminal && !isBackgroundService) {
       await engine.dispatchEvent({ type: "close", nodeId: "window", value: "", seq: 0 }).catch(() => undefined);
     }
     engine?.destroy();

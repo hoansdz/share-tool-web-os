@@ -14,9 +14,12 @@ import type {
 import {
   checkAutolangSyntaxAndTypesWithMetrics,
   clearAutolangSymbolCache,
+  detectLanguageServiceCapabilities,
   disposeAutolangCheckCompiler,
   findAutolangReferences,
+  formatAutolangSource,
   getAutolangCapabilities,
+  getAutolangCodeActions,
   getAutolangCompletionsAt,
   getAutolangDefinitionAt,
   getAutolangRenameEdits,
@@ -24,10 +27,16 @@ import {
   getAutolangScriptSymbols,
   getAutolangSignatureHelpAt,
   getAutolangTypeAt,
+  lintAutolangSource,
   prepareAutolangRename,
   type AutolangCompileMetrics,
   type LanguageServiceCapabilities,
 } from "./autolang-check";
+import type {
+  CompatCodeAction,
+  CompatFormatOptions,
+  CompatLintDiagnostic,
+} from "@/runtime/worker/engine/autolang/compiler-compat";
 import type { ProjectDiagnostic } from "./templates";
 
 export type StudioCompilerWorkerRequest =
@@ -116,6 +125,27 @@ export type StudioCompilerWorkerRequest =
       column: number;
     }
   | {
+      type: "format";
+      id: number;
+      source: string;
+      options?: CompatFormatOptions;
+    }
+  | {
+      type: "lint";
+      id: number;
+      entryFile: string;
+      files: Record<string, string>;
+      includeShadowing?: boolean;
+    }
+  | {
+      type: "code-actions";
+      id: number;
+      entryFile: string;
+      files: Record<string, string>;
+      startLine?: number;
+      endLine?: number;
+    }
+  | {
       type: "dispose";
     };
 
@@ -188,6 +218,24 @@ export type StudioCompilerWorkerResponse =
       signatureHelp: ASignatureHelp | null;
     }
   | {
+      type: "format";
+      id: number;
+      ok: true;
+      formatted: string | null;
+    }
+  | {
+      type: "lint";
+      id: number;
+      ok: true;
+      diagnostics: CompatLintDiagnostic[];
+    }
+  | {
+      type: "code-actions";
+      id: number;
+      ok: true;
+      actions: CompatCodeAction[];
+    }
+  | {
       type: "result";
       id: number;
       ok: false;
@@ -219,18 +267,7 @@ scope.onmessage = (event: MessageEvent<StudioCompilerWorkerRequest>) => {
           type: "capabilities",
           id: message.id,
           ok: true,
-          capabilities: {
-            diagnostics: false,
-            symbols: false,
-            symbolRanges: false,
-            typeResolution: false,
-            scopeCompletion: false,
-            definitions: false,
-            references: false,
-            rename: false,
-            signatureHelp: false,
-            analysisSession: false,
-          },
+          capabilities: detectLanguageServiceCapabilities(null),
         }),
       );
     return;
@@ -355,6 +392,36 @@ scope.onmessage = (event: MessageEvent<StudioCompilerWorkerRequest>) => {
     })
       .then((signatureHelp) => post({ type: "signature-help", id: message.id, ok: true, signatureHelp }))
       .catch(() => post({ type: "signature-help", id: message.id, ok: true, signatureHelp: null }));
+    return;
+  }
+
+  if (message.type === "format") {
+    void formatAutolangSource(message.source, message.options)
+      .then((formatted) => post({ type: "format", id: message.id, ok: true, formatted }))
+      .catch(() => post({ type: "format", id: message.id, ok: true, formatted: null }));
+    return;
+  }
+
+  if (message.type === "lint") {
+    void lintAutolangSource({
+      entryFile: message.entryFile,
+      files: message.files,
+      includeShadowing: message.includeShadowing,
+    })
+      .then((diagnostics) => post({ type: "lint", id: message.id, ok: true, diagnostics }))
+      .catch(() => post({ type: "lint", id: message.id, ok: true, diagnostics: [] }));
+    return;
+  }
+
+  if (message.type === "code-actions") {
+    void getAutolangCodeActions({
+      entryFile: message.entryFile,
+      files: message.files,
+      startLine: message.startLine,
+      endLine: message.endLine,
+    })
+      .then((actions) => post({ type: "code-actions", id: message.id, ok: true, actions }))
+      .catch(() => post({ type: "code-actions", id: message.id, ok: true, actions: [] }));
     return;
   }
 

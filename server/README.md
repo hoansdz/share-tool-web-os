@@ -21,7 +21,7 @@ Module Go `webos-autolang-scheduler` (Go `1.23.0`) cung cấp backend độc l�
 | [`internal/store/`](internal/store/README.md) | Giao diện `Store`, `MemoryStore`, `PostgresStore`, phục hồi và lưu lỗi |
 | [`internal/scheduler/`](internal/scheduler/README.md) | Vòng lặp `EnqueueDueTasks`, khôi phục lease, dọn dẹp và SSE dispatcher |
 | [`internal/worker/`](internal/worker/README.md) | Worker pool, heartbeat, lease fencing và `NewTaskBridge` cho `OsTask` |
-| [`internal/executor/`](internal/executor/README.md) | Thực thi Autolang qua CGO (`autolang-compiler v0.0.7`) và RPC JSONL hai chiều |
+| [`internal/executor/`](internal/executor/README.md) | Thực thi Autolang qua CGO (`autolang-compiler v0.0.9`) và RPC JSONL hai chiều |
 | [`internal/trial/`](internal/trial/README.md) | Chạy thử mọi lịch trước khi nhận bản triển khai mới |
 | [`internal/boundaries/`](internal/boundaries/README.md) | Kiểm tra ranh giới import và cô lập SDK (`ENV001`–`ENV007`) |
 | [`internal/cron/`](internal/cron/README.md) | Tính lịch chạy kế tiếp (`immediate`, `delay`, `at`, `interval`, `cron`) |
@@ -54,7 +54,7 @@ Module Go `webos-autolang-scheduler` (Go `1.23.0`) cung cấp backend độc l�
 - Các endpoint tác vụ theo `{id}` hỗ trợ `?projectId=` tùy chọn để giới hạn phạm vi sở hữu theo dự án (trả `404` nếu không khớp). `POST /v1/ai/ask` nhận thêm `projectId` tùy chọn và không ghi nhật ký nội dung `prompt`/`system`.
 - `POST /v1/tasks` trả `201` khi tạo mới và `200` khi trả về tác vụ hiện có (`onDuplicate: "returnExisting"`).
 - `POST /v1/deployments` từ chối lịch có `name` rỗng (`400`), từ chối vi phạm ranh giới hoặc lỗi chạy thử (`422`), và trả `500` khi không ghi được vào cơ sở dữ liệu.
-- Phụ thuộc chính trong `go.mod`: `github.com/hoansdz/autolang-compiler v0.0.7`, `github.com/jackc/pgx/v5 v5.7.6`, `github.com/SherClockHolmes/webpush-go v1.4.0`.
+- Phụ thuộc chính trong `go.mod`: `github.com/hoansdz/autolang-compiler v0.0.9`, `github.com/jackc/pgx/v5 v5.7.6`, `github.com/SherClockHolmes/webpush-go v1.4.0`.
 - Build native có CGO (`CGO_ENABLED=1`) cần `gcc`/`g++` trên Linux AMD64 (kèm `libstdc++6`, `libc6`, `ca-certificates` nếu dùng HTTPS qua `libcurl`) hoặc MinGW-w64 trên Windows AMD64. Khi build có CGO, máy chủ có thể tự gọi lại chính nó làm tiến trình con nếu không có tệp tại `SCHEDULER_EXECUTOR_PATH`. Build `CGO_ENABLED=0` vẫn được nhưng bắt buộc phải có `autolang-executor` riêng.
 - Xác thực JSON Schema `input`/`output` đệ quy được áp dụng phía Go (`internal/store/validate.go` cho đầu vào và `internal/worker/worker.go` cho đầu ra, từ chối kết quả thiếu hoặc không phải đối tượng khi manifest khai báo `output`). Khoảng trống tích hợp executor còn lại: chưa áp dụng kiểm tra `permissions`.
 

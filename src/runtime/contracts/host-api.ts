@@ -114,6 +114,7 @@ export interface HostAPI {
     eventType(): string;
     eventNode(): string;
     eventValue(): string;
+    viewport?(): { width: number; height: number } | null;
     toast?(message: string, level: string, durationMs: number): void;
   };
   auth?: HostAuth;

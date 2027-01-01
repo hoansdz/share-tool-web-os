@@ -304,6 +304,11 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
               >
                 <RenderIcon name={item.icon ?? "layers"} size={16} />
                 <span className="max-w-full truncate">{item.label}</span>
+                {item.badge ? (
+                  <span className="absolute right-2 top-1 rounded-full bg-[var(--os-theme-accent)] px-1 text-[9px] font-bold leading-tight text-white">
+                    {item.badge}
+                  </span>
+                ) : null}
               </button>
             );
           })}

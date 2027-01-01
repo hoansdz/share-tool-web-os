@@ -18,13 +18,17 @@ describe("App Store catalog", () => {
       .map(item => item.id)).toEqual(["editor"]);
   });
 
-  it("keeps native system apps built in and explicitly supportsMobile", () => {
-    for (const appId of ["files", "editor", "terminal", "app-studio", "settings"]) {
+  it("keeps native system apps built in and declares mobile support explicitly", () => {
+    for (const appId of ["files", "editor", "terminal", "settings"]) {
       const app = STORE_APPS.find((item) => item.id === appId);
       if (!app) throw new Error(`missing ${appId}`);
       expect(app.builtIn).toBe(true);
       expect(app.supportsMobile).toBe(true);
     }
+    const studio = STORE_APPS.find((item) => item.id === "app-studio");
+    if (!studio) throw new Error("missing app-studio");
+    expect(studio.builtIn).toBe(true);
+    expect(studio.supportsMobile).toBe(false);
   });
 
   it("lists uptime-monitor as an installable Autolang app in the dev category", () => {

@@ -7,6 +7,7 @@ import {
   queueUserFileUpload,
   queueUserFileDelete,
   queueUserFileMove,
+  type RemoteUserObject,
 } from "@/lib/supabase-storage";
 import { computeContentHash, getKnownRemoteHash, hydrateSyncQueue, listSyncOperations, setKnownRemoteHash } from "@/lib/sync-queue";
 import { useAuthStore } from "@/store/auth-store";
@@ -560,7 +561,45 @@ function saveMergedLocalHashes(userId: string, map: Record<string, string>): voi
 }
 
 /** Files downloaded at the same time when pulling from the cloud. */
-const PULL_CONCURRENCY = 6;
+const PULL_CONCURRENCY = 8;
+
+interface UnsyncedMatcher {
+  has(path: string): boolean;
+  isDeleted(path: string): boolean;
+}
+
+function isCoveredByPathSet(pathSet: Set<string>, path: string): boolean {
+  if (pathSet.size === 0) return false;
+  let current = path;
+  for (;;) {
+    if (pathSet.has(current)) return true;
+    if (current === HOME) return false;
+    const parent = dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
+}
+
+function buildUnsyncedMatcher(userId: string): UnsyncedMatcher {
+  const all = new Set<string>();
+  const deleted = new Set<string>();
+  for (const op of listSyncOperations(userId)) {
+    if (op.path) {
+      const normalized = normalizeFsPath(op.path);
+      all.add(normalized);
+      if (op.operation === "delete" || op.operation === "move") {
+        deleted.add(normalized);
+      }
+    }
+    if (op.targetPath) {
+      all.add(normalizeFsPath(op.targetPath));
+    }
+  }
+  return {
+    has: (path) => isCoveredByPathSet(all, path),
+    isDeleted: (path) => isCoveredByPathSet(deleted, path),
+  };
+}
 
 export class OsFileSystem {
   private readonly backend: Backend;
@@ -572,6 +611,8 @@ export class OsFileSystem {
   private runningCount: { version: number; result: Promise<FsStats> } | null = null;
   private userId: string = LOCAL_SCOPE;
   private syncPromise: Promise<{ pulled: number; merged: number }> | null = null;
+  private remoteIndex = new Map<string, RemoteUserObject>();
+  private inFlightDownloads = new Map<string, Promise<string | null>>();
 
   constructor(options: { backend?: "auto" | "memory"; enforcePermissions?: boolean } = {}) {
     this.backend = options.backend === "memory" ? new MemoryBackend() : createAutoBackend();
@@ -591,6 +632,8 @@ export class OsFileSystem {
     if (next === this.userId && this.ready) return;
     this.userId = next;
     this.ready = null;
+    this.remoteIndex.clear();
+    this.inFlightDownloads.clear();
     this.invalidateStats();
     this.backend.setScope?.(next);
     await this.init();
@@ -640,34 +683,177 @@ export class OsFileSystem {
     return normalized;
   }
 
+  private findRemoteStat(normalized: string): { kind: "file" | "dir"; size: number; modifiedAt: number } | null {
+    if (this.remoteIndex.size === 0) return null;
+    const matcher = this.enforcePermissions ? buildUnsyncedMatcher(this.userId) : null;
+    if (matcher?.isDeleted(normalized)) return null;
+    const exact = this.remoteIndex.get(normalized);
+    if (exact) {
+      return { kind: "file", size: exact.size, modifiedAt: exact.updatedAt };
+    }
+    const dirPrefix = `${normalized}/`;
+    for (const [remotePath, remote] of this.remoteIndex) {
+      if (remotePath.startsWith(dirPrefix) && !matcher?.isDeleted(remotePath)) {
+        return { kind: "dir", size: 0, modifiedAt: remote.updatedAt };
+      }
+    }
+    return null;
+  }
+
+  private removeRemoteIndexUnder(path: string): void {
+    this.remoteIndex.delete(path);
+    const prefix = `${path}/`;
+    for (const key of [...this.remoteIndex.keys()]) {
+      if (key.startsWith(prefix)) this.remoteIndex.delete(key);
+    }
+  }
+
+  private async downloadRemoteFileOnDemand(
+    userId: string,
+    normalized: string,
+    localTextIfAny: string | null,
+  ): Promise<string | null> {
+    const downloadKey = `${userId}:${normalized}`;
+    let promise = this.inFlightDownloads.get(downloadKey);
+    if (!promise) {
+      promise = (async () => {
+        const content = await downloadFileFromSupabaseUsers(userId, normalized);
+        if (content === null) return null;
+        // Double-check account scope and unsynced local changes after awaiting network.
+        if (this.userId !== userId) return null;
+        if (this.enforcePermissions && buildUnsyncedMatcher(userId).has(normalized)) {
+          return null;
+        }
+        const baseline = getKnownRemoteHash(userId, normalized);
+        if (
+          localTextIfAny !== null &&
+          baseline &&
+          computeContentHash(localTextIfAny) !== baseline &&
+          content !== localTextIfAny
+        ) {
+          return null;
+        }
+        const parent = await this.backend.stat(dirname(normalized));
+        if (!parent) await this.backend.mkdir(dirname(normalized));
+        await this.backend.write(normalized, content);
+        setKnownRemoteHash(userId, normalized, computeContentHash(content));
+        this.remoteIndex.delete(normalized);
+        this.invalidateStats();
+        return content;
+      })().finally(() => {
+        this.inFlightDownloads.delete(downloadKey);
+      });
+      this.inFlightDownloads.set(downloadKey, promise);
+    }
+    return promise;
+  }
+
   async list(dir: string = HOME): Promise<FsEntry[]> {
     this.assertPermission("fs.read");
     await this.init();
-    return this.backend.list(this.resolve(dir));
+    const normalized = this.resolve(dir);
+    const localEntries = await this.backend.list(normalized);
+    if (this.remoteIndex.size === 0) return localEntries;
+
+    const byName = new Map<string, FsEntry>();
+    for (const entry of localEntries) byName.set(entry.name, entry);
+
+    const prefix = `${normalized}/`;
+    const matcher = this.enforcePermissions ? buildUnsyncedMatcher(this.userId) : null;
+    for (const [remotePath, remote] of this.remoteIndex) {
+      if (!remotePath.startsWith(prefix)) continue;
+      if (matcher?.isDeleted(remotePath)) continue;
+      const rest = remotePath.slice(prefix.length);
+      if (!rest) continue;
+      const slashIdx = rest.indexOf("/");
+      if (slashIdx === -1) {
+        if (!byName.has(rest)) {
+          byName.set(rest, {
+            name: rest,
+            path: remotePath,
+            kind: "file",
+            size: remote.size,
+            modifiedAt: remote.updatedAt,
+          });
+        }
+      } else {
+        const dirName = rest.slice(0, slashIdx);
+        const dirPath = joinPath(normalized, dirName);
+        if (matcher?.isDeleted(dirPath)) continue;
+        if (!byName.has(dirName)) {
+          byName.set(dirName, {
+            name: dirName,
+            path: dirPath,
+            kind: "dir",
+            size: 0,
+            modifiedAt: remote.updatedAt,
+          });
+        }
+      }
+    }
+    return [...byName.values()].sort(compareEntries);
   }
 
   async exists(path: string): Promise<boolean> {
     this.assertPermission("fs.read");
     await this.init();
-    return (await this.backend.stat(this.resolve(path))) !== null;
+    const normalized = this.resolve(path);
+    if ((await this.backend.stat(normalized)) !== null) return true;
+    return this.findRemoteStat(normalized) !== null;
   }
 
   async stat(path: string): Promise<{ kind: "file" | "dir"; size: number; modifiedAt: number } | null> {
     this.assertPermission("fs.read");
     await this.init();
-    const entry = await this.backend.stat(this.resolve(path));
-    if (!entry) return null;
-    return {
-      kind: entry.kind,
-      size: entry.kind === "dir" ? 0 : (entry.size ?? ENCODER.encode(entry.text).byteLength),
-      modifiedAt: entry.modifiedAt,
-    };
+    const normalized = this.resolve(path);
+    const entry = await this.backend.stat(normalized);
+    if (entry) {
+      return {
+        kind: entry.kind,
+        size: entry.kind === "dir" ? 0 : (entry.size ?? ENCODER.encode(entry.text).byteLength),
+        modifiedAt: entry.modifiedAt,
+      };
+    }
+    return this.findRemoteStat(normalized);
   }
 
   async readText(path: string): Promise<string> {
     this.assertPermission("fs.read");
     await this.init();
-    return this.backend.read(this.resolve(path));
+    const normalized = this.resolve(path);
+    const remote = this.remoteIndex.get(normalized);
+    if (!remote) return this.backend.read(normalized);
+
+    const userId = this.userId;
+    const matcher = this.enforcePermissions ? buildUnsyncedMatcher(userId) : null;
+    if (matcher?.isDeleted(normalized)) {
+      return this.backend.read(normalized);
+    }
+
+    const local = await this.backend.stat(normalized);
+    if (!local) {
+      if (matcher?.has(normalized)) return this.backend.read(normalized);
+      const downloaded = await this.downloadRemoteFileOnDemand(userId, normalized, null);
+      if (downloaded !== null) return downloaded;
+      return this.backend.read(normalized);
+    }
+
+    if (
+      local.kind === "file" &&
+      this.shouldSyncCloud() &&
+      local.modifiedAt < remote.updatedAt &&
+      !matcher?.has(normalized)
+    ) {
+      const localText = await this.backend.read(normalized);
+      const baseline = getKnownRemoteHash(userId, normalized);
+      if (baseline && computeContentHash(localText) !== baseline) {
+        return localText;
+      }
+      const downloaded = await this.downloadRemoteFileOnDemand(userId, normalized, localText);
+      return downloaded ?? localText;
+    }
+
+    return this.backend.read(normalized);
   }
 
   async writeText(path: string, text: string): Promise<void> {
@@ -680,6 +866,7 @@ export class OsFileSystem {
     if (parent && parent.kind === "file") throw new Error("Thư mục cha là một tệp");
     if (!parent) await this.backend.mkdir(dirname(normalized));
     await this.backend.write(normalized, text);
+    this.remoteIndex.delete(normalized);
     this.invalidateStats();
     this.emit({ path: normalized, kind: "write" });
     if (this.shouldSyncCloud()) {
@@ -725,6 +912,7 @@ export class OsFileSystem {
       }
     }
     await this.backend.remove(normalized, Boolean(options.recursive));
+    this.removeRemoteIndexUnder(normalized);
     this.invalidateStats();
     this.emit({ path: normalized, kind: "remove" });
     if (shouldSync) {
@@ -748,6 +936,7 @@ export class OsFileSystem {
     if (entry.kind === "file") {
       await this.writeText(target, await this.backend.read(source));
       await this.backend.remove(source, false);
+      this.remoteIndex.delete(source);
       if (this.shouldSyncCloud()) {
         queueUserFileMove(this.userId, source, target);
       }
@@ -755,6 +944,8 @@ export class OsFileSystem {
       const movedFiles = this.shouldSyncCloud() ? await this.collectFilePaths(source) : [];
       await this.copyWholeDirectory(source, target);
       await this.backend.remove(source, true);
+      this.removeRemoteIndexUnder(source);
+      this.removeRemoteIndexUnder(target);
       // The copies were queued as uploads. Without these deletes the old folder
       // would stay in the cloud and come back on the next sync.
       for (const filePath of movedFiles) queueUserFileDelete(this.userId, filePath);
@@ -839,28 +1030,72 @@ export class OsFileSystem {
     for (const entry of await this.backend.list(HOME)) {
       await this.backend.remove(entry.path, true);
     }
+    this.remoteIndex.clear();
+    this.inFlightDownloads.clear();
     this.invalidateStats();
     await this.seed(true);
     this.emit({ path: HOME, kind: "dir", source: "system" });
   }
 
-  async syncWithSupabaseUsers(): Promise<{ pulled: number }> {
+  async syncIndexWithSupabaseUsers(options?: { force?: boolean }): Promise<{ indexed: number }> {
+    const auth = useAuthStore.getState();
+    if (!auth.hydratedFromSupabase || auth.user.id !== this.userId) return { indexed: 0 };
+    this.assertPermission("storage.sync");
+    await this.init();
+    const userId = this.userId;
+    const remoteFiles = await listSupabaseUserObjects(userId, options);
+    await hydrateSyncQueue(userId);
+    if (this.userId !== userId) return { indexed: 0 };
+
+    const matcher = buildUnsyncedMatcher(userId);
+    const nextIndex = new Map<string, RemoteUserObject>();
+    for (const remote of remoteFiles) {
+      const normalized = normalizeFsPath(remote.path);
+      if (!isInside(normalized, HOME) || normalized === HOME) continue;
+      if (matcher.isDeleted(normalized)) continue;
+      nextIndex.set(normalized, { ...remote, path: normalized });
+    }
+
+    let changed = nextIndex.size !== this.remoteIndex.size;
+    if (!changed) {
+      for (const [path, entry] of nextIndex) {
+        const prev = this.remoteIndex.get(path);
+        if (!prev || prev.updatedAt !== entry.updatedAt || prev.size !== entry.size) {
+          changed = true;
+          break;
+        }
+      }
+    }
+
+    this.remoteIndex = nextIndex;
+    if (changed) {
+      this.invalidateStats();
+      this.emit({ path: HOME, kind: "dir", source: "supabase" });
+    }
+    if (this.shouldSyncCloud() && listSyncOperations(this.userId).length > 0) {
+      void flushUserSyncQueue(this.userId);
+    }
+    return { indexed: nextIndex.size };
+  }
+
+  async syncWithSupabaseUsers(options?: { lazy?: boolean; force?: boolean }): Promise<{ pulled: number }> {
+    if (options?.lazy) {
+      await this.syncIndexWithSupabaseUsers(options);
+      return { pulled: 0 };
+    }
     const auth = useAuthStore.getState();
     if (!auth.hydratedFromSupabase || auth.user.id !== this.userId) return { pulled: 0 };
     this.assertPermission("storage.sync");
     await this.init();
     const userId = this.userId;
-    const remoteFiles = await listSupabaseUserObjects(userId);
+    const remoteFiles = await listSupabaseUserObjects(userId, options);
     // Edits, deletes and conflicts left from an earlier visit are newer than the
     // cloud copy as far as the user is concerned: never pull over them.
     await hydrateSyncQueue(userId);
-    const hasUnsyncedChange = (path: string) =>
-      listSyncOperations(userId).some((op) =>
-        [op.path, op.targetPath].some((own) => own && (path === own || path.startsWith(own + "/"))),
-      );
+    const matcher = buildUnsyncedMatcher(userId);
     let pulled = 0;
     const pullOne = async (remote: (typeof remoteFiles)[number]): Promise<void> => {
-      if (hasUnsyncedChange(remote.path)) return;
+      if (matcher.has(remote.path)) return;
       const local = await this.backend.stat(remote.path);
       // Edits made while sync was off are in no queue. They show up as text that
       // differs from the version this device last synced.
@@ -877,7 +1112,7 @@ export class OsFileSystem {
       }
       const editedOffQueue = localText !== null && computeContentHash(localText) !== baseline;
       if (local && local.modifiedAt >= remote.updatedAt) {
-        if (localText !== null && editedOffQueue && this.userId === userId && !hasUnsyncedChange(remote.path)) {
+        if (localText !== null && editedOffQueue && this.userId === userId && !buildUnsyncedMatcher(userId).has(remote.path)) {
           queueUserFileUpload(userId, remote.path, localText);
         }
         return;
@@ -885,7 +1120,7 @@ export class OsFileSystem {
       const content = await downloadFileFromSupabaseUsers(userId, remote.path);
       // While it was downloading the user may have saved this file, or switched
       // account: another account's files must not land in the new home folder.
-      if (content === null || this.userId !== userId || hasUnsyncedChange(remote.path)) return;
+      if (content === null || this.userId !== userId || buildUnsyncedMatcher(userId).has(remote.path)) return;
       if (localText !== null && editedOffQueue && content !== localText) {
         // Both sides may have changed: the upload compares with the cloud and
         // raises a conflict for the user instead of losing either version.
@@ -895,6 +1130,7 @@ export class OsFileSystem {
       const parent = await this.backend.stat(dirname(remote.path));
       if (!parent) await this.backend.mkdir(dirname(remote.path));
       await this.backend.write(remote.path, content);
+      this.remoteIndex.delete(remote.path);
       setKnownRemoteHash(userId, remote.path, computeContentHash(content));
       pulled += 1;
     };
@@ -923,7 +1159,7 @@ export class OsFileSystem {
    * Automatically pulls older remote files from the account cloud storage and
    * merges local-only files created before sign-in (without overwriting existing account files).
    */
-  async syncAndMergeLocalWithSupabase(): Promise<{ pulled: number; merged: number }> {
+  async syncAndMergeLocalWithSupabase(options?: { lazy?: boolean; force?: boolean }): Promise<{ pulled: number; merged: number }> {
     const auth = useAuthStore.getState();
     if (
       !auth.hydratedFromSupabase ||
@@ -938,7 +1174,7 @@ export class OsFileSystem {
 
     this.syncPromise = (async () => {
       await this.init();
-      const { pulled } = await this.syncWithSupabaseUsers();
+      const { pulled } = await this.syncWithSupabaseUsers(options);
       const merged = await this.mergeLocalScopeFiles();
       if (merged > 0) {
         void flushUserSyncQueue(this.userId);
@@ -968,7 +1204,7 @@ export class OsFileSystem {
       const hash = computeContentHash(file.text);
       if (mergedHashes[file.path] === hash) continue;
 
-      const existing = await this.backend.stat(file.path);
+      const existing = (await this.backend.stat(file.path)) ?? this.findRemoteStat(file.path);
       if (!existing) {
         const parent = await this.backend.stat(dirname(file.path));
         if (parent && parent.kind === "file") continue;

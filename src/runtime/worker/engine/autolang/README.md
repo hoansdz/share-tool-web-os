@@ -1,12 +1,14 @@
 # `src/runtime/worker/engine/autolang/` — engine Autolang WASM
 
-Adapter thực thi ứng dụng Autolang bằng `autolang-compiler` (`0.0.39`) bên trong Web Worker, nạp module `framework/` và `sdk/` với thư viện `file`/`http` mặc định đã tắt.
+Adapter thực thi ứng dụng Autolang bằng `autolang-compiler` (`0.0.41`) bên trong Web Worker, nạp module `framework/` và `sdk/` với thư viện `file`/`http` mặc định đã tắt.
 
 ## Nội dung
 
 | Tệp / Thư mục | Vai trò |
 | --- | --- |
-| `AutolangEngineAdapter.ts` | `ACompiler.create()` → `validateModuleImports(...)` → `registerAutolangModules(...)` → `compile()`; `run()` gọi `compiler.run()` |
+| `AutolangEngineAdapter.ts` | `ACompiler.create()` → `validateModuleImports(...)` → `registerAutolangModules(...)` → `compile()`; `run()` gọi `compiler.run()`, ưu tiên `getStructuredDiagnostics()`, `takeOutput()` và `getExecutionReport()` khi trình biên dịch hỗ trợ `0.0.40+` (tự phân loại lỗi giới hạn `kind: "limit"`) |
+| `compiler-compat.ts` | Lớp tương thích `autolang-compiler` `0.0.41` (cấu hình `wasmUrl: "/wasm/autolang.wasm"` cho trình duyệt/Web Worker, chẩn đoán `AL_*`, `ExecutionReport`, `takeOutput`, `requestCancel`, `disposeAnalysis(id)`, chuẩn hóa `AL_LINT_*`, định dạng, code actions, phân tích phụ thuộc/quyền/side-effect, xuất schema API) |
+| `compiler-compat.test.ts` | Kiểm thử lớp tương thích `0.0.40+` và fallback `0.0.39` |
 | `framework/` | Module `app/*`, `ui/*`, bộ giải quyết `@import` và registry thống nhất — xem [framework/README.md](framework/README.md) |
 | `sdk/` | Các module dịch vụ hệ thống `os/*` — xem [sdk/README.md](sdk/README.md) |
 | `modules.test.ts` | Kiểm tra registry, phụ thuộc, khai báo lớp, native binding và mô tả dịch vụ |
@@ -68,7 +70,7 @@ libraries: { file: { enabled: false }, http: { enabled: false } }
 - Không gọi `loadBuiltInLibraries()`: `file`/`http` built-in bị tắt, tool chỉ thấy module trong `framework/` và `sdk/`.
 - Giới hạn `maxOpcodeCount` và `maxMemoryBytes` lấy từ manifest; exception lấy qua `compiler.hasException()`; `enableGC: true` thu hồi đối tượng tham chiếu vòng.
 
-### ABI của compiler (`0.0.39`)
+### ABI của compiler (`0.0.41`)
 
 - Hàm native top-level nhận đúng tham số khai báo, không có `thisArg` (implementation JS dùng rest parameter, `args[0]` là tham số đầu).
 - Hàm khai báo `Void` phải `return undefined` (trả `null` sẽ lỗi).

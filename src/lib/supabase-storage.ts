@@ -108,6 +108,32 @@ function classifyStorageError(message: string): string {
 type StorageBucket = ReturnType<NonNullable<ReturnType<typeof createClient>>["storage"]["from"]>;
 
 const LIST_PAGE_SIZE = 200;
+const LIST_CACHE_TTL_MS = 10_000;
+const LIST_WALK_CONCURRENCY = 8;
+
+interface ListCacheEntry {
+  objects: RemoteUserObject[];
+  expiresAt: number;
+}
+
+const listCache = new Map<string, ListCacheEntry>();
+const inFlightLists = new Map<string, Promise<RemoteUserObject[]>>();
+const listCacheGeneration = new Map<string, number>();
+
+export function invalidateUserObjectListCache(userId?: string): void {
+  if (!userId) {
+    listCache.clear();
+    inFlightLists.clear();
+    for (const [scope, gen] of listCacheGeneration) {
+      listCacheGeneration.set(scope, gen + 1);
+    }
+    return;
+  }
+  const scope = sanitizeUserScopeId(userId);
+  listCache.delete(scope);
+  inFlightLists.delete(scope);
+  listCacheGeneration.set(scope, (listCacheGeneration.get(scope) ?? 0) + 1);
+}
 
 /** Reads a whole folder; one `list` call returns at most a page of entries. */
 async function listWholeFolder(bucket: StorageBucket, prefix: string) {
@@ -124,7 +150,10 @@ async function listWholeFolder(bucket: StorageBucket, prefix: string) {
   }
 }
 
-export async function listSupabaseUserObjects(userId: string): Promise<RemoteUserObject[]> {
+export async function listSupabaseUserObjects(
+  userId: string,
+  options?: { force?: boolean },
+): Promise<RemoteUserObject[]> {
   const supabase = createClient();
   const scope = sanitizeUserScopeId(userId);
   if (!supabase) {
@@ -132,52 +161,115 @@ export async function listSupabaseUserObjects(userId: string): Promise<RemoteUse
     return [];
   }
 
-  setStatus(scope, { state: "syncing", message: "Đang kiểm tra kho lưu trữ users..." });
-  const results: RemoteUserObject[] = [];
-
-  const walk = async (prefix: string, virtualDir: string): Promise<void> => {
-    const { data, error } = await listWholeFolder(supabase.storage.from(SUPABASE_USERS_BUCKET), prefix);
-    if (error) throw new Error(classifyStorageError(error.message));
-    if (!data) return;
-
-    await Promise.all(
-      data.map(async (entry) => {
-        if (!entry.name || entry.name === ".emptyFolderPlaceholder") return;
-        const childPrefix = `${prefix}/${entry.name}`;
-        const name = decodeStorageName(entry.name);
-        const childVirtual = joinPath(virtualDir, name);
-        if (entry.id === null) {
-          await walk(childPrefix, childVirtual);
-          return;
-        }
-        const meta = (entry.metadata ?? {}) as { size?: number };
-        results.push({
-          name,
-          path: childVirtual,
-          size: typeof meta.size === "number" ? meta.size : 0,
-          updatedAt: entry.updated_at ? Date.parse(entry.updated_at) || Date.now() : Date.now(),
-        });
-      }),
-    );
-  };
-
-  try {
-    await walk(`${scope}/home`, HOME);
-    setStatus(scope, {
-      state: "synced",
-      objectCount: results.length,
-      lastSyncAt: Date.now(),
-      message: `Đã kết nối bucket users (${results.length} tệp từ xa).`,
-    });
-    return results;
-  } catch (cause) {
-    const message = cause instanceof Error ? cause.message : String(cause);
-    setStatus(scope, {
-      state: "local-only",
-      message,
-    });
-    return [];
+  const force = options?.force === true;
+  if (force) {
+    invalidateUserObjectListCache(scope);
+  } else {
+    const cached = listCache.get(scope);
+    if (cached && cached.expiresAt > Date.now()) {
+      return [...cached.objects];
+    }
+    const inFlight = inFlightLists.get(scope);
+    if (inFlight) {
+      return inFlight.then((items) => [...items]);
+    }
   }
+
+  const generation = listCacheGeneration.get(scope) ?? 0;
+  const bucket = supabase.storage.from(SUPABASE_USERS_BUCKET);
+
+  let current: Promise<RemoteUserObject[]> | null = null;
+  const task = (async (): Promise<RemoteUserObject[]> => {
+    setStatus(scope, { state: "syncing", message: "Đang kiểm tra kho lưu trữ users..." });
+    const results: RemoteUserObject[] = [];
+    const queue: Array<{ prefix: string; virtualDir: string }> = [{ prefix: `${scope}/home`, virtualDir: HOME }];
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        let active = 0;
+        let settled = false;
+        const finish = (err?: Error) => {
+          if (settled) return;
+          settled = true;
+          if (err) reject(err);
+          else resolve();
+        };
+
+        const pump = () => {
+          if (settled) return;
+          while (active < LIST_WALK_CONCURRENCY && queue.length > 0) {
+            const current = queue.shift()!;
+            active += 1;
+            void listWholeFolder(bucket, current.prefix)
+              .then(({ data, error }) => {
+                if (settled) return;
+                if (error) {
+                  finish(new Error(classifyStorageError(error.message)));
+                  return;
+                }
+                if (data) {
+                  for (const entry of data) {
+                    if (!entry.name || entry.name === ".emptyFolderPlaceholder") continue;
+                    const childPrefix = `${current.prefix}/${entry.name}`;
+                    const name = decodeStorageName(entry.name);
+                    const childVirtual = joinPath(current.virtualDir, name);
+                    if (entry.id === null) {
+                      queue.push({ prefix: childPrefix, virtualDir: childVirtual });
+                    } else {
+                      const meta = (entry.metadata ?? {}) as { size?: number };
+                      results.push({
+                        name,
+                        path: childVirtual,
+                        size: typeof meta.size === "number" ? meta.size : 0,
+                        updatedAt: entry.updated_at ? Date.parse(entry.updated_at) || Date.now() : Date.now(),
+                      });
+                    }
+                  }
+                }
+              })
+              .catch((cause: unknown) => {
+                if (settled) return;
+                finish(cause instanceof Error ? cause : new Error(String(cause)));
+              })
+              .finally(() => {
+                active -= 1;
+                if (settled) return;
+                if (queue.length === 0 && active === 0) finish();
+                else pump();
+              });
+          }
+        };
+
+        pump();
+      });
+
+      if ((listCacheGeneration.get(scope) ?? 0) === generation) {
+        listCache.set(scope, { objects: results, expiresAt: Date.now() + LIST_CACHE_TTL_MS });
+      }
+      setStatus(scope, {
+        state: "synced",
+        objectCount: results.length,
+        lastSyncAt: Date.now(),
+        message: `Đã kết nối bucket users (${results.length} tệp từ xa).`,
+      });
+      return results;
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setStatus(scope, {
+        state: "local-only",
+        message,
+      });
+      return [];
+    } finally {
+      if (current && inFlightLists.get(scope) === current) {
+        inFlightLists.delete(scope);
+      }
+    }
+  })();
+
+  current = task;
+  inFlightLists.set(scope, task);
+  return task.then((items) => [...items]);
 }
 
 /** Uploads one file and returns the error to show, or null on success. Does not touch the shared status. */
@@ -194,6 +286,7 @@ async function putUserFile(scope: string, virtualPath: string, text: string): Pr
 
   if (error) return classifyStorageError(error.message);
 
+  invalidateUserObjectListCache(scope);
   void indexClassifiedFileMeta(scope, virtualPath, blob.size).catch(() => undefined);
   return null;
 }
@@ -292,6 +385,7 @@ export async function removeFileFromSupabaseUsers(userId: string, virtualPath: s
       return false;
     }
   }
+  invalidateUserObjectListCache(scope);
   setStatus(scope, {
     state: "synced",
     lastSyncAt: Date.now(),
@@ -511,10 +605,19 @@ async function runSyncOperation(scope: string, candidate: SyncOperation): Promis
     if (op.operation === "upload" && typeof op.content === "string") {
       // Conflict detection: compare known remote hash against live remote content if present
       const knownRemote = op.remoteHash ?? getKnownRemoteHash(scope, op.path);
+      const localHash = op.localHash ?? computeContentHash(op.content);
       if (knownRemote) {
         const remoteNow = await readRemoteForConflictCheck(scope, op.path);
         if (remoteNow !== null) {
           const remoteNowHash = computeContentHash(remoteNow);
+          if (remoteNowHash === localHash) {
+            setKnownRemoteHash(scope, op.path, localHash);
+            for (const later of listLaterUploads(scope, op)) {
+              updateSyncOperation(scope, later.id, { remoteHash: localHash });
+            }
+            removeSyncOperation(scope, op.id);
+            return "synced";
+          }
           if (remoteNowHash !== knownRemote && remoteNowHash !== op.localHash) {
             // Re-read persisted baseline in case another tab of this browser uploaded this version.
             const persisted = await readPersistedRemoteBaseline(scope, op.path);
@@ -854,7 +957,7 @@ export function queueUserFileUpload(userId: string, virtualPath: string, text: s
     setTimeout(() => {
       pendingUploads.delete(timerKey);
       void flushUserSyncQueue(scope);
-    }, 2_000),
+    }, 800),
   );
 }
 

@@ -33,9 +33,14 @@ export type LogInput = Pick<LogEntry, "level" | "source" | "event" | "message" |
 
 export const LOG_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const LOG_MAX_BYTES = 5 * 1024 * 1024;
+export const LOG_MAX_ENTRIES = 1000;
+export const LOG_TEMP_STORAGE_KEY = "webos-system-log-temp";
+export const LOG_TEMP_MAX_ENTRIES = 200;
+export const LOG_TEMP_MAX_BYTES = 256 * 1024;
 /** The same event within this time adds to the count instead of making a new line. */
 const REPEAT_WINDOW_MS = 10 * 60 * 1000;
 const FLUSH_DELAY_MS = 200;
+const TEMP_SAVE_DELAY_MS = 150;
 const TRIM_EVERY = 200;
 const MAX_MESSAGE = 300;
 const MAX_DETAIL = 1000;
@@ -49,11 +54,102 @@ let dbPromise: Promise<IDBPDatabase<LogDB> | null> | null = null;
 /** Holds everything where IndexedDB is missing or blocked (private mode, tests). */
 const memory = new Map<string, LogEntry>();
 const pending = new Map<string, LogEntry>();
+/** Routine `info` events buffered in localStorage until a `warn` or `error` promotes them. */
+const tempBuffer = new Map<string, LogEntry>();
+let tempLoaded = false;
+let tempSaveTimer: ReturnType<typeof setTimeout> | null = null;
 const recent = new Map<string, LogEntry>();
 const listeners = new Set<() => void>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let written = 0;
 let sequence = 0;
+
+function isLogEntry(value: unknown): value is LogEntry {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Partial<LogEntry>;
+  return (
+    typeof item.id === "string" &&
+    typeof item.user === "string" &&
+    typeof item.at === "number" &&
+    typeof item.lastAt === "number" &&
+    typeof item.count === "number" &&
+    (item.level === "info" || item.level === "warn" || item.level === "error") &&
+    typeof item.source === "string" &&
+    typeof item.event === "string" &&
+    typeof item.message === "string"
+  );
+}
+
+function hydrateTemp(): void {
+  if (tempLoaded) return;
+  tempLoaded = true;
+  if (typeof localStorage === "undefined") return;
+  try {
+    const raw = localStorage.getItem(LOG_TEMP_STORAGE_KEY);
+    if (!raw) return;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return;
+    for (const item of parsed) {
+      if (isLogEntry(item) && !tempBuffer.has(item.id)) {
+        tempBuffer.set(item.id, item);
+      }
+    }
+    trimTempBuffer();
+  } catch {
+    /* Corrupted or blocked localStorage must never break logging. */
+  }
+}
+
+function trimTempBuffer(): void {
+  const sorted = [...tempBuffer.values()].sort((a, b) => b.lastAt - a.lastAt);
+  let bytes = 0;
+  let kept = 0;
+  const drop: string[] = [];
+  const now = Date.now();
+  for (const entry of sorted) {
+    bytes += JSON.stringify(entry).length * 2;
+    kept += 1;
+    if (kept > LOG_TEMP_MAX_ENTRIES || bytes > LOG_TEMP_MAX_BYTES || now - entry.lastAt > LOG_MAX_AGE_MS) {
+      drop.push(entry.id);
+    }
+  }
+  for (const id of drop) tempBuffer.delete(id);
+}
+
+function persistTempNow(): void {
+  if (tempSaveTimer) {
+    clearTimeout(tempSaveTimer);
+    tempSaveTimer = null;
+  }
+  if (typeof localStorage === "undefined") return;
+  try {
+    if (tempBuffer.size === 0) {
+      localStorage.removeItem(LOG_TEMP_STORAGE_KEY);
+    } else {
+      const items = [...tempBuffer.values()].sort((a, b) => a.lastAt - b.lastAt);
+      localStorage.setItem(LOG_TEMP_STORAGE_KEY, JSON.stringify(items));
+    }
+  } catch {
+    /* Storage quota or private mode: keep in RAM only. */
+  }
+}
+
+function scheduleTempPersist(): void {
+  tempSaveTimer ??= setTimeout(persistTempNow, TEMP_SAVE_DELAY_MS);
+}
+
+function promoteTempForCurrentUser(): void {
+  hydrateTemp();
+  let moved = false;
+  for (const [id, entry] of tempBuffer) {
+    if (entry.user === currentUser || entry.user === "") {
+      pending.set(id, entry.user === "" ? { ...entry, user: currentUser } : entry);
+      tempBuffer.delete(id);
+      moved = true;
+    }
+  }
+  if (moved) persistTempNow();
+}
 
 function getDb(): Promise<IDBPDatabase<LogDB> | null> {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
@@ -155,6 +251,16 @@ export function logEvent(input: LogInput): void {
     recent.delete(key);
     recent.set(key, entry);
     if (recent.size > 200) recent.delete(recent.keys().next().value!);
+
+    if (entry.level === "info") {
+      hydrateTemp();
+      tempBuffer.set(entry.id, entry);
+      trimTempBuffer();
+      scheduleTempPersist();
+      return;
+    }
+
+    promoteTempForCurrentUser();
     pending.set(entry.id, entry);
     flushTimer ??= setTimeout(() => void flushLog(), FLUSH_DELAY_MS);
   } catch {
@@ -186,13 +292,20 @@ async function flushLog(): Promise<void> {
   for (const listener of listeners) listener();
 }
 
-/** Ids to delete: too old, or beyond the size limit counted from the newest. */
-export function expiredEntries(entries: LogEntry[], now: number, maxBytes = LOG_MAX_BYTES): string[] {
+/** Ids to delete: too old, beyond the entry count limit, or beyond the size limit counted from the newest. */
+export function expiredEntries(
+  entries: LogEntry[],
+  now: number,
+  maxBytes = LOG_MAX_BYTES,
+  maxEntries = LOG_MAX_ENTRIES,
+): string[] {
   let bytes = 0;
+  let kept = 0;
   const drop: string[] = [];
   for (const entry of [...entries].sort((a, b) => b.lastAt - a.lastAt)) {
     bytes += JSON.stringify(entry).length * 2;
-    if (now - entry.lastAt > LOG_MAX_AGE_MS || bytes > maxBytes) drop.push(entry.id);
+    kept += 1;
+    if (now - entry.lastAt > LOG_MAX_AGE_MS || kept > maxEntries || bytes > maxBytes) drop.push(entry.id);
   }
   return drop;
 }
@@ -222,12 +335,29 @@ export async function readLog(): Promise<LogEntry[]> {
   return (await readAll()).filter((entry) => entry.user === currentUser).sort((a, b) => b.lastAt - a.lastAt);
 }
 
-/** Delete the signed-in account's events. */
+/** Delete the signed-in account's persisted and buffered temp events. */
 export async function clearLog(): Promise<void> {
+  hydrateTemp();
+  let tempChanged = false;
+  for (const [id, entry] of tempBuffer) {
+    if (entry.user === currentUser) {
+      tempBuffer.delete(id);
+      tempChanged = true;
+    }
+  }
+  if (tempChanged) persistTempNow();
   const ids = (await readLog()).map((entry) => entry.id);
   recent.clear();
   await remove(ids);
   for (const listener of listeners) listener();
+}
+
+/** Buffered `info` events of the signed-in account not yet promoted to the system log. */
+export function readTempLog(): LogEntry[] {
+  hydrateTemp();
+  return [...tempBuffer.values()]
+    .filter((entry) => entry.user === currentUser)
+    .sort((a, b) => b.lastAt - a.lastAt);
 }
 
 export function subscribeLog(listener: () => void): () => void {
@@ -239,7 +369,18 @@ export function subscribeLog(listener: () => void): () => void {
 export function setLogUser(userId: string): void {
   if (userId === currentUser) return;
   // Startup events happen before the account is known.
-  if (currentUser === "") for (const [id, entry] of pending) pending.set(id, { ...entry, user: userId });
+  if (currentUser === "") {
+    for (const [id, entry] of pending) pending.set(id, { ...entry, user: userId });
+    hydrateTemp();
+    let tempChanged = false;
+    for (const [id, entry] of tempBuffer) {
+      if (entry.user === "") {
+        tempBuffer.set(id, { ...entry, user: userId });
+        tempChanged = true;
+      }
+    }
+    if (tempChanged) persistTempNow();
+  }
   recent.clear();
   currentUser = userId;
 }
@@ -291,6 +432,9 @@ export function installLogCapture(): () => void {
     logEvent({ level: "warn", source: "network", event: "network.offline", message: "Mất kết nối mạng" }), on);
   window.addEventListener("online", () =>
     logEvent({ level: "info", source: "network", event: "network.online", message: "Đã có mạng trở lại" }), on);
-  window.addEventListener("pagehide", () => void flushLog(), on);
+  window.addEventListener("pagehide", () => {
+    persistTempNow();
+    void flushLog();
+  }, on);
   return () => scope.abort();
 }

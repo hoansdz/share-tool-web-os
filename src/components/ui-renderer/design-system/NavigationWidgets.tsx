@@ -163,6 +163,11 @@ export const BottomNavigationNodeView = memo(function BottomNavigationNodeView({
           >
             <RenderIcon name={item.icon ?? "layers"} size={16} />
             <span className="max-w-full truncate">{item.label}</span>
+            {item.badge ? (
+              <span className="absolute right-2 top-1 rounded-full bg-[var(--os-theme-accent)] px-1 text-[9px] font-bold leading-tight text-white">
+                {item.badge}
+              </span>
+            ) : null}
           </button>
         );
       })}
@@ -187,6 +192,7 @@ export const DrawerNodeView = memo(function DrawerNodeView({
       style={{ justifyContent: side === "right" ? "flex-end" : "flex-start" }}
       label={node.title || "Ngăn điều hướng"}
       onEscape={() => dispatchToolEvent(instanceId, "click", node.closeId, "")}
+      onBackdropClick={() => dispatchToolEvent(instanceId, "click", node.closeId, "")}
     >
       <div
         className="flex h-full w-72 max-w-[85vw] flex-col gap-3 border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] p-3.5 shadow-xl"

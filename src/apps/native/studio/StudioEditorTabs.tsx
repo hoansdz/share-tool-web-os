@@ -33,6 +33,7 @@ import { useSettingsStore } from "@/store/settings-store";
 import { ToolButton } from "../ui";
 import type { ACompletionItem, AScriptSymbols, ASignatureHelp, ATypeMeta, AVarMeta } from "autolang-compiler";
 import {
+  formatAutolangInWorker,
   getAutolangCompletionsInWorker,
   getAutolangScopeInWorker,
   getAutolangSignatureHelpInWorker,
@@ -788,8 +789,17 @@ export const StudioEditorTabs = memo(function StudioEditorTabs({
 
   const formatActive = useCallback(() => {
     if (!activeTab || !canWrite) return;
-    const formatted = formatCode(getFileText(activeTab), detectLanguage(activeTab));
-    onReplaceText(activeTab, formatted);
+    const tab = activeTab;
+    const source = getFileText(tab);
+    const lang = detectLanguage(tab);
+    if (lang !== "atl") {
+      onReplaceText(tab, formatCode(source, lang));
+      return;
+    }
+    void formatAutolangInWorker({ source }).then((official) => {
+      if (getFileText(tab) !== source) return;
+      onReplaceText(tab, official ?? formatCode(source, lang));
+    });
   }, [activeTab, canWrite, getFileText, onReplaceText]);
 
   const replaceCurrentMatch = useCallback(() => {

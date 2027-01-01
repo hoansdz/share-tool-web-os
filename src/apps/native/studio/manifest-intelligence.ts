@@ -127,6 +127,12 @@ const TOP_LEVEL_KEYS: readonly ManifestKeySpec[] = [
     documentation: "Danh sách hành động liên ứng dụng mà ứng dụng hỗ trợ tiếp nhận.",
   },
   {
+    key: "backgroundServices",
+    detail: "BackgroundServiceManifest[]",
+    snippet: '[\n  {\n    "id": "sync",\n    "name": "Đồng bộ nền",\n    "entry": "services/sync.atl",\n    "mode": "once",\n    "enabledByDefault": true\n  }\n]',
+    documentation: "Khai báo dịch vụ nền chạy sau khi đồng bộ khởi động hoàn tất và thiết bị chờ ổn định 3 giây.",
+  },
+  {
     key: "permissions",
     detail: "object (bắt buộc)",
     snippet: '{\n  "ui": true,\n  "notifications": false\n}',
@@ -353,6 +359,50 @@ const NESTED_KEYS: Record<string, readonly ManifestKeySpec[]> = {
       detail: "string",
       snippet: '"Xử lý hành động"',
       documentation: "Nhãn hiển thị cho người dùng (tối đa 64 ký tự).",
+    },
+  ],
+  "backgroundServices[]": [
+    {
+      key: "id",
+      detail: "string (bắt buộc)",
+      snippet: '"sync"',
+      documentation: "Mã định danh dịch vụ nền (duy nhất trong ứng dụng).",
+    },
+    {
+      key: "name",
+      detail: "string (bắt buộc)",
+      snippet: '"Đồng bộ nền"',
+      documentation: "Tên hiển thị trong mục Cài đặt.",
+    },
+    {
+      key: "description",
+      detail: "string",
+      snippet: '"Đồng bộ dữ liệu phụ sau khi khởi động"',
+      documentation: "Mô tả ngắn mục đích của dịch vụ nền.",
+    },
+    {
+      key: "entry",
+      detail: "string (bắt buộc)",
+      snippet: '"services/sync.atl"',
+      documentation: "Đường dẫn tệp nguồn (.atl cho Autolang, .js cho QuickJS) bên trong thư mục ứng dụng.",
+    },
+    {
+      key: "mode",
+      detail: '"once" | "interval"',
+      snippet: '"once"',
+      documentation: "Chế độ chạy: một lần rồi tự dừng (once) hoặc định kỳ theo intervalMinutes (interval).",
+    },
+    {
+      key: "intervalMinutes",
+      detail: "number (1–1440)",
+      snippet: "15",
+      documentation: "Chu kỳ lặp theo phút (bắt buộc khi mode là interval).",
+    },
+    {
+      key: "enabledByDefault",
+      detail: "boolean",
+      snippet: "true",
+      documentation: "Bật hay tắt khởi động cùng mặc định (mặc định là true).",
     },
   ],
 };

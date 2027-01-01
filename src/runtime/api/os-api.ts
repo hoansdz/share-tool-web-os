@@ -1128,12 +1128,13 @@ export function createOsApi(host: HostAPI, appInfo: AppRuntimeInfo = DEFAULT_APP
       rightClicked: (id) => host.ui.eventType() === "contextmenu" && host.ui.eventNode() === id,
       resized: () => host.ui.eventType() === "resize",
       viewport: () => {
-        if (host.ui.eventType() !== "resize") return null;
-        const parsed = safeJsonParse<{ width?: unknown; height?: unknown }>(host.ui.eventValue(), {});
-        if (typeof parsed.width === "number" && typeof parsed.height === "number") {
-          return { width: Math.round(parsed.width), height: Math.round(parsed.height) };
+        if (host.ui.eventType() === "resize") {
+          const parsed = safeJsonParse<{ width?: unknown; height?: unknown }>(host.ui.eventValue(), {});
+          if (typeof parsed.width === "number" && typeof parsed.height === "number") {
+            return { width: Math.round(parsed.width), height: Math.round(parsed.height) };
+          }
         }
-        return null;
+        return host.ui.viewport?.() ?? null;
       },
       value: () => host.ui.eventValue(),
     },

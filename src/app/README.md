@@ -16,13 +16,13 @@ Chứa layout gốc, trang chủ, chế độ chia sẻ ứng dụng, PWA manife
   - Node renderer: `.os-text-*`, `.os-card*`, `.os-field*`, `.os-button*`, `.os-tab*`, `.os-table*`, `.os-stat`, `.os-badge`, `.os-alert`, `.os-code`, `.os-progress`, `.os-list`, `.os-divider`.
   - Chrome: `.os-menubar`, `.os-menu-button`, `.os-traffic-*`, `.os-desktop-icons`/`.os-desktop-icon*`, `.os-dock-*`, `.os-taskbar-*` (mobile), `.os-context-menu*`, `.os-launcher-card`, `.os-boot-track`, `.os-skip-link`.
   - `prefers-reduced-motion`: tắt animation/transition; `:focus-visible` dùng màu signal. Ô nhập nằm trong khung có `focus-within:ring-*` không vẽ viền riêng để tránh hai viền lồng nhau.
-- `design-system.css`: biến màu ngữ nghĩa sáng/tối (`--os-theme-surface`, `--os-theme-background`, `--os-theme-primary`, `--os-theme-secondary`, `--os-theme-text`, `--os-theme-text-muted`, `--os-theme-border`, `--os-theme-danger`, `--os-theme-success`, `--os-theme-warning`, `--os-theme-accent`), quy tắc `@container tool` cho `AdaptiveScaffold` và `ResponsiveLayout`, và kiểu dáng dùng chung cho widget WebOS Design System (`os-nav-*`, `os-bottom-nav*`, `os-segmented*`, `os-button-*`, `os-resize-*`, `os-spinner`, `os-skeleton`, `os-tooltip-*`, `os-calendar-*`, `os-kanban*`).
+- `design-system.css`: biến màu ngữ nghĩa sáng/tối (`--os-theme-surface`, `--os-theme-background`, `--os-theme-primary`, `--os-theme-secondary`, `--os-theme-text`, `--os-theme-text-muted`, `--os-theme-border`, `--os-theme-danger`, `--os-theme-success`, `--os-theme-warning`, `--os-theme-accent`), quy tắc `@container tool` cho `AdaptiveScaffold`, `ResponsiveLayout`, `ResizableSplit` và `.os-grid` (3–6 cột tự thu về 2 cột dưới `620px`), và kiểu dáng dùng chung cho widget WebOS Design System (`os-nav-*`, `os-bottom-nav*`, `os-segmented*`, `os-button-*`, `os-resize-*`, `os-spinner`, `os-skeleton`, `os-tooltip-*`, `os-calendar-*`, `os-kanban*`).
 
 ## Cách hoạt động
 
 ### Chế độ chia sẻ
 
-`/share/<appId>` và `/?shared=<appId>` render `SharedAppShell` — chỉ gồm `AppViewport` và `Toaster`, không có MenuBar/Taskbar/DesktopIcons/Windows/Launcher/TitleBar. Shell vẫn khởi động engine, nạp manifest, kiểm tra `supportsMobile` và quyền `apps.runSandbox`.
+`/share/<appId>` và `/?shared=<appId>` render `SharedAppShell` — chỉ gồm `AppViewport` và `Toaster`, không có MenuBar/Taskbar/DesktopIcons/Windows/Launcher/TitleBar, kèm khoảng đệm `safe-area-inset` trên thiết bị có tai thỏ/thanh cử chỉ. Shell vẫn khởi động engine, nạp manifest, kiểm tra `supportsMobile` và quyền `apps.runSandbox`.
 
 ### API route
 

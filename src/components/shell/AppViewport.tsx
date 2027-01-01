@@ -140,15 +140,12 @@ export const AppViewport = memo(function AppViewport({ instanceId }: { instanceI
       if (width <= 0 || height <= 0) return;
       const key = `${width}x${height}`;
       if (key === lastSize) return;
-      if (!lastSize) {
-        lastSize = key;
-        return;
-      }
+      const isInitial = !lastSize;
       lastSize = key;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         dispatchToolEvent(instanceId, "resize", "window", JSON.stringify({ width, height }));
-      }, 120);
+      }, isInitial ? 0 : 120);
     });
 
     observer.observe(el);

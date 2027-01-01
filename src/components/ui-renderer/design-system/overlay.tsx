@@ -40,6 +40,7 @@ export function ModalLayer({
   label,
   role = "dialog",
   onEscape,
+  onBackdropClick,
   children,
 }: {
   className: string;
@@ -47,6 +48,7 @@ export function ModalLayer({
   label?: string;
   role?: "dialog" | "alertdialog";
   onEscape: () => void;
+  onBackdropClick?: () => void;
   children: ReactNode;
 }) {
   const layerRef = useRef<HTMLDivElement | null>(null);
@@ -82,6 +84,13 @@ export function ModalLayer({
       className={`${className} outline-none`}
       style={style}
       onKeyDown={onKeyDown}
+      onClick={
+        onBackdropClick
+          ? (event) => {
+              if (event.target === event.currentTarget) onBackdropClick();
+            }
+          : undefined
+      }
     >
       {children}
     </div>

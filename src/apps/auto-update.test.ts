@@ -9,7 +9,7 @@ import { osFs } from "@/lib/os-fs";
 const BUNDLE_APP = "uptime-monitor";
 const bundle = JSON.parse(
   fs.readFileSync(path.resolve(`public/apps/${BUNDLE_APP}/${BUNDLE_APP}.webos-project.json`), "utf8"),
-) as { manifest: { version: string; entry: string }; files: Record<string, string> };
+) as { manifest: { version: string; entry: string; permissions: Record<string, unknown> }; files: Record<string, string> };
 const latestHash = computeFilesHash(bundle.files);
 
 /** Installs the bundle app the way the store does, with a changed entry file. */
@@ -247,4 +247,50 @@ it("does not downgrade an installed app from an older published store release", 
 
   expect((await autoUpdateApps()).updated).toEqual([]);
   expect((await loadCustomApp(BUNDLE_APP))!.manifest.version).toBe("99.0.0");
+});
+
+it("updates an app when the same version adds manifest permissions, including store-release installs", async () => {
+  const entry = bundle.manifest.entry;
+  const { [entry]: source, ...rest } = bundle.files;
+  const olderManifest = {
+    ...bundle.manifest,
+    permissions: {
+      ...bundle.manifest.permissions,
+      scheduler: undefined,
+    },
+  };
+  await saveCustomApp(olderManifest, source, rest, {
+    replace: true,
+    source: "store-release",
+    templateHash: latestHash,
+  });
+
+  const releaseEntry = {
+    id: BUNDLE_APP,
+    name: "Uptime Monitor",
+    latestVersion: bundle.manifest.version,
+    sha256: "sha-same-version",
+    publishedAt: "2026-12-30T00:00:00.000Z",
+    fileName: `${BUNDLE_APP}.webos-project.json`,
+    rawBytes: 100,
+    compactBytes: 90,
+    savedBytes: 10,
+    excludedPaths: [],
+    testsPassed: 1,
+    versions: [bundle.manifest.version],
+  };
+
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url === "/api/apps/store-releases") return Response.json({ apps: [releaseEntry] });
+    if (url === "/api/apps/public-bundles") return Response.json([BUNDLE_APP]);
+    if (url === "/apps/bundle-history.json") return Response.json({ [BUNDLE_APP]: history });
+    if (url.endsWith(`${BUNDLE_APP}.webos-project.json`)) return Response.json(bundle);
+    if (url === `/apps/${BUNDLE_APP}/manifest.json`) return Response.json(bundle.manifest);
+    return new Response("", { status: 404 });
+  });
+
+  expect((await loadCustomApp(BUNDLE_APP))!.manifest.permissions.scheduler).toBeUndefined();
+  expect(await autoUpdateApps()).toEqual({ updated: ["Uptime Monitor"], overwritten: [], failed: [], skipped: [] });
+  expect((await loadCustomApp(BUNDLE_APP))!.manifest.permissions.scheduler).toBe(true);
+  expect(await autoUpdateApps()).toEqual({ updated: [], overwritten: [], failed: [], skipped: [] });
 });

@@ -67,7 +67,7 @@ export const SnackbarNodeView = memo(function SnackbarNodeView({
   return (
     <div
       role="status"
-      className="fixed bottom-4 left-1/2 z-50 flex max-w-[90vw] -translate-x-1/2 items-center gap-3 rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] text-white shadow-xl"
+      className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-50 flex max-w-[90vw] -translate-x-1/2 items-center gap-3 rounded-xl bg-slate-900 px-4 py-2.5 text-[13px] text-white shadow-xl"
       style={node.modifier ? modifierStyle(node.modifier) : undefined}
     >
       <span className="min-w-0 flex-1">{node.message}</span>
@@ -152,9 +152,10 @@ export const BottomSheetNodeView = memo(function BottomSheetNodeView({
       className="fixed inset-0 z-50 flex items-end bg-slate-950/35"
       label={node.title || "Chi tiết"}
       onEscape={() => dispatchToolEvent(instanceId, "click", node.closeId, "")}
+      onBackdropClick={() => dispatchToolEvent(instanceId, "click", node.closeId, "")}
     >
       <div
-        className="flex max-h-[85vh] w-full flex-col gap-3 rounded-t-2xl border-t border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] p-4 shadow-2xl"
+        className="flex max-h-[85vh] w-full flex-col gap-3 rounded-t-2xl border-t border-[var(--os-theme-border)] bg-[var(--os-theme-surface)] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl"
         style={node.modifier ? modifierStyle(node.modifier) : undefined}
       >
         <div className="mx-auto h-1 w-10 rounded-full bg-[var(--os-theme-border)]" aria-hidden />
@@ -196,6 +197,7 @@ export const SideSheetNodeView = memo(function SideSheetNodeView({
       style={{ justifyContent: side === "right" ? "flex-end" : "flex-start" }}
       label={node.title || "Chi tiết"}
       onEscape={() => dispatchToolEvent(instanceId, "click", node.closeId, "")}
+      onBackdropClick={() => dispatchToolEvent(instanceId, "click", node.closeId, "")}
     >
       <div
         className="flex h-full max-w-[92vw] flex-col gap-3 bg-[var(--os-theme-surface)] p-4 shadow-2xl"

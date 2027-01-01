@@ -14,7 +14,9 @@ import {
   detectLanguageServiceCapabilities,
   disposeAutolangCheckCompiler,
   findAutolangReferences,
+  formatAutolangSource,
   getAutolangCapabilities,
+  getAutolangCodeActions,
   getAutolangCompletionsAt,
   getAutolangDefinitionAt,
   getAutolangRenameEdits,
@@ -22,10 +24,16 @@ import {
   getAutolangScriptSymbols,
   getAutolangSignatureHelpAt,
   getAutolangTypeAt,
+  lintAutolangSource,
   prepareAutolangRename,
   type AutolangCheckResult,
   type LanguageServiceCapabilities,
 } from "./autolang-check";
+import type {
+  CompatCodeAction,
+  CompatFormatOptions,
+  CompatLintDiagnostic,
+} from "@/runtime/worker/engine/autolang/compiler-compat";
 import type {
   StudioCompilerWorkerRequest,
   StudioCompilerWorkerResponse,
@@ -496,6 +504,75 @@ export function getAutolangSignatureHelpInWorker(options: {
       files: options.files,
       line: options.line,
       column: options.column,
+    };
+    instance.postMessage(payload);
+  });
+}
+
+export function formatAutolangInWorker(options: {
+  source: string;
+  formatOptions?: CompatFormatOptions;
+}): Promise<string | null> {
+  const instance = ensureWorker();
+  if (!instance) return formatAutolangSource(options.source, options.formatOptions);
+  const id = nextRequestId++;
+  return new Promise((resolve) => {
+    pendingMetaRequests.set(id, (resp) => {
+      resolve(resp.type === "format" ? resp.formatted : null);
+    });
+    const payload: StudioCompilerWorkerRequest = {
+      type: "format",
+      id,
+      source: options.source,
+      options: options.formatOptions,
+    };
+    instance.postMessage(payload);
+  });
+}
+
+export function lintAutolangInWorker(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  includeShadowing?: boolean;
+}): Promise<CompatLintDiagnostic[]> {
+  const instance = ensureWorker();
+  if (!instance) return lintAutolangSource(options);
+  const id = nextRequestId++;
+  return new Promise((resolve) => {
+    pendingMetaRequests.set(id, (resp) => {
+      resolve(resp.type === "lint" ? resp.diagnostics : []);
+    });
+    const payload: StudioCompilerWorkerRequest = {
+      type: "lint",
+      id,
+      entryFile: options.entryFile,
+      files: options.files,
+      includeShadowing: options.includeShadowing,
+    };
+    instance.postMessage(payload);
+  });
+}
+
+export function getAutolangCodeActionsInWorker(options: {
+  entryFile: string;
+  files: Record<string, string>;
+  startLine?: number;
+  endLine?: number;
+}): Promise<CompatCodeAction[]> {
+  const instance = ensureWorker();
+  if (!instance) return getAutolangCodeActions(options);
+  const id = nextRequestId++;
+  return new Promise((resolve) => {
+    pendingMetaRequests.set(id, (resp) => {
+      resolve(resp.type === "code-actions" ? resp.actions : []);
+    });
+    const payload: StudioCompilerWorkerRequest = {
+      type: "code-actions",
+      id,
+      entryFile: options.entryFile,
+      files: options.files,
+      startLine: options.startLine,
+      endLine: options.endLine,
     };
     instance.postMessage(payload);
   });

@@ -301,6 +301,7 @@
 }
 
 .os-bottom-nav-item {
+  position: relative;
   flex: 1 1 0%;
   display: flex;
   flex-direction: column;
@@ -481,6 +482,13 @@
 }
 
 @container tool (width < 620px) {
+  .os-grid[data-cols="3"],
+  .os-grid[data-cols="4"],
+  .os-grid[data-cols="5"],
+  .os-grid[data-cols="6"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
   .os-rsplit-first {
     min-width: 0 !important;
     max-width: none !important;

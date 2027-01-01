@@ -16,7 +16,7 @@ Shell (Next.js 16 / React 19, main thread)
         │  postMessage (hợp đồng ở src/runtime/contracts/messages.ts)
 Worker (mỗi app sandbox một Worker riêng)
  ├─ src/runtime/worker/tool.worker.ts
- ├─ src/runtime/worker/engine/          Autolang WASM (0.0.39) + QuickJS WASM (0.31)
+ ├─ src/runtime/worker/engine/          Autolang WASM (0.0.41) + QuickJS WASM (0.31)
  ├─ src/runtime/worker/host/            WorkerHostAPI, VirtualFileSystem, PathSandbox
  └─ src/runtime/worker/host/providers/  net/env ảo hóa và fixture
 
@@ -26,7 +26,7 @@ API ứng dụng (dùng chung mọi engine)
 
 Các dịch vụ máy chủ Go độc lập trong `server/`:
 
-- **Scheduler Server** (`server/cmd/server/`, `server/internal/serverapp/`): chạy tác vụ nền Autolang (`github.com/hoansdz/autolang-compiler v0.0.7`), cung cấp API lịch, AI (`OsAi`) và Web Push (`OsNotify`). Chi tiết tại [server/README.md](../server/README.md).
+- **Scheduler Server** (`server/cmd/server/`, `server/internal/serverapp/`): chạy tác vụ nền Autolang (`github.com/hoansdz/autolang-compiler v0.0.9`), cung cấp API lịch, AI (`OsAi`) và Web Push (`OsNotify`). Chi tiết tại [server/README.md](../server/README.md).
 - **Terminal Service** (`server/cmd/terminal/`): dịch vụ HTTP/WebSocket cho Terminal Linux. Chi tiết tại [terminal.md](terminal.md).
 
 ## Luồng dữ liệu
@@ -48,6 +48,7 @@ DesktopShell → bootstrapShell() → openApp(id) → loadApp(id) → AppHost.st
 - **Tài khoản và phạm vi dữ liệu**: WebOS chỉ hiển thị hồ sơ của phiên Supabase hiện tại. Khi chạy cục bộ chưa đăng nhập, giao diện hiển thị “Thiết bị này” và lưu riêng trong phạm vi `local`.
 - **Tự cập nhật gói mẫu/công khai**: Khi mở WebOS, ứng dụng mẫu và ứng dụng từ Kho ứng dụng có gói công khai tự cập nhật lên bản mới nhất (bản trước nằm trong lịch sử phiên bản). Dự án có mã app riêng không bị ảnh hưởng. Khi khôi phục lịch sử cài đặt, WebOS đối chiếu danh sách gói qua `GET /api/apps/public-ids`.
 - **Không tự cài template**: Tài khoản thật chỉ được tạo các thư mục cơ bản; WebOS không tự cài template khi khởi động hoặc mở liên kết chia sẻ.
+- **Dịch vụ nền sau đồng bộ**: Khi khởi động, shell gom toàn bộ tác vụ đồng bộ (cài đặt, chỉ mục tệp, ứng dụng tự tạo, danh sách cài đặt, cập nhật gói). Sau khi tất cả hoàn tất, `BackgroundServiceCoordinator` (`src/runtime/shell/background-services.ts`) chờ ổn định `3 s` rồi mới lần lượt chạy các dịch vụ đang bật (`webos:app-scheduler` và `backgroundServices` khai báo trong manifest ứng dụng sandbox). Hỗ trợ chế độ `once` (chạy xong tự dừng) và `interval` (chạy định kỳ, tự giải phóng Worker giữa các lượt), kèm công tắc bật/tắt trong Cài đặt → Ứng dụng.
 - **Tự tải lại (Hot Reload)**: Shell kiểm tra lại app GUI sandbox sau khi ghi tệp (gom thay đổi trong `500 ms`), khi mở lại/quay về tab, và định kỳ mỗi `10 s` khi tab hiển thị (`src/runtime/shell/app-host-manager.ts`). Khi manifest, mã chính hoặc module đổi, shell chờ Worker rảnh, cửa sổ đã lưu và hộp thoại đã đóng rồi thay Worker nhưng giữ nguyên cửa sổ và tệp đang mở. Ứng dụng có bản nháp cần gọi `OsWindow.setDirty(true)` và đặt lại `false` khi đã lưu.
 - **Giữ phiên (`keepAlive`)**: App Autolang đặt `"keepAlive": true` trong manifest sẽ gọi thẳng callback khi bấm/gõ thay vì chạy lại cả chương trình. Sự kiện không đổi giao diện có thể gọi `OsUi.skipRender()`.
 

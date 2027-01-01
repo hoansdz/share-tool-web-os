@@ -82,6 +82,44 @@ export const manifestIntentSchema = z
 
 export type ManifestIntent = z.infer<typeof manifestIntentSchema>;
 
+export const backgroundServiceModeSchema = z.enum(["once", "interval"]);
+export type BackgroundServiceMode = z.infer<typeof backgroundServiceModeSchema>;
+
+/** Strips leading `./` and redundant `/./` segments while keeping `..` so validation still rejects traversal. */
+export function normalizeManifestRelativePath(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const parts = value.trim().split("/");
+  const kept: string[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    if (parts[i] === "." && i < parts.length - 1) continue;
+    kept.push(parts[i]);
+  }
+  return kept.join("/");
+}
+
+const manifestRelativePath = (schema: z.ZodString) =>
+  z.preprocess(normalizeManifestRelativePath, schema);
+
+export const backgroundServiceSchema = z
+  .object({
+    id: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/, "invalid background service id"),
+    name: z.string().min(1).max(64),
+    description: z.string().max(200).optional(),
+    entry: manifestRelativePath(
+      z
+        .string()
+        .min(1)
+        .max(256)
+        .regex(/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:atl|js)$/, "invalid background service entry"),
+    ),
+    mode: backgroundServiceModeSchema.default("once"),
+    intervalMinutes: z.number().int().min(1).max(1440).optional(),
+    enabledByDefault: z.boolean().default(true),
+  })
+  .strict();
+
+export type BackgroundServiceManifest = z.infer<typeof backgroundServiceSchema>;
+
 export const toolManifestSchema = z
   .object({
     id: z.string().regex(/^[a-z0-9][a-z0-9-]{1,63}$/, "lowercase slug required"),
@@ -99,9 +137,15 @@ export const toolManifestSchema = z
       commands: z.array(z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/)).min(1).max(16)
         .refine((names) => new Set(names).size === names.length, "duplicate terminal command"),
     }).strict().optional(),
-    modules: z.array(z.string().max(256).regex(/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.atl$/)).max(39).optional(),
-    tests: z.array(z.string().min(1).max(256).regex(/^(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+\.json$/)).max(16).optional(),
-    entry: z.string().min(1).max(256).optional(),
+    modules: z
+      .array(manifestRelativePath(z.string().max(256).regex(/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.atl$/)))
+      .max(39)
+      .optional(),
+    tests: z
+      .array(manifestRelativePath(z.string().min(1).max(256).regex(/^(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+\.json$/)))
+      .max(16)
+      .optional(),
+    entry: manifestRelativePath(z.string().min(1).max(256)).optional(),
     description: z.string().max(280).optional(),
     icon: z.string().max(32).optional(),
     multiInstance: z.boolean().optional(),
@@ -111,6 +155,7 @@ export const toolManifestSchema = z
     supportsMobile: z.boolean().optional(),
     fileAssociations: z.array(fileAssociationSchema).max(16).optional(),
     intents: z.array(manifestIntentSchema).max(8).optional(),
+    backgroundServices: z.array(backgroundServiceSchema).max(8).optional(),
     permissions: permissionsSchema,
     limits: limitsSchema,
     ui: windowDefaultsSchema,
@@ -152,6 +197,48 @@ export const toolManifestSchema = z
           message: "Ứng dụng hỗ trợ mở tệp cần bật quyền đọc (permissions.fs.read = true) và đường dẫn cho phép",
         });
       }
+    }
+    if (manifest.backgroundServices && manifest.backgroundServices.length > 0) {
+      if (manifest.engine === "native") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["backgroundServices"],
+          message: "Chỉ ứng dụng sandbox mới khai báo backgroundServices trong manifest",
+        });
+      }
+      const seenIds = new Set<string>();
+      const expectedExt = manifest.engine === "quickjs" ? ".js" : ".atl";
+      manifest.backgroundServices.forEach((service, idx) => {
+        if (seenIds.has(service.id)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["backgroundServices", idx, "id"],
+            message: `Trùng mã dịch vụ nền "${service.id}".`,
+          });
+        }
+        seenIds.add(service.id);
+        if (service.entry.startsWith("/") || service.entry.endsWith("/") || service.entry.includes("..")) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["backgroundServices", idx, "entry"],
+            message: "Đường dẫn tệp dịch vụ nền không hợp lệ.",
+          });
+        }
+        if (manifest.engine !== "native" && !service.entry.endsWith(expectedExt)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["backgroundServices", idx, "entry"],
+            message: `Tệp dịch vụ nền cho ${manifest.engine} phải có đuôi ${expectedExt}.`,
+          });
+        }
+        if (service.mode === "interval" && service.intervalMinutes === undefined) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["backgroundServices", idx, "intervalMinutes"],
+            message: "Chế độ chạy định kỳ cần khai báo intervalMinutes (1–1440).",
+          });
+        }
+      });
     }
   });
 

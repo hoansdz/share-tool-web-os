@@ -221,3 +221,62 @@ setOutput(Out(if (inp.note == null) inp.id else "noted", inp.count * 2, 1.234567
 		t.Fatalf("a missing field must be named: status=%s err=%s", res.Status, res.Error)
 	}
 }
+
+func TestExecuteScriptMetricsTimeoutAndStructuredDiagnostics(t *testing.T) {
+	okRes := ExecuteScript(ExecutionRequest{
+		TaskID:     "t-ok",
+		RunID:      "r-ok",
+		ScriptName: "okjob",
+		TaskName:   "n",
+		Source:     `println("hello-metrics")`,
+	}, nil)
+	if okRes.Status != "COMPLETED" {
+		t.Fatalf("expected COMPLETED, got %s (%s)", okRes.Status, okRes.Error)
+	}
+	if okRes.Metrics == nil || okRes.Metrics.TerminationReason != "completed" || okRes.Metrics.ExecutedOpcodes == 0 {
+		t.Fatalf("expected populated metrics, got %+v", okRes.Metrics)
+	}
+	if len(okRes.Logs) == 0 || okRes.Logs[0].Message != "hello-metrics" {
+		t.Fatalf("expected TakeOutput log hello-metrics, got %+v", okRes.Logs)
+	}
+
+	errRes := ExecuteScript(ExecutionRequest{
+		TaskID:     "t-err",
+		RunID:      "r-err",
+		ScriptName: "errjob",
+		TaskName:   "n",
+		Source:     `val x: Int = "oops"`,
+	}, nil)
+	if errRes.Status != "FAILED" || len(errRes.Diagnostics) == 0 {
+		t.Fatalf("expected FAILED with diagnostics, got %+v", errRes)
+	}
+	if errRes.Diagnostics[0].Code != "AL_TYPE_MISMATCH" {
+		t.Fatalf("expected AL_TYPE_MISMATCH, got %+v", errRes.Diagnostics[0])
+	}
+
+	limitRes := ExecuteScript(ExecutionRequest{
+		TaskID:         "t-lim",
+		RunID:          "r-lim",
+		ScriptName:     "limjob",
+		TaskName:       "n",
+		TimeoutSeconds: 5,
+		MaxOpcodeCount: 100_000,
+		Source:         `var i = 0; while (true) { i = i + 1 }`,
+	}, nil)
+	if limitRes.Status != "FAILED" || limitRes.Metrics == nil || limitRes.Metrics.TerminationReason != "opcode_limit_exceeded" || !strings.HasPrefix(limitRes.Error, "AL_LIMIT_OPCODE:") {
+		t.Fatalf("expected AL_LIMIT_OPCODE failure with metrics, got %+v", limitRes)
+	}
+
+	timeoutRes := ExecuteScript(ExecutionRequest{
+		TaskID:         "t-to",
+		RunID:          "r-to",
+		ScriptName:     "tojob",
+		TaskName:       "n",
+		TimeoutSeconds: 1,
+		MaxOpcodeCount: 4_000_000_000,
+		Source:         `var i = 0; while (true) { i = i + 1 }`,
+	}, nil)
+	if timeoutRes.Status != "TIMEOUT" {
+		t.Fatalf("expected TIMEOUT, got %s (%s, metrics=%+v)", timeoutRes.Status, timeoutRes.Error, timeoutRes.Metrics)
+	}
+}

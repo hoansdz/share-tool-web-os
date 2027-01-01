@@ -70,9 +70,11 @@ Thanh tiêu đề (`StudioHeader.tsx`) hiển thị hai nút chính khi mở d�
 - Lần đối chiếu ghi lại commit mới nhất (`headSha`). Khi đẩy, máy chủ so lại và từ chối nếu nhánh đã có commit mới; không cho đẩy khi danh sách tệp bị cắt bớt.
 - Đổi sang dự án dùng máy chủ khác thì mã truy cập bị xóa khỏi ô nhập.
 
-### Language Intelligence (`autolang-compiler@0.0.39`)
+### Language Intelligence (`autolang-compiler@0.0.41`)
 
-- `autolang-check.ts` cung cấp `detectLanguageServiceCapabilities()`, phiên phân tích `analyzeProject()` / `disposeAnalysis()` và các hàm `getAutolangDefinitionAt`, `findAutolangReferences`, `prepareAutolangRename`, `getAutolangRenameEdits`, `getAutolangCompletionsAt`, `getAutolangSignatureHelpAt`.
+- `autolang-check.ts` cung cấp `detectLanguageServiceCapabilities()` (gồm cả cờ khả năng `0.0.40+`: `structuredDiagnostics`, `formatter`, `linter`, `codeActions`, `dryRun`, `dependencyAnalysis`, `capabilityAnalysis`, `sideEffectAnalysis`, `apiSchemaExport`, `executionReport`, `executionTrace`, `nativeCallLimits`, `compiledProgram`), phiên phân tích `analyzeProject()` / `disposeAnalysis(analysisId?)` và các hàm `getAutolangDefinitionAt`, `findAutolangReferences`, `prepareAutolangRename`, `getAutolangRenameEdits`, `getAutolangCompletionsAt`, `getAutolangSignatureHelpAt`, `formatAutolangSource`, `formatAutolangRange`, `lintAutolangSource`, `getAutolangCodeActions`, `analyzeAutolangDependencies`, `getAutolangCapabilitiesManifest`, `getAutolangSideEffects`, `exportAutolangApiSchema`.
+- `StudioEditorTabs.tsx` dùng `formatAutolangInWorker` cho tệp `.atl` khi bấm **Định dạng** (`Shift+Alt+F`), fallback sang `@/lib/code-formatter` nếu không gọi được trình định dạng chính thức và bỏ qua kết quả cũ nếu nội dung tệp đã thay đổi trong lúc chờ.
+- `autolang-check.ts` ưu tiên `getStructuredDiagnostics()` (kèm gợi ý đầu tiên và quy đổi vùng Unicode -> UTF-16) khi chạy trên `0.0.40+`, lưu `cachedAnalysisId` từ `AAnalysisResult.id` để tái sử dụng cho `lintAnalysis` / `getCodeActionsAnalysis` / `getDependencies` và giải phóng đúng snapshot; `normalizeLintDiagnostics` loại trùng (và cho phép tùy chọn tắt `AL_LINT_VARIABLE_SHADOWING`). `use-studio-compiler.ts` tự chạy `lintAutolangInWorker` sau khi biên dịch không còn lỗi cú pháp và hiển thị cảnh báo/gợi ý `AL_LINT_*` trực tiếp trong tab **Vấn đề** và trình soạn thảo.
 - Module phụ truyền vào `analyzeProject()` theo tên không đuôi `.atl`; entry giữ đuôi `.atl`; mọi đường dẫn kết quả được ánh xạ ngược về `.atl` thực.
 - Thư viện SDK nạp với `checkOnly: true`, không cần hàm native giả.
 - Định nghĩa liên tệp: khi compiler đánh dấu biểu tượng thuộc module dự án là `isBuiltin`, hệ thống phân tích module đó và đối chiếu theo `kind + name + signature` (trả `null` nếu thiếu hoặc mơ hồ).
@@ -99,7 +101,7 @@ Thanh tiêu đề (`StudioHeader.tsx`) hiển thị hai nút chính khi mở d�
 ## Hợp đồng và giới hạn
 
 - Live Preview chỉ khôi phục trạng thái qua native binding (`OsState`, `OsData` cô lập, trạng thái UI phía renderer); chưa khôi phục biến thuần Autolang trong RAM, closure, callback, execution stack, timer hay tác vụ bất đồng bộ đang chạy.
-- Giới hạn `autolang-compiler@0.0.39`: `getDefinitionAtPosition` trả `null` cho truy cập thành viên trên đối tượng của lớp nhập từ tệp khác (Studio giữ `null` để fallback văn bản xử lý). Tệp thiếu `}` ở cuối luôn bị báo lỗi.
+- Giới hạn `autolang-compiler@0.0.41`: `getDefinitionAtPosition` trả `null` cho truy cập thành viên trên đối tượng của lớp nhập từ tệp khác (Studio giữ `null` để fallback văn bản xử lý). Tệp thiếu `}` ở cuối luôn bị báo lỗi.
 - Thay đổi từ bên ngoài và cơ chế lưu tệp: xem [hooks/README.md](hooks/README.md).
 - Kiểm tra app đã lưu qua snapshot người dùng: xem [user-snapshot/README.md](../../../app/api/autolang/user-snapshot/README.md).
 

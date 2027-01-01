@@ -173,6 +173,44 @@ fun setOutput(data: String): Void {
 }
 `
 
+func registerOptionalSDK(
+	compiler *autolang.Compiler,
+	legacyName string,
+	importName string,
+	explicit bool,
+	source string,
+	natives map[string]any,
+) error {
+	if explicit {
+		return compiler.RegisterBuiltInLibrary(importName, source, autolang.LibraryConfig{AutoImport: false}, natives)
+	}
+	return compiler.RegisterBuiltInLibrary(legacyName, source, autolang.LibraryConfig{AutoImport: true}, natives)
+}
+
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func fillExecutionMetrics(res *ExecutionResult, compiler *autolang.Compiler) *autolang.ExecutionReport {
+	report, err := compiler.GetExecutionReport()
+	if err != nil {
+		return nil
+	}
+	res.Metrics = &ExecutionMetrics{
+		TerminationReason:       report.TerminationReason,
+		ErrorCode:               derefString(report.ErrorCode),
+		ExecutedOpcodes:         report.ExecutedOpcodes,
+		PeakMemoryBytes:         report.PeakMemoryBytes,
+		NativeCallCount:         report.NativeCallCount,
+		RejectedNativeCallCount: report.RejectedNativeCallCount,
+		MaxCallDepth:            uint64(report.MaxCallDepth),
+	}
+	return &report
+}
+
 // ExecuteScript runs a single Autolang Schedule script directly via the CGO binding.
 // Intended to be invoked inside the isolated `autolang-executor` subprocess.
 func ExecuteScript(req ExecutionRequest, emit EventEmitter) ExecutionResult {
@@ -278,7 +316,7 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 			}
 		},
 		"__task_is_cancelled": func() bool {
-			return false
+			return compiler.IsCancelled()
 		},
 		"__task_fail": func(msg string) {
 			if msg == "" {
@@ -417,10 +455,12 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 	deps := AnalyzeSDKDependencies(req.Source, req.SharedModules, req.ServerModules)
 
 	if deps.NeedCache {
-		if err := compiler.RegisterBuiltInLibrary(
+		if err := registerOptionalSDK(
+			compiler,
 			"os_cache_sdk",
+			"os/cache",
+			deps.CacheExplicit,
 			OsCacheServerSDKSource,
-			autolang.LibraryConfig{AutoImport: !deps.CacheExplicit},
 			buildCacheNatives(rpcCaller, onSDKFail),
 		); err != nil {
 			res.Status = "FAILED"
@@ -429,21 +469,15 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 			res.DurationMs = time.Since(started).Milliseconds()
 			return res
 		}
-		if deps.CacheExplicit {
-			_ = compiler.RegisterBuiltInLibrary(
-				"os/cache",
-				OsCacheServerSDKSource,
-				autolang.LibraryConfig{AutoImport: false},
-				buildCacheNatives(rpcCaller, onSDKFail),
-			)
-		}
 	}
 
 	if deps.NeedTemp {
-		if err := compiler.RegisterBuiltInLibrary(
+		if err := registerOptionalSDK(
+			compiler,
 			"os_temp_sdk",
+			"os/temp",
+			deps.TempExplicit,
 			OsTempServerSDKSource,
-			autolang.LibraryConfig{AutoImport: !deps.TempExplicit},
 			buildTempNatives(rpcCaller, onSDKFail),
 		); err != nil {
 			res.Status = "FAILED"
@@ -452,21 +486,15 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 			res.DurationMs = time.Since(started).Milliseconds()
 			return res
 		}
-		if deps.TempExplicit {
-			_ = compiler.RegisterBuiltInLibrary(
-				"os/temp",
-				OsTempServerSDKSource,
-				autolang.LibraryConfig{AutoImport: false},
-				buildTempNatives(rpcCaller, onSDKFail),
-			)
-		}
 	}
 
 	if deps.NeedCloud {
-		if err := compiler.RegisterBuiltInLibrary(
+		if err := registerOptionalSDK(
+			compiler,
 			"os_cloud_sdk",
+			"os/cloud",
+			deps.CloudExplicit,
 			OsCloudServerSDKSource,
-			autolang.LibraryConfig{AutoImport: !deps.CloudExplicit},
 			buildCloudNatives(rpcCaller),
 		); err != nil {
 			res.Status = "FAILED"
@@ -475,21 +503,15 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 			res.DurationMs = time.Since(started).Milliseconds()
 			return res
 		}
-		if deps.CloudExplicit {
-			_ = compiler.RegisterBuiltInLibrary(
-				"os/cloud",
-				OsCloudServerSDKSource,
-				autolang.LibraryConfig{AutoImport: false},
-				buildCloudNatives(rpcCaller),
-			)
-		}
 	}
 
 	if deps.NeedHttp {
-		if err := compiler.RegisterBuiltInLibrary(
+		if err := registerOptionalSDK(
+			compiler,
 			"os_http_sdk",
+			"os/http",
+			deps.HttpExplicit,
 			OsHttpServerSDKSource,
-			autolang.LibraryConfig{AutoImport: !deps.HttpExplicit},
 			buildHttpNatives(rpcCaller, onSDKFail),
 		); err != nil {
 			res.Status = "FAILED"
@@ -498,21 +520,15 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 			res.DurationMs = time.Since(started).Milliseconds()
 			return res
 		}
-		if deps.HttpExplicit {
-			_ = compiler.RegisterBuiltInLibrary(
-				"os/http",
-				OsHttpServerSDKSource,
-				autolang.LibraryConfig{AutoImport: false},
-				buildHttpNatives(rpcCaller, onSDKFail),
-			)
-		}
 	}
 
 	if deps.NeedAI {
-		if err := compiler.RegisterBuiltInLibrary(
+		if err := registerOptionalSDK(
+			compiler,
 			"os_ai_sdk",
+			"os/ai",
+			deps.AIExplicit,
 			OsAiServerSDKSource,
-			autolang.LibraryConfig{AutoImport: !deps.AIExplicit},
 			buildAINatives(rpcCaller),
 		); err != nil {
 			res.Status = "FAILED"
@@ -520,14 +536,6 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 			res.Message = res.Error
 			res.DurationMs = time.Since(started).Milliseconds()
 			return res
-		}
-		if deps.AIExplicit {
-			_ = compiler.RegisterBuiltInLibrary(
-				"os/ai",
-				OsAiServerSDKSource,
-				autolang.LibraryConfig{AutoImport: false},
-				buildAINatives(rpcCaller),
-			)
 		}
 	}
 
@@ -591,7 +599,31 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 	compileStarted := time.Now()
 	compiled := compiler.Compile(sourcePath, req.Source)
 	res.CompileMs = time.Since(compileStarted).Milliseconds()
-	if rawDiags, diagErr := compiler.GetDiagnostics(); diagErr == nil && len(rawDiags) > 0 {
+	if sdiags, sErr := compiler.GetStructuredDiagnostics(); sErr == nil && len(sdiags) > 0 {
+		res.Diagnostics = make([]DiagnosticEntry, 0, len(sdiags))
+		for _, d := range sdiags {
+			file := d.File
+			if file == "" {
+				file = sourcePath
+			}
+			msg := strings.TrimSpace(d.Message)
+			if len(d.Suggestions) > 0 {
+				if hint := strings.TrimSpace(d.Suggestions[0].Message); hint != "" && !strings.Contains(msg, hint) {
+					msg += "\nGợi ý: " + hint
+				}
+			}
+			res.Diagnostics = append(res.Diagnostics, DiagnosticEntry{
+				File:     file,
+				Line:     d.Range.Start.Line,
+				Col:      d.Range.Start.Column,
+				EndLine:  d.Range.End.Line,
+				EndCol:   d.Range.End.Column,
+				Code:     d.Code,
+				Severity: d.Severity,
+				Message:  msg,
+			})
+		}
+	} else if rawDiags, diagErr := compiler.GetDiagnostics(); diagErr == nil && len(rawDiags) > 0 {
 		res.Diagnostics = make([]DiagnosticEntry, 0, len(rawDiags))
 		for _, d := range rawDiags {
 			file := d.File
@@ -631,14 +663,38 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 	}
 
 	ok := compiler.Run()
-	if out := strings.TrimSpace(compiler.GetOutput()); out != "" {
+	if out := strings.TrimSpace(compiler.TakeOutput()); out != "" {
 		pushLog("info", out)
 	}
+	report := fillExecutionMetrics(&res, compiler)
 
 	if explicitFail != "" {
 		res.Status = "FAILED"
 		res.Error = explicitFail
 		res.Message = explicitFail
+		res.DurationMs = time.Since(started).Milliseconds()
+		return res
+	}
+
+	if report != nil && report.TerminationReason == "cancelled" {
+		res.Status = "CANCELLED"
+		res.Message = "Đã hủy"
+		if msg := derefString(report.ErrorMessage); msg != "" {
+			res.Error = msg
+		}
+		res.DurationMs = time.Since(started).Milliseconds()
+		return res
+	}
+
+	if report != nil && report.TerminationReason == "execution_timeout" {
+		errMsg := derefString(report.ErrorMessage)
+		if errMsg == "" {
+			errMsg = "Vượt quá thời gian thực thi cho phép"
+		}
+		pushLog("error", errMsg)
+		res.Status = "TIMEOUT"
+		res.Error = errMsg
+		res.Message = "Vượt quá thời gian thực thi cho phép"
 		res.DurationMs = time.Since(started).Milliseconds()
 		return res
 	}
@@ -670,8 +726,22 @@ func ExecuteScriptWithRPC(req ExecutionRequest, emit EventEmitter, rpcCaller RPC
 		if !hasExc || excMsg == "" {
 			if res.Exception != nil && res.Exception.Message != "" {
 				excMsg = res.Exception.Message
+			} else if report != nil {
+				if msg := derefString(report.ErrorMessage); msg != "" {
+					excMsg = msg
+				} else {
+					excMsg = "Lỗi thực thi Schedule."
+				}
 			} else {
 				excMsg = "Lỗi thực thi Schedule."
+			}
+		}
+		if report != nil {
+			if errCode := derefString(report.ErrorCode); errCode != "" && !strings.HasPrefix(excMsg, errCode) {
+				switch report.TerminationReason {
+				case "opcode_limit_exceeded", "memory_limit_exceeded", "native_call_limit_exceeded":
+					excMsg = errCode + ": " + excMsg
+				}
 			}
 		}
 		pushLog("error", excMsg)

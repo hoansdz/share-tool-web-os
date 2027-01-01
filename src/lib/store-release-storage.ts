@@ -26,6 +26,7 @@ export interface StoreIndexEntry {
   excludedPaths: string[];
   testsPassed: number;
   versions: string[];
+  supportsMobile?: boolean;
 }
 
 export interface StoreIndex {

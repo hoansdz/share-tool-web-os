@@ -228,7 +228,7 @@ export function SharedAppShell({ appId: requestedId, initialUser = null }: Share
   }, [appId, initialUser, requestedId]);
 
   return (
-    <main className="relative flex h-dvh w-screen flex-col overflow-hidden bg-[var(--os-surface-strong)] text-[var(--os-fg)]">
+    <main className="relative flex h-dvh w-screen flex-col overflow-hidden bg-[var(--os-surface-strong)] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-[var(--os-fg)]">
       {phase.kind === "ready" ? (
         <ContextMenuProvider>
           <div

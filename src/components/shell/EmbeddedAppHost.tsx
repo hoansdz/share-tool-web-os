@@ -1,7 +1,8 @@
 "use client";
 
-import { Component, memo, type ErrorInfo, type ReactNode } from "react";
+import { Component, memo, useEffect, useRef, type ErrorInfo, type ReactNode } from "react";
 import type { AssetEntry, UISchema } from "@/runtime/contracts/ui";
+import { dispatchToolEvent } from "@/runtime/shell/app-host-manager";
 import { SchemaRenderer } from "@/components/ui-renderer/SchemaRenderer";
 
 export type PreviewDevicePreset = "desktop" | "tablet" | "mobile";
@@ -83,6 +84,37 @@ export const EmbeddedAppHost = memo(function EmbeddedAppHost({
   const dims = DEVICE_DIMENSIONS[device];
   const isFramed = device !== "desktop";
   const themeAttr = theme === "system" ? undefined : theme;
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const hasSchema = Boolean(schema);
+
+  useEffect(() => {
+    const el = frameRef.current;
+    if (!el || !hasSchema || typeof ResizeObserver === "undefined") return;
+    let lastSize = "";
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const width = Math.round(entry.contentRect.width);
+      const height = Math.round(entry.contentRect.height);
+      if (width <= 0 || height <= 0) return;
+      const key = `${width}x${height}`;
+      if (key === lastSize) return;
+      const isInitial = !lastSize;
+      lastSize = key;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        dispatchToolEvent(instanceId, "resize", "window", JSON.stringify({ width, height }));
+      }, isInitial ? 0 : 120);
+    });
+
+    observer.observe(el);
+    return () => {
+      if (timer) clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [hasSchema, instanceId]);
 
   return (
     <div
@@ -92,6 +124,7 @@ export const EmbeddedAppHost = memo(function EmbeddedAppHost({
       className="os-scroll flex h-full min-h-0 flex-1 items-start justify-center overflow-auto bg-[var(--os-line-soft)]/50 p-2"
     >
       <div
+        ref={frameRef}
         className={
           isFramed
             ? "overflow-hidden rounded-xl border border-[var(--os-line)] bg-[var(--os-surface-strong)] shadow-sm"

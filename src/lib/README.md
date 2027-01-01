@@ -12,7 +12,7 @@ Thư viện các hàm tiện ích dùng chung, hệ thống tệp `os-fs.ts`, đ
 | `sanitize.ts` | `sanitizeToolMessage`, `sanitizeLogLine`, `normalizeNotifyLevel` (chống giả mạo nhãn nguồn) |
 | `zip.ts` | `ZipBuilder`: ghi ZIP không nén, tên UTF-8, đổi tên trùng hoặc tên Windows không nhận |
 | `data-export.ts` | `exportAllData()`: gom toàn bộ dữ liệu tài khoản vào ZIP (chỉ đọc); mục không đọc được ghi vào `problems` và `THIEU-DU-LIEU.txt` |
-| `system-log.ts` | Nhật ký hệ thống trên thiết bị (IndexedDB `webos-log`, dự phòng RAM); gộp trùng trong `10` phút, `redact` thông tin riêng; giữ `7` ngày, tối đa `5 MB` |
+| `system-log.ts` | Nhật ký hệ thống trên thiết bị (IndexedDB `webos-log`, dự phòng RAM); sự kiện `info` lưu tạm trong `localStorage` (`webos-system-log-temp`, tối đa `200` mục / `256 KB`) và chỉ đẩy vào nhật ký khi có `warn`/`error`; gộp trùng trong `10` phút, `redact` thông tin riêng; giữ `7` ngày, tối đa `1000` bản ghi gần nhất và `5 MB` |
 | `format.ts` | `formatClock`, `formatBytes`, `formatDuration` |
 | `install-repository.ts` | IndexedDB (`idb`) store `installs`, đồng bộ `/home/.webos/installed-apps.json` và giữ dấu `removed` khi gỡ app |
 | `app-scheduler.ts` | Quản lý **Reminders (nhắc việc phía client)** trên `app_records`; tối đa `200` mục, bỏ mục đã xong trước |
@@ -35,7 +35,7 @@ Thư viện các hàm tiện ích dùng chung, hệ thống tệp `os-fs.ts`, đ
 - Tải từ Supabase Storage luôn dùng `cacheNonce` và `cache: "no-store"`.
 - `releaseFalseConflicts()` kiểm tra mỗi xung đột một lần sau khi tải trang. Trước khi tải lên, chỉ lỗi "không tìm thấy tệp" mới coi là đám mây chưa có tệp.
 - Danh sách ứng dụng đã cài (`/home/.webos/installed-apps.json`) do WebOS ghi trên mọi thiết bị nên không hỏi người dùng khi xung đột: `mergeInstallListConflict()` gộp hai bản, giữ mục mới nhất của từng app.
-- `listWholeFolder` đọc hết thư mục theo trang `200` mục; `syncWithSupabaseUsers()` tải về tối đa `6` tệp cùng lúc; `flushUserSyncQueue()` cũng tải lên tối đa `6` tệp cùng lúc, còn di chuyển và xóa chạy riêng từng cái theo thứ tự; `move()` trên thư mục xếp hàng xóa từng tệp cũ trên đám mây.
+- `listWholeFolder` đọc hết thư mục theo trang `200` mục; `listSupabaseUserObjects` gộp lượt gọi trùng, đệm `10` giây và duyệt song song tối đa `8` nhánh; `syncWithSupabaseUsers()` tải về tối đa `8` tệp cùng lúc; `syncAndMergeLocalWithSupabase({ lazy: true })` / `syncIndexWithSupabaseUsers()` chỉ nạp chỉ mục đường dẫn rồi tải nội dung khi gọi `readText()`; `queueUserFileUpload()` gộp thao tác lưu trong `800 ms`; `flushUserSyncQueue()` bỏ qua tải lên trùng nội dung đã có trên đám mây, tải lên tối đa `6` tệp cùng lúc, còn di chuyển và xóa chạy riêng từng cái theo thứ tự; `move()` trên thư mục xếp hàng xóa từng tệp cũ trên đám mây.
 - `describeOpfsError()` đổi lỗi OPFS sang câu tiếng Việt kèm đường dẫn; `stats()` phải mở mọi tệp nên các nơi gọi cùng lúc dùng chung một lượt đếm; nơi gọi sau khi cây tệp đổi sẽ chờ lượt đếm mới.
 - `appRecordsClient` chỉ gửi yêu cầu đến `app_records` khi phiên Supabase trùng tài khoản hiện tại (lỗi `42501` thì kiểm tra migration `0007` và chính sách `app_records_owner_all`).
 

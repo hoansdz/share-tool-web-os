@@ -8,6 +8,14 @@ import { registerAutolangModules, validateModuleImports } from "./framework/reso
 import { discoverScheduleProject } from "../../../autolang/scheduler/manifest/discovery";
 import { generateClientSdk } from "../../../autolang/scheduler/codegen";
 import { createSchedulerNativeBindings } from "../../../autolang/scheduler/transport/native-bindings";
+import {
+  formatStructuredDiagnosticMessage,
+  isLimitTerminationReason,
+  readExecutionReport,
+  readStructuredDiagnostics,
+  resolveAutolangWasmConfig,
+  takeCompilerOutput,
+} from "./compiler-compat";
 
 /**
  * One ACompiler instance per tool worker. WASM is bundled inside
@@ -32,6 +40,7 @@ export class AutolangEngineAdapter implements RuntimeEngine {
     try {
       const { ACompiler: ACompilerClass } = await import("autolang-compiler");
       const compiler = await ACompilerClass.create({
+        ...resolveAutolangWasmConfig(),
         limits: {
           maxOpcodeCount: this.ctx.manifest.limits.maxOpcodeCount,
           maxMemoryBytes: this.ctx.manifest.limits.maxMemoryBytes,
@@ -104,8 +113,20 @@ export class AutolangEngineAdapter implements RuntimeEngine {
       compiler.setKeepAliveAfterRun(this.keepAlive);
       const compiled = await compiler.compile(this.ctx.manifest.entry, entrySource);
       if (!compiled || compiler.hasCompilerError()) {
-        const structuredErrors = (typeof compiler.getErrors === "function" ? compiler.getErrors() : [])
-          .map((d) => ({ ...d, message: explainAutolangMessage(d.message) }));
+        const v40Errors = readStructuredDiagnostics(compiler)?.filter((d) => d.severity === "error") ?? [];
+        const structuredErrors =
+          v40Errors.length > 0
+            ? v40Errors.map((d) => ({
+                code: d.code,
+                file: d.file ?? "",
+                line: d.range?.start.line ?? 0,
+                col: d.range?.start.column ?? 0,
+                message: formatStructuredDiagnosticMessage(d, explainAutolangMessage),
+              }))
+            : (typeof compiler.getErrors === "function" ? compiler.getErrors() : []).map((d) => ({
+                ...d,
+                message: explainAutolangMessage(d.message),
+              }));
         const firstErr = structuredErrors[0];
         const detail =
           structuredErrors.length > 0
@@ -176,10 +197,11 @@ export class AutolangEngineAdapter implements RuntimeEngine {
         if (!thrown) throw error;
         return false;
       });
-      const output = compiler.getOutput();
-      if (typeof output === "string" && output.length > 0) {
+      const output = takeCompilerOutput(compiler);
+      if (output.length > 0) {
         this.ctx.host.log(output.slice(0, 4000));
       }
+      const report = readExecutionReport(compiler);
 
       let error: RunResult["error"];
       if (!ok || compiler.hasException()) {
@@ -189,11 +211,17 @@ export class AutolangEngineAdapter implements RuntimeEngine {
         const stackTrace = (Array.isArray(exc?.stackTrace) ? exc.stackTrace : []).filter(
           (frame) => !(frame.file === this.ctx.manifest.entry && (frame.line ?? 0) > entryLines),
         );
-        const message = exc?.message ?? "Runtime execution failed";
+        const message = exc?.message ?? report?.errorMessage ?? "Runtime execution failed";
+        const code = exc?.code ?? report?.errorCode;
+        const kind: NonNullable<RunResult["error"]>["kind"] = isLimitTerminationReason(
+          report?.terminationReason,
+        )
+          ? "limit"
+          : "runtime";
         error = {
-          kind: "runtime",
+          kind,
           message,
-          ...(exc?.code ? { code: exc.code } : {}),
+          ...(code ? { code } : {}),
           ...(exc?.file ? { file: exc.file } : {}),
           ...(exc?.line ? { line: exc.line } : {}),
           ...(exc?.col ? { col: exc.col } : {}),
@@ -201,7 +229,7 @@ export class AutolangEngineAdapter implements RuntimeEngine {
             ? {
                 exception: {
                   message,
-                  ...(exc.code ? { code: exc.code } : {}),
+                  ...(code ? { code } : {}),
                   ...(exc.type ? { type: exc.type } : {}),
                   ...(exc.file ? { file: exc.file } : {}),
                   ...(exc.line !== undefined ? { line: exc.line } : {}),
@@ -229,6 +257,7 @@ export class AutolangEngineAdapter implements RuntimeEngine {
         error,
         durationMs: performance.now() - started,
         memoryBytes: compiler.getCurrentManagedMemory(),
+        ...(report ? { report } : {}),
       };
     } catch (error) {
       return {

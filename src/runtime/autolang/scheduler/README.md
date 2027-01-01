@@ -11,7 +11,7 @@ Cung cấp nền tảng biên dịch, sinh mã tự động và thực thi tách
 | `manifest/` | Phân tích JSON AST phát hiện khóa trùng (`SCH010`), chuẩn hóa cú pháp rút gọn, xác thực `<name>.manifest.json` (`SCH001`–`SCH012`), khám phá `schedule/` & `shared/` (`SCH011`) và kiểm tra ranh giới import (`boundaries.ts`) |
 | `codegen/` | Sinh mã trong bộ nhớ cho Client Builder SDK (`Scheduler.<script>(...).start/startAsync/last/lastOrStart`, `Scheduler.get<Script>()`) và Server SDK (`getInput()`, `setOutput()`). Lớp sinh ra đều là `@json`; script không có manifest nhận `getInput(): Json` |
 | `sdk/` | Các dịch vụ theo target: `sdk/client/os-scheduler.ts` (`OsScheduler`, `ScheduleTrigger`), `sdk/server/os-task.ts` (`OsTask`), `sdk/server/os-temp.ts` (`OsTemp`), `sdk/server/os-cache.ts` (`OsCache`), `sdk/shared/os-cloud.ts` (`OsCloud`), `sdk/shared/os-ai.ts` (`OsAi`), `sdk/shared/os-notify.ts` (`OsNotify`) |
-| `compiler/` | Pipeline biên dịch tách biệt theo target (`target-compiler.ts`: `compileScheduleEntry`, `buildProjectSchedules`); tệp thiếu `}` ở cuối bị báo lỗi |
+| `compiler/` | Pipeline biên dịch tách biệt theo target (`target-compiler.ts`: `compileScheduleEntry`, `buildProjectSchedules`), ưu tiên `getStructuredDiagnostics()` / `getDiagnostics()` trước khi fallback regex; tệp thiếu `}` ở cuối bị báo lỗi |
 | `transport/` | Thực thi cục bộ (`local-executor.ts`), HTTP client (`http-transport.ts`), 13 native binding `__sched_*` (`native-bindings.ts`) và luồng sự kiện SSE (`sse-client.ts`) — xem [transport/README.md](transport/README.md) |
 
 ## Cách hoạt động

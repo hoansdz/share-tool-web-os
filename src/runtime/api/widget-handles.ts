@@ -732,22 +732,26 @@ export function createHandleUiMethods(
       host.ui.eventType() === "click" && pool.isMenu(host.ui.eventNode()) && host.ui.eventValue() === asString(id),
     ui_resized: () => host.ui.eventType() === "resize",
     ui_viewport_width: () => {
-      if (host.ui.eventType() !== "resize") return 0;
-      try {
-        const parsed = JSON.parse(host.ui.eventValue()) as { width?: unknown };
-        return typeof parsed.width === "number" ? Math.round(parsed.width) : 0;
-      } catch {
-        return 0;
+      if (host.ui.eventType() === "resize") {
+        try {
+          const parsed = JSON.parse(host.ui.eventValue()) as { width?: unknown };
+          if (typeof parsed.width === "number") return Math.round(parsed.width);
+        } catch {
+          /* fall back to cached viewport */
+        }
       }
+      return host.ui.viewport?.()?.width ?? 0;
     },
     ui_viewport_height: () => {
-      if (host.ui.eventType() !== "resize") return 0;
-      try {
-        const parsed = JSON.parse(host.ui.eventValue()) as { height?: unknown };
-        return typeof parsed.height === "number" ? Math.round(parsed.height) : 0;
-      } catch {
-        return 0;
+      if (host.ui.eventType() === "resize") {
+        try {
+          const parsed = JSON.parse(host.ui.eventValue()) as { height?: unknown };
+          if (typeof parsed.height === "number") return Math.round(parsed.height);
+        } catch {
+          /* fall back to cached viewport */
+        }
       }
+      return host.ui.viewport?.()?.height ?? 0;
     },
     ui_value: () => host.ui.eventValue(),
     ui_event_node: () => host.ui.eventNode(),

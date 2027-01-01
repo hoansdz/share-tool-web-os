@@ -94,6 +94,17 @@ type ExceptionDetail struct {
 	StackTrace []StackFrameEntry `json:"stackTrace,omitempty"`
 }
 
+// ExecutionMetrics captures resource usage reported by Autolang v0.0.9+.
+type ExecutionMetrics struct {
+	TerminationReason       string `json:"terminationReason,omitempty"`
+	ErrorCode               string `json:"errorCode,omitempty"`
+	ExecutedOpcodes         uint64 `json:"executedOpcodes"`
+	PeakMemoryBytes         uint64 `json:"peakMemoryBytes"`
+	NativeCallCount         uint64 `json:"nativeCallCount"`
+	RejectedNativeCallCount uint64 `json:"rejectedNativeCallCount,omitempty"`
+	MaxCallDepth            uint64 `json:"maxCallDepth,omitempty"`
+}
+
 // ExecutionResult is the final outcome of a Schedule script run.
 type ExecutionResult struct {
 	TaskID       string            `json:"taskId"`
@@ -110,6 +121,7 @@ type ExecutionResult struct {
 	Error        string            `json:"error,omitempty"`
 	Diagnostics  []DiagnosticEntry `json:"diagnostics,omitempty"`
 	Exception    *ExceptionDetail  `json:"exception,omitempty"`
+	Metrics      *ExecutionMetrics `json:"metrics,omitempty"`
 	Checkpoint   string            `json:"checkpoint,omitempty"`
 	Logs         []LogEntry        `json:"logs"`
 	CompileMs    int64             `json:"compileMs,omitempty"`

@@ -4,7 +4,8 @@ Quản lý vòng đời Web Worker, watchdog, mở/đóng cửa sổ, phím tắ
 
 ## Nội dung
 
-- `app-host.ts` (`AppHost`): một instance ứng dụng = một `Worker` (`../worker/tool.worker.ts`), hỗ trợ `runtimeMode` (`production` | `preview`), `previewConfig` và `requestStateSnapshot()`.
+- `app-host.ts` (`AppHost`): một instance ứng dụng = một `Worker` (`../worker/tool.worker.ts`), hỗ trợ `runtimeMode` (`production` | `preview`), `previewConfig`, `backgroundService` (chạy nền không mở cửa sổ) và `requestStateSnapshot()`.
+- `background-services.ts` (`BackgroundServiceCoordinator`): điều phối dịch vụ nền của hệ thống và ứng dụng sandbox; chờ toàn bộ tác vụ đồng bộ khởi động hoàn tất, đợi ổn định `3 s` (`BACKGROUND_START_DELAY_MS`), rồi lần lượt kích hoạt. Hỗ trợ chế độ `once` (chạy xong tự dừng) và `interval` (tự giải phóng Worker giữa các lượt, tạm dừng khi tab ẩn hoặc ngoại tuyến), hủy sạch khi đổi tài khoản hoặc đăng xuất.
 - `app-host-manager.ts`: API mức OS (`openApp`, `closeApp`, `requestCloseAllAppWindows`, `requestUninstallApp`, `dispatchToolEvent`, `shutdownAll`, `bootstrapShell`, `registerExternalEventHandler`).
 - `keyboard-shortcuts.ts`: xử lý phím tắt ứng dụng; `Enter` đơn trong ô nhập một dòng vẫn kích hoạt phím tắt (trừ phần tử đánh dấu `data-handles-enter`).
 - `unsaved-guard.ts`: hỏi lại trước khi tải lại hoặc đóng trang khi còn cửa sổ có `dirty`.
@@ -37,7 +38,7 @@ Quản lý vòng đời Web Worker, watchdog, mở/đóng cửa sổ, phím tắ
 ### Khởi động và đồng bộ
 
 - Shell dùng phạm vi phiên hiện tại và chỉ gửi thay đổi tệp khi phạm vi khớp người dùng Supabase.
-- Khi đã đăng nhập, `bootstrapShell()` chạy nền `osFs.syncAndMergeLocalWithSupabase()`, đăng ký lại ứng dụng trong `~/Apps` và đồng bộ `/home/.webos/installed-apps.json`. Lỗi nền ghi console với tiền tố `Khởi động WebOS`.
+- Khi đã đăng nhập, `bootstrapShell()` gom các tác vụ đồng bộ khởi động (`pullSettingsFromCloud()`, `osFs.syncAndMergeLocalWithSupabase({ lazy: true })`, đăng ký lại ứng dụng trong `~/Apps`, đồng bộ `/home/.webos/installed-apps.json`, tự cập nhật ứng dụng, nạp danh sách đã cài và warmup manifest). Toàn bộ tác vụ đồng bộ kết thúc thì bộ điều phối dịch vụ nền chờ ổn định `3 s` rồi lần lượt khởi chạy `webos:app-scheduler` và các dịch vụ `backgroundServices` đang bật. Lỗi nền ghi console với tiền tố `Khởi động WebOS`.
 - Khi khôi phục cài đặt, shell chỉ tải manifest của ID còn tồn tại trong `/api/apps/public-ids`, không xóa lịch sử khi thiếu manifest.
 - `app-host-manager.ts` kiểm tra ranh giới `instanceId` cho `window.action`, định tuyến `ui.render`/`ui.patch` theo `windowId`, chỉ tắt Worker khi đóng cửa sổ chính hoặc cuối cùng (`closeWindowOnly`).
 - `centeredRect()` giữ cửa sổ mới trong vùng desktop phía trên thanh tác vụ; khi viewport thu nhỏ, `shell-store` ghi `unclampedRect` để khôi phục khi đủ chỗ.

@@ -101,7 +101,7 @@ const DESCRIPTORS: readonly AppDescriptor[] = [
     description: "Soạn thảo dự án, dòng lệnh tích hợp và chạy thử ứng dụng",
     kind: "native",
     multiInstance: false,
-    supportsMobile: true,
+    supportsMobile: false,
     fileAssociations: [
       {
         extensions: ["atl", "js", "json"],
@@ -250,6 +250,32 @@ export async function loadApp(
   const source = await fetchText(`/apps/${appId}/${manifest.entry}`, appId);
   if (manifest.engine === "autolang" && manifest.modules?.length) {
     const entries = await Promise.all(manifest.modules.map(async path => {
+      const text = await fetchText(`/apps/${appId}/${path}`, path);
+      return [path, text] as const;
+    }));
+    return { manifest, source, modules: Object.fromEntries(entries) };
+  }
+  return { manifest, source };
+}
+
+/** Loads the entry source and modules for a declared background service of a sandbox app. */
+export async function loadBackgroundService(
+  appId: string,
+  entry: string,
+): Promise<{ manifest: ToolManifest; source: string; modules?: Record<string, string> }> {
+  const custom = await loadCustomApp(appId, { strict: true });
+  if (custom) {
+    const source = entry === custom.manifest.entry ? custom.source : custom.modules?.[entry];
+    if (typeof source !== "string") {
+      throw new Error(`Không tìm thấy tệp dịch vụ nền "${entry}" trong ứng dụng ${appId}`);
+    }
+    return { manifest: custom.manifest, source, modules: custom.modules };
+  }
+
+  const manifest = await loadPublicManifest(appId);
+  const source = await fetchText(`/apps/${appId}/${entry}`, `${appId}/${entry}`);
+  if (manifest.engine === "autolang" && manifest.modules?.length) {
+    const entries = await Promise.all(manifest.modules.map(async (path) => {
       const text = await fetchText(`/apps/${appId}/${path}`, path);
       return [path, text] as const;
     }));

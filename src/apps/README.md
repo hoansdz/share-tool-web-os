@@ -14,7 +14,7 @@
 
 ### Phân loại và nạp ứng dụng
 
-- **Native** (`kind: "native"`): mã tin cậy nằm trong `src/apps/native/`, bỏ qua Worker/sandbox, manifest sinh từ descriptor, `supportsMobile: true`, dùng chung window chrome, settings, thông báo và `src/lib/os-fs.ts`. Lỗi runtime của native app vẫn được ghi vào `useErrorStore`.
+- **Native** (`kind: "native"`): mã tin cậy nằm trong `src/apps/native/`, bỏ qua Worker/sandbox, manifest sinh từ descriptor (`supportsMobile: true`, riêng `app-studio` là `false` để ẩn trên điện thoại), dùng chung window chrome, settings, thông báo và `src/lib/os-fs.ts`. Lỗi runtime của native app vẫn được ghi vào `useErrorStore`.
 - **Sandbox** (`kind: "sandbox"`, `engine`: `"autolang"` | `"quickjs"`): gói chạy trong Worker. `~/Apps/<id>` luôn ưu tiên trước `public/apps/<id>/`. Các gói mẫu công khai nằm ở `public/apps/` (`assistant`, `data-explorer`, `journal`, `mock-api-tester`, `note`, `quickjs-lab`, `uptime-monitor`).
 - `loadCustomApp`, `saveCustomApp`, `removeCustomApp` dùng chung khóa Web Locks theo người dùng và app: mở app giữa lúc cập nhật sẽ chờ ghi xong kể cả khi tab khác đang ghi. Không gọi lồng các hàm này cho cùng một app.
 - `fetch` dùng `cache: "no-store"`; PWA dùng NetworkFirst cho `/apps/` và dùng bản lưu khi mất mạng. Không giữ cache mã nguồn theo phiên.
@@ -36,7 +36,7 @@ Bản cài từ mẫu lưu `templateHash`. `detectTemplateStatus()` so tệp tr�
 Khi mở WebOS, sau bước đồng bộ đám mây, `autoUpdateApps()` cập nhật mọi app mẫu và app có gói public lên bản mới nhất mà không hỏi người dùng:
 
 - App đã sửa trong App Studio hoặc đã khôi phục bản cũ cũng bị thay; shell thông báo tên các app này (`overwritten`). Muốn giữ bản riêng thì dùng mã app khác.
-- Bản phát hành chỉ đổi `manifest.json` cũng được cập nhật nếu số phiên bản tăng.
+- Bản phát hành chỉ đổi `manifest.json` được cập nhật khi số phiên bản tăng, hoặc khi quyền (`permissions`) khác với bản đang cài ở cùng phiên bản (kể cả khi trước đó cài từ `store-release`).
 - `templateHash`, `RELEASED_STARTER_HASHES` và `public/apps/bundle-history.json` (do `npm run sync:bundles` ghi) cho biết bản trên máy là bản phát hành hay bản đã sửa.
 - Trang hoặc máy chủ cũ hơn không hạ cấp bản phát hành mới hơn: bỏ qua khi số phiên bản trên máy cao hơn hoặc khi bản chưa sửa không có trong danh sách đã phát hành. Bản trước khi cập nhật vẫn nằm trong lịch sử phiên bản.
 - `saveCustomApp()` ghi các module, rồi tệp chính, rồi `manifest.json`, sau cùng mới xóa tệp thừa; tệp không đổi thì không ghi lại. Đóng tab giữa chừng không làm app mất tệp chính, lần mở WebOS sau sẽ cập nhật tiếp.

@@ -29,7 +29,7 @@ const BUILT_IN_APP_IDS = new Set([
 ]);
 const DEFAULT_PINNED_APPS = ["files", "terminal"];
 
-export interface SettingsState {
+export interface SettingsSnapshot {
   wallpaper: WallpaperId;
   accent: AccentId;
   editorFontSize: number;
@@ -44,6 +44,14 @@ export interface SettingsState {
   studioAutoSaveSeconds: number;
   studioAutoCompile: boolean;
   studioWordWrap: boolean;
+  backgroundServiceOverrides: Record<string, boolean>;
+}
+
+export function backgroundServiceKey(appId: string, serviceId: string): string {
+  return `${appId}:${serviceId}`;
+}
+
+export interface SettingsState extends SettingsSnapshot {
   setWallpaper(id: WallpaperId): void;
   setAccent(id: AccentId): void;
   setEditorFontSize(size: number): void;
@@ -60,6 +68,8 @@ export interface SettingsState {
   setStudioAutoSaveSeconds(seconds: number): void;
   setStudioAutoCompile(value: boolean): void;
   setStudioWordWrap(value: boolean): void;
+  setBackgroundServiceEnabled(appId: string, serviceId: string, enabled: boolean): void;
+  clearAppBackgroundServiceOverrides(appId: string): void;
   reset(): void;
 }
 
@@ -78,7 +88,23 @@ const DEFAULTS = {
   studioAutoSaveSeconds: 5,
   studioAutoCompile: true,
   studioWordWrap: false,
+  backgroundServiceOverrides: {} as Record<string, boolean>,
 };
+
+const BG_KEY_RE = /^[a-z0-9][a-z0-9-]{1,63}:[a-z][a-z0-9_-]{0,31}$/;
+
+function sanitizeBackgroundServiceOverrides(value: unknown): Record<string, boolean> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const result: Record<string, boolean> = {};
+  let count = 0;
+  for (const [key, enabled] of Object.entries(value as Record<string, unknown>)) {
+    if (count >= 256) break;
+    if (typeof enabled !== "boolean" || !BG_KEY_RE.test(key)) continue;
+    result[key] = enabled;
+    count += 1;
+  }
+  return result;
+}
 
 function sanitizePinnedApps(value: unknown): string[] {
   if (!Array.isArray(value)) return [...DEFAULTS.pinnedApps];
@@ -91,36 +117,46 @@ function sanitizePinnedApps(value: unknown): string[] {
   return result;
 }
 
-function load(): typeof DEFAULTS {
-  if (typeof localStorage === "undefined") return { ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps] };
+function sanitizeSnapshot(raw: unknown): SettingsSnapshot {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps], backgroundServiceOverrides: {} };
+  }
+  const parsed = raw as Partial<SettingsSnapshot>;
+  const wallpaper = WALLPAPERS.some((item) => item.id === parsed.wallpaper) ? parsed.wallpaper! : DEFAULTS.wallpaper;
+  const accent = ACCENTS.some((item) => item.id === parsed.accent) ? parsed.accent! : DEFAULTS.accent;
+  return {
+    wallpaper,
+    accent,
+    editorFontSize: clampFont(parsed.editorFontSize, DEFAULTS.editorFontSize),
+    terminalFontSize: clampFont(parsed.terminalFontSize, DEFAULTS.terminalFontSize),
+    compact: Boolean(parsed.compact),
+    reducedEffects: Boolean(parsed.reducedEffects),
+    autoHideTaskbar: Boolean(parsed.autoHideTaskbar),
+    showWidgets: parsed.showWidgets === undefined ? DEFAULTS.showWidgets : Boolean(parsed.showWidgets),
+    showDesktopIcons:
+      parsed.showDesktopIcons === undefined ? DEFAULTS.showDesktopIcons : Boolean(parsed.showDesktopIcons),
+    pinnedApps: parsed.pinnedApps === undefined ? [...DEFAULTS.pinnedApps] : sanitizePinnedApps(parsed.pinnedApps),
+    studioAutoSave:
+      parsed.studioAutoSave === undefined ? DEFAULTS.studioAutoSave : Boolean(parsed.studioAutoSave),
+    studioAutoSaveSeconds: clampSeconds(parsed.studioAutoSaveSeconds, DEFAULTS.studioAutoSaveSeconds),
+    studioAutoCompile:
+      parsed.studioAutoCompile === undefined ? DEFAULTS.studioAutoCompile : Boolean(parsed.studioAutoCompile),
+    studioWordWrap:
+      parsed.studioWordWrap === undefined ? DEFAULTS.studioWordWrap : Boolean(parsed.studioWordWrap),
+    backgroundServiceOverrides: sanitizeBackgroundServiceOverrides(parsed.backgroundServiceOverrides),
+  };
+}
+
+function load(): SettingsSnapshot {
+  if (typeof localStorage === "undefined") {
+    return { ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps], backgroundServiceOverrides: {} };
+  }
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps] };
-    const parsed = JSON.parse(raw) as Partial<typeof DEFAULTS>;
-    const wallpaper = WALLPAPERS.some((item) => item.id === parsed.wallpaper) ? parsed.wallpaper! : DEFAULTS.wallpaper;
-    const accent = ACCENTS.some((item) => item.id === parsed.accent) ? parsed.accent! : DEFAULTS.accent;
-    return {
-      wallpaper,
-      accent,
-      editorFontSize: clampFont(parsed.editorFontSize, DEFAULTS.editorFontSize),
-      terminalFontSize: clampFont(parsed.terminalFontSize, DEFAULTS.terminalFontSize),
-      compact: Boolean(parsed.compact),
-      reducedEffects: Boolean(parsed.reducedEffects),
-      autoHideTaskbar: Boolean(parsed.autoHideTaskbar),
-      showWidgets: parsed.showWidgets === undefined ? DEFAULTS.showWidgets : Boolean(parsed.showWidgets),
-      showDesktopIcons:
-        parsed.showDesktopIcons === undefined ? DEFAULTS.showDesktopIcons : Boolean(parsed.showDesktopIcons),
-      pinnedApps: parsed.pinnedApps === undefined ? [...DEFAULTS.pinnedApps] : sanitizePinnedApps(parsed.pinnedApps),
-      studioAutoSave:
-        parsed.studioAutoSave === undefined ? DEFAULTS.studioAutoSave : Boolean(parsed.studioAutoSave),
-      studioAutoSaveSeconds: clampSeconds(parsed.studioAutoSaveSeconds, DEFAULTS.studioAutoSaveSeconds),
-      studioAutoCompile:
-        parsed.studioAutoCompile === undefined ? DEFAULTS.studioAutoCompile : Boolean(parsed.studioAutoCompile),
-      studioWordWrap:
-        parsed.studioWordWrap === undefined ? DEFAULTS.studioWordWrap : Boolean(parsed.studioWordWrap),
-    };
+    if (!raw) return { ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps], backgroundServiceOverrides: {} };
+    return sanitizeSnapshot(JSON.parse(raw));
   } catch {
-    return { ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps] };
+    return { ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps], backgroundServiceOverrides: {} };
   }
 }
 
@@ -134,44 +170,30 @@ function clampSeconds(value: unknown, fallback: number): number {
   return Math.min(60, Math.max(1, Math.round(value)));
 }
 
+function pickSnapshot(state: SettingsSnapshot): SettingsSnapshot {
+  return {
+    wallpaper: state.wallpaper,
+    accent: state.accent,
+    editorFontSize: state.editorFontSize,
+    terminalFontSize: state.terminalFontSize,
+    compact: state.compact,
+    reducedEffects: state.reducedEffects,
+    autoHideTaskbar: state.autoHideTaskbar,
+    showWidgets: state.showWidgets,
+    showDesktopIcons: state.showDesktopIcons,
+    pinnedApps: [...state.pinnedApps],
+    studioAutoSave: state.studioAutoSave,
+    studioAutoSaveSeconds: state.studioAutoSaveSeconds,
+    studioAutoCompile: state.studioAutoCompile,
+    studioWordWrap: state.studioWordWrap,
+    backgroundServiceOverrides: { ...state.backgroundServiceOverrides },
+  };
+}
+
 function save(state: SettingsState): void {
   if (typeof localStorage === "undefined") return;
   try {
-    const {
-      wallpaper,
-      accent,
-      editorFontSize,
-      terminalFontSize,
-      compact,
-      reducedEffects,
-      autoHideTaskbar,
-      showWidgets,
-      showDesktopIcons,
-      pinnedApps,
-      studioAutoSave,
-      studioAutoSaveSeconds,
-      studioAutoCompile,
-      studioWordWrap,
-    } = state;
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        wallpaper,
-        accent,
-        editorFontSize,
-        terminalFontSize,
-        compact,
-        reducedEffects,
-        autoHideTaskbar,
-        showWidgets,
-        showDesktopIcons,
-        pinnedApps,
-        studioAutoSave,
-        studioAutoSaveSeconds,
-        studioAutoCompile,
-        studioWordWrap,
-      }),
-    );
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(pickSnapshot(state)));
   } catch {
     /* private mode */
   }
@@ -214,10 +236,53 @@ export const useSettingsStore = create<SettingsState>()((set, get) => {
       commit({ studioAutoSaveSeconds: clampSeconds(seconds, DEFAULTS.studioAutoSaveSeconds) }),
     setStudioAutoCompile: (studioAutoCompile) => commit({ studioAutoCompile }),
     setStudioWordWrap: (studioWordWrap) => commit({ studioWordWrap }),
-    reset: () => commit({ ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps] }),
+    setBackgroundServiceEnabled: (appId, serviceId, enabled) => {
+      const key = backgroundServiceKey(appId, serviceId);
+      if (!BG_KEY_RE.test(key)) return;
+      commit({
+        backgroundServiceOverrides: {
+          ...get().backgroundServiceOverrides,
+          [key]: Boolean(enabled),
+        },
+      });
+    },
+    clearAppBackgroundServiceOverrides: (appId) => {
+      const prefix = `${appId}:`;
+      const current = get().backgroundServiceOverrides;
+      const entries = Object.entries(current).filter(([key]) => !key.startsWith(prefix));
+      if (entries.length === Object.keys(current).length) return;
+      commit({ backgroundServiceOverrides: Object.fromEntries(entries) });
+    },
+    reset: () =>
+      commit({
+        ...DEFAULTS,
+        pinnedApps: [...DEFAULTS.pinnedApps],
+        backgroundServiceOverrides: {},
+      }),
   };
 });
 
+export function getSettingsSnapshot(): SettingsSnapshot {
+  return pickSnapshot(useSettingsStore.getState());
+}
+
+export function applySettingsSnapshot(raw: Partial<SettingsSnapshot>): void {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+  try {
+    const next = sanitizeSnapshot(raw);
+    useSettingsStore.setState(next);
+    save(useSettingsStore.getState());
+  } catch {
+    /* ignore malformed remote snapshot */
+  }
+}
+
 export function accentHex(id: AccentId): string {
   return ACCENTS.find((item) => item.id === id)?.hex ?? ACCENTS[0].hex;
+}
+
+export function isBackgroundServiceEnabled(appId: string, serviceId: string, defaultEnabled = true): boolean {
+  const key = backgroundServiceKey(appId, serviceId);
+  const overrides = useSettingsStore.getState().backgroundServiceOverrides;
+  return overrides[key] !== undefined ? overrides[key] : defaultEnabled;
 }

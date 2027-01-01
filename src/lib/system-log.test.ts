@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  LOG_MAX_AGE_MS, appErrorMessage, clearLog, expiredEntries, formatLogReport, logAppError, logEvent, readLog, redact,
-  safePath, setLogUser, type LogEntry,
+  LOG_MAX_AGE_MS, LOG_MAX_ENTRIES, appErrorMessage, clearLog, expiredEntries, formatLogReport, logAppError,
+  logEvent, readLog, readTempLog, redact, safePath, setLogUser, type LogEntry,
 } from "./system-log";
 
 beforeEach(async () => {
@@ -61,8 +61,24 @@ describe("log", () => {
     }
   });
 
-  it("shows and clears only the events of the current account", async () => {
+  it("buffers info events temporarily and promotes them only when a warn or error occurs", async () => {
     logEvent({ level: "info", source: "app", event: "app.open", message: "Mở app" });
+    logEvent({ level: "info", source: "app", event: "app.open", message: "Mở app" });
+    expect(await readLog()).toEqual([]);
+    expect(readTempLog()).toHaveLength(1);
+    expect(readTempLog()[0].count).toBe(2);
+
+    logEvent({ level: "warn", source: "network", event: "network.offline", message: "Mất kết nối mạng" });
+    expect(readTempLog()).toEqual([]);
+    const entries = await readLog();
+    expect(entries).toHaveLength(2);
+    expect(entries.map((entry) => entry.event)).toEqual(
+      expect.arrayContaining(["app.open", "network.offline"]),
+    );
+  });
+
+  it("shows and clears only the events of the current account", async () => {
+    logEvent({ level: "warn", source: "app", event: "app.warn", message: "Cảnh báo app" });
     await readLog();
     setLogUser("u2");
     expect(await readLog()).toEqual([]);
@@ -71,12 +87,14 @@ describe("log", () => {
     expect(await readLog()).toHaveLength(1);
   });
 
-  it("drops entries that are too old or beyond the size limit", () => {
+  it("drops entries that are too old, beyond the count limit, or beyond the size limit", () => {
     const entry = (id: string, lastAt: number): LogEntry => ({
       id, user: "u1", at: lastAt, lastAt, count: 1, level: "info", source: "app", event: "x", message: "y",
     });
     const now = LOG_MAX_AGE_MS * 3;
     expect(expiredEntries([entry("old", now - LOG_MAX_AGE_MS - 1), entry("new", now)], now)).toEqual(["old"]);
     expect(expiredEntries([entry("a", now - 2), entry("b", now - 1), entry("c", now)], now, 500)).toEqual(["a"]);
+    const overLimit = Array.from({ length: LOG_MAX_ENTRIES + 5 }, (_, i) => entry(`e${i}`, now - i));
+    expect(expiredEntries(overLimit, now)).toEqual(["e1000", "e1001", "e1002", "e1003", "e1004"]);
   });
 });

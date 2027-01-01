@@ -19,7 +19,7 @@
 - Dòng của `list` và `virtuallist` có `clickId` thì gửi `click` tới id đó, ngược lại gửi tới id danh sách.
 - `popover` có `notify` gửi `change` với `"1"`/`"0"` khi mở hoặc đóng.
 - `datagrid` gửi `contextmenu` kèm chỉ số dòng gốc khi có `rightClick`, hoặc mở `contextMenu` của node.
-- `resizablesplit` dọc cần `height` xác định; bản ngang xếp dọc khi khung hẹp dưới `620 px`.
+- `resizablesplit` dọc cần `height` xác định; bản ngang xếp dọc khi khung hẹp dưới `620 px`. `.os-grid` từ 3 cột trở lên tự thu về 2 cột khi khung hẹp dưới `620 px`.
 - Nền tối chỉ có trong Live Preview của App Studio qua thuộc tính `data-theme="dark"` (`src/app/design-system.css` và `src/app/sandbox-apps.css`). Ô nhập mang `data-field-id` để shell gửi giá trị đang gõ trước khi chạy phím tắt.
 
 ## Hợp đồng và giới hạn

@@ -7,9 +7,9 @@ import { startTransition } from "react";
 import { autoUpdateApps, repairIncompleteApp } from "@/apps/app-registry";
 import { CUSTOM_APPS_DIR, listCustomApps, removeCustomApp } from "@/apps/custom-apps";
 import { markStarterAppRemoved } from "@/apps/native/studio/templates";
-import { getDescriptor, installedPublicIds, isBuiltInDefaultApp, listBuiltInApps, loadApp, loadManifest, nativeManifest } from "@/apps/registry";
+import { getDescriptor, installedPublicIds, isBuiltInDefaultApp, listBuiltInApps, loadApp, loadBackgroundService, loadManifest, nativeManifest } from "@/apps/registry";
 import { notifyFromApp, notifySystem } from "@/components/notifications/notify";
-import { cancelAppSchedule, clearAppSchedulesForApp, startAppScheduler, upsertAppSchedule } from "@/lib/app-scheduler";
+import { cancelAppSchedule, clearAppSchedulesForApp, startAppScheduler, stopAppScheduler, upsertAppSchedule } from "@/lib/app-scheduler";
 import {
   INSTALLED_APPS_SYNC_PATH,
   listInstalls,
@@ -23,6 +23,7 @@ import {
 } from "@/lib/install-repository";
 import { osFs } from "@/lib/os-fs";
 import { sanitizeUserScopeId } from "@/lib/permissions";
+import { initSettingsCloudSync, pullSettingsFromCloud } from "@/lib/settings-sync";
 import { navigateToMobileApp } from "./shared-app";
 import { checkMobileSupport, isMobileViewport, manifestSupportsMobile } from "@/lib/mobile-support";
 import { queueUserFileUpload, removeFileFromSupabaseUsers } from "@/lib/supabase-storage";
@@ -48,10 +49,15 @@ import {
 import { useAuthStore } from "@/store/auth-store";
 import { useSystemDialogStore } from "@/store/dialog-store";
 import { useOpenWithStore } from "@/store/open-with-store";
-import { useSettingsStore } from "@/store/settings-store";
+import { useSettingsStore, isBackgroundServiceEnabled } from "@/store/settings-store";
 import { useShellStore } from "@/store/shell-store";
 import { logAppError, logEvent, setLogUser } from "@/lib/system-log";
 import { AppHost, type AppHostCallbacks } from "./app-host";
+import {
+  BackgroundServiceCoordinator,
+  type BackgroundCoordinatorSnapshot,
+  type BackgroundServiceContext,
+} from "./background-services";
 
 export interface OpenAppOptions {
   standaloneEntry?: boolean;
@@ -105,8 +111,248 @@ const installed = new Set<string>();
 let openCounter = 0;
 let bootstrapPromise: Promise<void> | null = null;
 let fsWatchStarted = false;
+let stopSettingsSync: (() => void) | null = null;
 let focusWatchStarted = false;
 let dispatchInFlight = false;
+let backgroundWatchStarted = false;
+
+const backgroundCoordinator = new BackgroundServiceCoordinator({
+  isEnabled: (appId, serviceId, defaultEnabled) =>
+    isBackgroundServiceEnabled(appId, serviceId, defaultEnabled),
+});
+
+export function getBackgroundServicesSnapshot(): BackgroundCoordinatorSnapshot {
+  return backgroundCoordinator.getSnapshot();
+}
+
+export function subscribeBackgroundServices(listener: () => void): () => void {
+  return backgroundCoordinator.subscribe(listener);
+}
+
+export function runBackgroundServiceNow(key: string): Promise<boolean> {
+  return backgroundCoordinator.runNow(key);
+}
+
+export function stopBackgroundService(key: string): void {
+  backgroundCoordinator.stop(key);
+}
+
+function registerSystemBackgroundServices(): void {
+  backgroundCoordinator.register({
+    appId: "webos",
+    appName: "Hệ thống",
+    id: "app-scheduler",
+    name: "Nhắc việc & điều phối tác vụ",
+    description: "Đồng bộ lịch nhắc việc và kiểm tra tác vụ đến hạn trên thiết bị.",
+    source: "system",
+    mode: "once",
+    enabledByDefault: true,
+    async run(context) {
+      if (context.signal.aborted) return;
+      startAppScheduler(
+        () => sanitizeUserScopeId(useAuthStore.getState().user.id),
+        (entry) => {
+          const manifest = useShellStore.getState().apps[entry.appId];
+          const summary = entry.message ? `${entry.title}: ${entry.message}` : entry.title;
+          if (manifest) {
+            notifyFromApp(manifest, "info", `Đến giờ hẹn — ${summary}`);
+          } else {
+            notifySystem("info", `${entry.appName}: Đến giờ hẹn — ${summary}`);
+          }
+          if (typeof window !== "undefined" && typeof fetch === "function" && !dispatchInFlight) {
+            dispatchInFlight = true;
+            const uid = sanitizeUserScopeId(useAuthStore.getState().user.id);
+            void fetch("/api/tasks/dispatch", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ userId: uid }),
+            })
+              .then((res) => (res.ok ? res.json() : null))
+              .then(
+                (data: {
+                  dispatched?: number;
+                  results?: Array<{
+                    task?: { appId?: string; actionType?: string; title?: string; appName?: string };
+                    run?: { status?: string; summary?: string; error?: string };
+                  }>;
+                } | null) => {
+                  if (!data?.dispatched) return;
+                  for (const item of data.results ?? []) {
+                    if (item.task?.actionType && item.task.actionType !== "notify") {
+                      const targetManifest = item.task.appId ? useShellStore.getState().apps[item.task.appId] : undefined;
+                      const ok = item.run?.status === "succeeded";
+                      const text = item.run?.summary || item.run?.error || item.task.title || "Tác vụ nền";
+                      if (targetManifest) {
+                        notifyFromApp(targetManifest, ok ? "info" : "error", text);
+                      } else {
+                        notifySystem(ok ? "info" : "error", text);
+                      }
+                    }
+                  }
+                  void syncQueueForApp(uid);
+                },
+              )
+              .catch(() => undefined)
+              .finally(() => {
+                dispatchInFlight = false;
+              });
+          }
+        },
+      );
+    },
+    stop() {
+      stopAppScheduler();
+    },
+  });
+}
+
+function syncAppBackgroundServices(manifest: ToolManifest): void {
+  if (manifest.engine === "native") return;
+  const declared = manifest.backgroundServices ?? [];
+  backgroundCoordinator.replaceAppServices(
+    manifest.id,
+    declared.map((service) => ({
+      appId: manifest.id,
+      appName: manifest.name,
+      id: service.id,
+      name: service.name,
+      ...(service.description ? { description: service.description } : {}),
+      source: "app" as const,
+      mode: service.mode,
+      ...(service.intervalMinutes !== undefined ? { intervalMinutes: service.intervalMinutes } : {}),
+      enabledByDefault: service.enabledByDefault ?? true,
+      entry: service.entry,
+      run: (context) => runSandboxBackgroundService(manifest.id, service, context),
+    })),
+  );
+}
+
+function syncAllAppBackgroundServices(): void {
+  const apps = Object.values(useShellStore.getState().apps);
+  for (const manifest of apps) {
+    if (manifest.engine !== "native") {
+      syncAppBackgroundServices(manifest);
+    }
+  }
+}
+
+async function runSandboxBackgroundService(
+  appId: string,
+  service: NonNullable<ToolManifest["backgroundServices"]>[number],
+  context: BackgroundServiceContext,
+): Promise<void> {
+  const owner = context.userId;
+  const { manifest, source, modules } = await loadBackgroundService(appId, service.entry);
+  if (context.signal.aborted) return;
+  const auth = useAuthStore.getState();
+  if (sanitizeUserScopeId(auth.user.id) !== owner || !auth.can("apps.runSandbox")) {
+    return;
+  }
+  const fs = manifest.permissions.fs;
+  const effective: ToolManifest = {
+    ...manifest,
+    permissions: {
+      ...manifest.permissions,
+      fs: fs && { ...fs, read: fs.read && auth.can("fs.read"), write: fs.write && auth.can("fs.write") },
+    },
+  };
+  const id = `bg-${appId}-${service.id}-${++openCounter}`;
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const baseCallbacks = createCallbacks(id, effective);
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      context.signal.removeEventListener("abort", onAbort);
+      hosts.delete(id);
+      notifyBudget.delete(id);
+      void host.shutdown();
+      if (err) reject(err);
+      else resolve();
+    };
+    const host = new AppHost(
+      id,
+      effective,
+      source,
+      {
+        ...baseCallbacks,
+        onReady() {},
+        onSchema() {},
+        onSchemaPatch: undefined,
+        onWindowMeta: undefined,
+        onWindowAction: undefined,
+        onShortcuts: undefined,
+        onAppOpen: undefined,
+        onAppOpenWith: undefined,
+        onDialogOpen: undefined,
+        onIntentStart: undefined,
+        onIntentCancel: undefined,
+        onIntentFinish: undefined,
+        onIntentAbort: undefined,
+        onResult(result) {
+          if (result.ok) {
+            finish();
+            return;
+          }
+          const message = result.error?.message || `Lỗi dịch vụ nền ${service.name}`;
+          logAppError(appId, result.error ?? { kind: "runtime", message });
+          finish(new Error(message));
+        },
+      },
+      modules,
+    );
+    const onAbort = () => finish();
+    context.signal.addEventListener("abort", onAbort, { once: true });
+    hosts.set(id, host);
+    host.start(
+      owner,
+      undefined,
+      { ...auth.permissions },
+      undefined,
+      undefined,
+      sharedClipboardText,
+      { id: service.id, mode: service.mode },
+    );
+  });
+}
+
+function ensureBackgroundWatch(): void {
+  if (backgroundWatchStarted) return;
+  backgroundWatchStarted = true;
+  let prevOverrides = useSettingsStore.getState().backgroundServiceOverrides;
+  useSettingsStore.subscribe((state) => {
+    if (state.backgroundServiceOverrides !== prevOverrides) {
+      prevOverrides = state.backgroundServiceOverrides;
+      backgroundCoordinator.syncEnabledState();
+    }
+  });
+  let prevUserId = sanitizeUserScopeId(useAuthStore.getState().user.id);
+  useAuthStore.subscribe((state) => {
+    const nextUserId = sanitizeUserScopeId(state.user.id);
+    if (nextUserId !== prevUserId) {
+      prevUserId = nextUserId;
+      backgroundCoordinator.cancelAndStopAll();
+    }
+  });
+  let prevApps = useShellStore.getState().apps;
+  useShellStore.subscribe((state) => {
+    if (state.apps === prevApps) return;
+    const removedIds = Object.keys(prevApps).filter((id) => !(id in state.apps));
+    prevApps = state.apps;
+    for (const id of removedIds) backgroundCoordinator.unregisterApp(id);
+    syncAllAppBackgroundServices();
+  });
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", () => backgroundCoordinator.onEnvironmentActive());
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        backgroundCoordinator.onEnvironmentActive();
+      }
+    });
+  }
+}
 
 function ensureFocusWatch(): void {
   if (focusWatchStarted) return;
@@ -1239,6 +1485,8 @@ export async function uninstallApp(appId: string): Promise<boolean> {
   clearAppSchedulesForApp(userScope, appId);
   await clearAppDataDirectory(userScope, appId);
 
+  backgroundCoordinator.unregisterApp(appId);
+  useSettingsStore.getState().clearAppBackgroundServiceOverrides(appId);
   shell.unregisterApp(appId);
   useSettingsStore.getState().unpinApp(appId);
   notifySystem("info", `Đã gỡ ứng dụng ${appName}`);
@@ -1276,6 +1524,8 @@ export function dispatchToolEvent(
 }
 
 export function shutdownAll(): void {
+  backgroundCoordinator.cancelAndStopAll();
+  stopAppScheduler();
   clearIntents();
   for (const host of hosts.values()) host.shutdown();
   hosts.clear();
@@ -1302,56 +1552,8 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
   bootstrapPromise = (async () => {
     ensureFsWatch();
     ensureFocusWatch();
-    startAppScheduler(
-      () => sanitizeUserScopeId(useAuthStore.getState().user.id),
-      (entry) => {
-        const manifest = useShellStore.getState().apps[entry.appId];
-        const summary = entry.message ? `${entry.title}: ${entry.message}` : entry.title;
-        if (manifest) {
-          notifyFromApp(manifest, "info", `Đến giờ hẹn — ${summary}`);
-        } else {
-          notifySystem("info", `${entry.appName}: Đến giờ hẹn — ${summary}`);
-        }
-        if (typeof window !== "undefined" && typeof fetch === "function" && !dispatchInFlight) {
-          dispatchInFlight = true;
-          const uid = sanitizeUserScopeId(useAuthStore.getState().user.id);
-          void fetch("/api/tasks/dispatch", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ userId: uid }),
-          })
-            .then((res) => (res.ok ? res.json() : null))
-            .then(
-              (data: {
-                dispatched?: number;
-                results?: Array<{
-                  task?: { appId?: string; actionType?: string; title?: string; appName?: string };
-                  run?: { status?: string; summary?: string; error?: string };
-                }>;
-              } | null) => {
-                if (!data?.dispatched) return;
-                for (const item of data.results ?? []) {
-                  if (item.task?.actionType && item.task.actionType !== "notify") {
-                    const targetManifest = item.task.appId ? useShellStore.getState().apps[item.task.appId] : undefined;
-                    const ok = item.run?.status === "succeeded";
-                    const text = item.run?.summary || item.run?.error || item.task.title || "Tác vụ nền";
-                    if (targetManifest) {
-                      notifyFromApp(targetManifest, ok ? "info" : "error", text);
-                    } else {
-                      notifySystem(ok ? "info" : "error", text);
-                    }
-                  }
-                }
-                void syncQueueForApp(uid);
-              },
-            )
-            .catch(() => undefined)
-            .finally(() => {
-              dispatchInFlight = false;
-            });
-        }
-      },
-    );
+    ensureBackgroundWatch();
+    registerSystemBackgroundServices();
     const shell = useShellStore.getState();
     const descriptors = listBuiltInApps();
 
@@ -1458,44 +1660,67 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
       }
     };
 
+    const syncTasks: Array<Promise<unknown>> = [];
     try {
       setLogUser(activeUser.id);
       logEvent({ level: "info", source: "system", event: "system.start", message: "WebOS khởi động" });
       await osFs.setUserScope(activeUser.id);
       watchUserApps();
       await registerCustomAppsFromDisk();
+      stopSettingsSync?.();
+      stopSettingsSync = null;
       if (useAuthStore.getState().hydratedFromSupabase) {
-        void osFs
-          .syncAndMergeLocalWithSupabase()
-          .then(async () => {
-            await registerCustomAppsFromDisk().catch(warnStartup("nạp ứng dụng tự tạo"));
-            await syncInstalledAppsWithCloud().catch(warnStartup("đồng bộ danh sách ứng dụng"));
-          })
-          .catch(warnStartup("đồng bộ tệp"))
-          .then(updateInstalledApps)
-          .catch(warnStartup("cập nhật ứng dụng"));
+        const authState = useAuthStore.getState();
+        if (authState.cloudSyncEnabled && authState.can("storage.sync")) {
+          const settingsPull = pullSettingsFromCloud(activeUser.id)
+            .catch(warnStartup("đồng bộ cài đặt"))
+            .finally(() => {
+              if (useAuthStore.getState().user.id === activeUser.id && !stopSettingsSync) {
+                stopSettingsSync = initSettingsCloudSync(activeUser.id, undefined, { skipInitialPull: true });
+              }
+            });
+          syncTasks.push(settingsPull);
+        }
+        syncTasks.push(
+          osFs
+            .syncAndMergeLocalWithSupabase({ lazy: true })
+            .then(async () => {
+              await registerCustomAppsFromDisk().catch(warnStartup("nạp ứng dụng tự tạo"));
+              await syncInstalledAppsWithCloud().catch(warnStartup("đồng bộ danh sách ứng dụng"));
+            })
+            .catch(warnStartup("đồng bộ tệp"))
+            .then(updateInstalledApps)
+            .catch(warnStartup("cập nhật ứng dụng")),
+        );
       } else {
-        void updateInstalledApps().catch(warnStartup("cập nhật ứng dụng"));
+        syncTasks.push(updateInstalledApps().catch(warnStartup("cập nhật ứng dụng")));
       }
     } catch {
       /* private mode / OPFS unavailable: shell still boots with registered apps */
     }
 
     // Non-blocking background tasks: install records + sandbox manifest warmup.
-    void hydratePublicInstalls().catch(warnStartup("nạp ứng dụng đã cài"));
+    syncTasks.push(hydratePublicInstalls().catch(warnStartup("nạp ứng dụng đã cài")));
 
-    void Promise.all(
-      descriptors
-        .filter((descriptor) => descriptor.kind === "sandbox")
-        .map(async (descriptor) => {
-          try {
-            const manifest = await loadManifest(descriptor.id);
-            useShellStore.getState().registerApp(manifest);
-          } catch {
-            /* a broken package must not block the shell */
-          }
-        }),
+    syncTasks.push(
+      Promise.all(
+        descriptors
+          .filter((descriptor) => descriptor.kind === "sandbox")
+          .map(async (descriptor) => {
+            try {
+              const manifest = await loadManifest(descriptor.id);
+              useShellStore.getState().registerApp(manifest);
+            } catch {
+              /* a broken package must not block the shell */
+            }
+          }),
+      ),
     );
+
+    const allSynced = Promise.allSettled(syncTasks).then(() => {
+      syncAllAppBackgroundServices();
+    });
+    void backgroundCoordinator.scheduleAfterSync(activeUser.id, allSynced);
 
     if (autoOpen) {
       try {

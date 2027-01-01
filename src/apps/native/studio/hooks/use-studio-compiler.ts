@@ -3,9 +3,10 @@ import { readProjectFiles } from "@/apps/custom-apps";
 import { osFs } from "@/lib/os-fs";
 import { basename, dirname, extension, HOME, joinPath } from "@/lib/path";
 import { parseManifest } from "@/runtime/contracts/manifest";
-import type { AutolangCompileMetrics } from "../autolang-check";
+import { adaptLintDiagnostic, type AutolangCompileMetrics } from "../autolang-check";
 import {
   checkAutolangInWorker,
+  lintAutolangInWorker,
   releaseAutolangCheckWorker,
   retainAutolangCheckWorker,
 } from "../autolang-check-client";
@@ -156,6 +157,19 @@ export function useStudioCompiler({
               ...issue,
               file: issue.file.startsWith("/") ? issue.file : joinPath(ctx.appDir, issue.file),
             });
+          }
+          if (!result.metrics.superseded && !result.diagnostics.some((d) => d.severity === "error")) {
+            const lintItems = await lintAutolangInWorker({
+              entryFile: entryRel,
+              files: mergedFiles,
+            });
+            for (let i = 0; i < lintItems.length; i += 1) {
+              const adapted = adaptLintDiagnostic(lintItems[i], entryRel, mergedFiles, i);
+              issues.push({
+                ...adapted,
+                file: adapted.file.startsWith("/") ? adapted.file : joinPath(ctx.appDir, adapted.file),
+              });
+            }
           }
         } else if (activeTab && extension(activeTab) === "atl" && draftFilesRef.current[activeTab] !== undefined) {
           const standaloneRel = activeTab.replace(/\\/g, "/").replace(/^\/+/, "");

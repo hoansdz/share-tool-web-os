@@ -1,6 +1,6 @@
 # WebOS Tool Hub
 
-Hệ điều hành web nền sáng trên Next.js 16 và React 19: desktop kéo/thả trên máy tính và workspace toàn màn hình trên điện thoại (chỉ mở ứng dụng khai báo `supportsMobile: true`, ngưỡng `767px`). Ứng dụng hệ thống native chạy tin cậy trên shell; ứng dụng sandbox chạy trong Web Worker riêng bằng Autolang WASM (`0.0.39`) hoặc QuickJS WASM (`0.31`) và chỉ truy cập năng lực qua SDK `os_*` / `ui_*`.
+Hệ điều hành web nền sáng trên Next.js 16 và React 19: desktop kéo/thả trên máy tính và workspace toàn màn hình trên điện thoại (chỉ mở ứng dụng khai báo `supportsMobile: true`, ngưỡng `767px`). Ứng dụng hệ thống native chạy tin cậy trên shell; ứng dụng sandbox chạy trong Web Worker riêng bằng Autolang WASM (`0.0.41`) hoặc QuickJS WASM (`0.31`) và chỉ truy cập năng lực qua SDK `os_*` / `ui_*`.
 
 ## Tính năng chính
 
@@ -8,7 +8,7 @@ Hệ điều hành web nền sáng trên Next.js 16 và React 19: desktop kéo/t
 | --- | --- | --- |
 | Ứng dụng native | Tệp tin, Editor, Terminal, App Studio, Kho ứng dụng, Cài đặt, Nhật ký hệ thống, Lịch chạy | [docs/features.md](docs/features.md) |
 | Ứng dụng công khai (`public/apps/`) | `assistant`, `journal`, `uptime-monitor`, `data-explorer`, `mock-api-tester`, `note`, `quickjs-lab` | [public/apps/README.md](public/apps/README.md) |
-| Scheduler (Go) | Chạy tác vụ nền `schedule/*.atl` bằng `github.com/hoansdz/autolang-compiler v0.0.7` (CGO) và PostgreSQL | [server/README.md](server/README.md) |
+| Scheduler (Go) | Chạy tác vụ nền `schedule/*.atl` bằng `github.com/hoansdz/autolang-compiler v0.0.9` (CGO) và PostgreSQL | [server/README.md](server/README.md) |
 | AI (`OsAi`, `os/ai`) | Gateway OpenAI-compatible nhiều nhà cung cấp (`AI_PROVIDERS`), mặc định `50` lượt/ngày, `24000` ký tự | [server/internal/ai/README.md](server/internal/ai/README.md) |
 | Thông báo (`OsNotify`, `os/notify`) | Web Push cho lịch chạy qua `/api/scheduler/v1/notify/*` | [server/internal/notify/README.md](server/internal/notify/README.md) |
 | Terminal Linux (Go) | `@xterm/xterm` kết nối WebSocket tới Go Terminal Service (Docker cục bộ hoặc `local-process` trên cloud) | [docs/terminal.md](docs/terminal.md) |

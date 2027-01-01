@@ -8,6 +8,12 @@ import type {
 } from "../contracts/types";
 import { validateAndApplyDefaults } from "../schema/validator";
 import { createServerTaskNativeMethods, OS_TASK_SERVER_SDK_SOURCE } from "../sdk/server/os-task";
+import {
+  readExecutionReport,
+  requestCompilerCancel,
+  resolveAutolangWasmConfig,
+  takeCompilerOutput,
+} from "../../../worker/engine/autolang/compiler-compat";
 
 export interface LocalExecutionOptions {
   taskId?: string;
@@ -88,11 +94,15 @@ export async function executeScheduleLocally(
 
   const timer = setTimeout(() => {
     timedOut = true;
+    requestCompilerCancel(compiler);
   }, timeoutMs);
+  const onAbort = () => requestCompilerCancel(compiler);
+  options.signal?.addEventListener("abort", onAbort, { once: true });
 
   try {
     const { ACompiler: ACompilerClass } = await import("autolang-compiler");
     compiler = await ACompilerClass.create({
+      ...resolveAutolangWasmConfig(),
       limits: {
         maxOpcodeCount: 5_000_000,
         maxMemoryBytes: 32 * 1024 * 1024,
@@ -182,12 +192,13 @@ export async function executeScheduleLocally(
     }
 
     const ok = await compiler.run();
-    const stdout = compiler.getOutput();
-    if (typeof stdout === "string" && stdout.trim()) {
+    const stdout = takeCompilerOutput(compiler);
+    if (stdout.trim()) {
       pushLog("info", stdout.trim());
     }
+    const report = readExecutionReport(compiler);
 
-    if (options.signal?.aborted) {
+    if (options.signal?.aborted || report?.terminationReason === "cancelled") {
       return {
         taskId,
         runId,
@@ -205,7 +216,9 @@ export async function executeScheduleLocally(
 
     // `run()` blocks this thread, so the timer above cannot fire during it: the
     // compiler's own deadline is what stops a script that never returns.
-    const hitDeadline = /^Execution timed out/i.test(compiler.getException()?.message ?? "");
+    const hitDeadline =
+      report?.terminationReason === "execution_timeout" ||
+      /^Execution timed out/i.test(compiler.getException()?.message ?? "");
     if (timedOut || hitDeadline) {
       const errMsg = `Timeout sau ${effectiveTimeoutMs / 1000}s`;
       pushLog("error", errMsg);
@@ -329,6 +342,7 @@ export async function executeScheduleLocally(
     };
   } finally {
     clearTimeout(timer);
+    options.signal?.removeEventListener("abort", onAbort);
     compiler?.dispose();
   }
 }

@@ -82,6 +82,7 @@ export class AppHost {
   private finishShutdown?: () => void;
   private ready = false;
   private terminal = false;
+  private background = false;
   private inFlight = false;
   private pending: QueuedRun[] = [];
   private snapshotSeq = 0;
@@ -104,6 +105,7 @@ export class AppHost {
     terminal?: TerminalLaunch,
     intentRequest?: IntentRequest,
     clipboardText?: string,
+    backgroundService?: { id: string; mode: "once" | "interval" },
   ): void {
     const worker = new Worker(new URL("../worker/tool.worker.ts", import.meta.url), {
       type: "module",
@@ -118,6 +120,7 @@ export class AppHost {
 
     this.worker = worker;
     this.terminal = terminal !== undefined;
+    this.background = backgroundService !== undefined;
     this.bootTimer = setTimeout(() => this.fail("Worker boot timeout"), BOOT_TIMEOUT_MS);
     this.post({
       kind: "boot",
@@ -128,6 +131,7 @@ export class AppHost {
       ...(this.modules ? { modules: this.modules } : {}),
       launchPath,
       terminal,
+      ...(backgroundService ? { backgroundService } : {}),
       ...(permissions ? { permissions } : {}),
       ...(this.runtimeMode !== "production" ? { runtimeMode: this.runtimeMode } : {}),
       ...(this.previewConfig ? { previewConfig: this.previewConfig } : {}),
@@ -230,7 +234,7 @@ export class AppHost {
     const finished = new Promise<void>(resolve => { this.finishShutdown = resolve; });
     this.closed = true;
     // The user already did these (typed text, a Save click); run them before the app closes.
-    if (this.ready && !this.terminal) for (const message of this.pending) this.post(message);
+    if (this.ready && !this.terminal && !this.background) for (const message of this.pending) this.post(message);
     this.pending = [];
     this.inFlight = false;
     this.clearTimer("boot");

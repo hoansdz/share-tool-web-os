@@ -16,3 +16,4 @@ Các hook React xử lý tải lại tệp khi thay đổi từ bên ngoài, đ�
 
 - `saveAllFiles` lưu tiếp các tệp còn lại khi một tệp lỗi hoặc xung đột, rồi trả `false` và giữ thông báo lỗi. `decideSave` trong `studio-state.ts` quyết định ghi, báo xung đột hay báo tệp đã bị xóa.
 - Khi tệp đã bị xóa ở nơi khác, tự lưu không tạo lại tệp. `Ctrl+S` trong tab đó hoặc đóng tab ghi bản nháp thành tệp mới. Chọn "giữ bản của tôi" trong hộp thoại xung đột sẽ hẹn lại tự lưu.
+- `use-studio-compiler.ts` chạy kiểm tra cú pháp/kiểu trong Web Worker; khi không có lỗi biên dịch, hook tự chạy thêm kiểm tra tĩnh `AL_LINT_*` qua `lintAutolangInWorker` và gộp vào danh sách chẩn đoán của Studio.

@@ -981,30 +981,34 @@ export const UI_SPECS_BASE: readonly NativeSpec[] = [
     name: "ui_viewport_width",
     params: [],
     returns: "Int",
-    doc: "Current viewport width in px during a resize event (0 otherwise).",
+    doc: "Last known viewport width in px (0 before first resize measurement).",
     handler: (host) => {
-      if (host.ui.eventType() !== "resize") return 0;
-      try {
-        const parsed = JSON.parse(host.ui.eventValue()) as { width?: unknown };
-        return typeof parsed.width === "number" ? Math.round(parsed.width) : 0;
-      } catch {
-        return 0;
+      if (host.ui.eventType() === "resize") {
+        try {
+          const parsed = JSON.parse(host.ui.eventValue()) as { width?: unknown };
+          if (typeof parsed.width === "number") return Math.round(parsed.width);
+        } catch {
+          /* fall back to cached viewport */
+        }
       }
+      return host.ui.viewport?.()?.width ?? 0;
     },
   },
   {
     name: "ui_viewport_height",
     params: [],
     returns: "Int",
-    doc: "Current viewport height in px during a resize event (0 otherwise).",
+    doc: "Last known viewport height in px (0 before first resize measurement).",
     handler: (host) => {
-      if (host.ui.eventType() !== "resize") return 0;
-      try {
-        const parsed = JSON.parse(host.ui.eventValue()) as { height?: unknown };
-        return typeof parsed.height === "number" ? Math.round(parsed.height) : 0;
-      } catch {
-        return 0;
+      if (host.ui.eventType() === "resize") {
+        try {
+          const parsed = JSON.parse(host.ui.eventValue()) as { height?: unknown };
+          if (typeof parsed.height === "number") return Math.round(parsed.height);
+        } catch {
+          /* fall back to cached viewport */
+        }
       }
+      return host.ui.viewport?.()?.height ?? 0;
     },
   },
   {

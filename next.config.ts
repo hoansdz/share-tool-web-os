@@ -43,8 +43,7 @@ if (process.env.NODE_ENV === "production") {
       ],
       skipWaiting: true,
       disableDevLogs: true,
-      // Autolang WASM is embedded as base64 in one ~6.4MB chunk. It must be
-      // precached or tools cannot boot offline.
+      // Covers both 0.0.39 base64 chunk (~6.4MB) and 0.0.40+ standalone autolang.wasm (~7.9MB).
       maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
       // Repo documentation lives next to the assets it describes; never ship
       // markdown in the offline cache.

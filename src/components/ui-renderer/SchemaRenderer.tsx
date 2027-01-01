@@ -1498,7 +1498,8 @@ function renderNode(
       const cols = Math.min(6, Math.max(1, node.columns ?? 2));
       return (
         <div
-          className="grid min-w-0"
+          className="os-grid grid min-w-0"
+          data-cols={cols}
           style={{
             ...modifierStyle(node.modifier ?? {}),
             gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,

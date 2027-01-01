@@ -63,7 +63,16 @@ import {
   type NotifyConfig,
   type PushSupportState,
 } from "@/lib/push";
-import { closeAllAppWindows, openApp, requestUninstallApp } from "@/runtime/shell/app-host-manager";
+import {
+  closeAllAppWindows,
+  getBackgroundServicesSnapshot,
+  openApp,
+  requestUninstallApp,
+  runBackgroundServiceNow,
+  stopBackgroundService,
+  subscribeBackgroundServices,
+} from "@/runtime/shell/app-host-manager";
+import type { BackgroundCoordinatorSnapshot, BackgroundServiceStatus } from "@/runtime/shell/background-services";
 import { useAuthStore } from "@/store/auth-store";
 import { ACCENTS, WALLPAPERS, useSettingsStore } from "@/store/settings-store";
 import { cn } from "@/lib/cn";
@@ -573,6 +582,8 @@ export function SettingsApp() {
                 </ul>
               )}
             </section>
+
+            <BackgroundServicesSection />
           </div>
         ) : null}
 
@@ -1027,6 +1038,116 @@ function NotificationsSettings() {
         )}
       </section>
     </div>
+  );
+}
+
+const BG_PHASE_LABEL: Record<BackgroundCoordinatorSnapshot["phase"], string> = {
+  idle: "Chưa khởi chạy",
+  syncing: "Đang hoàn tất đồng bộ khởi động",
+  waiting: "Đã đồng bộ xong, đang chờ ổn định 3 giây",
+  running: "Đang lần lượt khởi chạy dịch vụ nền",
+  ready: "Sẵn sàng",
+};
+
+const BG_STATUS_LABEL: Record<BackgroundServiceStatus, string> = {
+  idle: "Sẵn sàng",
+  waiting: "Đang chờ",
+  running: "Đang chạy",
+  stopped: "Đã dừng",
+  error: "Lỗi",
+  disabled: "Đã tắt",
+};
+
+function BackgroundServicesSection() {
+  const settings = useSettingsStore();
+  const [snapshot, setSnapshot] = useState<BackgroundCoordinatorSnapshot>(() => getBackgroundServicesSnapshot());
+
+  useEffect(() => {
+    setSnapshot(getBackgroundServicesSnapshot());
+    return subscribeBackgroundServices(() => {
+      setSnapshot(getBackgroundServicesSnapshot());
+    });
+  }, []);
+
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="text-[13px] font-semibold text-[var(--os-fg)]">Dịch vụ nền &amp; khởi động cùng</h2>
+          <p className="mt-0.5 text-xs text-slate-600">
+            Chỉ bắt đầu sau khi toàn bộ tác vụ đồng bộ khởi động kết thúc và chờ 3 giây để thiết bị ổn định.
+          </p>
+        </div>
+        <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+          {BG_PHASE_LABEL[snapshot.phase]}
+        </span>
+      </div>
+
+      {snapshot.services.length === 0 ? (
+        <p className="mt-2 text-xs text-slate-600">Chưa có dịch vụ nền nào được đăng ký.</p>
+      ) : (
+        <ul className="mt-2.5 space-y-2">
+          {snapshot.services.map((service) => (
+            <li
+              key={service.key}
+              className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-100 bg-slate-50/70 p-2.5 text-[13px]"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium text-[var(--os-fg)]">{service.name}</span>
+                  <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] text-slate-700">
+                    {service.source === "system" ? "Hệ thống" : service.appName}
+                  </span>
+                  <span className="rounded bg-slate-200/60 px-1.5 py-0.5 text-[10px] text-slate-600">
+                    {service.mode === "interval" && service.intervalMinutes
+                      ? `Định kỳ ${service.intervalMinutes} phút`
+                      : "Chạy một lần"}
+                  </span>
+                  <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
+                    {BG_STATUS_LABEL[service.status]}
+                  </span>
+                </div>
+                {service.description ? (
+                  <p className="mt-0.5 text-xs text-slate-600">{service.description}</p>
+                ) : null}
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  {service.lastFinishedAt
+                    ? `Lần chạy cuối: ${new Date(service.lastFinishedAt).toLocaleTimeString("vi-VN")}`
+                    : "Chưa chạy trong phiên này"}
+                  {service.lastDurationMs !== null ? ` · ${service.lastDurationMs} ms` : ""}
+                  {service.runCount > 0 ? ` · ${service.runCount} lượt` : ""}
+                </p>
+                {service.lastError ? (
+                  <p className="mt-0.5 text-[11px] text-rose-700">{service.lastError}</p>
+                ) : null}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {service.status === "running" ? (
+                  <ToolButton onClick={() => stopBackgroundService(service.key)}>Dừng</ToolButton>
+                ) : (
+                  <ToolButton
+                    disabled={!service.enabled || !snapshot.userId}
+                    onClick={() => void runBackgroundServiceNow(service.key)}
+                  >
+                    Chạy ngay
+                  </ToolButton>
+                )}
+                <input
+                  type="checkbox"
+                  aria-label={`Khởi động cùng: ${service.name}`}
+                  checked={service.enabled}
+                  onChange={(event) =>
+                    settings.setBackgroundServiceEnabled(service.appId, service.id, event.target.checked)
+                  }
+                  className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-slate-300 p-0.5 transition-colors before:block before:size-4 before:rounded-full before:bg-white before:shadow-sm before:transition-transform checked:bg-[var(--os-accent)] checked:before:translate-x-4 forced-colors:appearance-auto"
+                />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

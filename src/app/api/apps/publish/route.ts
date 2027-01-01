@@ -548,6 +548,7 @@ export async function POST(request: Request): Promise<Response> {
     excludedPaths: artifact.excludedPaths,
     testsPassed: testResults.length,
     versions,
+    supportsMobile: manifest.supportsMobile === true,
   };
 
   await writeStoreIndex(index);
