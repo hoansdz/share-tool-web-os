@@ -259,8 +259,7 @@ button:disabled {
   transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
 }
 
-.os-desktop-icon:hover,
-.os-desktop-icon:focus-visible {
+.os-desktop-icon:hover {
   border-color: rgb(255 255 255 / 0.72);
   background: rgb(255 255 255 / 0.42);
   box-shadow: 0 7px 20px -14px rgb(15 23 42 / 0.42);
@@ -268,13 +267,28 @@ button:disabled {
 
 .os-desktop-icon:focus-visible {
   outline: 0;
+  border-color: color-mix(in srgb, var(--os-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--os-accent) 14%, transparent);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--os-accent) 62%, white), 0 7px 20px -14px rgb(15 23 42 / 0.42);
 }
 
 .os-desktop-icon-selected {
-  border-color: color-mix(in srgb, var(--os-accent) 42%, transparent);
-  background: color-mix(in srgb, var(--os-accent) 15%, transparent);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.62), 0 7px 20px -14px rgb(15 23 42 / 0.3);
+  border-color: color-mix(in srgb, var(--os-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--os-accent) 22%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.55), 0 7px 20px -14px rgb(15 23 42 / 0.3);
+}
+
+.os-desktop-icon-selected:hover {
+  border-color: color-mix(in srgb, var(--os-accent) 68%, transparent);
+  background: color-mix(in srgb, var(--os-accent) 28%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6), 0 7px 20px -14px rgb(15 23 42 / 0.34);
+}
+
+.os-desktop-icon-selected:focus-visible {
+  outline: 0;
+  border-color: color-mix(in srgb, var(--os-accent) 72%, transparent);
+  background: color-mix(in srgb, var(--os-accent) 28%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--os-accent) 62%, white), 0 7px 20px -14px rgb(15 23 42 / 0.34);
 }
 
 .os-desktop-icon-tile {
@@ -983,7 +997,7 @@ button:disabled {
   width: 38%;
   border-radius: 999px;
   background: #fff;
-  animation: os-scan 1200ms ease-in-out infinite;
+  animation: os-scan 2.8s ease-in-out infinite;
 }
 
 @keyframes os-lift {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Download, History, Package, RefreshCw, RotateCcw, Search, Share2, Trash2 } from "lucide-react";
 import {
   compareVersions,
@@ -37,7 +37,7 @@ import { useShellStore } from "@/store/shell-store";
 import { cn } from "@/lib/cn";
 import { formatBytes } from "@/lib/format";
 import { CATEGORIES, STORE_APPS, type StoreApp } from "./catalog";
-import { Dialog, ToolButton } from "../ui";
+import { ClearSearchButton, Dialog, ToolButton } from "../ui";
 
 const FEATURED = STORE_APPS.find((app) => app.id === "editor") ?? STORE_APPS[0];
 
@@ -49,7 +49,10 @@ export function StoreAppView() {
   const [publicUpdates, setPublicUpdates] = useState<Record<string, PublicBundleDiff>>({});
   const [confirmUpdateApp, setConfirmUpdateApp] = useState<AppRegistryEntry | null>(null);
   const [historyApp, setHistoryApp] = useState<AppRegistryEntry | null>(null);
-  const [snapshots, setSnapshots] = useState<AppVersionSnapshot[]>([]);
+  const [snapshots, setSnapshots] = useState<AppVersionSnapshot[] | null>(null);
+  const [historyError, setHistoryError] = useState(false);
+  const historyRequest = useRef(0);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [category, setCategory] = useState<(typeof CATEGORIES)[number]["id"]>("all");
   const [sharing, setSharing] = useState<StoreApp | null>(null);
   const [copyStatus, setCopyStatus] = useState("");
@@ -60,15 +63,17 @@ export function StoreAppView() {
 
   const refreshStore = () => {
     void Promise.all([
-      listInstalls().catch(() => []),
-      listAppRegistryEntries().catch(() => []),
-      detectPublicBundleUpdates().catch(() => []),
-      listStoreReleases().catch(() => []),
+      listInstalls().catch(() => null),
+      listAppRegistryEntries().catch(() => null),
+      detectPublicBundleUpdates().catch(() => null),
+      listStoreReleases().catch(() => null),
     ]).then(([records, entries, updates, releases]) => {
-      setInstalled(new Set(records.map((record) => record.appId)));
-      setRegistryById(Object.fromEntries(entries.map((entry) => [entry.id, entry])));
-      setPublicUpdates(Object.fromEntries(updates.map((item) => [item.appId, item])));
-      setStoreReleases(releases);
+      // A failed list keeps what was on screen instead of looking empty.
+      if (records) setInstalled(new Set(records.map((record) => record.appId)));
+      if (entries) setRegistryById(Object.fromEntries(entries.map((entry) => [entry.id, entry])));
+      if (updates) setPublicUpdates(Object.fromEntries(updates.map((item) => [item.appId, item])));
+      if (releases) setStoreReleases(releases);
+      setLoadFailed(!records || !entries || !updates || !releases);
       setInstallsLoaded(true);
     });
   };
@@ -126,7 +131,16 @@ export function StoreAppView() {
 
   const openHistory = async (entry: AppRegistryEntry) => {
     setHistoryApp(entry);
-    setSnapshots(await listLocalAppSnapshots(entry.id));
+    setSnapshots(null);
+    setHistoryError(false);
+    // The answer for an app opened earlier must not land in this dialog.
+    const request = ++historyRequest.current;
+    try {
+      const found = await listLocalAppSnapshots(entry.id);
+      if (request === historyRequest.current) setSnapshots(found);
+    } catch {
+      if (request === historyRequest.current) setHistoryError(true);
+    }
   };
 
   const storeReleaseById = useMemo(
@@ -134,7 +148,7 @@ export function StoreAppView() {
     [storeReleases],
   );
 
-  const apps = useMemo(() => {
+  const { apps, installedCount, updateCount } = useMemo(() => {
     const catalogIds = new Set(STORE_APPS.map((item) => item.id));
     const releaseIds = new Set(storeReleases.map((item) => item.id));
 
@@ -174,7 +188,7 @@ export function StoreAppView() {
       .map((manifest) => ({
         id: manifest.id,
         name: manifest.name,
-        author: manifest.author?.name || "App Studio",
+        author: manifest?.author?.name || "App Studio",
         version: manifest.version,
         tagline: manifest.description ?? "Ứng dụng tạo trong App Studio",
         category: "dev",
@@ -186,15 +200,30 @@ export function StoreAppView() {
       }));
 
     const combined = [...catalogApps, ...releasedApps, ...userApps];
+    const customInstalled = combined.filter(
+      (app) => !app.builtIn && (installed.has(app.id) || Boolean(shellApps[app.id])),
+    );
+    const hasUpdate = (app: StoreApp) =>
+      Boolean(publicUpdates[app.id] || registryById[app.id]?.updateAvailable);
+    const updatesTotal = customInstalled.filter(hasUpdate).length;
+
     const needle = query.trim().toLowerCase();
-    return combined.filter((app) => {
+    const filtered = combined.filter((app) => {
       // Trên điện thoại chỉ hiển thị ứng dụng có khai báo hỗ trợ mobile.
       if (mobile && !app.supportsMobile) return false;
-      if (category !== "all" && app.category !== category) return false;
+      if (category === "installed") {
+        if (app.builtIn || !(installed.has(app.id) || Boolean(shellApps[app.id]))) return false;
+      } else if (category === "updates") {
+        if (app.builtIn || !hasUpdate(app)) return false;
+      } else if (category !== "all" && app.category !== category) {
+        return false;
+      }
       if (!needle) return true;
       return `${app.name} ${app.tagline} ${app.author}`.toLowerCase().includes(needle);
     });
-  }, [category, mobile, query, shellApps, storeReleaseById, storeReleases]);
+
+    return { apps: filtered, installedCount: customInstalled.length, updateCount: updatesTotal };
+  }, [category, installed, mobile, publicUpdates, query, registryById, shellApps, storeReleaseById, storeReleases]);
 
   const install = async (app: StoreApp) => {
     if (!app.available) return;
@@ -296,11 +325,24 @@ export function StoreAppView() {
               aria-label="Tìm ứng dụng"
               className="min-w-0 flex-1 bg-transparent py-2 text-sm text-[var(--os-fg)] outline-none placeholder:text-[var(--os-muted)]"
             />
+            {query ? (
+              <ClearSearchButton onClick={() => setQuery("")} />
+            ) : null}
           </div>
         </div>
 
+        {loadFailed ? (
+          <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <span className="min-w-0 flex-1">Không tải được đủ thông tin ứng dụng. Danh sách có thể thiếu.</span>
+            <ToolButton onClick={refreshStore}>Thử lại</ToolButton>
+          </div>
+        ) : null}
+
         <div className="os-scroll mt-2 flex gap-4 overflow-x-auto">
-          {CATEGORIES.map((item) => (
+          {CATEGORIES.map((item) => {
+            const count =
+              item.id === "installed" ? installedCount : item.id === "updates" ? updateCount : 0;
+            return (
             <button
               key={item.id}
               type="button"
@@ -314,8 +356,19 @@ export function StoreAppView() {
               )}
             >
               {item.label}
+              {count > 0 ? (
+                <span className={cn(
+                  "ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
+                  item.id === "updates"
+                    ? "bg-blue-100 text-blue-800"
+                    : "bg-slate-200/80 text-slate-700",
+                )}>
+                  {count}
+                </span>
+              ) : null}
             </button>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -488,22 +541,36 @@ export function StoreAppView() {
       {historyApp && (
         <Dialog title={`Lịch sử phiên bản — ${historyApp.name}`} onClose={() => setHistoryApp(null)}>
           <div className="space-y-2 text-xs text-[var(--os-fg)]">
-            {snapshots.length === 0 ? (
+            {historyError ? (
+              <p role="alert" className="text-[#b91c1c]">Không đọc được lịch sử phiên bản. Đóng rồi mở lại để thử lại.</p>
+            ) : snapshots === null ? (
+              <p role="status" className="text-slate-600">Đang đọc lịch sử…</p>
+            ) : snapshots.length === 0 ? (
               <p className="text-slate-600">Chưa có bản sao lưu trước đó.</p>
             ) : (
-              snapshots.map((snap) => (
+              snapshots.map((snap) => {
+                const isCurrent = snap.version === (historyApp.installedVersion ?? historyApp.version);
+                return (
                 <div
                   key={snap.savedAt}
                   className="flex items-center justify-between gap-2 rounded-lg border border-[var(--os-line)] p-2"
                 >
                   <div>
-                    <div className="font-medium">v{snap.version}</div>
+                    <div className="flex items-center gap-1.5 font-medium">
+                      <span>v{snap.version}</span>
+                      {isCurrent ? (
+                        <span className="rounded bg-[var(--os-accent)]/10 px-1.5 py-0.5 text-[10px] font-medium text-[var(--os-accent)]">
+                          Hiện tại
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="text-[11px] text-slate-500">
                       {new Date(snap.savedAt).toLocaleString("vi-VN")}
                     </div>
                   </div>
                   <ToolButton
-                    tone="primary"
+                    tone={isCurrent ? "ghost" : "primary"}
+                    disabled={isCurrent}
                     onClick={() => {
                       void rollbackLocalApp(historyApp.id, snap.savedAt, {
                         closeWindows: closeAllAppWindows,
@@ -521,7 +588,8 @@ export function StoreAppView() {
                     <RotateCcw className="size-3" aria-hidden /> Khôi phục
                   </ToolButton>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         </Dialog>

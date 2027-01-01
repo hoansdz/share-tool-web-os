@@ -384,7 +384,7 @@ export const Taskbar = memo(function Taskbar() {
                 "os-win-task-item group relative",
                 isActive && "os-win-task-item-active",
                 count > 0 && !isActive && "os-win-task-item-open",
-                allMinimized && "opacity-75",
+                allMinimized && "opacity-50 grayscale-[35%]",
               )}
               onContextMenu={(event) => openAppMenu(event, appId)}
               onAuxClick={(event) => {

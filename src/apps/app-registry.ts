@@ -13,7 +13,7 @@ import { editorAliases, editorAppId } from "@/lib/editor-links";
 import { listInstalls, recordInstall, type InstallRecord } from "@/lib/install-repository";
 import { osFs } from "@/lib/os-fs";
 import { joinPath } from "@/lib/path";
-import { parseManifest, type ToolManifest } from "@/runtime/contracts/manifest";
+import { parseManifest, permissionsSchema, type ToolManifest } from "@/runtime/contracts/manifest";
 import { setAppAssets } from "@/runtime/shell/app-assets";
 
 export type AppRegistrySource = "system" | "studio-template" | "custom";
@@ -407,8 +407,11 @@ function canonicalPermissions(permissions: unknown): string {
 }
 
 function hasPermissionsChange(localPermissions: unknown, remotePermissions: unknown): boolean {
-  if (!remotePermissions || typeof remotePermissions !== "object") return false;
-  return canonicalPermissions(localPermissions) !== canonicalPermissions(remotePermissions);
+  // A raw manifest leaves defaults out while an installed one has them filled in, so fill in both.
+  const local = permissionsSchema.safeParse(localPermissions ?? {});
+  const remote = permissionsSchema.safeParse(remotePermissions ?? {});
+  if (!local.success || !remote.success) return false;
+  return canonicalPermissions(local.data) !== canonicalPermissions(remote.data);
 }
 
 const UTF8_ENCODER = new TextEncoder();
@@ -623,7 +626,7 @@ export async function detectPublicBundleUpdates(appIds?: string[]): Promise<Publ
       const remoteVersion = String(bundle.manifest?.version ?? manifest.version);
       const versionCmp = compareVersions(remoteVersion, manifest.version);
       const permissionsChanged =
-        versionCmp >= 0 && hasPermissionsChange(localPkg.manifest.permissions, bundle.manifest?.permissions);
+        versionCmp >= 0 && Boolean(bundle.manifest) && hasPermissionsChange(localPkg.manifest.permissions, bundle.manifest?.permissions);
       if (sameVersionStoreRelease && !permissionsChanged) continue;
       // A release may change only the manifest (for example permissions or version).
       if (diff.changed || versionCmp > 0 || permissionsChanged) {

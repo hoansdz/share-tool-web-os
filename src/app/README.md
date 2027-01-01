@@ -7,6 +7,7 @@ Chứa layout gốc, trang chủ, chế độ chia sẻ ứng dụng, PWA manife
 - `layout.tsx`: `<html lang="vi">`, metadata, viewport (`viewportFit: "cover"`), nạp `globals.css`.
 - `page.tsx`: render `<DesktopShell />`, hoặc `<SharedAppShell appId=… />` khi có query `/?shared=<appId>`. Trang là static; mọi trạng thái nằm ở client. `searchParams` là `Promise` (Next 16) nên được `await` trước khi đọc `shared`.
 - `share/[appId]/page.tsx`: route `/share/<appId>` cho chế độ chia sẻ độc lập; `params` là `Promise` và được `await`.
+- `apps/[appId]/source/route.ts`: trả toàn bộ mã nguồn của một app trong `public/apps/` trong một lượt tải, nên manifest không cần liệt kê `modules`. Kèm các tệp trực tiếp trong `schedule/` để engine tạo SDK `Scheduler`; bỏ `schedule/libs/` và `tests/`.
 - `manifest.ts`: web app manifest PWA gồm tên, `display: standalone` và 3 biểu tượng (`/icons/*.png`).
 - `globals.css`: Tailwind v4 (`@import "tailwindcss"`), nạp thêm `design-system.css` và `sandbox-apps.css`, kèm token hình ảnh và class nền tảng của OS:
   - Token nền sáng ở `:root` và `[data-wallpaper]`: `--os-bg`, `--os-surface`, `--os-line`, `--os-text`, `--os-muted`, `--os-accent` (ghi đè bởi Settings), `--os-card-bg`, `--os-surface-strong`, `--os-field-bg`, `--os-traffic-*`; `[data-compact="true"]` thu gọn dock.

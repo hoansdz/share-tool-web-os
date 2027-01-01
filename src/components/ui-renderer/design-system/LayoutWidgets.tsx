@@ -178,7 +178,9 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
     dispatchToolEvent(instanceId, "click", node.id, navId);
   };
 
-  const mobileNavItems = node.navigation.slice(0, 5);
+  const hasMoreMobileNav = node.navigation.length > 5;
+  const mobileNavItems = hasMoreMobileNav ? node.navigation.slice(0, 4) : node.navigation;
+  const overflowActive = hasMoreMobileNav && node.navigation.slice(4).some((item) => item.id === node.selected);
 
   return (
     <div
@@ -312,6 +314,18 @@ export const AdaptiveScaffoldNodeView = memo(function AdaptiveScaffoldNodeView({
               </button>
             );
           })}
+          {hasMoreMobileNav ? (
+            <button
+              type="button"
+              aria-label="Thêm mục điều hướng"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen(true)}
+              className={cn("os-bottom-nav-item", overflowActive && "os-bottom-nav-item-active")}
+            >
+              <Menu className="size-4" aria-hidden />
+              <span className="max-w-full truncate">Thêm</span>
+            </button>
+          ) : null}
         </nav>
       </div>
 

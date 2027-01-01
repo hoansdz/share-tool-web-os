@@ -224,11 +224,8 @@ func handleProject(args []string, cfg Config, stdout, stderr io.Writer) int {
   "entry": "main.atl",
   "description": "Created from WebOS Terminal",
   "icon": "notebook",
-  "multiInstance": true,
   "supportsMobile": true,
-  "permissions": { "ui": true, "notifications": true },
-  "limits": { "maxMemoryBytes": 16777216, "maxOpcodeCount": 2000000, "timeoutMs": 3000 },
-  "ui": { "width": 640, "height": 480, "minWidth": 360, "minHeight": 280 }
+  "permissions": { "notifications": true }
 }
 `, slug, slug, cfg.DisplayUser)
 		mainAtl := fmt.Sprintf(`class App extends Application {

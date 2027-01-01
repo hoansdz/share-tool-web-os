@@ -38,6 +38,7 @@ Chứa các ứng dụng tin cậy chạy trực tiếp trong shell WebOS (khôn
 
 - Kho chỉ hiện dữ liệu có thật: dung lượng đo từ `~/Apps/<id>`, hoặc "Tích hợp" với app hệ thống. Ứng dụng có trong `shellApps` được tính là đã cài kể cả khi thiếu bản ghi cài đặt; trước khi lượt kiểm tra đầu tiên hoàn tất, ứng dụng chưa xác định hiển thị nút bị vô hiệu "Đang kiểm tra…".
 - Cài đặt → **Ứng dụng** có mục **Dịch vụ nền & khởi động cùng** để xem trạng thái bộ điều phối, bật/tắt khởi động cùng, chạy ngay hoặc dừng từng dịch vụ hệ thống và dịch vụ do ứng dụng khai báo.
+- Cài đặt → **Ứng dụng** → **Mở cùng WebOS** chọn app tự mở khi WebOS khởi động; lựa chọn này được ưu tiên hơn `autoStart` trong manifest.
 - Cài đặt hiển thị hồ sơ hiện tại hoặc trạng thái chưa đăng nhập; các nút đồng bộ chỉ hoạt động khi có phiên Supabase. Phiên bản WebOS đọc từ trường `version` trong `package.json`; phiên bản app lấy từ manifest.
 - Cài đặt → **Thông báo**: bật/tắt thông báo cho thiết bị đang dùng, gửi thử, xem và gỡ thiết bị đã bật. Trên iPhone và iPad phải thêm WebOS vào Màn hình chính trước. Lần bật đầu tiên tải khoảng `13 MB` nên màn hình báo "Đang bật…" và chờ tối đa `3` phút.
 - Nút gỡ ở Cài đặt, Kho, trình khởi chạy, desktop và thanh tác vụ đều gọi `requestUninstallApp()` để hỏi xác nhận trước khi xóa mã nguồn và dữ liệu. App Studio dùng hộp xác nhận riêng.

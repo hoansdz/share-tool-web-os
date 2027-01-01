@@ -66,7 +66,12 @@ export function formatLogDateTime(timestamp: number): string {
 }
 
 /** Filter log entries newest first according to level, app, time range, and search query. */
-export function filterLogEntries(entries: readonly LogEntry[], filter: LogFilter, now: number): LogEntry[] {
+export function filterLogEntries(
+  entries: readonly LogEntry[],
+  filter: LogFilter,
+  now: number,
+  resolveAppName?: (appId?: string) => string,
+): LogEntry[] {
   const rangeMs = TIME_RANGE_OPTIONS.find((item) => item.value === filter.range)?.ms ?? 7 * 24 * 60 * 60 * 1000;
   const minTime = now - rangeMs;
   const needle = filter.query.trim().toLowerCase();
@@ -81,7 +86,8 @@ export function filterLogEntries(entries: readonly LogEntry[], filter: LogFilter
       }
       if (entry.lastAt < minTime) return false;
       if (!needle) return true;
-      const haystack = [entry.message, entry.event, entry.where, entry.detail, entry.appId]
+      const appLabel = resolveAppName ? resolveAppName(entry.appId) : "";
+      const haystack = [entry.message, entry.event, entry.where, entry.detail, entry.appId, appLabel]
         .filter(Boolean)
         .join("\n")
         .toLowerCase();

@@ -72,7 +72,7 @@ describe("manifest-intelligence completions", () => {
     expect(iconItems.map((i) => i.label)).toEqual([...APP_ICONS]);
   });
 
-  it("suggests project files for entry, modules[], and tests[]", () => {
+  it("suggests project files for entry and tests[]", () => {
     const projectFiles = [
       "manifest.json",
       "main.atl",
@@ -89,12 +89,6 @@ describe("manifest-intelligence completions", () => {
       (i) => i.label,
     );
     expect(entryLabels).toEqual(["main.atl", "utils/helper.atl", "app.js"]);
-
-    const modulesText = '{\n  "modules": [""]\n}';
-    const moduleLabels = getManifestCompletions(modulesText, modulesText.indexOf('""') + 1, { projectFiles }).map(
-      (i) => i.label,
-    );
-    expect(moduleLabels).toEqual(["main.atl", "utils/helper.atl", "app.js"]);
 
     const testsText = '{\n  "tests": [""]\n}';
     const testLabels = getManifestCompletions(testsText, testsText.indexOf('""') + 1, { projectFiles }).map(
@@ -163,7 +157,6 @@ describe("manifest-intelligence validation", () => {
     const text = JSON.stringify(
       createValidManifest({
         entry: "missing.atl",
-        modules: ["lib/gone.atl"],
         tests: ["tests/missing.json"],
       }),
       null,
@@ -172,7 +165,6 @@ describe("manifest-intelligence validation", () => {
     const diagnostics = validateManifestText(text, ["manifest.json", "main.atl"]);
 
     expect(diagnostics.some((d) => d.code === "MISSING_ENTRY" && d.message.includes("missing.atl"))).toBe(true);
-    expect(diagnostics.some((d) => d.code === "MISSING_MODULE" && d.message.includes("lib/gone.atl"))).toBe(true);
     expect(diagnostics.some((d) => d.code === "MISSING_TEST" && d.message.includes("tests/missing.json"))).toBe(true);
   });
 });

@@ -129,6 +129,11 @@ class ${taskClassName}(
     val progress: Int = 0,
     val message: String = ""
 ) {
+    // \`status\`, \`progress\` and \`message\` are what was known when this handle was made.
+    // This asks the scheduler again and returns the task as JSON.
+    fun getInfo(): String {
+        return __sched_get(${JSON.stringify(entry.name)}, this.name)
+    }
     fun cancel(): Bool {
         return __sched_cancel(${JSON.stringify(entry.name)}, this.name)
     }
@@ -210,10 +215,19 @@ ${dispatchCallbackBlock}
         return this.__run("start", onResult)
     }
     fun startAsync(requestId: String): Void {
+        this.__runAsync(requestId, "start")
+    }
+    fun lastAsync(requestId: String): Void {
+        this.__runAsync(requestId, "last")
+    }
+    fun lastOrStartAsync(requestId: String): Void {
+        this.__runAsync(requestId, "lastOrStart")
+    }
+    fun __runAsync(requestId: String, operation: String): Void {
         __sched_execute_async(
             requestId,
             ${JSON.stringify(entry.name)},
-            "start",
+            operation,
             this.__taskName,
             this.__inputJson,
             this.__triggerJson,

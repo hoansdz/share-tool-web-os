@@ -182,7 +182,7 @@ describe("local-shell", () => {
     await executeLocalCommand("mkdir ~/Apps/broken && mkdir ~/Apps/empty", ctx);
     await executeLocalCommand(`echo '{"id":"broken"}' > ~/Apps/broken/manifest.json`, ctx);
     const { output } = await executeLocalCommand("atl list", ctx);
-    expect(output).toMatch(/^broken .*không dùng được.*permissions/m);
+    expect(output).toMatch(/^broken .*không dùng được.*manifest.*engine/m);
     expect(output).toMatch(/^empty .*thiếu manifest\.json/m);
   });
 

@@ -1,7 +1,7 @@
 import { recordInstall, removeInstall } from "@/lib/install-repository";
 import { osFs } from "@/lib/os-fs";
 import { dirname, joinPath } from "@/lib/path";
-import { parseManifest, type ToolManifest } from "@/runtime/contracts/manifest";
+import { parseManifest, stringifyManifest, type ToolManifest } from "@/runtime/contracts/manifest";
 import type { AssetEntry } from "@/runtime/contracts/ui";
 import { clearAppAssets, setAppAssets } from "@/runtime/shell/app-assets";
 import { useShellStore } from "@/store/shell-store";
@@ -337,7 +337,7 @@ async function writeCustomApp(
   // The manifest goes last and old files are removed only after it, so closing the tab
   // halfway never leaves an app without its manifest or entry file.
   files.set(manifest.entry.replace(/^\/+/, ""), source);
-  files.set("manifest.json", JSON.stringify(manifest, null, 2));
+  files.set("manifest.json", stringifyManifest(manifest));
 
   // The cloud copy of a damaged folder may miss files that are still here: send all of them again.
   const rewriteAll = await isFolderIncomplete(dir);

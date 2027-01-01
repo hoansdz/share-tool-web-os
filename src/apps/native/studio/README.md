@@ -95,7 +95,7 @@ Thanh tiêu đề (`StudioHeader.tsx`) hiển thị hai nút chính khi mở d�
 ### IntelliSense cho `manifest.json`
 
 - `manifest-intelligence.ts` cung cấp `getManifestCompletions(text, cursorOffset, context?)` và `validateManifestText(text, projectFiles?)` dựa trên `toolManifestSchema` và `APP_ICONS`.
-- Gợi ý theo ngữ cảnh JSON (khóa cấp cao, `author`, `permissions`, `permissions.fs`, `permissions.net`, `permissions.cloud`, `limits`, `ui`, `terminal`, `integrity`, `fileAssociations[]`, `intents[]`), giá trị liệt kê (`engine`, `mode`, `icon`, `fileAssociations[].role`), boolean và tệp dự án cho `entry`, `modules[]`, `tests[]` (loại trừ `manifest.json`, ưu tiên `tests/`).
+- Gợi ý theo ngữ cảnh JSON (khóa cấp cao, `author`, `permissions`, `permissions.fs`, `permissions.net`, `permissions.cloud`, `limits`, `ui`, `terminal`, `integrity`, `fileAssociations[]`, `intents[]`), giá trị liệt kê (`engine`, `mode`, `icon`, `fileAssociations[].role`), boolean và tệp dự án cho `entry`, `tests[]` (loại trừ `manifest.json`, ưu tiên `tests/`).
 - `validateManifestText` được gắn vào `app-studio.tsx` khi tab đang mở có tên `manifest.json`, trả chẩn đoán tiếng Việt kèm dòng/cột cho lỗi cú pháp JSON, lỗi cấu trúc/khóa lạ, biểu tượng không hợp lệ và tệp `entry`/`modules[]`/`tests[]` bị thiếu (thay cho chẩn đoán `manifest-invalid`/`entry-missing` chung khi trùng tệp). Popup gợi ý mã hiện nằm ở `StudioEditorTabs.tsx`.
 
 ## Hợp đồng và giới hạn

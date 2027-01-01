@@ -73,12 +73,6 @@ const TOP_LEVEL_KEYS: readonly ManifestKeySpec[] = [
     documentation: "Đường dẫn tệp khởi chạy chính của ứng dụng.",
   },
   {
-    key: "modules",
-    detail: "string[]",
-    snippet: '[]',
-    documentation: "Danh sách các tệp module phụ (.atl) được nạp cùng ứng dụng.",
-  },
-  {
     key: "tests",
     detail: "string[]",
     snippet: '["tests/basic.json"]',
@@ -100,13 +94,19 @@ const TOP_LEVEL_KEYS: readonly ManifestKeySpec[] = [
     key: "multiInstance",
     detail: "boolean",
     snippet: "true",
-    documentation: "Cho phép mở nhiều cửa sổ ứng dụng cùng lúc.",
+    documentation: "Cho phép mở nhiều cửa sổ cùng lúc. Bỏ trống: mở lại sẽ quay về cửa sổ đang mở.",
   },
   {
     key: "keepAlive",
     detail: "boolean",
     snippet: "false",
-    documentation: "Chỉ dành cho Autolang: giữ trạng thái chương trình giữa các sự kiện.",
+    documentation: "Chỉ dành cho Autolang: giữ chương trình chạy giữa các sự kiện, nên biến thường không bị đặt lại. Bỏ trống: mỗi sự kiện chạy lại từ đầu.",
+  },
+  {
+    key: "autoStart",
+    detail: "boolean",
+    snippet: "true",
+    documentation: "Tự mở cửa sổ ứng dụng khi WebOS khởi động trên máy tính. Người dùng có thể đổi trong Cài đặt.",
   },
   {
     key: "supportsMobile",
@@ -134,21 +134,21 @@ const TOP_LEVEL_KEYS: readonly ManifestKeySpec[] = [
   },
   {
     key: "permissions",
-    detail: "object (bắt buộc)",
-    snippet: '{\n  "ui": true,\n  "notifications": false\n}',
-    documentation: "Khai báo quyền hạn mà ứng dụng được phép sử dụng.",
+    detail: "object",
+    snippet: '{\n  "notifications": true\n}',
+    documentation: "Quyền hạn ứng dụng được dùng. Bỏ trống: chỉ hiện giao diện.",
   },
   {
     key: "limits",
-    detail: "object (bắt buộc)",
-    snippet: '{\n  "maxMemoryBytes": 33554432,\n  "maxOpcodeCount": 2000000,\n  "timeoutMs": 4000\n}',
-    documentation: "Giới hạn tài nguyên thực thi gồm bộ nhớ, số lệnh và thời gian chờ.",
+    detail: "object",
+    snippet: '{\n  "maxMemoryBytes": 33554432,\n  "maxOpcodeCount": 5000000,\n  "timeoutMs": 5000\n}',
+    documentation: "Giới hạn bộ nhớ, số lệnh và thời gian chờ. Bỏ trống: 32 MB, 5 triệu lệnh, 5 giây.",
   },
   {
     key: "ui",
-    detail: "object (bắt buộc)",
-    snippet: '{\n  "width": 680,\n  "height": 560,\n  "minWidth": 360,\n  "minHeight": 300\n}',
-    documentation: "Kích thước mặc định và tối thiểu của cửa sổ ứng dụng.",
+    detail: "object",
+    snippet: '{\n  "width": 960,\n  "height": 680,\n  "minWidth": 360,\n  "minHeight": 360\n}',
+    documentation: "Cỡ cửa sổ lần mở đầu tiên. Thường nên bỏ trống: WebOS có cỡ mặc định và nhớ cỡ người dùng đã kéo.",
   },
   {
     key: "integrity",
@@ -410,6 +410,7 @@ const NESTED_KEYS: Record<string, readonly ManifestKeySpec[]> = {
 const BOOLEAN_VALUE_PATHS = new Set([
   "multiInstance",
   "keepAlive",
+  "autoStart",
   "supportsMobile",
   "permissions.ui",
   "permissions.notifications",
@@ -794,7 +795,7 @@ export function getManifestCompletions(
   const projectFiles = (context?.projectFiles ?? []).map(normalizeProjectFile).filter(Boolean);
   const uniqueFiles = [...new Set(projectFiles)];
 
-  if (ctx.pathPattern === "entry" || ctx.pathPattern === "modules[]") {
+  if (ctx.pathPattern === "entry") {
     const candidates = uniqueFiles
       .filter((f) => /\.(atl|js)$/i.test(f))
       .sort((a, b) => {
@@ -1249,26 +1250,6 @@ export function validateManifestText(text: string, projectFiles?: string[]): Pro
           line: loc.line,
           column: loc.column,
           message: `Không tìm thấy tệp khởi chạy "${declaredEntry}" trong dự án.`,
-        });
-      }
-
-      if (Array.isArray(rawObj.modules)) {
-        rawObj.modules.forEach((mod, idx) => {
-          if (typeof mod !== "string") return;
-          const normalized = normalizeProjectFile(mod);
-          if (!fileSet.has(normalized)) {
-            const loc = locatePath(text, locations, ["modules", idx]);
-            diagnostics.push({
-              id: `manifest-missing-module-${idx}`,
-              source: "manifest",
-              code: "MISSING_MODULE",
-              severity: "warn",
-              file: "manifest.json",
-              line: loc.line,
-              column: loc.column,
-              message: `Không tìm thấy tệp module "${normalized}" trong dự án.`,
-            });
-          }
         });
       }
 

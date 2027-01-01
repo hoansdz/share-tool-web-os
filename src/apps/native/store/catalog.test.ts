@@ -3,7 +3,7 @@ import { STORE_APPS } from "./catalog";
 
 describe("App Store catalog", () => {
   it("marks App Studio templates as removable, Autolang-based, and owned by WebOS Admin", () => {
-    for (const appId of ["note", "calculator", "focus-clock"]) {
+    for (const appId of ["calculator", "focus-clock"]) {
       const app = STORE_APPS.find((item) => item.id === appId);
       if (!app) throw new Error(`missing ${appId}`);
       expect(app.builtIn).toBe(false);

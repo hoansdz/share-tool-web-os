@@ -5,53 +5,14 @@
   "author": { "name": "WebOS Admin", "id": "a41439fe-3096-402b-873b-6c577daf454c" },
   "engine": "autolang",
   "entry": "main.atl",
-  "modules": [
-    "shared/models.atl",
-    "lib/learning-seed.atl",
-    "lib/clock.atl",
-    "lib/store.atl",
-    "lib/review.atl",
-    "lib/views.atl",
-    "shared/weekly.atl",
-    "lib/weekly.atl",
-    "lib/weekly-views.atl",
-    "shared/practice.atl",
-    "lib/practice-starter.atl",
-    "lib/practice-core.atl",
-    "lib/practice.atl",
-    "lib/practice-views.atl",
-    "lib/learning-core.atl",
-    "lib/learning.atl",
-    "lib/learning-views.atl",
-    "shared/ideas.atl",
-    "lib/ideas.atl",
-    "lib/ideas-views.atl",
-    "lib/done-marker.atl",
-    "lib/topic-inbox.atl",
-    "lib/week-stats.atl"
-  ],
   "description": "Viết nhật ký mỗi ngày theo số từ tối thiểu, nhận xét, chấm điểm tham khảo và gợi ý viết lại. Mỗi tuần có một bài đọc mới để học từ và viết theo.",
   "icon": "notebook",
-  "multiInstance": false,
   "keepAlive": true,
   "supportsMobile": true,
   "permissions": {
-    "ui": true,
     "notifications": true,
     "cloud": { "read": true, "write": true, "readShared": true },
     "ai": true,
-    "scheduler": true,
-    "net": { "allowedOrigins": [] }
-  },
-  "limits": {
-    "maxMemoryBytes": 33554432,
-    "maxOpcodeCount": 5000000,
-    "timeoutMs": 5000
-  },
-  "ui": {
-    "width": 960,
-    "height": 680,
-    "minWidth": 360,
-    "minHeight": 420
+    "scheduler": true
   }
 }

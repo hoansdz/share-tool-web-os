@@ -5,6 +5,7 @@ import { Rnd } from "react-rnd";
 import { cn } from "@/lib/cn";
 import { useSettingsStore } from "@/store/settings-store";
 import { useShellStore } from "@/store/shell-store";
+import { rememberWindowSize } from "@/runtime/shell/window-size";
 import { WindowChrome } from "./WindowChrome";
 
 function setInteracting(active: boolean): void {
@@ -16,10 +17,14 @@ function setInteracting(active: boolean): void {
   }
 }
 
-function clampDraggedPosition(x: number, y: number, width: number) {
+const TASKBAR_HEIGHT_PX = 44;
+const TITLEBAR_VISIBLE_PX = 40;
+
+function clampDraggedPosition(x: number, y: number, width: number, autoHideTaskbar = false) {
   if (typeof window === "undefined") return { x, y: Math.max(0, y) };
   const vw = window.innerWidth;
-  const maxY = Math.max(0, window.innerHeight - 36);
+  const reserveBottom = (autoHideTaskbar ? 0 : TASKBAR_HEIGHT_PX) + TITLEBAR_VISIBLE_PX;
+  const maxY = Math.max(0, window.innerHeight - reserveBottom);
   return {
     x: Math.max(-width + 120, Math.min(x, vw - 120)),
     y: Math.max(0, Math.min(y, maxY)),
@@ -72,8 +77,16 @@ export const WindowFrame = memo(function WindowFrame({ instanceId }: { instanceI
     useShellStore.getState().focusWindow(instanceId);
   }, [instanceId]);
 
+  const maximized = Boolean(win?.maximized);
+  useEffect(() => {
+    if (!shown || maximized || !win) return;
+    const clamped = clampDraggedPosition(win.rect.x, win.rect.y, win.rect.width, autoHideTaskbar);
+    if (clamped.x !== win.rect.x || clamped.y !== win.rect.y) {
+      useShellStore.getState().setRect(instanceId, { ...win.rect, ...clamped });
+    }
+  }, [shown, maximized, autoHideTaskbar, instanceId, win]);
+
   if (!win || !manifest || !mounted || win.embedded) return null;
-  const maximized = win.maximized;
 
   return (
     <Rnd
@@ -96,19 +109,20 @@ export const WindowFrame = memo(function WindowFrame({ instanceId }: { instanceI
       onDragStart={onInteractionStart}
       onDragStop={(_event, data) => {
         setInteracting(false);
-        const clamped = clampDraggedPosition(data.x, data.y, win.rect.width);
+        const clamped = clampDraggedPosition(data.x, data.y, win.rect.width, autoHideTaskbar);
         useShellStore.getState().setRect(instanceId, { ...win.rect, ...clamped });
       }}
       onResizeStart={onInteractionStart}
       onResizeStop={(_event, _direction, ref, _delta, position) => {
         setInteracting(false);
-        const clamped = clampDraggedPosition(position.x, position.y, ref.offsetWidth);
+        const clamped = clampDraggedPosition(position.x, position.y, ref.offsetWidth, autoHideTaskbar);
         useShellStore.getState().setRect(instanceId, {
           x: clamped.x,
           y: clamped.y,
           width: ref.offsetWidth,
           height: ref.offsetHeight,
         });
+        if (win.kind === "main") rememberWindowSize(win.appId, ref.offsetWidth, ref.offsetHeight);
       }}
     >
       <div ref={contentRef} tabIndex={-1} className="h-full outline-none" onFocusCapture={rememberFocus}>

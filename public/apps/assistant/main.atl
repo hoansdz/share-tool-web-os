@@ -893,7 +893,6 @@ class AssistantApp extends Application {
         val navItems = [
             NavigationItem(id = "today", label = "Hôm nay", icon = Icons.CHECK_CIRCLE),
             NavigationItem(id = "assign", label = "Giao việc", icon = Icons.SPARKLES),
-            NavigationItem(id = "list", label = "Lịch của tôi", icon = Icons.CALENDAR),
             NavigationItem(id = "topics", label = "Chủ đề", icon = Icons.BOOK)
         ]
 

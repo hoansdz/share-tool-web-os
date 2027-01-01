@@ -705,12 +705,6 @@ export const NOTEPAD_STUDIO_TEMPLATE: ProjectTemplate = {
   fsPaths: ["**"],
   multiInstance: true,
   supportsMobile: true,
-  ui: {
-    width: 980,
-    height: 660,
-    minWidth: 520,
-    minHeight: 400,
-  },
   fileAssociations: [
     {
       extensions: ["text/*", "txt", "md", "js", "atl", "json", "html", "css", "sql", "*"],

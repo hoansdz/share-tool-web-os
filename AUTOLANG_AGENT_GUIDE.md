@@ -30,25 +30,26 @@ Các trường chính của một ứng dụng Autolang:
   "entry": "main.atl",
   "description": "Mô tả ngắn gọn",
   "icon": "notebook",
-  "multiInstance": true,
   "supportsMobile": true,
   "permissions": {
     "ui": true,
     "notifications": true,
     "fs": { "read": true, "write": true, "paths": ["Documents/**"] },
     "net": { "allowedOrigins": [] }
-  },
-  "limits": {
-    "maxMemoryBytes": 16777216,
-    "maxOpcodeCount": 2000000,
-    "timeoutMs": 3000
-  },
-  "ui": { "width": 720, "height": 540, "minWidth": 360, "minHeight": 320 }
+  }
 }
 ```
 
 Valid `icon` values: `notebook`, `plug`, `folder`, `editor`, `terminal`, `store`, `settings`, `monitor`, `calculator`, `timer`. Any other value shows `notebook`.
 
+- Chỉ khai báo trường khác mặc định. Các trường bỏ được:
+  - `ui` (kích thước cửa sổ): bỏ hẳn. WebOS mở cửa sổ theo cỡ mặc định và nhớ cỡ người dùng đã kéo trên thiết bị đó.
+  - `modules`: bỏ hẳn. Trình biên dịch tìm module từ các lệnh `@import`; quy tắc duy nhất là mã app không import file trong `schedule/`.
+  - `limits`: chỉ thêm khi app cần nhiều hơn mặc định (`DEFAULT_LIMITS` trong `src/runtime/contracts/manifest.ts`).
+  - `multiInstance: true`: chỉ thêm khi app cần mở nhiều cửa sổ cùng lúc. Mặc định mỗi app một cửa sổ.
+  - `keepAlive: true`: tùy chọn, xem mục 2.2.
+  - `autoStart: true`: mở app cùng WebOS. Người dùng đổi được trong Cài đặt → Ứng dụng → **Mở cùng WebOS**, và lựa chọn đó được ưu tiên. Tối đa 8 app; app dòng lệnh không tự mở.
+  - Manifest cũ còn `ui`, `modules`, `limits` vẫn chạy bình thường.
 - Cho phép thêm `"mode": "cli" | "gui" | "hybrid"` và `"terminal": { "commands": ["ten-lenh"] }` cho ứng dụng dòng lệnh hoặc ứng dụng lai.
 - Có thể khai báo `"fileAssociations": [{ "extensions": ["txt", "md"], "label": "Mở bằng...", "role": "editor" }]` (yêu cầu `permissions.fs.read: true`).
 - Có thể khai báo `"tests": ["tests/smoke.json"]` (tối đa 16 đường dẫn `.json` tương đối, không chứa `..`, không bắt đầu/kết thúc bằng `/`). Mỗi tệp kiểm thử có dạng `{ "name"?: "...", "launchPath"?: "...", "seedFiles"?: { ... }, "steps": [...] }` và phải chứa ít nhất một bước `assert_ui` hoặc `assert_file`. Trường `tests` chỉ dùng khi kiểm duyệt phát hành và được loại bỏ khỏi manifest trong gói phát hành cuối cùng.
@@ -148,25 +149,25 @@ Không khởi tạo các lớp dịch vụ (`@no_constructor`); gọi trực ti�
 | `Os` | `notify(message: String, level: Tone = Tone.INFO, durationMs: Int = 0): Void`, `log(line: String): Void` | Thông báo cần quyền `notifications` |
 | `OsUi` | `render(schemaJson: String)`, `event(): EventInfo`, `clicked(id: String): Bool`, `changed(id: String): Bool`, `rightClicked(id: String): Bool`, `resized(): Bool`, `viewport(): Viewport`, `value(): String` | `viewport()` lưu và trả kích thước khung gần nhất sau lần đo đầu tiên hoặc sự kiện `resize` (kể cả khi đổi cỡ khung xem trước) |
 | `OsWindow` | `setTitle(title, windowId = "")`, `setDirty(dirty: Bool)`, `create(windowId, title = "", kind = "secondary", width = 520, height = 420, alwaysOnTop = false): Bool`, `show(windowId)`, `hide(windowId)`, `close(windowId)`, `focus(windowId)`, `render(windowId, schemaJson)`, `getCurrent(): String`, `getAll(): String[]`, `setSize(windowId, width, height)`, `minimize(windowId)`, `maximize(windowId)`, `restore(windowId)`, `setAlwaysOnTop(windowId, alwaysOnTop: Bool)` | Quản lý cửa sổ chính/phụ trong cùng phiên chạy (giới hạn an toàn theo `instanceId`) và chỉ báo chưa lưu |
-| `OsDialog` | `openFile(requestId = "dialog.open", startDir = "", title = "")`, `saveFile(requestId = "dialog.save", initialPath = "", startDir = "", title = "")`, `selectFolder(requestId = "dialog.folder", startDir = "", title = "")`, `confirm(requestId, title, message, confirmLabel = "Xác nhận", cancelLabel = "Hủy", danger = false)`, `responded(requestId): Bool`, `result(requestId): String`, `confirmed(requestId): Bool` | Hộp thoại hệ thống dùng chung (kiểm tra quyền `fs` / `ui`) |
+| `OsDialog` | `openFile(requestId = "dialog.open", startDir = "", title = "")`, `saveFile(requestId = "dialog.save", initialPath = "", startDir = "", title = "")`, `selectFolder(requestId = "dialog.folder", startDir = "", title = "")`, `confirm(requestId, title, message, confirmLabel = "Xác nhận", cancelLabel = "Hủy", danger = false)`, `responded(requestId): Bool`, `result(requestId): String`, `confirmed(requestId): Bool` | Hộp thoại hệ thống dùng chung (kiểm tra quyền `fs` / `ui`). Kết quả cũng đến ở `fun onDialogResult(id: String, result: String)` |
 | `OsState` | `get(key: String, fallback: String = ""): String`, `getOrNull(key: String): String?`, `has(key: String): Bool`, `keys(): String[]`, `set(key: String, value: String)`, `remove(key: String)`, `clear()` | Lưu trạng thái giao diện, còn nguyên khi mở lại app (`state.json`, tách khỏi `OsData`); phân biệt khóa không tồn tại với chuỗi rỗng |
-| `OsData` | `exists(path: String): Bool`, `readText(path: String): String`, `writeText(path: String, data: String)`, `readJson<T>(path: String, fallback: T): T`, `readJsonList<T>(path: String): Array<T>`, `writeJson(path: String, value: Json)`, `writeJson<T>(path: String, items: Array<T>)`, `remove(path: String): Bool`, `mkdir(path: String): Bool`, `list(dir: String = ""): Array<FsEntry>`, `stat(path: String): FsEntry?`, `usage(): Int`, `clear(): Void` | Kho riêng của ứng dụng, không cần quyền `fs` |
+| `OsData` | `exists(path: String): Bool`, `readText(path: String): String`, `writeText(path: String, data: String)`, `readJson<T>(path: String, fallback: T): T`, `readJsonList<T>(path: String): Array<T>`, `readJsonOrThrow<T>(path: String, fallback: T): T`, `readJsonListOrThrow<T>(path: String): Array<T>`, `writeJson(path: String, value: Json)`, `writeJson<T>(path: String, items: Array<T>)`, `remove(path: String): Bool`, `mkdir(path: String): Bool`, `list(dir: String = ""): Array<FsEntry>`, `stat(path: String): FsEntry?`, `usage(): Int`, `clear(): Void` | Kho riêng của ứng dụng, không cần quyền `fs` |
 | `OsFs` | `exists(path): Bool`, `isFile(path): Bool`, `isDir(path): Bool`, `readText(path): String`, `writeText(path, data)`, `writeAtomic(path, data)`, `remove(path): Bool`, `mkdir(path): Bool`, `list(dir = ""): Array<FsEntry>`, `treeNodes(dir = ""): String[]`, `stat(path): FsEntry?`, `copy(src, dest)`, `move(src, dest)`, `walk(dir = "", maxDepth = 4): Array<FsEntry>`, `open(path, mode): Int`, `read(fd): String`, `write(fd, data)`, `flush(fd)`, `close(fd)` | Cây `~/`, kiểm tra theo `permissions.fs.paths`; tìm kiếm dùng `OsSearch` |
 | `OsSearch` | `findInFiles(query: String, dir: String = "", caseSensitive: Bool = false): Array<GrepHit>`, `findFiles(query: String, dir: String = ""): Array<FsEntry>`, `findPaged(query, dir = "", offset = 0, limit = 50)` | Tìm kiếm tệp và nội dung trong `~/` theo quyền `fs.read` |
 | `OsEditor` | `format(text: String, language: String = "auto"): String`, `highlight(text: String, language: String = "auto"): String`, `detect(pathOrLang: String): String` | Định dạng mã nguồn và tô sáng cú pháp (JSON `{ language, lines }`) |
 | `OsPath` | `join(a, b): String`, `dirname(path): String`, `basename(path): String`, `ext(path): String`, `normalize(path): String`, `relative(from, to): String`, `withoutExtension(path): String`, `changeExtension(path, newExt): String`, `equals(a, b): Bool` | Chuẩn hóa đường dẫn |
 | `OsText` | `stats(text): TextStats`, `countCharacters(text): Int`, `truncate(text, maxChars, suffix = "..."): String`, `findCount(text, query, matchCase = false): Int`, `replaceAll(text, search, replacement, matchCase = false): ReplaceResult`, `lines(text): String[]` | Xử lý văn bản |
 | `OsFormat` | `code(text, language = "auto"): String`, `json(text, pretty = true): String`, `minifyJson(text): String`, `detect(pathOrLang): String`, `currency(amount, code = "VND"): String`, `number(value, decimals = 0): String`, `fileSize(bytes): String`, `percent(value, decimals = 1): String` | Ném ngoại lệ nếu JSON lỗi (dùng `try/catch`) |
-| `OsTime` | `now(): Int`, `iso(): String`, `local(): String`, `addMinutes(base = "", minutes = 0): String`, `addMinutesOrNull(base = "", minutes = 0): String?`, `diffMinutes(target): Int`, `diffMinutesOrNull(target): Int?`, `addDays(base = "", days = 0): String`, `diffDays(target): Int`, `format(ms, pattern = "local"): String`, `isValid(dateStr): Bool` | Giờ địa phương dạng `YYYY-MM-DD HH:mm` |
+| `OsTime` | `now(): Int`, `iso(): String`, `local(): String`, `addMinutes(base = "", minutes = 0): String`, `addMinutesOrNull(base = "", minutes = 0): String?`, `diffMinutes(target): Int`, `diffMinutesOrNull(target): Int?`, `addDays(base = "", days = 0): String`, `addDaysOrNull(base = "", days = 0): String?`, `diffDays(target): Int`, `diffDaysOrNull(target): Int?`, `format(ms, pattern = "local"): String`, `isValid(dateStr): Bool` | Giờ địa phương dạng `YYYY-MM-DD HH:mm` |
 | `OsSchedule` | `set(id, title, atTime, repeatMinutes = 0, message = ""): Bool`, `enqueue(id, title, atTime, repeatMinutes = 0, message = "", action: TaskAction = TaskAction.NOTIFY, targetUrl = "", payloadJson = ""): Bool`, `cancel(id)`, `runNow(id): Bool`, `get(id): String`, `listJson(): String` | Hàng đợi tác vụ Edge Function (`TaskAction.NOTIFY \| WEBHOOK \| TELEGRAM`) và nhắc việc định kỳ |
-| `OsDb` | `put(collection, id, valueJson): String`, `get(collection, id): String`, `exists(collection, id): Bool`, `update(collection, id, patchJson): String`, `remove(collection, id): Bool`, `list(collection, filterJson = ""): String`, `query(collection, filterJson = "", sortBy = "id", sortDir = "asc", offset = 0, limit = 50): String`, `count(collection): Int`, `clear(collection): Int` | Kho JSON riêng theo collection |
+| `OsDb` | `put(collection, id, valueJson): String`, `get(collection, id): String`, `getOrNull(collection, id): String?`, `exists(collection, id): Bool`, `update(collection, id, patchJson): String`, `updateOrNull(collection, id, patchJson): String?`, `remove(collection, id): Bool`, `list(collection, filterJson = ""): String`, `query(collection, filterJson = "", sortBy = "id", sortDir = "asc", offset = 0, limit = 50): String`, `count(collection): Int`, `clear(collection): Int` | Kho JSON riêng theo collection |
 | `OsNet` | `fetch(requestJson): String`, `get(url): String`, `post(url, body = ""): String`, `put(url, body = ""): String`, `patch(url, body = ""): String`, `del(url): String` | Chỉ gọi tới miền trong `permissions.net.allowedOrigins` |
 | `OsEnv` | `profile(): String`, `sdkVersion(): Int`, `locale(): String`, `timezone(): String`, `hasCapability(name: String): Bool` | Hồ sơ môi trường ảo và phiên bản SDK |
 | `OsApp` | `launchFile(): String`, `open(appId: String, filePath: String = "")`, `openWith(filePath: String, appId: String = "")` | Đọc tệp mở kèm, khởi chạy app hoặc mở tệp bằng app phù hợp |
 | `OsAuth` | `userId(): String`, `can(key: String): Bool` | Định danh và quyền từ shell |
 | `OsClipboard` | `get(): String`, `set(text: String)`, `clear(): Void`, `hasText(): Bool` | Bộ nhớ tạm dùng chung giữa các ứng dụng đang mở (tối đa 100.000 ký tự) và đồng bộ best-effort với bộ nhớ tạm hệ thống khi cấp quyền / lấy lại tiêu điểm |
 | `OsTimer` | `setTimeout(id: String, delayMs: Int): Bool`, `setInterval(id: String, intervalMs: Int): Bool`, `cancel(id: String): Void`, `cancelAll(): Void` | Hẹn giờ trong phiên chạy; gọi callback `@override fun onTimer(id: String)`. Nhịp đến khi app bận được gộp lại; timer có callback lỗi bị hủy. Không dùng trong app Terminal |
-| `OsPreferences` | `setString/getString`, `setInt/getInt`, `setBool/getBool`, `has(key): Bool`, `remove(key): Void`, `clear(): Void` | Cấu hình bền vững theo ứng dụng (lưu trong `preferences.json`) |
+| `OsPreferences` | `setString/getString`, `setInt/getInt`, `setBool/getBool`, `has(key): Bool`, `remove(key): Void`, `clear(): Void` | Cấu hình bền vững theo ứng dụng (lưu trong `preferences.json`). Không đọc được tệp thì lệnh ghi ném lỗi thay vì xóa các cài đặt khác; tệp hỏng được chép sang `preferences.json.unreadable` |
 | `OsKeyboard` | `register(id: String, shortcut: String): Void`, `unregister(id: String): Void`, `clear(): Void`, `listJson(): String` | Đăng ký phím tắt cục bộ (tối đa 64 mục); tự động đồng bộ lên cửa sổ đang focus và gọi `@override fun onShortcut(id: String)` (bỏ qua khi đang gõ bộ gõ IME hoặc nhấn phím đơn không kèm `Ctrl`/`Alt`/`Meta` trong ô nhập liệu, trừ `Enter` trong ô một dòng) |
 | `OsTheme` | `isDark(): Bool`, `mode(): String`, `primary(): String`, `background(): String`, `foreground(): String`, `accent(): String` | Đọc chủ đề giao diện (WebOS hiện luôn báo `light`); cập nhật qua `@override fun onThemeChanged()` |
 | `OsScheduler` | `list(script: String = ""): String`, `get(script: String, taskName: String): String`, `cancel(script: String, taskName: String): Bool`, `restart(script: String, taskName: String): Bool`, `delete(script: String, taskName: String): Bool`, `enable(script: String, taskName: String): Bool`, `disable(script: String, taskName: String): Bool`, `getLogs(script: String, taskName: String): String`, `getHistory(script: String, taskName: String): String`, `getOutput(script: String, taskName: String): String` | Quản lý tác vụ trên máy chủ Scheduler (tự nạp). Yêu cầu khai báo `"scheduler": true` trong `permissions` của `manifest.json` |
@@ -265,7 +266,7 @@ Các quy tắc dưới đây đã kiểm chứng trên `autolang-compiler` 0.0.4
 1. **Dữ liệu JSON luôn đi qua lớp `@json`**, không tự ghép chuỗi JSON và không tự viết hàm escape:
    - Đọc: `Json.decodeFromString<T>(raw)`, `Json.decodeArrayFromString<T>(raw)`, hoặc gán `val item: T = json` khi đã có `Json`.
    - Ghi một đối tượng: `val json: Json = item`, rồi `json.toString()`. `Json.encodeToString(item)` báo `Ambiguous Call` với lớp `@json`.
-   - Đọc và ghi tệp JSON trong AppData: `OsData.readJson<T>(path, fallback)` cho một đối tượng, `OsData.readJsonList<T>(path)` cho danh sách, `OsData.writeJson(path, value)` cho cả hai. Thiếu tệp hoặc tệp rỗng trả về fallback/danh sách rỗng. Tệp hỏng được chép sang `<path>.unreadable` rồi mới trả về fallback. Lỗi đọc tệp vẫn được ném ra để app không ghi đè dữ liệu còn tốt.
+   - Đọc và ghi tệp JSON trong AppData: `OsData.readJson<T>(path, fallback)` cho một đối tượng, `OsData.readJsonList<T>(path)` cho danh sách, `OsData.writeJson(path, value)` cho cả hai. Thiếu tệp hoặc tệp rỗng trả về fallback/danh sách rỗng. Tệp hỏng được chép sang `<path>.unreadable` rồi mới trả về fallback. Lỗi đọc tệp vẫn được ném ra để app không ghi đè dữ liệu còn tốt. Khi app phải báo cho người dùng biết tệp hỏng, dùng `readJsonOrThrow` / `readJsonListOrThrow`: thiếu tệp vẫn trả fallback, tệp hỏng thì ném lỗi.
    - Ghi một mảng: `val payload: String = Json.encodeToString(items)`, gán vào biến trước khi truyền cho hàm có overload như `OsData.writeText`.
    - Truyền thẳng đối tượng `@json` vào tham số kiểu `Json` được.
    - Mọi trường phải là `Int`, `Float`, `Bool`, `String`, `Json`, lớp `@json` khác, hoặc dạng nullable, `Array`, `Map<String, T>`, `Set` của các kiểu đó. Lớp generic không dùng được `@json`.
@@ -273,7 +274,7 @@ Các quy tắc dưới đây đã kiểm chứng trên `autolang-compiler` 0.0.4
    - Thiếu trường `T?` thì nhận `null`. Thiếu trường không nullable thì ném lỗi nêu tên trường và lớp. Trường lạ bị bỏ qua.
    - Giá trị mặc định trong constructor **không** được áp dụng khi giải mã. Khi thêm trường mới vào dữ liệu đã lưu, khai báo `T?` rồi thay `null` ở nơi đọc.
 3. **Dùng đối tượng giải mã trực tiếp**: `for (x in items)`, truyền `item.title` vào hàm hoặc widget và giữ đối tượng qua nhiều lượt render đều an toàn. Không sao chép từng trường bằng `+ ""`.
-4. **`OsDb` bọc dữ liệu trong `value`**: `get` trả `{ id, value, createdAt, updatedAt }`, `list` trả mảng các bản ghi đó, `query` trả `{ items, total, offset, limit, hasMore }`. Khai báo lớp bọc, ví dụ `@json class NoteRecord(val id: String, val value: Note)`, rồi đọc `record.value`. Mỗi bộ sưu tập tối đa 2000 bản ghi; app ghi liên tục phải tự xóa bản ghi cũ.
+4. **`OsDb` bọc dữ liệu trong `value`**: `get` trả `{ id, value, createdAt, updatedAt }`, `list` trả mảng các bản ghi đó, `query` trả `{ items, total, offset, limit, hasMore }`. Khai báo lớp bọc, ví dụ `@json class NoteRecord(val id: String, val value: Note)`, rồi đọc `record.value`. Mỗi bộ sưu tập tối đa 2000 bản ghi; app ghi liên tục phải tự xóa bản ghi cũ. `sortBy` nhận `id`, `createdAt`, `updatedAt` hoặc tên trường trong `value`; bản ghi thiếu trường xếp cuối. `update` chỉ gộp vào giá trị là đối tượng, giá trị khác ném lỗi và cần `put`. Tệp bộ sưu tập bị hỏng được chép sang `db/<collection>.json.unreadable` trước lần ghi kế tiếp.
 5. **Thao tác ký tự bằng `Char`, không so sánh `String > String`**:
    - Dùng `s[i]` trả về `Char`, so sánh với `'0'`, `'9'`, `'#'`, `' '` hoặc chuyển số bằng `(ch - '0')`.
    - Không so sánh bất đẳng thức `>` / `<` giữa hai `String`.
@@ -469,7 +470,9 @@ Dự án Autolang có thể khai báo thêm thư mục `schedule/` cho các tác
 - Target **client** có dịch vụ tĩnh `OsScheduler` (`list`, `get`, `cancel`, `restart`, `delete`, `enable`, `disable`, `getLogs`, `getHistory`, `getOutput`), `ScheduleTrigger` và API tự sinh theo **Builder Pattern** (yêu cầu `"scheduler": true` trong `permissions` của `manifest.json`, thiếu quyền sẽ ném `PERMISSION_DENIED`):
   - `Scheduler.<ten>(..., taskName: String = "none")` chỉ khởi tạo builder, **không** thực thi ngay.
   - Chuỗi cấu hình: `.every(seconds)`, `.cron(expression, timezone)`, `.delay(seconds)`, `.at(isoTime)`, `.autoDelete(bool)`, `.maxAge(seconds)`.
-  - Thực thi kèm callback lambda tùy chọn: `.start { result -> ... }`, `.last { result -> ... }`, `.lastOrStart { result -> ... }`.
+  - Thực thi kèm callback lambda tùy chọn: `.start { result -> ... }`, `.last { result -> ... }`, `.lastOrStart { result -> ... }`. Callback chỉ tra kết quả một lần ngay lúc gọi: nếu tác vụ chưa xong thì callback không chạy và không được gọi lại sau.
+  - App có giao diện dùng `.startAsync(id)`, `.lastAsync(id)`, `.lastOrStartAsync(id)`; tên tác vụ đến ở `onAsyncResult`. Sau đó đọc `Scheduler.get<Lịch>(taskName)` để lấy kết quả.
+  - `status`, `progress`, `message` của tác vụ là giá trị lúc lấy về. Gọi `getInfo()` để hỏi lại máy chủ (trả JSON).
   - Khi bỏ qua `taskName` hoặc truyền `"none"`, Go Server tự cấp tên `none1`, `none2`, ... và mặc định `autoDelete = true`. Tác vụ định kỳ không tự xóa sau mỗi lượt chạy.
   - `Scheduler.get<Ten>(taskName)` dùng để khôi phục tay cầm tác vụ hiện có.
   - Callback chỉ được gọi nếu đã có kết quả ngay lúc đó. Tác vụ vừa đưa vào hàng đợi thường chưa xong: `getOutput()` trả `null`, nên hãy đọc lại ở lần làm mới sau.

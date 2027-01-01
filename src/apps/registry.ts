@@ -152,8 +152,8 @@ const DESCRIPTORS: readonly AppDescriptor[] = [
     id: "schedules",
     icon: "timer",
     accent: "blue",
-    label: "Lịch chạy",
-    description: "Xem và điều khiển mọi lịch tự động",
+    label: "Lịch & Tự động hóa",
+    description: "Trung tâm quản lý lịch hệ thống và tự động hóa",
     kind: "native",
     multiInstance: false,
     supportsMobile: true,
@@ -247,15 +247,17 @@ export async function loadApp(
   if (custom) return custom;
 
   const manifest = await loadPublicManifest(appId);
-  const source = await fetchText(`/apps/${appId}/${manifest.entry}`, appId);
-  if (manifest.engine === "autolang" && manifest.modules?.length) {
-    const entries = await Promise.all(manifest.modules.map(async path => {
-      const text = await fetchText(`/apps/${appId}/${path}`, path);
-      return [path, text] as const;
-    }));
-    return { manifest, source, modules: Object.fromEntries(entries) };
-  }
-  return { manifest, source };
+  return loadPublicSource(manifest, manifest.entry);
+}
+
+/** Every client file of the app comes in one request, so a manifest never has to list them. */
+async function loadPublicSource(manifest: ToolManifest, entry: string) {
+  const raw = await fetchText(`/apps/${manifest.id}/source`, manifest.id);
+  const files = (JSON.parse(raw) as { files?: Record<string, string> }).files ?? {};
+  const source = Object.hasOwn(files, entry) ? files[entry] : undefined;
+  if (typeof source !== "string") throw new Error(`Không tìm thấy tệp "${entry}" trong ứng dụng ${manifest.id}`);
+  const modules = Object.fromEntries(Object.entries(files).filter(([path]) => path !== entry));
+  return Object.keys(modules).length > 0 ? { manifest, source, modules } : { manifest, source };
 }
 
 /** Loads the entry source and modules for a declared background service of a sandbox app. */
@@ -272,14 +274,5 @@ export async function loadBackgroundService(
     return { manifest: custom.manifest, source, modules: custom.modules };
   }
 
-  const manifest = await loadPublicManifest(appId);
-  const source = await fetchText(`/apps/${appId}/${entry}`, `${appId}/${entry}`);
-  if (manifest.engine === "autolang" && manifest.modules?.length) {
-    const entries = await Promise.all(manifest.modules.map(async (path) => {
-      const text = await fetchText(`/apps/${appId}/${path}`, path);
-      return [path, text] as const;
-    }));
-    return { manifest, source, modules: Object.fromEntries(entries) };
-  }
-  return { manifest, source };
+  return loadPublicSource(await loadPublicManifest(appId), entry);
 }

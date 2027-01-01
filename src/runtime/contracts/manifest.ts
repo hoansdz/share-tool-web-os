@@ -17,10 +17,15 @@ export const limitsSchema = z
   })
   .strict();
 
+/** Used when a manifest leaves `limits` out. */
+export const DEFAULT_LIMITS = { maxMemoryBytes: 33_554_432, maxOpcodeCount: 5_000_000, timeoutMs: 5_000 } as const;
+/** Used when a manifest leaves `ui` out. The shell remembers the size the user picks afterwards. */
+export const DEFAULT_WINDOW = { width: 960, height: 680, minWidth: 360, minHeight: 360 } as const;
+
 export const permissionsSchema = z
   .object({
-    ui: z.boolean(),
-    notifications: z.boolean(),
+    ui: z.boolean().default(true),
+    notifications: z.boolean().default(false),
     fs: z
       .object({
         read: z.boolean(),
@@ -137,6 +142,7 @@ export const toolManifestSchema = z
       commands: z.array(z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/)).min(1).max(16)
         .refine((names) => new Set(names).size === names.length, "duplicate terminal command"),
     }).strict().optional(),
+    /** @deprecated Ignored: every source file of the project outside `schedule/` is loaded. Accepted for old packages. */
     modules: z
       .array(manifestRelativePath(z.string().max(256).regex(/^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.atl$/)))
       .max(39)
@@ -148,7 +154,10 @@ export const toolManifestSchema = z
     entry: manifestRelativePath(z.string().min(1).max(256)).optional(),
     description: z.string().max(280).optional(),
     icon: z.string().max(32).optional(),
+    /** Allow several windows of this app; left out = reopening focuses the window that is already open. */
     multiInstance: z.boolean().optional(),
+    /** Open the app's window when WebOS starts (desktop only). The user can override it in Settings. */
+    autoStart: z.boolean().optional(),
     /** Autolang windows only: keep the program between events and call its callbacks directly. */
     keepAlive: z.boolean().optional(),
     /** Khai báo ứng dụng có hỗ trợ giao diện điện thoại hay không; thiếu/false = không hỗ trợ. */
@@ -156,9 +165,9 @@ export const toolManifestSchema = z
     fileAssociations: z.array(fileAssociationSchema).max(16).optional(),
     intents: z.array(manifestIntentSchema).max(8).optional(),
     backgroundServices: z.array(backgroundServiceSchema).max(8).optional(),
-    permissions: permissionsSchema,
-    limits: limitsSchema,
-    ui: windowDefaultsSchema,
+    permissions: permissionsSchema.default(() => ({ ui: true, notifications: false })),
+    limits: limitsSchema.default(() => ({ ...DEFAULT_LIMITS })),
+    ui: windowDefaultsSchema.default(() => ({ ...DEFAULT_WINDOW })),
     integrity: z
       .object({ sha256: z.string().regex(/^[a-f0-9]{64}$/) })
       .strict()
@@ -251,4 +260,32 @@ export function parseManifest(raw: unknown, label = "manifest"): ToolManifest {
     throw new Error(`${label} is invalid: ${result.error.issues.map((i) => `${i.path.join(".") || "root"}: ${i.message}`).join("; ")}`);
   }
   return result.data;
+}
+
+function sameValues(value: Record<string, unknown>, defaults: Record<string, unknown>): boolean {
+  return Object.keys(defaults).every((key) => value[key] === defaults[key]);
+}
+
+/** The manifest as it belongs in `manifest.json`: without deprecated fields and values that equal the default. */
+export function compactManifest(manifest: ToolManifest): Record<string, unknown> {
+  const { modules: _modules, permissions, limits, ui, ...rest } = manifest;
+  void _modules;
+  const { ui: uiPermission, notifications, ...otherPermissions } = permissions;
+  const compact: Record<string, unknown> = { ...rest };
+  for (const key of ["multiInstance", "keepAlive", "autoStart"]) {
+    if (!compact[key]) delete compact[key];
+  }
+  const compactPermissions = {
+    ...(uiPermission ? {} : { ui: false }),
+    ...(notifications ? { notifications: true } : {}),
+    ...otherPermissions,
+  };
+  if (Object.keys(compactPermissions).length > 0) compact.permissions = compactPermissions;
+  if (!sameValues(limits, DEFAULT_LIMITS)) compact.limits = limits;
+  if (!sameValues(ui, DEFAULT_WINDOW)) compact.ui = ui;
+  return compact;
+}
+
+export function stringifyManifest(manifest: ToolManifest): string {
+  return JSON.stringify(compactManifest(manifest), null, 2);
 }

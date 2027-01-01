@@ -4,7 +4,7 @@ import { listInstalls } from "@/lib/install-repository";
 import { osFs } from "@/lib/os-fs";
 import { extension, joinPath } from "@/lib/path";
 import { getAutolangModule } from "@/runtime/worker/engine/autolang/framework/registry";
-import { parseManifest, type ToolManifest } from "@/runtime/contracts/manifest";
+import { DEFAULT_LIMITS, DEFAULT_WINDOW, parseManifest, type ToolManifest } from "@/runtime/contracts/manifest";
 import { NOTE_STUDIO_TEMPLATE } from "./note-template";
 import { NOTEPAD_STUDIO_TEMPLATE } from "./notepad-template";
 
@@ -77,7 +77,7 @@ export function buildProjectManifest(options: {
     entry: options.entry ?? (options.engine === "quickjs" ? "main.js" : "main.atl"),
     description: options.description ?? "Ứng dụng xây dựng trong WebOS App Studio",
     icon: options.engine === "quickjs" ? "monitor" : "notebook",
-    multiInstance: options.multiInstance ?? true,
+    ...(options.multiInstance ? { multiInstance: true } : {}),
     supportsMobile: options.supportsMobile ?? true,
     ...(options.mode ? { mode: options.mode } : {}),
     ...(options.terminal ? { terminal: options.terminal } : {}),
@@ -98,17 +98,8 @@ export function buildProjectManifest(options: {
             : ["https://api.demo.local"],
       },
     },
-    limits: {
-      maxMemoryBytes: 33_554_432,
-      maxOpcodeCount: 2_000_000,
-      timeoutMs: 4_000,
-    },
-    ui: options.ui ?? {
-      width: 680,
-      height: 560,
-      minWidth: 360,
-      minHeight: 300,
-    },
+    limits: { ...DEFAULT_LIMITS },
+    ui: options.ui ?? { ...DEFAULT_WINDOW },
   };
 }
 
@@ -120,7 +111,6 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplate[] = [
     entry: "main.atl",
     description: "Khung tối thiểu gồm một tiêu đề và một nút. Bắt đầu xây dựng từ đây.",
     fsPaths: [],
-    multiInstance: true,
     files: {
       "main.atl": `// Ứng dụng trống — khung tối thiểu, sửa onBuild() để xây dựng giao diện
 class BlankApp extends Application {
@@ -170,14 +160,7 @@ class BlankApp extends Application {
     entry: "main.atl",
     description: "Tính cơ bản, khoa học, đổi đơn vị, hệ đếm cho lập trình viên, có bộ nhớ và lịch sử phép tính",
     fsPaths: [],
-    multiInstance: true,
     supportsMobile: true,
-    ui: {
-      width: 600,
-      height: 780,
-      minWidth: 360,
-      minHeight: 460,
-    },
     files: {
       "main.atl": `// Máy tính — Cơ bản, Khoa học, Chuyển đổi đơn vị, Lập trình viên, Bộ nhớ MC/MR/M+/M-, OsKeyboard, OsClipboard, OsPreferences & OsDb
 @import("std/json")
@@ -1546,7 +1529,6 @@ class CalculatorApp extends Application {
     entry: "main.atl",
     description: "Đọc và phân tích nhanh tài liệu Markdown trong thư mục Tài liệu",
     fsPaths: ["**"],
-    multiInstance: true,
     supportsMobile: true,
     fileAssociations: [
       {
@@ -1555,12 +1537,6 @@ class CalculatorApp extends Application {
         role: "viewer",
       },
     ],
-    ui: {
-      width: 620,
-      height: 560,
-      minWidth: 380,
-      minHeight: 360,
-    },
     files: {
       "main.atl": `// Đọc Markdown — phân tích tài liệu trong ~/Documents bằng Autolang chuẩn hóa
 @import("os/fs")
@@ -1699,14 +1675,7 @@ class MarkdownPreviewApp extends Application {
     entry: "main.atl",
     description: "Đếm giờ tập trung và nghỉ ngơi, giữ phiên khi mở lại, thống kê theo ngày, tuần, tháng",
     fsPaths: ["Documents/**"],
-    multiInstance: true,
     supportsMobile: true,
-    ui: {
-      width: 600,
-      height: 780,
-      minWidth: 360,
-      minHeight: 420,
-    },
     files: {
       "main.atl": `// Đồng hồ tập trung — OsTimer, OsPreferences, OsDb, khôi phục phiên và thống kê ngày/tuần/tháng
 @import("std/json")
@@ -2650,7 +2619,6 @@ class FocusClockApp extends Application {
     entry: "main.js",
     description: "Ứng dụng JS chuẩn dùng class App extends Application và tách mô-đun trong lib/",
     fsPaths: ["Documents/**"],
-    multiInstance: true,
     files: {
       "main.js": `// Điểm khởi chạy mặc định — hệ điều hành tự khởi tạo và gắn sự kiện trực tiếp lên widget
 const storage = require("./lib/storage");
@@ -2739,7 +2707,6 @@ exports.saveItems = function (items) {
     entry: "main.atl",
     description: "Dự án Autolang dùng class App extends Application, @import(...) và tự khởi chạy App()",
     fsPaths: ["Documents/**"],
-    multiInstance: true,
     files: {
       "main.atl": `// Điểm khởi chạy chuẩn — gắn trực tiếp onChange / onClick lên từng widget
 @import("lib/storage")
@@ -2807,7 +2774,6 @@ fun saveNoteText(path: String, text: String) {
     entry: "main.js",
     description: "Ứng dụng hỗ trợ Mở bằng... cho .txt / .md / .json kèm đọc tệp ở lib/reader.js",
     fsPaths: ["**"],
-    multiInstance: true,
     fileAssociations: [
       {
         extensions: ["txt", "md", "json"],
@@ -2877,7 +2843,6 @@ class FileViewerApp extends Application {
     entry: "main.js",
     description: "Kiểm tra gọi mạng ảo và thông tin môi trường bằng os.net / os.env",
     fsPaths: ["**"],
-    multiInstance: true,
     files: {
       "main.js": `class ApiViewerApp extends Application {
   onCreate() {

@@ -47,12 +47,18 @@ export function SystemDialogHost() {
 
   if (!active) return <IntentChooserDialog />;
 
+  // `change` reaches handlers bound to the request id; `dialogresult` reaches `onDialogResult`.
+  const answer = (value: string) => {
+    dispatchToolEvent(active.instanceId, "change", active.requestId, value);
+    dispatchToolEvent(active.instanceId, "dialogresult", active.requestId, value);
+  };
+
   if (active.mode === "confirm") {
     const closeConfirm = (accepted: boolean) => {
       dismiss(active.instanceId, active.requestId);
       const val = accepted ? "1" : "0";
       if (active.onResolve) active.onResolve(val);
-      else dispatchToolEvent(active.instanceId, "change", active.requestId, val);
+      else answer(val);
     };
     return (
       <div className="fixed inset-0 z-[9800]">
@@ -76,7 +82,7 @@ export function SystemDialogHost() {
 
   const closePicker = () => {
     dismiss(active.instanceId, active.requestId);
-    dispatchToolEvent(active.instanceId, "change", active.requestId, "");
+    answer("");
   };
 
   return (
@@ -93,7 +99,7 @@ export function SystemDialogHost() {
           if (!allowed(path, false)) return false;
           const rel = toHomeRelative(path);
           dismiss(active.instanceId, active.requestId);
-          dispatchToolEvent(active.instanceId, "change", active.requestId, rel);
+          answer(rel);
           return true;
         }}
       />

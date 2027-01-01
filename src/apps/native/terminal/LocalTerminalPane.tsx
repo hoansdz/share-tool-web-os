@@ -20,6 +20,30 @@ export interface LocalTerminalPaneProps {
   onOpenCloud(command?: string): void;
 }
 
+const CMD_HISTORY_STORAGE_KEY = "webos.terminal.history";
+
+function readCmdHistory(): string[] {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(CMD_HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is string => typeof item === "string").slice(-200);
+  } catch {
+    return [];
+  }
+}
+
+function saveCmdHistory(history: string[]): void {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(CMD_HISTORY_STORAGE_KEY, JSON.stringify(history.slice(-200)));
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
 export function LocalTerminalPane({
   initialDir,
   fontSize = 13,
@@ -37,7 +61,7 @@ export function LocalTerminalPane({
     },
   ]);
   const [draft, setDraft] = useState("");
-  const [cmdHistory, setCmdHistory] = useState<string[]>([]);
+  const [cmdHistory, setCmdHistory] = useState<string[]>(readCmdHistory);
   const [historyIdx, setHistoryIdx] = useState(-1);
   const [running, setRunning] = useState(false);
 
@@ -65,7 +89,11 @@ export function LocalTerminalPane({
       setHistoryIdx(-1);
 
       if (trimmed) {
-        setCmdHistory((prev) => [...prev.slice(-199), trimmed]);
+        setCmdHistory((prev) => {
+          const next = [...prev.slice(-199), trimmed];
+          saveCmdHistory(next);
+          return next;
+        });
       }
 
       const id = nextIdRef.current++;

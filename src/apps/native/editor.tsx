@@ -247,6 +247,15 @@ function StandardEditorApp({ instanceId, launchPath }: NativeAppProps) {
     commitTabs(list => list.map((tab,i) => i === active ? { ...tab, ...patch } : tab));
   };
   const changeView = (mode: Tab["view"]) => {
+    if (mode === "formatted" && current && language === "json") {
+      try {
+        JSON.parse(current.text);
+        setError(null);
+      } catch (cause) {
+        setError(`Lỗi cú pháp JSON: ${cause instanceof Error ? cause.message : String(cause)}`);
+        return;
+      }
+    }
     if (mode === "formatted") setFindOpen(false);
     updateTab({ view: mode });
   };
@@ -298,10 +307,10 @@ function StandardEditorApp({ instanceId, launchPath }: NativeAppProps) {
     useShellStore.getState().setWindowMeta(instanceId, { title: label });
   }, [current?.path, instanceId]);
 
-  const hasUnsaved = tabs.some((tab) => tab.text !== tab.saved);
+  const currentDirty = Boolean(current && current.text !== current.saved);
   useEffect(() => {
-    useShellStore.getState().setWindowMeta(instanceId, { dirty: hasUnsaved });
-  }, [hasUnsaved, instanceId]);
+    useShellStore.getState().setWindowMeta(instanceId, { dirty: currentDirty });
+  }, [currentDirty, instanceId]);
 
   useEffect(() => {
     // Saves, moves, deletes and cloud pulls can all change a file under an open tab.
@@ -638,6 +647,12 @@ function StandardEditorApp({ instanceId, launchPath }: NativeAppProps) {
             onChange={(event) => setFind(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter") findNext(event.shiftKey ? -1 : 1);
+              else if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                setFindOpen(false);
+                textareaRef.current?.focus();
+              }
             }}
             placeholder="Tìm..."
             aria-label="Tìm kiếm"
@@ -646,6 +661,14 @@ function StandardEditorApp({ instanceId, launchPath }: NativeAppProps) {
           <input
             value={replace}
             onChange={(event) => setReplace(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                setFindOpen(false);
+                textareaRef.current?.focus();
+              }
+            }}
             placeholder="Thay bằng..."
             aria-label="Thay bằng"
             className="os-field min-w-0 flex-1 basis-32 rounded-md px-2 py-1 font-mono"
@@ -670,13 +693,13 @@ function StandardEditorApp({ instanceId, launchPath }: NativeAppProps) {
       ) : null}
 
       {error ? (
-        <div className="shrink-0 border-b border-[#dc2626]/20 bg-[#fef2f2] px-3 py-1.5 text-[11px] text-[#b91c1c]" role="alert">
+        <div className="shrink-0 border-b border-[#dc2626]/20 bg-[#fef2f2] px-3 py-1.5 text-[13px] text-[#b91c1c]" role="alert">
           {error}
         </div>
       ) : null}
 
       {askClose && closingTab ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900" role="alert">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-300 bg-amber-50 px-3 py-1.5 text-[13px] text-amber-900" role="alert">
           <span className="min-w-0 flex-1 basis-48">
             <b>{basename(closingTab.path)}</b> còn thay đổi chưa lưu
             {closingTab.disk === "changed"
@@ -693,7 +716,24 @@ function StandardEditorApp({ instanceId, launchPath }: NativeAppProps) {
             >
               {closingTab.disk === "changed" ? "Ghi đè và đóng" : "Tạo lại và đóng"}
             </ToolButton>
-          ) : null}
+          ) : (
+            <ToolButton
+              tone="primary"
+              disabled={!canWrite}
+              onClick={() => {
+                const idx = tabsRef.current.findIndex((tab) => tab.path === closingTab.path);
+                if (idx < 0) return;
+                if (closingTab.fresh) {
+                  selectTab(idx);
+                  setSaveAsDialog(true);
+                  return;
+                }
+                closeTab(idx, true);
+              }}
+            >
+              Lưu và đóng
+            </ToolButton>
+          )}
           <ToolButton
             disabled={!canWrite}
             onClick={() => {
@@ -709,7 +749,7 @@ function StandardEditorApp({ instanceId, launchPath }: NativeAppProps) {
       ) : null}
 
       {current?.disk && !(askClose && closingTab === current) ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900" role="status">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-300 bg-amber-50 px-3 py-1.5 text-[13px] text-amber-900" role="status">
           <span className="min-w-0 flex-1">
             {current.disk === "removed"
               ? "Tệp này đã bị xoá hoặc đổi tên. Bấm Lưu để tạo lại ở vị trí cũ."

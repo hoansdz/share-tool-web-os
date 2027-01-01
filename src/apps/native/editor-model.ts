@@ -41,10 +41,11 @@ export function followMove(tabs: EditorTab[], from: string, to: string): EditorT
   return changed ? next : tabs;
 }
 
-/** What closing a tab should do: a draft that cannot simply be saved needs an answer first. */
-export function closeAction(tab: EditorTab, canWrite: boolean): "close" | "save" | "ask" {
+/** What closing a tab should do: ask before saving or discarding any unsaved changes. */
+export function closeAction(tab: EditorTab, _canWrite: boolean): "close" | "save" | "ask" {
+  void _canWrite;
   if (tab.text === tab.saved) return "close";
-  return !canWrite || tab.disk ? "ask" : "save";
+  return "ask";
 }
 
 /** Tab to focus after closing `closed`: stay on the same tab when possible. */

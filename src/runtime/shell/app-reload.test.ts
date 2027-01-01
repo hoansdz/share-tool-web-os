@@ -40,7 +40,7 @@ it("reloads an unchanged-version public entry, preserving the window and discard
   vi.stubGlobal("Worker", TestWorker);
   let source = "old";
   vi.stubGlobal("fetch", async (url: string) =>
-    new Response(url.endsWith("manifest.json") ? JSON.stringify(manifest) : source));
+    Response.json(url.endsWith("manifest.json") ? manifest : { files: { [manifest.entry]: source } }));
   await openApp(id);
   const key = useShellStore.getState().activeId!;
   const win = useShellStore.getState().windows[key];

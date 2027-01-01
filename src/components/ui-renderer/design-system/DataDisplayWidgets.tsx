@@ -121,7 +121,11 @@ export const DataGridNodeView = memo(function DataGridNodeView({
           <thead>
             <tr>
               {node.columns.map((col, idx) => (
-                <th key={col.key} style={col.width ? { width: col.width } : undefined}>
+                <th
+                  key={col.key}
+                  style={col.width ? { width: col.width } : undefined}
+                  aria-sort={sortCol === idx ? (sortDir === "asc" ? "ascending" : "descending") : undefined}
+                >
                   {node.sortable !== false && col.sortable !== false ? (
                     <button
                       type="button"
@@ -149,6 +153,23 @@ export const DataGridNodeView = memo(function DataGridNodeView({
               <tr
                 key={row.originalIndex}
                 onClick={() => dispatchToolEvent(instanceId, "click", node.id, String(row.originalIndex))}
+                tabIndex={0}
+                onKeyDown={(event) => {
+                  // Keys typed inside an editable cell belong to that cell.
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    dispatchToolEvent(instanceId, "click", node.id, String(row.originalIndex));
+                  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                    const next = event.key === "ArrowDown"
+                      ? event.currentTarget.nextElementSibling
+                      : event.currentTarget.previousElementSibling;
+                    if (next instanceof HTMLElement) {
+                      event.preventDefault();
+                      next.focus();
+                    }
+                  }
+                }}
                 onContextMenu={
                   node.contextMenu?.length
                     ? (event) => onOpenMenu(event, node.contextMenu!, String(row.originalIndex))
@@ -160,7 +181,7 @@ export const DataGridNodeView = memo(function DataGridNodeView({
                         }
                       : undefined
                 }
-                className="cursor-pointer hover:bg-[var(--os-theme-secondary)]"
+                className="cursor-pointer hover:bg-[var(--os-theme-secondary)] focus-visible:bg-[var(--os-theme-secondary)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--os-theme-primary)]"
               >
                 {node.columns.map((col, ci) => {
                   const val = row.cells[ci] ?? "";

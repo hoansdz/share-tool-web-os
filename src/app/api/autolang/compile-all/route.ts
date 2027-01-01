@@ -9,7 +9,7 @@ import { AUTOLANG_DOC_SECTIONS } from "@/apps/native/studio/autolang-docs";
 import { buildProjectManifest, PROJECT_TEMPLATES } from "@/apps/native/studio/templates";
 import { buildTerminalAutolangApp } from "@/apps/native/terminal/examples";
 import { HELLO_SAMPLE_ATL } from "@/lib/os-fs";
-import { parseManifest } from "@/runtime/contracts/manifest";
+import { parseManifest, stringifyManifest } from "@/runtime/contracts/manifest";
 import { sortAutolangModules } from "@/runtime/worker/engine/autolang/AutolangEngineAdapter";
 import { createClient } from "@/utils/supabase/server";
 
@@ -135,7 +135,7 @@ function collectBuiltInAutolangApps(): AutolangTarget[] {
       source: "studio",
       entryFile: manifest.entry,
       files: {
-        "manifest.json": JSON.stringify(manifest, null, 2),
+        "manifest.json": stringifyManifest(manifest),
         ...tpl.files,
       },
     });

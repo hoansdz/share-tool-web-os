@@ -476,6 +476,13 @@ fun buildTodayView(
     return Column(topNodes, gap = 12)
 }
 
+fun formatMonthLabel(monthKey: String): String {
+    if (monthKey.length() >= 7 && monthKey.substring(4, 5) == "-") {
+        return "Tháng " + monthKey.substring(5, 7) + "/" + monthKey.substring(0, 4)
+    }
+    return "Tháng " + monthKey
+}
+
 fun buildCalendarView(
     today: String,
     calendarMonth: String,
@@ -579,13 +586,13 @@ fun buildCalendarView(
 
     if (indexLoading && indexItems.size() == 0) {
         nodes.add(Card(
-            title = "Tháng " + calendarMonth,
+            title = formatMonthLabel(calendarMonth),
             subtitle = "Đang tải chỉ mục lịch...",
             children = [Skeleton(variant = "text", lines = 5)]
         ))
     } else {
         nodes.add(Card(
-            title = "Tháng " + calendarMonth,
+            title = formatMonthLabel(calendarMonth),
             children = [
                 Calendar(
                     id = "journal.calendar",

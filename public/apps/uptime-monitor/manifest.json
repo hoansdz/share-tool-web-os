@@ -6,35 +6,8 @@
   "engine": "autolang",
   "keepAlive": true,
   "entry": "main.atl",
-  "modules": [
-    "shared/models.atl",
-    "shared/formatting.atl",
-    "shared/statistics.atl",
-    "shared/alerts.atl",
-    "shared/report.atl",
-    "lib/store.atl",
-    "lib/views.atl"
-  ],
   "description": "Theo dõi website, API và máy chủ theo chu kỳ, báo khi có sự cố",
   "icon": "monitor",
-  "multiInstance": false,
   "supportsMobile": true,
-  "permissions": {
-    "ui": true,
-    "notifications": true,
-    "cloud": { "read": true, "write": true },
-    "scheduler": true,
-    "net": { "allowedOrigins": [] }
-  },
-  "limits": {
-    "maxMemoryBytes": 33554432,
-    "maxOpcodeCount": 5000000,
-    "timeoutMs": 5000
-  },
-  "ui": {
-    "width": 1060,
-    "height": 720,
-    "minWidth": 420,
-    "minHeight": 420
-  }
+  "permissions": { "notifications": true, "cloud": {"read": true, "write": true}, "scheduler": true }
 }

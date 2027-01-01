@@ -11,6 +11,7 @@ Các thành phần giao diện tin cậy của shell WebOS. Tool không render R
 | `notifications/` | Toast gắn nguồn, chống giả mạo nhãn — xem [notifications/README.md](notifications/README.md) |
 | `shell/` | Desktop, biểu tượng, menu chuột phải, menu bar, dock, cửa sổ, mobile workspace, boot screen, widget desktop — xem [shell/README.md](shell/README.md) |
 | `ui-renderer/` | `SchemaRenderer` hiện thực `os.ui.render()` — xem [ui-renderer/README.md](ui-renderer/README.md) |
+| `switch.tsx` | Công tắc dùng chung (`Switch`, `SwitchTrack`) cho Cài đặt, Lịch chạy và `SchemaRenderer` |
 
 Ứng dụng native nằm ở `src/apps/native/`, không render qua schema JSON.
 

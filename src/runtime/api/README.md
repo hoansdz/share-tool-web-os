@@ -7,7 +7,7 @@ Hiện thực bằng TypeScript các hàm năng lực hệ điều hành và b�
 | Tệp | Vai trò |
 | --- | --- |
 | `index.ts` | Barrel export cho toàn bộ lõi API |
-| `os-api.ts` | `createOsApi(host)` và `OS_CAPABILITY_SPECS` cho năng lực hệ điều hành |
+| `os-api.ts` | `createOsApi(host)` và `OS_CAPABILITY_SPECS` cho năng lực hệ điều hành. `db` chép tệp hỏng sang `<collection>.json.unreadable` trước khi ghi đè |
 | `ui-api.ts` | `uiApi`, `UI_SPECS_BASE`, `COMPOSE_UI_SPECS`, `UI_SPECS` sinh JSON schema thuần TS |
 | `native-spec.ts` | Kiểu `NativeSpec`, sinh khai báo `@native`, kiểm tra và bind phương thức |
 | `os-sdk.ts` | `OS_SDK_SPECS` và `createOsSdkMethods(host)` gộp mọi binding cho engine |

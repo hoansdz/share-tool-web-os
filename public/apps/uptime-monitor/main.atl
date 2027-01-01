@@ -678,31 +678,17 @@ class UptimeMonitorApp extends Application {
             }
             val removed = this.monitors[idx]
             if (isTaskGone(result)) {
-                var nextMonitors: Array<MonitorConfig> = []
-                for (m in this.monitors) {
-                    if (m.id != mid) {
-                        nextMonitors.add(m)
-                    }
-                }
-                this.monitors = nextMonitors
-                saveMonitors(this.monitors)
-                this.pushServerMonitors()
-                this.pushServerPolicy("policy")
-                if (this.selectedMonitorId == mid) {
-                    this.selectedMonitorId = ""
-                    this.activeTab = "overview"
-                }
-                this.statusNotice = "Đã xóa monitor " + removed.name + "."
+                this.removeMonitorLocally(mid, "Đã xóa monitor " + removed.name + ".")
             } else {
                 removed.enabled = false
                 removed.syncStatus = "PENDING_DELETE"
                 removed.updatedAt = OsTime.now()
                 this.monitors[idx] = removed
                 saveMonitors(this.monitors)
-                this.statusNotice = "Chưa xóa được lịch trên Scheduler Server. " + removed.name + " được giữ ở trạng thái chờ xóa (PENDING_DELETE) để thử lại."
+                this.statusNotice = "Chưa xóa được lịch trên Scheduler Server. " + removed.name + " đang ở trạng thái chờ xóa (PENDING_DELETE); bấm Xóa lần nữa để gỡ khỏi danh sách."
                 Os.notify(this.statusNotice, Tone.WARN)
+                this.persistUiState()
             }
-            this.persistUiState()
             return
         }
 
@@ -1420,12 +1406,39 @@ class UptimeMonitorApp extends Application {
         }
     }
 
+    fun removeMonitorLocally(monitorId: String, notice: String): Void {
+        var nextMonitors: Array<MonitorConfig> = []
+        for (m in this.monitors) {
+            if (m.id != monitorId) {
+                nextMonitors.add(m)
+            }
+        }
+        this.monitors = nextMonitors
+        saveMonitors(this.monitors)
+        this.pushServerMonitors()
+        this.pushServerPolicy("policy")
+        if (this.selectedMonitorId == monitorId) {
+            this.selectedMonitorId = ""
+            this.activeTab = "overview"
+        }
+        this.statusNotice = notice
+        this.persistUiState()
+    }
+
     fun deleteMonitor(monitorId: String): Void {
         val idx = this.findMonitorIndex(monitorId)
         if (idx < 0) {
             return
         }
         val removed = this.monitors[idx]
+        val forceLocal = isManualInterval(removed.intervalSeconds) || removed.syncStatus == "PENDING_DELETE" || removed.lastStatus == "PENDING_DELETE"
+        if (forceLocal) {
+            if (!isManualInterval(removed.intervalSeconds) && removed.taskName != "") {
+                removeMonitorTaskAsync("reconcile-del:" + monitorId, removed.taskName)
+            }
+            this.removeMonitorLocally(monitorId, "Đã xóa monitor " + removed.name + ".")
+            return
+        }
         removed.enabled = false
         removed.syncStatus = "PENDING_DELETE"
         removed.updatedAt = OsTime.now()

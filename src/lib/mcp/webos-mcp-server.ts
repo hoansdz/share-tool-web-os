@@ -14,7 +14,7 @@ import {
 import { foldSearchText } from "@/lib/search-text";
 import { TERMINAL_OWNER_ID } from "@/lib/terminal-owner";
 import { buildAllModulesSourceText } from "@/runtime/worker/engine/autolang/framework/registry";
-import { parseManifest, type ToolManifest } from "@/runtime/contracts/manifest";
+import { parseManifest, stringifyManifest, type ToolManifest } from "@/runtime/contracts/manifest";
 
 const MCP_PROTOCOL_VERSION = "2025-03-26";
 const SUPPORTED_MCP_PROTOCOLS = new Set(["2025-03-26", "2024-11-05"]);
@@ -393,6 +393,11 @@ function revision(manifest: ToolManifest, files: Record<string, string>) {
     a < b ? -1 : a > b ? 1 : 0)] )).digest("hex");
 }
 
+/** Packages written by this server carry the owner id (older ones are recognised by their module list). */
+function isMcpPackage(manifest: ToolManifest) {
+  return manifest.author.id === TERMINAL_OWNER_ID || Boolean(manifest.modules);
+}
+
 function archiveDirectory(root:string, id:string) {
   const base = resolve(root) === resolve(process.cwd(),"public/apps")
     ? resolve(process.cwd(),".webos-data/mcp-history") : resolve(root,".history");
@@ -412,7 +417,7 @@ function installPackage(appDir: string, manifest: string, files: Record<string, 
       const current: Record<string, string> = {};
       collectAtlRecursive(appDir, appDir, current);
       const old = parseManifest(JSON.parse(readFileSync(resolve(appDir, "manifest.json"), "utf8")));
-      if (old.engine !== "autolang" || !old.modules || revision(old, current) !== expected)
+      if (old.engine !== "autolang" || !isMcpPackage(old) || revision(old, current) !== expected)
         throw new Error("Unmanaged app or revision conflict. Read the app again.");
       const extra = readdirSync(appDir, { recursive: true, withFileTypes: true }).some(item =>
         !item.isDirectory() && item.name !== "manifest.json" && !item.name.endsWith(".atl"));
@@ -510,7 +515,7 @@ async function handleToolCall(
       const id = String(args.id ?? "");
       if (!APP_ID_RE.test(id) || RESERVED_APP_IDS.has(id)) return formatToolResult({ok:false,error:"Invalid app ID"},true);
       const current = collectStoredApps(publicAppsDir).find(item => item.id === "public/"+id);
-      if (!current?.manifest.modules || current.appId !== id) return formatToolResult({ok:false,error:"Not an MCP package"},true);
+      if (!current || !isMcpPackage(current.manifest) || current.appId !== id) return formatToolResult({ok:false,error:"Not an MCP package"},true);
       const currentRevision = revision(current.manifest,current.files);
       const history = archiveDirectory(publicAppsDir,id);
       const versions = (existsSync(history) ? readdirSync(history) : [])
@@ -786,11 +791,10 @@ async function handleToolCall(
       const manifest = parseManifest({
         ...builtManifest,
         author: { ...builtManifest.author, id: TERMINAL_OWNER_ID },
-        modules: Object.keys(cleanFiles).filter(path => path !== entryFile),
         ...(typeof args.icon === "string" && args.icon.trim() ? { icon: args.icon.trim() } : {}),
       });
 
-      const manifestText = JSON.stringify(manifest, null, 2);
+      const manifestText = stringifyManifest(manifest);
       const staticIssues = validateProjectFiles({ "manifest.json": manifestText, ...cleanFiles });
       const staticErrors = staticIssues.filter((d) => d.severity === "error");
       if (staticErrors.length > 0) {

@@ -32,7 +32,7 @@ import { validateUiJson, validateUiSchema, type ToolEvent } from "@/runtime/cont
 import { describeEventTarget } from "@/runtime/contracts/event-target";
 import { applyUIPatch } from "@/runtime/contracts/ui-patch";
 import type { IntentRequest } from "@/runtime/contracts/intent";
-import type { ToolManifest } from "@/runtime/contracts/manifest";
+import { DEFAULT_WINDOW, type ToolManifest } from "@/runtime/contracts/manifest";
 import { canAppReadVirtualPath, relativeHomePath, resolveDefaultAppForFile, supportsMultipleInstances } from "@/runtime/shell/file-associations";
 import {
   acknowledgeIntent,
@@ -52,6 +52,8 @@ import { useOpenWithStore } from "@/store/open-with-store";
 import { useSettingsStore, isBackgroundServiceEnabled } from "@/store/settings-store";
 import { useShellStore } from "@/store/shell-store";
 import { logAppError, logEvent, setLogUser } from "@/lib/system-log";
+import { appsToAutoStart } from "./autostart";
+import { rememberedWindowSize } from "./window-size";
 import { AppHost, type AppHostCallbacks } from "./app-host";
 import {
   BackgroundServiceCoordinator,
@@ -471,6 +473,12 @@ export function centeredRect(width: number, height: number, cascade: number) {
   const x = Math.max(16, Math.min(Math.round((viewportWidth - w) / 2) + offset - 50, viewportWidth - w - 8));
   const y = Math.max(8, Math.min(Math.round((availableHeight - h) / 2) + offset - 24, availableHeight - h - 8));
   return { x, y, width: w, height: h };
+}
+
+/** The size the user last gave this app, or else the one it declares. */
+function initialRect(appId: string, declared: { width?: number; height?: number }) {
+  const size = rememberedWindowSize(appId) ?? declared;
+  return centeredRect(size.width ?? DEFAULT_WINDOW.width, size.height ?? DEFAULT_WINDOW.height, openCounter);
 }
 
 function allowNotify(instanceId: string): boolean {
@@ -968,7 +976,7 @@ async function launchIntentHandler(
     instanceId,
     appId,
     intent: true,
-    rect: centeredRect(descriptor?.width ?? manifest.ui.width ?? 560, descriptor?.height ?? manifest.ui.height ?? 520, openCounter),
+    rect: initialRect(appId, descriptor ?? manifest.ui),
   });
 
   try {
@@ -979,7 +987,7 @@ async function launchIntentHandler(
       return { ok: false, error: "Cửa sổ xử lý đã bị đóng." };
     }
     if (!descriptor) {
-      useShellStore.getState().setRect(instanceId, centeredRect(loadedManifest.ui.width, loadedManifest.ui.height, openCounter));
+      useShellStore.getState().setRect(instanceId, initialRect(appId, loadedManifest.ui));
     }
     if (descriptor?.kind === "native" || loadedManifest.mode === "cli") {
       useShellStore.getState().setStatus(instanceId, "ready");
@@ -1103,7 +1111,7 @@ export async function openApp(appId: string, options: OpenAppOptions = {}): Prom
   state.openWindow({
     instanceId,
     appId,
-    rect: centeredRect(descriptor?.width ?? manifest.ui.width ?? 560, descriptor?.height ?? manifest.ui.height ?? 520, openCounter),
+    rect: initialRect(appId, descriptor ?? manifest.ui),
     ...(launchPath ? { launchPath } : {}),
   });
   logEvent({ level: "info", source: "app", event: "app.open", message: "Mở app", detail: `Phiên bản ${manifest.version}`, appId });
@@ -1124,7 +1132,7 @@ export async function openApp(appId: string, options: OpenAppOptions = {}): Prom
     }
 
     if (!descriptor) {
-      useShellStore.getState().setRect(instanceId, centeredRect(loadedManifest.ui.width, loadedManifest.ui.height, openCounter));
+      useShellStore.getState().setRect(instanceId, initialRect(appId, loadedManifest.ui));
     }
 
     if (!installed.has(appId)) {
@@ -1487,6 +1495,7 @@ export async function uninstallApp(appId: string): Promise<boolean> {
 
   backgroundCoordinator.unregisterApp(appId);
   useSettingsStore.getState().clearAppBackgroundServiceOverrides(appId);
+  useSettingsStore.getState().clearAutoStart(appId);
   shell.unregisterApp(appId);
   useSettingsStore.getState().unpinApp(appId);
   notifySystem("info", `Đã gỡ ứng dụng ${appName}`);
@@ -1731,10 +1740,30 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
       } catch {
         /* private mode without sessionStorage */
       }
+      // After syncing, so an app updated during startup opens in its new version.
+      void allSynced.then(() => openStartupApps(activeUser.id));
     }
   })();
 
   return bootstrapPromise;
+}
+
+/** Opens the apps that start with WebOS, once per browser tab: reloading must not bring closed windows back. */
+async function openStartupApps(userId: string): Promise<void> {
+  const auth = useAuthStore.getState();
+  if (auth.user.id !== userId || isMobileViewport()) return;
+  const key = `webos:auto-start:${userId}`;
+  try {
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, "1");
+  } catch {
+    return;
+  }
+  const apps = useShellStore.getState().apps;
+  for (const appId of appsToAutoStart(apps, useSettingsStore.getState().autoStartOverrides)) {
+    if (apps[appId]?.engine !== "native" && !auth.can("apps.runSandbox")) continue;
+    if (findExistingWindows(appId).length === 0) await openApp(appId);
+  }
 }
 
 export async function startTerminalApp(

@@ -137,7 +137,7 @@ async function proxyRequest(
     const { data, error } = await client.auth.getClaims();
     if (error || !data?.claims.sub) {
       console.warn(`[scheduler-proxy] 401 ${routeLabel}: sign in required`);
-      return jsonNoStore({ error: "Sign in required" }, 401);
+      return jsonNoStore({ error: "Bạn cần đăng nhập." }, 401);
     }
     if (data.claims.sub !== owner) {
       console.warn(`[scheduler-proxy] 403 ${routeLabel}: user does not match SCHEDULER_OWNER_ID`);

@@ -103,7 +103,7 @@ val escaped: String = "quote \\" // stay"
     expect(parsedBundle.formatVersion).toBe(1);
     expect(parsedBundle.manifest.integrity).toEqual({ sha256: result.sha256 });
     expect(parsedBundle.manifest.tests).toBeUndefined();
-    expect(parsedBundle.manifest.modules).toEqual(["lib/helper.atl"]);
+    expect(parsedBundle.manifest.modules).toBeUndefined();
     expect(Object.keys(parsedBundle.files).sort()).toEqual(["lib/helper.atl", "main.atl"]);
   });
 });

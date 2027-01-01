@@ -2,22 +2,13 @@
   "id": "note",
   "name": "Note",
   "version": "1.0.0",
-  "author": { "name": "WebOS Team" },
+  "author": { "name": "WebOS Team", "id": "a41439fe-3096-402b-873b-6c577daf454c" },
   "engine": "autolang",
   "entry": "main.atl",
   "description": "Ghi chú dự phòng, lưu đệm trong RAM rồi flush xuống OPFS.",
   "icon": "notebook",
   "multiInstance": true,
   "supportsMobile": true,
-  "fileAssociations": [
-    { "extensions": ["txt"], "label": "Mở ghi chú văn bản", "role": "editor" }
-  ],
-  "permissions": {
-    "ui": true,
-    "notifications": true,
-    "fs": { "read": true, "write": true, "paths": ["note.txt"] },
-    "net": { "allowedOrigins": [] }
-  },
-  "limits": { "maxMemoryBytes": 16777216, "maxOpcodeCount": 2000000, "timeoutMs": 3000 },
-  "ui": { "width": 520, "height": 520, "minWidth": 360, "minHeight": 360 }
+  "fileAssociations": [{"extensions": ["txt"], "label": "Mở ghi chú văn bản", "role": "editor"}],
+  "permissions": { "notifications": true, "fs": {"read": true, "write": true, "paths": ["note.txt"]} }
 }

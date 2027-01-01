@@ -457,8 +457,11 @@ class PreviewQueueApp extends Application {
       expect(writtenManifest.engine).toBe("autolang");
       expect(writtenManifest.id).toBe("mcp-counter");
       expect(writtenManifest.author.id).toBe(TERMINAL_OWNER_ID);
+      const readWritten = (path: string) => readFileSync(join(sandboxAppsDir, "mcp-counter", path), "utf8");
       vi.stubGlobal("fetch", async (url: string) =>
-        new Response(readFileSync(join(sandboxAppsDir, url.slice("/apps/".length)), "utf8")));
+        url === "/apps/mcp-counter/source"
+          ? Response.json({ files: { "main.atl": readWritten("main.atl"), "lib/helper.atl": readWritten("lib/helper.atl") } })
+          : new Response(readWritten(url.slice("/apps/mcp-counter/".length))));
       const loaded = await loadApp("mcp-counter");
       expect(loaded.modules?.["lib/helper.atl"]).toContain("fun helper");
       const update = () => handleWebosMcpRequest({

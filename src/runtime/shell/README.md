@@ -7,6 +7,8 @@ Quản lý vòng đời Web Worker, watchdog, mở/đóng cửa sổ, phím tắ
 - `app-host.ts` (`AppHost`): một instance ứng dụng = một `Worker` (`../worker/tool.worker.ts`), hỗ trợ `runtimeMode` (`production` | `preview`), `previewConfig`, `backgroundService` (chạy nền không mở cửa sổ) và `requestStateSnapshot()`.
 - `background-services.ts` (`BackgroundServiceCoordinator`): điều phối dịch vụ nền của hệ thống và ứng dụng sandbox; chờ toàn bộ tác vụ đồng bộ khởi động hoàn tất, đợi ổn định `3 s` (`BACKGROUND_START_DELAY_MS`), rồi lần lượt kích hoạt. Hỗ trợ chế độ `once` (chạy xong tự dừng) và `interval` (tự giải phóng Worker giữa các lượt, tạm dừng khi tab ẩn hoặc ngoại tuyến), hủy sạch khi đổi tài khoản hoặc đăng xuất.
 - `app-host-manager.ts`: API mức OS (`openApp`, `closeApp`, `requestCloseAllAppWindows`, `requestUninstallApp`, `dispatchToolEvent`, `shutdownAll`, `bootstrapShell`, `registerExternalEventHandler`).
+- `autostart.ts`: chọn app mở cùng WebOS. Lựa chọn trong Cài đặt được ưu tiên hơn `autoStart` của manifest; tối đa `8` app (`MAX_AUTOSTART_APPS`), bỏ qua app dòng lệnh.
+- `window-size.ts`: nhớ cỡ cửa sổ người dùng đã kéo cho từng app trên thiết bị này (`localStorage`, khóa `webos:window-sizes`, tối đa `100` app).
 - `keyboard-shortcuts.ts`: xử lý phím tắt ứng dụng; `Enter` đơn trong ô nhập một dòng vẫn kích hoạt phím tắt (trừ phần tử đánh dấu `data-handles-enter`).
 - `unsaved-guard.ts`: hỏi lại trước khi tải lại hoặc đóng trang khi còn cửa sổ có `dirty`.
 - `intents.ts`: điều phối `OsIntent` (mở phiên xử lý mới có `intent: true`, xác nhận `intent.ack`, chọn ứng dụng qua hộp thoại và tạm hoãn tự cập nhật).

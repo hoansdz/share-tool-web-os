@@ -45,6 +45,8 @@ class AsyncApp extends Application {
             "write" -> OsCloud.writeTextAsync("write", "a.txt", value)
             "ask" -> OsAi.askAsync("ask", value)
             "start" -> Scheduler.sync(url = value).every(600).startAsync("start")
+            "last" -> Scheduler.sync(url = value).lastAsync("last")
+            "lastOrStart" -> Scheduler.sync(url = value).lastOrStartAsync("lastOrStart")
             "cancel" -> OsAsync.cancel(value)
         }
     }
@@ -152,6 +154,17 @@ describe("background network calls", () => {
     expect(app.calls[0].body).toContain("https://example.com");
     app.calls[0].reply(200, { taskId: "t1", taskName: "sync-1", runId: "r1" });
     await app.shows("log=[start:true:sync-1:]");
+    await app.stop();
+  }, 30_000);
+
+  it.each(["last", "lastOrStart"])("asks for %s in the background too", async (operation) => {
+    const app = await startWorker();
+    app.click(operation, "https://example.com");
+    await app.callCount(1);
+    await app.shows("clicks=1");
+    expect(JSON.parse(app.calls[0].body).operation).toBe(operation);
+    app.calls[0].reply(200, { taskId: "t1", taskName: "sync-1", runId: "r1" });
+    await app.shows(`log=[${operation}:true:sync-1:]`);
     await app.stop();
   }, 30_000);
 

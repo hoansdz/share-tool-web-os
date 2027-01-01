@@ -33,6 +33,9 @@ import {
 } from "@/apps/app-registry";
 import { listBuiltInApps, type AppDescriptor } from "@/apps/registry";
 import { AppIcon } from "@/components/shell/AppIcon";
+import { Switch } from "@/components/switch";
+import { useShellStore } from "@/store/shell-store";
+import { MAX_AUTOSTART_APPS, startsWithWebos } from "@/runtime/shell/autostart";
 import { notifySystem } from "@/components/notifications/notify";
 import { CloudSyncStatusBadge } from "@/components/cloud-sync-status";
 import { listInstalls, subscribeInstalls } from "@/lib/install-repository";
@@ -118,6 +121,7 @@ export function SettingsApp() {
   const [historyApp, setHistoryApp] = useState<AppRegistryEntry | null>(null);
   const [snapshots, setSnapshots] = useState<AppVersionSnapshot[]>([]);
   const [appBusyId, setAppBusyId] = useState<string | null>(null);
+  const [recalculating, setRecalculating] = useState(false);
   const [syncingCloud, setSyncingCloud] = useState(false);
   const [exportStep, setExportStep] = useState<string | null>(null);
   const [exportProblems, setExportProblems] = useState<ExportProblem[]>([]);
@@ -135,6 +139,18 @@ export function SettingsApp() {
     setInstalls(records.map((record) => record.appId));
     setRegistry(registryEntries);
   }, []);
+
+  const installedCustomApps = registry.filter((entry) => entry.source !== "system" && entry.installed);
+
+  const handleRecalculate = async () => {
+    setRecalculating(true);
+    try {
+      await refresh();
+      notifySystem("info", "Đã cập nhật thống kê bộ nhớ");
+    } finally {
+      setRecalculating(false);
+    }
+  };
 
   const handleExport = async () => {
     setExportProblems([]);
@@ -305,11 +321,11 @@ export function SettingsApp() {
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[13px] text-[var(--os-fg)]">Cỡ chữ Editor</span>
                 <div className="flex items-center gap-1">
-                  <ToolButton onClick={() => settings.setEditorFontSize(settings.editorFontSize - 1)} title="Giảm">
+                  <ToolButton onClick={() => settings.setEditorFontSize(settings.editorFontSize - 1)} title="Giảm cỡ chữ Editor">
                     <Minus className="size-3" aria-hidden />
                   </ToolButton>
                   <span className="w-6 text-center font-mono text-[13px]">{settings.editorFontSize}</span>
-                  <ToolButton onClick={() => settings.setEditorFontSize(settings.editorFontSize + 1)} title="Tăng">
+                  <ToolButton onClick={() => settings.setEditorFontSize(settings.editorFontSize + 1)} title="Tăng cỡ chữ Editor">
                     <Plus className="size-3" aria-hidden />
                   </ToolButton>
                 </div>
@@ -317,59 +333,34 @@ export function SettingsApp() {
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[13px] text-[var(--os-fg)]">Cỡ chữ Terminal</span>
                 <div className="flex items-center gap-1">
-                  <ToolButton onClick={() => settings.setTerminalFontSize(settings.terminalFontSize - 1)} title="Giảm">
+                  <ToolButton onClick={() => settings.setTerminalFontSize(settings.terminalFontSize - 1)} title="Giảm cỡ chữ Terminal">
                     <Minus className="size-3" aria-hidden />
                   </ToolButton>
                   <span className="w-6 text-center font-mono text-[13px]">{settings.terminalFontSize}</span>
-                  <ToolButton onClick={() => settings.setTerminalFontSize(settings.terminalFontSize + 1)} title="Tăng">
+                  <ToolButton onClick={() => settings.setTerminalFontSize(settings.terminalFontSize + 1)} title="Tăng cỡ chữ Terminal">
                     <Plus className="size-3" aria-hidden />
                   </ToolButton>
                 </div>
               </div>
               <label className="flex items-center justify-between gap-3">
                 <span className="text-[13px] text-[var(--os-fg)]">Hiện biểu tượng ứng dụng trên desktop</span>
-                <input
-                  type="checkbox"
-                  checked={settings.showDesktopIcons}
-                  onChange={(event) => settings.setShowDesktopIcons(event.target.checked)}
-                  className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-slate-300 p-0.5 transition-colors before:block before:size-4 before:rounded-full before:bg-white before:shadow-sm before:transition-transform checked:bg-[var(--os-accent)] checked:before:translate-x-4 forced-colors:appearance-auto"
-                />
+                <Switch checked={settings.showDesktopIcons} onCheckedChange={(checked) => settings.setShowDesktopIcons(checked)} />
               </label>
               <label className="flex items-center justify-between gap-3">
                 <span className="text-[13px] text-[var(--os-fg)]">Hiện tiện ích trên màn hình chính</span>
-                <input
-                  type="checkbox"
-                  checked={settings.showWidgets}
-                  onChange={(event) => settings.setShowWidgets(event.target.checked)}
-                  className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-slate-300 p-0.5 transition-colors before:block before:size-4 before:rounded-full before:bg-white before:shadow-sm before:transition-transform checked:bg-[var(--os-accent)] checked:before:translate-x-4 forced-colors:appearance-auto"
-                />
+                <Switch checked={settings.showWidgets} onCheckedChange={(checked) => settings.setShowWidgets(checked)} />
               </label>
               <label className="flex items-center justify-between gap-3">
                 <span className="text-[13px] text-[var(--os-fg)]">Chế độ thu gọn</span>
-                <input
-                  type="checkbox"
-                  checked={settings.compact}
-                  onChange={(event) => settings.setCompact(event.target.checked)}
-                  className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-slate-300 p-0.5 transition-colors before:block before:size-4 before:rounded-full before:bg-white before:shadow-sm before:transition-transform checked:bg-[var(--os-accent)] checked:before:translate-x-4 forced-colors:appearance-auto"
-                />
+                <Switch checked={settings.compact} onCheckedChange={(checked) => settings.setCompact(checked)} />
               </label>
               <label className="flex items-center justify-between gap-3">
                 <span className="text-[13px] text-[var(--os-fg)]">Tự ẩn thanh tác vụ dưới đáy</span>
-                <input
-                  type="checkbox"
-                  checked={settings.autoHideTaskbar}
-                  onChange={(event) => settings.setAutoHideTaskbar(event.target.checked)}
-                  className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-slate-300 p-0.5 transition-colors before:block before:size-4 before:rounded-full before:bg-white before:shadow-sm before:transition-transform checked:bg-[var(--os-accent)] checked:before:translate-x-4 forced-colors:appearance-auto"
-                />
+                <Switch checked={settings.autoHideTaskbar} onCheckedChange={(checked) => settings.setAutoHideTaskbar(checked)} />
               </label>
               <label className="flex items-center justify-between gap-3">
                 <span className="text-[13px] text-[var(--os-fg)]">Chế độ tối giản hiệu ứng (tăng độ mượt)</span>
-                <input
-                  type="checkbox"
-                  checked={settings.reducedEffects}
-                  onChange={(event) => settings.setReducedEffects(event.target.checked)}
-                  className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-slate-300 p-0.5 transition-colors before:block before:size-4 before:rounded-full before:bg-white before:shadow-sm before:transition-transform checked:bg-[var(--os-accent)] checked:before:translate-x-4 forced-colors:appearance-auto"
-                />
+                <Switch checked={settings.reducedEffects} onCheckedChange={(checked) => settings.setReducedEffects(checked)} />
               </label>
             </section>
 
@@ -424,12 +415,7 @@ export function SettingsApp() {
                 {PERMISSION_KEYS.map((key) => (
                   <label key={key} className="flex items-center justify-between gap-3 text-[13px]">
                     <span className="text-[var(--os-fg)]">{PERMISSION_LABELS[key]}</span>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(auth.permissions[key])}
-                      onChange={(event) => auth.setPermissionOverride(key, event.target.checked)}
-                      className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-slate-300 p-0.5 transition-colors before:block before:size-4 before:rounded-full before:bg-white before:shadow-sm before:transition-transform checked:bg-[var(--os-accent)] checked:before:translate-x-4 forced-colors:appearance-auto"
-                    />
+                    <Switch checked={Boolean(auth.permissions[key])} onCheckedChange={(checked) => auth.setPermissionOverride(key, checked)} />
                   </label>
                 ))}
               </div>
@@ -444,14 +430,7 @@ export function SettingsApp() {
                     <CloudSyncStatusBadge userId={auth.user.id} className="mt-1.5" />
                   ) : null}
                 </div>
-                <input
-                  type="checkbox"
-                  aria-label="Bật đồng bộ Supabase Storage"
-                  disabled={!auth.hydratedFromSupabase}
-                  checked={auth.hydratedFromSupabase && auth.cloudSyncEnabled}
-                  onChange={(event) => auth.setCloudSyncEnabled(event.target.checked)}
-                  className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-slate-300 p-0.5 transition-colors before:block before:size-4 before:rounded-full before:bg-white before:shadow-sm before:transition-transform checked:bg-[var(--os-accent)] checked:before:translate-x-4 forced-colors:appearance-auto"
-                />
+                <Switch label="Bật đồng bộ Supabase Storage" disabled={!auth.hydratedFromSupabase} checked={auth.hydratedFromSupabase && auth.cloudSyncEnabled} onCheckedChange={(checked) => auth.setCloudSyncEnabled(checked)} />
               </div>
               <div className="flex items-center gap-2">
                 <ToolButton
@@ -482,7 +461,7 @@ export function SettingsApp() {
             <header>
               <h1 className="text-xl font-semibold tracking-tight text-[var(--os-fg)]">Ứng dụng</h1>
               <p className="text-[13px] text-slate-600">
-                {listBuiltInApps().length} ứng dụng hệ thống · {installs.length} ứng dụng đã cài thêm
+                {listBuiltInApps().length} ứng dụng hệ thống · {installedCustomApps.length} ứng dụng đã cài thêm
               </p>
             </header>
 
@@ -513,75 +492,19 @@ export function SettingsApp() {
               ))}
             </div>
 
-            <section className="rounded-xl border border-slate-200 bg-white p-2.5">
-              <h2 className="text-[13px] font-semibold text-[var(--os-fg)]">Ứng dụng đã cài đặt và mẫu cục bộ</h2>
-              {registry.filter((entry) => entry.source !== "system" && entry.installed).length === 0 ? (
-                <p className="mt-1 text-xs text-slate-600">Chưa có ứng dụng cài thêm.</p>
-              ) : (
-                <ul className="mt-2 space-y-2">
-                  {registry
-                    .filter((entry) => entry.source !== "system" && entry.installed)
-                    .map((entry) => (
-                      <li
-                        key={entry.id}
-                        className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-100 bg-slate-50/70 p-2 text-[13px]"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-medium text-[var(--os-fg)]">{entry.name}</span>
-                            <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-700">
-                              v{entry.installedVersion ?? entry.version}
-                            </span>
-                            <span className="rounded bg-slate-200/60 px-1.5 py-0.5 text-[10px] text-slate-600">
-                              {entry.engine === "quickjs" ? "QuickJS" : "Autolang"}
-                            </span>
-                            {entry.modified ? (
-                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
-                                Đã chỉnh sửa
-                              </span>
-                            ) : null}
-                            {entry.updateAvailable ? (
-                              <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-800">
-                                Có bản {entry.latestVersion}
-                              </span>
-                            ) : null}
-                          </div>
-                          <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500">
-                            {entry.id} · {entry.snapshotCount} bản sao lưu
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <ToolButton onClick={() => void openApp(entry.id)}>Mở</ToolButton>
-                          {entry.source === "studio-template" ? (
-                            <ToolButton
-                              tone={entry.updateAvailable ? "primary" : "ghost"}
-                              disabled={appBusyId === entry.id}
-                              onClick={() => void handleUpdateApp(entry)}
-                            >
-                              <RefreshCw className="size-3" aria-hidden />
-                              {appBusyId === entry.id ? "Đang cập nhật..." : "Cập nhật"}
-                            </ToolButton>
-                          ) : null}
-                          <ToolButton onClick={() => void openVersionHistory(entry)}>
-                            <History className="size-3" aria-hidden />
-                            Phiên bản
-                          </ToolButton>
-                          <ToolButton
-                            tone="danger"
-                            disabled={appBusyId === entry.id}
-                            onClick={() =>
-                              void requestUninstallApp(entry.id).then((removed) => (removed ? refresh() : undefined))
-                            }
-                          >
-                            <Trash2 className="size-3" aria-hidden />
-                            Gỡ
-                          </ToolButton>
-                        </div>
-                      </li>
-                    ))}
-                </ul>
-              )}
+            <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
+              <div className="min-w-0">
+                <h2 className="text-[13px] font-semibold text-[var(--os-fg)]">Ứng dụng đã cài thêm</h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Hiện có {installedCustomApps.length} ứng dụng cài thêm. Cài đặt, cập nhật, lịch sử phiên bản, chia sẻ và gỡ ứng dụng được quản lý tập trung tại Kho ứng dụng.
+                </p>
+              </div>
+              <ToolButton tone="primary" onClick={() => void openApp("store")}>
+                Mở Kho ứng dụng
+              </ToolButton>
             </section>
+
+            <AutoStartSection />
 
             <BackgroundServicesSection />
           </div>
@@ -616,8 +539,9 @@ export function SettingsApp() {
             </section>
 
             <div className="flex flex-wrap gap-1.5">
-              <ToolButton onClick={() => void refresh()}>
-                <RefreshCw className="size-3" aria-hidden /> Tính lại
+              <ToolButton disabled={recalculating} onClick={() => void handleRecalculate()}>
+                <RefreshCw className={cn("size-3", recalculating && "animate-spin")} aria-hidden />{" "}
+                {recalculating ? "Đang tính lại..." : "Tính lại"}
               </ToolButton>
               <ToolButton onClick={() => void openApp("files")}>Mở Tệp tin</ToolButton>
               <ToolButton
@@ -1058,6 +982,62 @@ const BG_STATUS_LABEL: Record<BackgroundServiceStatus, string> = {
   disabled: "Đã tắt",
 };
 
+/** Apps whose window opens by itself when WebOS starts on this device. */
+function AutoStartSection() {
+  const apps = useShellStore((state) => state.apps);
+  const overrides = useSettingsStore((state) => state.autoStartOverrides);
+  const setAutoStart = useSettingsStore((state) => state.setAutoStart);
+  const all = Object.values(apps)
+    .filter((app) => app.mode !== "cli")
+    .sort((a, b) => a.name.localeCompare(b.name, "vi"));
+  // Apps switched off here stay listed, so turning one back on is a single tap.
+  const listed = all.filter((app) => app.autoStart === true || Object.hasOwn(overrides, app.id));
+  const others = all.filter((app) => !listed.includes(app));
+  const full = all.filter((app) => startsWithWebos(app, overrides)).length >= MAX_AUTOSTART_APPS;
+
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-3">
+      <h2 className="text-[13px] font-semibold text-[var(--os-fg)]">Mở cùng WebOS</h2>
+      <p className="mt-0.5 text-xs text-slate-600">
+        Cửa sổ của các ứng dụng này tự mở khi bạn vào WebOS trên máy tính. Điện thoại không tự mở.
+      </p>
+      {listed.length > 0 ? (
+        <ul className="mt-2.5 divide-y divide-slate-100">
+          {listed.map((app) => {
+            const on = startsWithWebos(app, overrides);
+            return (
+              <li key={app.id} className="flex items-center justify-between gap-3 py-2 text-[13px]">
+                <span className="min-w-0 truncate text-[var(--os-fg)]">{app.name}</span>
+                <Switch
+                  label={`Mở ${app.name} cùng WebOS`}
+                  checked={on}
+                  disabled={!on && full}
+                  onCheckedChange={(checked) => setAutoStart(app.id, checked)}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      {full ? (
+        <p className="mt-2 text-xs text-slate-600">Đã đủ {MAX_AUTOSTART_APPS} ứng dụng. Tắt bớt để thêm ứng dụng khác.</p>
+      ) : others.length > 0 ? (
+        <select
+          aria-label="Thêm ứng dụng mở cùng WebOS"
+          value=""
+          onChange={(event) => event.target.value && setAutoStart(event.target.value, true)}
+          className="os-field mt-2.5 w-full max-w-xs rounded-md border border-[var(--os-line)] p-2 text-[13px]"
+        >
+          <option value="">Thêm ứng dụng…</option>
+          {others.map((app) => (
+            <option key={app.id} value={app.id}>{app.name}</option>
+          ))}
+        </select>
+      ) : null}
+    </section>
+  );
+}
+
 function BackgroundServicesSection() {
   const settings = useSettingsStore();
   const [snapshot, setSnapshot] = useState<BackgroundCoordinatorSnapshot>(() => getBackgroundServicesSnapshot());
@@ -1073,7 +1053,7 @@ function BackgroundServicesSection() {
     <section className="rounded-xl border border-slate-200 bg-white p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="text-[13px] font-semibold text-[var(--os-fg)]">Dịch vụ nền &amp; khởi động cùng</h2>
+          <h2 className="text-[13px] font-semibold text-[var(--os-fg)]">Dịch vụ nền</h2>
           <p className="mt-0.5 text-xs text-slate-600">
             Chỉ bắt đầu sau khi toàn bộ tác vụ đồng bộ khởi động kết thúc và chờ 3 giây để thiết bị ổn định.
           </p>
@@ -1133,15 +1113,7 @@ function BackgroundServicesSection() {
                     Chạy ngay
                   </ToolButton>
                 )}
-                <input
-                  type="checkbox"
-                  aria-label={`Khởi động cùng: ${service.name}`}
-                  checked={service.enabled}
-                  onChange={(event) =>
-                    settings.setBackgroundServiceEnabled(service.appId, service.id, event.target.checked)
-                  }
-                  className="h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-slate-300 p-0.5 transition-colors before:block before:size-4 before:rounded-full before:bg-white before:shadow-sm before:transition-transform checked:bg-[var(--os-accent)] checked:before:translate-x-4 forced-colors:appearance-auto"
-                />
+                <Switch label={`Khởi động cùng: ${service.name}`} checked={service.enabled} onCheckedChange={(checked) => settings.setBackgroundServiceEnabled(service.appId, service.id, checked)} />
               </div>
             </li>
           ))}

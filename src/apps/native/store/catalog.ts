@@ -17,8 +17,10 @@ export interface StoreApp {
   badge?: string;
 }
 
-export const CATEGORIES: ReadonlyArray<{ id: StoreCategory | "all"; label: string }> = [
+export const CATEGORIES: ReadonlyArray<{ id: StoreCategory | "all" | "installed" | "updates"; label: string }> = [
   { id: "all", label: "Tất cả" },
+  { id: "installed", label: "Đã cài" },
+  { id: "updates", label: "Cập nhật" },
   { id: "system", label: "Hệ thống" },
   { id: "utility", label: "Tiện ích" },
   { id: "dev", label: "Phát triển" },
@@ -112,10 +114,10 @@ export const STORE_APPS: readonly StoreApp[] = [
   },
   {
     id: "schedules",
-    name: "Lịch chạy",
+    name: "Lịch & Tự động hóa",
     author: "WebOS",
     version: "1.0.0",
-    tagline: "Xem và điều khiển mọi lịch tự động",
+    tagline: "Trung tâm quản lý lịch hệ thống và tự động hóa",
     category: "system",
     icon: "timer",
     accent: "blue",
@@ -123,20 +125,6 @@ export const STORE_APPS: readonly StoreApp[] = [
     builtIn: true,
     supportsMobile: true,
     badge: "Hệ thống",
-  },
-  {
-    id: "note",
-    name: "Lịch & Tự động hóa",
-    author: "WebOS Admin",
-    version: "2.0.3",
-    tagline: "Đặt lịch, nhắc việc và tự động gửi thông báo, webhook hoặc tin nhắn Telegram, kèm ghi chú",
-    category: "utility",
-    icon: "calendar",
-    accent: "amber",
-    available: true,
-    builtIn: false,
-    supportsMobile: true,
-    badge: "Autolang",
   },
   {
     id: "calculator",

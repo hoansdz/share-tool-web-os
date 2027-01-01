@@ -141,6 +141,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
   const [ascending, setAscending] = useState(true);
   const [showHidden, setShowHidden] = useState(readShowHidden);
   const [dialog, setDialog] = useState<DialogState>(null);
+  const [dialogError, setDialogError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<FsEntry | null>(null);
   const [openWithEntry, setOpenWithEntry] = useState<FsEntry | null>(null);
   const [openWithNewWindow, setOpenWithNewWindow] = useState(true);
@@ -322,19 +323,24 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
     });
   };
 
+  const closeDialog = () => {
+    setDialog(null);
+    setDialogError(null);
+  };
+
   const runDialog = async () => {
     if (!dialog) return;
     const name = dialog.value.trim();
     const invalid = validateName(name);
     if (invalid) {
-      setError(invalid);
+      setDialogError(invalid);
       return;
     }
     try {
       if (dialog.kind === "file") {
         const path = joinPath(cwd, name);
         if (await osFs.exists(path)) {
-          setError(`Đã tồn tại: ${name}. Chọn tên khác hoặc mở tệp hiện có.`);
+          setDialogError(`Đã tồn tại: ${name}. Chọn tên khác hoặc mở tệp hiện có.`);
           return;
         }
         await osFs.writeText(path, "");
@@ -343,7 +349,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
       } else if (dialog.kind === "folder") {
         const path = joinPath(cwd, name);
         if (await osFs.exists(path)) {
-          setError(`Đã tồn tại: ${name}`);
+          setDialogError(`Đã tồn tại: ${name}`);
           return;
         }
         await osFs.mkdir(path);
@@ -351,7 +357,7 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
       } else if (selectedEntry) {
         const target = joinPath(dirname(selectedEntry.path), name);
         if (target !== selectedEntry.path && (await osFs.exists(target))) {
-          setError(`Đích đã tồn tại: ${name}`);
+          setDialogError(`Đích đã tồn tại: ${name}`);
           return;
         }
         await osFs.move(selectedEntry.path, target);
@@ -359,13 +365,13 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
         setSelected(target);
       } else {
         setError("Mục này không còn tồn tại.");
-        setDialog(null);
+        closeDialog();
         return;
       }
-      setDialog(null);
+      closeDialog();
       setError(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setDialogError(cause instanceof Error ? cause.message : String(cause));
     }
   };
 
@@ -890,33 +896,35 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
                   spellCheck={false}
                 />
               ) : (
-                <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto py-0.5 text-xs text-[var(--os-muted)] [scrollbar-width:none]">
-                  {breadcrumbSegments.map((segment, index) => (
-                    <span key={segment.path} className="flex shrink-0 items-center gap-0.5">
-                      {index > 0 ? <span aria-hidden className="px-0.5">/</span> : null}
-                      <button
-                        type="button"
-                        title={segment.display}
-                        className={cn(
-                          "rounded px-1 py-0.5 hover:bg-[var(--os-line-soft)]",
-                          index === breadcrumbSegments.length - 1 ? "font-medium text-[var(--os-fg)]" : "text-[var(--os-muted)]",
-                        )}
-                        onClick={() => go(segment.path)}
-                      >
-                        {segment.label}
-                      </button>
-                    </span>
-                  ))}
+                <>
+                  <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto py-0.5 text-xs text-[var(--os-muted)] [scrollbar-width:none]">
+                    {breadcrumbSegments.map((segment, index) => (
+                      <span key={segment.path} className="flex shrink-0 items-center gap-0.5">
+                        {index > 0 ? <span aria-hidden className="px-0.5">/</span> : null}
+                        <button
+                          type="button"
+                          title={segment.display}
+                          className={cn(
+                            "max-w-36 truncate rounded px-1 py-0.5 hover:bg-[var(--os-line-soft)]",
+                            index === breadcrumbSegments.length - 1 ? "font-medium text-[var(--os-fg)]" : "text-[var(--os-muted)]",
+                          )}
+                          onClick={() => go(segment.path)}
+                        >
+                          {segment.label}
+                        </button>
+                      </span>
+                    ))}
+                  </div>
                   <button
                     type="button"
                     aria-label="Nhập đường dẫn"
                     title="Nhập đường dẫn (Ctrl+L)"
-                    className="ml-auto grid size-6 shrink-0 place-items-center rounded text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
+                    className="grid size-6 shrink-0 place-items-center rounded text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)]"
                     onClick={openPathEditor}
                   >
                     <Pencil className="size-3" aria-hidden />
                   </button>
-                </div>
+                </>
               )}
             </div>
             <div className="flex items-center gap-1 rounded-md border border-[var(--os-line)] bg-[var(--os-field-bg)] px-1.5">
@@ -969,6 +977,22 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
                   void pasteInto(cwd);
                   return;
                 }
+                if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) && visible.length > 0) {
+                  event.preventDefault();
+                  const index = visible.findIndex((entry) => entry.path === selected);
+                  const last = lazy.visible.length - 1;
+                  const next =
+                    event.key === "Home" ? 0
+                    : event.key === "End" ? last
+                    : event.key === "ArrowDown" ? Math.min(last, index + 1)
+                    : Math.max(0, index - 1);
+                  const entry = lazy.visible[next];
+                  if (!entry) return;
+                  setSelected(entry.path);
+                  event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]')[next]?.focus();
+                  if (next === last && lazy.hasMore) lazy.loadMore();
+                  return;
+                }
                 if (!selectedEntry) return;
                 if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") {
                   event.preventDefault();
@@ -980,7 +1004,12 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
                   useClipboardStore.getState().setFiles([selectedEntry.path], "cut");
                   return;
                 }
-                if (event.key === "Enter") open(selectedEntry);
+                if (event.key === "Enter") {
+                  // Enter on a column header or "Tải thêm" belongs to that button.
+                  if (event.target !== event.currentTarget && !(event.target as HTMLElement).closest('[role="option"]')) return;
+                  event.preventDefault();
+                  open(selectedEntry);
+                }
                 if (event.key === "Delete" && canDelete) setConfirmDelete(selectedEntry);
                 if (event.key === "F2" && canWrite) setDialog({ kind: "rename", value: selectedEntry.name });
               }}
@@ -1099,19 +1128,27 @@ export function FilesApp({ instanceId, launchPath }: NativeAppProps) {
       {dialog ? (
         <Dialog
           title={dialog.kind === "file" ? "Tệp mới" : dialog.kind === "folder" ? "Thư mục mới" : "Đổi tên"}
-          onClose={() => setDialog(null)}
+          onClose={closeDialog}
         >
           <TextField
             autoFocus
             label="Tên"
             value={dialog.value}
-            onChange={(value) => setDialog({ ...dialog, value })}
+            onChange={(value) => {
+              setDialog({ ...dialog, value });
+              if (dialogError) setDialogError(null);
+            }}
             onEnter={() => void runDialog()}
             mono
           />
+          {dialogError ? (
+            <p className="mt-1.5 rounded-md border border-[#dc2626]/25 bg-[#fef2f2] px-2 py-1 text-[11px] text-[#b91c1c]" role="alert">
+              {dialogError}
+            </p>
+          ) : null}
           <p className="mt-1 text-[10px] text-[var(--os-muted)]">Tạo trong {displayPath(cwd)}</p>
           <div className="mt-3 flex justify-end gap-1.5">
-            <ToolButton onClick={() => setDialog(null)}>Huỷ</ToolButton>
+            <ToolButton onClick={closeDialog}>Huỷ</ToolButton>
             <ToolButton tone="primary" onClick={() => void runDialog()}>
               Xác nhận
             </ToolButton>

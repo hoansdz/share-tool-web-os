@@ -21,6 +21,7 @@ import { useShellStore } from "@/store/shell-store";
 import { isPathAllowed, normalizeVirtualPath } from "@/runtime/worker/host/PathSandbox";
 import { CodeSurface } from "@/components/editor/CodeSurface";
 import { useContextMenu } from "@/components/shell/ContextMenu";
+import { Switch } from "@/components/switch";
 import { cn } from "@/lib/cn";
 import { osFs, type FsEntry } from "@/lib/os-fs";
 import { HOME, dirname, displayPath, isInside, joinPath, normalizeFsPath } from "@/lib/path";
@@ -341,35 +342,20 @@ const SwitchNode = memo(function SwitchNode({ node, instanceId }: { node: Extrac
   const [checked, setChecked] = useState(node.checked);
   const domId = useId();
   useEffect(() => setChecked(node.checked), [node.checked]);
-  const toggle = () => {
-    const next = !checked;
-    setChecked(next);
-    dispatchToolEvent(instanceId, "change", node.id, next ? "1" : "0");
-  };
   return (
     <div className="flex items-center justify-between gap-3 py-1">
       <label htmlFor={domId} className="os-checkbox-label cursor-pointer">
         {node.label}
       </label>
-      <button
+      <Switch
         id={domId}
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={node.label}
-        onClick={toggle}
-        className={cn(
-          "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-[var(--os-line)] transition-colors",
-          checked ? "bg-[var(--os-accent)]" : "bg-[var(--os-surface-soft)]",
-        )}
-      >
-        <span
-          className={cn(
-            "pointer-events-none inline-block size-3.5 rounded-full bg-white shadow transition-transform",
-            checked ? "translate-x-4" : "translate-x-0.5",
-          )}
-        />
-      </button>
+        label={node.label}
+        checked={checked}
+        onCheckedChange={(next) => {
+          setChecked(next);
+          dispatchToolEvent(instanceId, "change", node.id, next ? "1" : "0");
+        }}
+      />
     </div>
   );
 });
@@ -1645,10 +1631,10 @@ function renderNode(
           onEscape={() => dispatchToolEvent(instanceId, "click", node.closeId, "")}
         >
           <div
-            className="os-modal flex w-full flex-col overflow-hidden rounded-xl border border-[var(--os-line)] bg-[var(--os-surface-strong)] shadow-xl"
+            className="os-modal flex max-h-full min-h-0 w-full flex-col overflow-hidden rounded-xl border border-[var(--os-line)] bg-[var(--os-surface-strong)] shadow-xl"
             style={{
               maxWidth: node.maxWidth ?? 580,
-              maxHeight: node.maxHeight ?? "85vh",
+              maxHeight: node.maxHeight ?? "min(85vh, 100%)",
             }}
           >
             <div className="os-modal-header flex shrink-0 items-center justify-between border-b border-[var(--os-line-soft)] px-4 py-3">

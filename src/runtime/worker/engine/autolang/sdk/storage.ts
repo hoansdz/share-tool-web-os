@@ -1,6 +1,27 @@
 import { asNumber, asString } from "../../../../api/native-spec";
+import type { OsApi } from "../../../../api/os-api";
 import { defineAutolangModule } from "../framework/define";
 import { toFsEntryDto } from "./fs-entry";
+
+const PREFS_FILE = "preferences.json";
+
+/**
+ * Settings about to be changed and saved back. Unlike a plain read, a failed read stops the save:
+ * treating it as "no settings yet" would erase every other setting. A damaged file is copied first.
+ */
+function readPrefsToEdit(api: OsApi): Record<string, unknown> {
+  if (api.data.exists(PREFS_FILE) !== 1) return {};
+  const raw = api.data.readText(PREFS_FILE);
+  if (raw.trim() === "") return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+  } catch {
+    // Kept below.
+  }
+  api.data.writeText(`${PREFS_FILE}.unreadable`, raw);
+  return {};
+}
 
 export const OS_STORAGE = defineAutolangModule({
   id: "os/storage",
@@ -62,6 +83,21 @@ class OsData {
             OsData.__keepUnreadable(path, raw)
             return []
         }
+    }
+
+    // Same reads, for data that must not be replaced by a fallback: text that does not decode throws.
+    static fun readJsonOrThrow<T>(path: String, fallback: T): T {
+        if (!OsData.exists(path)) { return fallback }
+        val raw = OsData.readText(path)
+        if (raw == "") { return fallback }
+        return Json.decodeFromString<T>(raw)
+    }
+
+    static fun readJsonListOrThrow<T>(path: String): Array<T> {
+        if (!OsData.exists(path)) { return [] }
+        val raw = OsData.readText(path)
+        if (raw == "") { return [] }
+        return Json.decodeArrayFromString<T>(raw)
     }
 
     static fun writeJson(path: String, value: Json): Void {
@@ -170,48 +206,48 @@ class OsPreferences {
 
     // OsPreferences
     __os_oop_prefs_set_string: (key, value) => {
-      const prefs = api.data.readJson<Record<string, unknown>>("preferences.json", {});
+      const prefs = readPrefsToEdit(api);
       prefs[asString(key)] = asString(value);
-      api.data.writeJson("preferences.json", prefs, false);
+      api.data.writeJson(PREFS_FILE, prefs, false);
     },
     __os_oop_prefs_get_string: (key, fallback) => {
-      const prefs = api.data.readJson<Record<string, unknown>>("preferences.json", {});
+      const prefs = api.data.readJson<Record<string, unknown>>(PREFS_FILE, {});
       const val = prefs[asString(key)];
       return typeof val === "string" ? val : asString(fallback);
     },
     __os_oop_prefs_set_int: (key, value) => {
-      const prefs = api.data.readJson<Record<string, unknown>>("preferences.json", {});
+      const prefs = readPrefsToEdit(api);
       prefs[asString(key)] = Math.trunc(asNumber(value));
-      api.data.writeJson("preferences.json", prefs, false);
+      api.data.writeJson(PREFS_FILE, prefs, false);
     },
     __os_oop_prefs_get_int: (key, fallback) => {
-      const prefs = api.data.readJson<Record<string, unknown>>("preferences.json", {});
+      const prefs = api.data.readJson<Record<string, unknown>>(PREFS_FILE, {});
       const val = prefs[asString(key)];
       return typeof val === "number" && Number.isFinite(val) ? Math.trunc(val) : Math.trunc(asNumber(fallback));
     },
     __os_oop_prefs_set_bool: (key, value) => {
-      const prefs = api.data.readJson<Record<string, unknown>>("preferences.json", {});
+      const prefs = readPrefsToEdit(api);
       prefs[asString(key)] = Boolean(value);
-      api.data.writeJson("preferences.json", prefs, false);
+      api.data.writeJson(PREFS_FILE, prefs, false);
     },
     __os_oop_prefs_get_bool: (key, fallback) => {
-      const prefs = api.data.readJson<Record<string, unknown>>("preferences.json", {});
+      const prefs = api.data.readJson<Record<string, unknown>>(PREFS_FILE, {});
       const val = prefs[asString(key)];
       return typeof val === "boolean" ? val : Boolean(fallback);
     },
     __os_oop_prefs_has: (key) => {
-      const prefs = api.data.readJson<Record<string, unknown>>("preferences.json", {});
+      const prefs = api.data.readJson<Record<string, unknown>>(PREFS_FILE, {});
       return Object.prototype.hasOwnProperty.call(prefs, asString(key));
     },
     __os_oop_prefs_remove: (key) => {
-      const prefs = api.data.readJson<Record<string, unknown>>("preferences.json", {});
+      const prefs = readPrefsToEdit(api);
       if (Object.prototype.hasOwnProperty.call(prefs, asString(key))) {
         delete prefs[asString(key)];
-        api.data.writeJson("preferences.json", prefs, false);
+        api.data.writeJson(PREFS_FILE, prefs, false);
       }
     },
     __os_oop_prefs_clear: () => {
-      api.data.writeJson("preferences.json", {}, false);
+      api.data.writeJson(PREFS_FILE, {}, false);
     },
   }),
 });

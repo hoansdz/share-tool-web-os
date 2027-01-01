@@ -38,7 +38,7 @@ import {
   type LogLevelFilter,
   type LogTimeRange,
 } from "./system-log-model";
-import { Dialog, EmptyState, NATIVE_APP_CLASS, ToolButton, Toolbar } from "./ui";
+import { ClearSearchButton, Dialog, EmptyState, NATIVE_APP_CLASS, ToolButton, Toolbar } from "./ui";
 
 const LEVEL_OPTIONS: ReadonlyArray<{ value: LogLevelFilter; label: string }> = [
   { value: "all", label: "Tất cả" },
@@ -139,15 +139,27 @@ export function SystemLogApp() {
   const appOptions = useMemo(() => collectAppIds(entries), [entries]);
 
   const filtered = useMemo(
-    () => filterLogEntries(entries, { level, appId: appFilter, range, query }, now),
-    [entries, level, appFilter, range, query, now],
+    () => filterLogEntries(entries, { level, appId: appFilter, range, query }, now, resolveAppName),
+    [entries, level, appFilter, range, query, now, resolveAppName],
   );
 
   const visibleEntries = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
   const selected = useMemo(
-    () => (selectedId ? entries.find((entry) => entry.id === selectedId) ?? null : null),
-    [entries, selectedId],
+    () => (selectedId ? filtered.find((entry) => entry.id === selectedId) ?? null : null),
+    [filtered, selectedId],
   );
+
+  useEffect(() => {
+    if (!selectedId || confirmClear) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSelectedId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedId, confirmClear]);
   const preceding = useMemo(
     () => (selected ? precedingEntries(entries, selected) : []),
     [entries, selected],
@@ -258,6 +270,14 @@ export function SystemLogApp() {
             spellCheck={false}
             className="h-7 min-w-0 flex-1 bg-transparent text-[11px] text-[var(--os-fg)] outline-none placeholder:text-[var(--os-muted)] max-md:h-9"
           />
+          {query ? (
+            <ClearSearchButton
+              onClick={() => {
+                setQuery("");
+                setVisibleCount(LOG_PAGE_SIZE);
+              }}
+              />
+          ) : null}
         </label>
 
         <div className="ml-auto flex items-center gap-1.5">

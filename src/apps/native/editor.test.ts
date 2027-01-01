@@ -48,9 +48,9 @@ describe("Unified Editor", () => {
     expect(followMove(tabs, "/home/du-an/a.txt", "/home/du-an-2/b.txt")).toBe(tabs);
   });
 
-  it("asks before closing a draft that cannot simply be saved", () => {
+  it("asks before closing any tab with unsaved changes", () => {
     const draft: EditorTab = { path: "/home/a.txt", text: "mine", saved: "v1" };
-    expect(closeAction(draft, true)).toBe("save");
+    expect(closeAction(draft, true)).toBe("ask");
     expect(closeAction(draft, false)).toBe("ask");
     expect(closeAction({ ...draft, disk: "changed" }, true)).toBe("ask");
     expect(closeAction({ ...draft, disk: "removed" }, true)).toBe("ask");

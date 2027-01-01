@@ -1,4 +1,4 @@
-import { parseManifest, type ToolManifest } from "@/runtime/contracts/manifest";
+import { compactManifest, parseManifest, type ToolManifest } from "@/runtime/contracts/manifest";
 import { MAX_STUDIO_FILE_BYTES, byteLengthOfText, formatByteSize } from "./studio-limits";
 
 /**
@@ -250,11 +250,11 @@ export function serializeProjectBundle(input: {
   if (Number.isNaN(Date.parse(exportedAt))) {
     return { ok: false, error: "Thời điểm xuất dự án không hợp lệ." };
   }
-  const bundle: ProjectBundle = {
+  const bundle: Omit<ProjectBundle, "manifest"> & { manifest: Record<string, unknown> } = {
     format: PROJECT_BUNDLE_FORMAT,
     formatVersion: PROJECT_BUNDLE_FORMAT_VERSION,
     exportedAt,
-    manifest: checkedManifest.manifest,
+    manifest: compactManifest(checkedManifest.manifest),
     files: checkedFiles.files,
     ...(validatedAssets ? { assets: validatedAssets } : {}),
   };

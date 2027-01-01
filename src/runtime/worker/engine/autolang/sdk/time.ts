@@ -37,9 +37,14 @@ class OsTime {
     @native("__os_oop_time_add_days")
     static fun addDays(base: String = "", days: Int = 0): String
 
+    @native("__os_oop_time_add_days_or_null")
+    static fun addDaysOrNull(base: String = "", days: Int = 0): String?
+
     @native("__os_oop_time_diff_days")
     static fun diffDays(target: String): Int
 
+    @native("__os_oop_time_diff_days_or_null")
+    static fun diffDaysOrNull(target: String): Int?
 
     @native("__os_oop_time_format")
     static fun format(ms: Int, pattern: String = "local"): String
@@ -72,7 +77,9 @@ class OsTimer {
     __os_oop_time_diff_minutes: (target) => api.time.diffMinutes(asString(target)),
     __os_oop_time_diff_minutes_or_null: (target) => api.time.diffMinutesOrNull(asString(target)),
     __os_oop_time_add_days: (base, days) => api.time.addDays(asString(base), asNumber(days)),
+    __os_oop_time_add_days_or_null: (base, days) => api.time.addDaysOrNull(asString(base), asNumber(days)),
     __os_oop_time_diff_days: (target) => api.time.diffDays(asString(target)),
+    __os_oop_time_diff_days_or_null: (target) => api.time.diffDaysOrNull(asString(target)),
     __os_oop_time_format: (ms, pattern) => api.time.format(asNumber(ms), asString(pattern || "local")),
     __os_oop_time_is_valid: (dateStr) => api.time.isValid(asString(dateStr)),
 

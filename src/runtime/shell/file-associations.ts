@@ -168,5 +168,5 @@ export function resolveDefaultAppForFile(
 }
 
 export function supportsMultipleInstances(manifest?: Pick<ToolManifest, "multiInstance"> | null): boolean {
-  return manifest?.multiInstance !== false;
+  return manifest?.multiInstance === true;
 }

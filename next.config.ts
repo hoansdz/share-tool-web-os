@@ -5,6 +5,8 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   devIndicators: false,
+  // This route reads app sources from disk, so they must travel with its server bundle.
+  outputFileTracingIncludes: { "/apps/*/source": ["public/apps/**/*.{atl,js}", "public/apps/*/manifest.json", "public/apps/*/schedule/*.manifest.json"] },
   experimental: {
     // Next cuts longer bodies short without an error. A 20 MB OsCloud file is
     // about 27 MB as base64, and escaped JSON text can be larger still.

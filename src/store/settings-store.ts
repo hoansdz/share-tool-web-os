@@ -45,6 +45,8 @@ export interface SettingsSnapshot {
   studioAutoCompile: boolean;
   studioWordWrap: boolean;
   backgroundServiceOverrides: Record<string, boolean>;
+  /** Per app: open at startup or not, whatever its manifest says. */
+  autoStartOverrides: Record<string, boolean>;
 }
 
 export function backgroundServiceKey(appId: string, serviceId: string): string {
@@ -70,6 +72,8 @@ export interface SettingsState extends SettingsSnapshot {
   setStudioWordWrap(value: boolean): void;
   setBackgroundServiceEnabled(appId: string, serviceId: string, enabled: boolean): void;
   clearAppBackgroundServiceOverrides(appId: string): void;
+  setAutoStart(appId: string, enabled: boolean): void;
+  clearAutoStart(appId: string): void;
   reset(): void;
 }
 
@@ -89,17 +93,19 @@ const DEFAULTS = {
   studioAutoCompile: true,
   studioWordWrap: false,
   backgroundServiceOverrides: {} as Record<string, boolean>,
+  autoStartOverrides: {} as Record<string, boolean>,
 };
 
+const APP_ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
 const BG_KEY_RE = /^[a-z0-9][a-z0-9-]{1,63}:[a-z][a-z0-9_-]{0,31}$/;
 
-function sanitizeBackgroundServiceOverrides(value: unknown): Record<string, boolean> {
+function sanitizeOverrides(value: unknown, keyPattern: RegExp): Record<string, boolean> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const result: Record<string, boolean> = {};
   let count = 0;
   for (const [key, enabled] of Object.entries(value as Record<string, unknown>)) {
     if (count >= 256) break;
-    if (typeof enabled !== "boolean" || !BG_KEY_RE.test(key)) continue;
+    if (typeof enabled !== "boolean" || !keyPattern.test(key)) continue;
     result[key] = enabled;
     count += 1;
   }
@@ -119,7 +125,7 @@ function sanitizePinnedApps(value: unknown): string[] {
 
 function sanitizeSnapshot(raw: unknown): SettingsSnapshot {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps], backgroundServiceOverrides: {} };
+    return { ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps], backgroundServiceOverrides: {}, autoStartOverrides: {} };
   }
   const parsed = raw as Partial<SettingsSnapshot>;
   const wallpaper = WALLPAPERS.some((item) => item.id === parsed.wallpaper) ? parsed.wallpaper! : DEFAULTS.wallpaper;
@@ -143,20 +149,21 @@ function sanitizeSnapshot(raw: unknown): SettingsSnapshot {
       parsed.studioAutoCompile === undefined ? DEFAULTS.studioAutoCompile : Boolean(parsed.studioAutoCompile),
     studioWordWrap:
       parsed.studioWordWrap === undefined ? DEFAULTS.studioWordWrap : Boolean(parsed.studioWordWrap),
-    backgroundServiceOverrides: sanitizeBackgroundServiceOverrides(parsed.backgroundServiceOverrides),
+    backgroundServiceOverrides: sanitizeOverrides(parsed.backgroundServiceOverrides, BG_KEY_RE),
+    autoStartOverrides: sanitizeOverrides(parsed.autoStartOverrides, APP_ID_RE),
   };
 }
 
 function load(): SettingsSnapshot {
   if (typeof localStorage === "undefined") {
-    return { ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps], backgroundServiceOverrides: {} };
+    return { ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps], backgroundServiceOverrides: {}, autoStartOverrides: {} };
   }
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps], backgroundServiceOverrides: {} };
+    if (!raw) return { ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps], backgroundServiceOverrides: {}, autoStartOverrides: {} };
     return sanitizeSnapshot(JSON.parse(raw));
   } catch {
-    return { ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps], backgroundServiceOverrides: {} };
+    return { ...DEFAULTS, pinnedApps: [...DEFAULTS.pinnedApps], backgroundServiceOverrides: {}, autoStartOverrides: {} };
   }
 }
 
@@ -187,6 +194,7 @@ function pickSnapshot(state: SettingsSnapshot): SettingsSnapshot {
     studioAutoCompile: state.studioAutoCompile,
     studioWordWrap: state.studioWordWrap,
     backgroundServiceOverrides: { ...state.backgroundServiceOverrides },
+    autoStartOverrides: { ...state.autoStartOverrides },
   };
 }
 
@@ -253,11 +261,20 @@ export const useSettingsStore = create<SettingsState>()((set, get) => {
       if (entries.length === Object.keys(current).length) return;
       commit({ backgroundServiceOverrides: Object.fromEntries(entries) });
     },
+    setAutoStart: (appId, enabled) => {
+      if (!APP_ID_RE.test(appId)) return;
+      commit({ autoStartOverrides: { ...get().autoStartOverrides, [appId]: Boolean(enabled) } });
+    },
+    clearAutoStart: (appId) => {
+      const { [appId]: removed, ...rest } = get().autoStartOverrides;
+      if (removed !== undefined) commit({ autoStartOverrides: rest });
+    },
     reset: () =>
       commit({
         ...DEFAULTS,
         pinnedApps: [...DEFAULTS.pinnedApps],
         backgroundServiceOverrides: {},
+        autoStartOverrides: {},
       }),
   };
 });

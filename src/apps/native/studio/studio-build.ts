@@ -241,18 +241,12 @@ export async function buildStoreArtifact(input: {
     };
   }
 
-  const { tests: _omittedTests, modules: rawModules, ...manifestBase } = input.manifest;
+  const { tests: _omittedTests, modules: _omittedModules, ...manifestBase } = input.manifest;
   void _omittedTests;
-  const publishedModules = rawModules
-    ? rawModules.filter((mod) => {
-        const norm = normalizeStoreRelPath(mod);
-        return !isExcludedStorePath(norm, testPaths) && Object.hasOwn(compacted.files, norm);
-      })
-    : undefined;
+  void _omittedModules;
 
   const publishedManifest: ToolManifest = {
     ...manifestBase,
-    ...(publishedModules ? { modules: publishedModules } : {}),
     integrity: { sha256 },
   };
 

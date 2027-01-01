@@ -45,8 +45,8 @@ describe("manifest fileAssociations & multiInstance", () => {
     ).toThrow(/permissions\.fs\.read/);
   });
 
-  it("checks supportsMultipleInstances with true as default", () => {
-    expect(supportsMultipleInstances(undefined)).toBe(true);
+  it("checks supportsMultipleInstances with a single window as default", () => {
+    expect(supportsMultipleInstances(undefined)).toBe(false);
     expect(supportsMultipleInstances({ multiInstance: true })).toBe(true);
     expect(supportsMultipleInstances({ multiInstance: false })).toBe(false);
   });

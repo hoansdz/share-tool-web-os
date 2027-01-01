@@ -316,7 +316,16 @@ fun syncMonitorTaskAsync(requestId: String, m: MonitorConfig): Void {
 
 // Removing a task that does not exist leaves the Scheduler in the wanted state.
 fun isTaskGone(result: AsyncResult): Bool {
-    return (result.ok && result.text == "true") || result.error.contains("FILE_NOT_FOUND") || result.error.contains("Không tìm thấy tác vụ")
+    if (result.ok && result.text == "true") {
+        return true
+    }
+    val err = result.error.toLowerCase()
+    return result.error.contains("FILE_NOT_FOUND") ||
+        result.error.contains("TASK_NOT_FOUND") ||
+        result.error.contains("NOT_FOUND") ||
+        result.error.contains("Không tìm thấy tác vụ") ||
+        err.contains("not found") ||
+        err.contains("404")
 }
 
 fun removeMonitorTaskAsync(requestId: String, taskName: String): Void {

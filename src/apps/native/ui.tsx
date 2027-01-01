@@ -55,6 +55,20 @@ export function ToolButton({
   );
 }
 
+/** Clears a search field. Keeps a full-size touch area on phones. */
+export function ClearSearchButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label="Xóa từ khóa tìm kiếm"
+      onClick={onClick}
+      className="grid size-7 shrink-0 place-items-center rounded text-[var(--os-muted)] hover:bg-[var(--os-line-soft)] hover:text-[var(--os-fg)] max-md:size-9"
+    >
+      <X className="size-3.5" aria-hidden />
+    </button>
+  );
+}
+
 export function Sidebar({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <aside
@@ -100,7 +114,17 @@ export function SidebarItem({
   );
 }
 
-export function EmptyState({ icon, title, hint }: { icon: ReactNode; title: string; hint?: string }) {
+export function EmptyState({
+  icon,
+  title,
+  hint,
+  action,
+}: {
+  icon: ReactNode;
+  title: string;
+  hint?: string;
+  action?: ReactNode;
+}) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-2 px-6 py-10 text-center">
       <span className="grid size-11 place-items-center rounded-full bg-[var(--os-line-soft)] text-[var(--os-muted)]">
@@ -108,6 +132,7 @@ export function EmptyState({ icon, title, hint }: { icon: ReactNode; title: stri
       </span>
       <p className="text-[13px] font-medium text-[var(--os-fg)]">{title}</p>
       {hint ? <p className="max-w-xs text-[11px] leading-relaxed text-[var(--os-muted)]">{hint}</p> : null}
+      {action ? <div className="mt-1">{action}</div> : null}
     </div>
   );
 }

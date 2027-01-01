@@ -4,7 +4,7 @@ Chứa các gói ứng dụng sandbox mẫu có thể tải qua HTTP. Các app m
 
 ```text
 public/apps/<id>/
-  manifest.json   # engine ("autolang" | "quickjs"), quyền, giới hạn, kích thước cửa sổ, supportsMobile
+  manifest.json   # engine ("autolang" | "quickjs"), quyền, supportsMobile (chỉ ghi trường khác mặc định)
   main.atl        # mã nguồn Autolang
   main.js         # hoặc mã nguồn JavaScript cho engine QuickJS
 ```
@@ -60,7 +60,7 @@ App chỉ hiển thị và mở được trên điện thoại khi manifest khai
 
 ### Quy trình tạo app mới
 
-1. `manifest.json`: `id` slug, `engine` (`"autolang"` hoặc `"quickjs"`), `entry` (`main.atl` / `main.js`), `supportsMobile` (đặt `true` nếu giao diện dùng được trên điện thoại), `limits` (RAM `16–32 MB`, opcode `2 M`, timeout `3000–4000 ms` là mặc định hợp lý), `ui` (`width`/`height`/`minWidth`/`minHeight`), chỉ khai báo quyền thật sự dùng.
+1. `manifest.json`: `id` slug, `engine` (`"autolang"` hoặc `"quickjs"`), `entry` (`main.atl` / `main.js`), `supportsMobile` (đặt `true` nếu giao diện dùng được trên điện thoại), chỉ khai báo quyền thật sự dùng. Bỏ `ui`, `modules` và thêm `limits`, `multiInstance`, `keepAlive`, `autoStart` chỉ khi app cần khác mặc định.
 2. Source Autolang (`.atl`): xem đặc tả đầy đủ tại `AUTOLANG_AGENT_GUIDE.md`. Chỉ dùng dịch vụ tĩnh `Os*`, các Enum chuẩn (`Tone`, `ButtonTone`, `SplitDirection`, `TreeNodeKind`, `ImageFit`, `FilePickerMode`), kiểu `Bool` và callback trực tiếp trên widget (`onClick`, `onChange`, `onSelect`, `onClose`). Các hàm phẳng cũ (`os_*`, `ui_*`, `Clicked`, `Changed`) đã bị xóa khỏi Autolang.
 3. Source QuickJS (`.js`): dùng đối tượng `os.*`, `class ... extends Application` và widget callback trực tiếp. Không có DOM, `fetch` thật, `localStorage`, `std/file`, `std/http`.
 4. Với ứng dụng có bản nháp chưa lưu, gọi `OsWindow.setDirty(true)` (QuickJS: `os.window.setDirty(true)`) khi thay đổi và đặt lại `false` sau khi lưu để shell cảnh báo trước khi đóng hoặc tự tải lại.

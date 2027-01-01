@@ -163,7 +163,9 @@ export interface OsApi {
     diffMinutes(target: string): number;
     diffMinutesOrNull(target: string): number | null;
     addDays(base: string, days: number): string;
+    addDaysOrNull(base: string, days: number): string | null;
     diffDays(target: string): number;
+    diffDaysOrNull(target: string): number | null;
     timezone(): string;
     format(ms: number, pattern?: string): string;
     isValid(dateStr: string): boolean;
@@ -375,6 +377,8 @@ function isDbRecord(value: unknown): value is OsDbRecord {
 
 interface CachedDbCollection {
   raw: string;
+  /** The file held something that `records` leaves out: unreadable JSON or foreign entries. */
+  damaged: boolean;
   records: OsDbRecord[];
   byId: Map<string, OsDbRecord>;
 }
@@ -402,13 +406,14 @@ function getDbSnapshot(host: HostAPI, collection: string): { records: OsDbRecord
   if (cached && cached.raw === raw) {
     return { records: cached.records, byId: cached.byId };
   }
-  const parsed = safeJsonParse<unknown>(raw, []);
+  const parsed = safeJsonParse<unknown>(raw, null);
   const records = Array.isArray(parsed) ? parsed.filter(isDbRecord).slice(0, MAX_DB_RECORDS) : [];
+  const damaged = raw.trim() !== "" && (!Array.isArray(parsed) || parsed.length !== records.length);
   const byId = new Map<string, OsDbRecord>();
   for (const record of records) {
     byId.set(record.id, record);
   }
-  map.set(collection, { raw, records, byId });
+  map.set(collection, { raw, damaged, records, byId });
   return { records, byId };
 }
 
@@ -418,12 +423,16 @@ function readDbRecords(host: HostAPI, collection: string): OsDbRecord[] {
 
 function writeDbRecords(host: HostAPI, collection: string, records: OsDbRecord[]): void {
   const raw = JSON.stringify(records);
-  dataWriteText(host, dbDataPath(collection), raw);
+  const path = dbDataPath(collection);
+  const previous = getDbCacheMap(host).get(collection);
+  // Saving replaces the file, so what could not be read is copied first. If the copy fails, nothing is saved.
+  if (previous?.damaged) dataWriteText(host, `${path}.unreadable`, previous.raw);
+  dataWriteText(host, path, raw);
   const byId = new Map<string, OsDbRecord>();
   for (const record of records) {
     byId.set(record.id, record);
   }
-  getDbCacheMap(host).set(collection, { raw, records: [...records], byId });
+  getDbCacheMap(host).set(collection, { raw, damaged: false, records: [...records], byId });
 }
 
 function serializeDbValue(value: unknown): unknown {
@@ -588,11 +597,24 @@ export function dbMatchesFilter(record: OsDbRecord, filter: Record<string, unkno
   return true;
 }
 
+/** Numbers before text; records without the field stay last in both directions. */
+function compareDbValues(a: unknown, b: unknown, dir: 1 | -1): number {
+  const rank = (value: unknown) =>
+    typeof value === "number" || typeof value === "boolean" ? 0 : typeof value === "string" ? 1 : 2;
+  const rankA = rank(a);
+  const rankB = rank(b);
+  if (rankA === 2 || rankB === 2) return rankA - rankB;
+  if (rankA !== rankB) return (rankA - rankB) * dir;
+  if (rankA === 0) return (Number(a) - Number(b)) * dir;
+  return (a as string).localeCompare(b as string) * dir;
+}
+
 export interface OsDbQueryOptions {
   filter?: Record<string, unknown> | string;
   offset?: number;
   limit?: number;
-  sortBy?: "id" | "createdAt" | "updatedAt";
+  /** `id`, `createdAt`, `updatedAt`, or a field of the stored value such as `title` or `author.name`. */
+  sortBy?: string;
   sortDir?: "asc" | "desc";
 }
 
@@ -627,10 +649,7 @@ export function dbQuery<T = unknown>(
   const sortBy = options.sortBy;
   if (sortBy) {
     const dir = options.sortDir === "desc" ? -1 : 1;
-    items.sort((a, b) => {
-      if (sortBy === "id") return a.id.localeCompare(b.id) * dir;
-      return (a[sortBy] - b[sortBy]) * dir;
-    });
+    items.sort((a, b) => compareDbValues(dbFilterValue(a, sortBy), dbFilterValue(b, sortBy), dir));
   }
   const offset = Math.max(0, Math.trunc(options.offset ?? 0));
   const rawLimit = options.limit ?? total;
@@ -1047,7 +1066,16 @@ export function createOsApi(host: HostAPI, appInfo: AppRuntimeInfo = DEFAULT_APP
         return Math.round((parsed - Date.now()) / 60_000);
       },
       addDays: (base, days) => addMinutesToLocalDateTime(base, Math.round(days) * 1440),
+      addDaysOrNull: (base, days) => {
+        const trimmed = asString(base).trim();
+        const start = trimmed ? parseLocalDateTimeMs(trimmed) : Date.now();
+        return start === null ? null : formatLocalDateTime(start + Math.round(days) * 86_400_000);
+      },
       diffDays: (target) => Math.trunc(diffMinutesFromNow(target) / 1440),
+      diffDaysOrNull: (target) => {
+        const parsed = parseLocalDateTimeMs(asString(target));
+        return parsed === null ? null : Math.trunc(Math.round((parsed - Date.now()) / 60_000) / 1440);
+      },
       timezone: () => {
         try {
           return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -1361,11 +1389,10 @@ export function createOsApi(host: HostAPI, appInfo: AppRuntimeInfo = DEFAULT_APP
       update: <T = unknown>(collection: string, id: string, patch: Record<string, unknown>) => {
         const existing = dbGet<Record<string, unknown>>(host, collection, id);
         if (!existing) return null;
-        const base =
-          existing.value && typeof existing.value === "object" && !Array.isArray(existing.value)
-            ? existing.value
-            : {};
-        return dbPut<T>(host, collection, id, { ...base, ...patch } as T);
+        if (!existing.value || typeof existing.value !== "object" || Array.isArray(existing.value)) {
+          throw new Error(`Bản ghi ${id} không phải đối tượng JSON nên không cập nhật từng phần được. Hãy dùng put.`);
+        }
+        return dbPut<T>(host, collection, id, { ...existing.value, ...patch } as T);
       },
       remove: (collection, id) => dbRemove(host, collection, id),
       list: <T = unknown>(collection: string, filter?: Record<string, unknown> | string) =>

@@ -3477,12 +3477,6 @@ export const NOTE_STUDIO_TEMPLATE: ProjectTemplate = {
   fsPaths: ["Documents/**"],
   multiInstance: true,
   supportsMobile: true,
-  ui: {
-    width: 1180,
-    height: 760,
-    minWidth: 680,
-    minHeight: 500,
-  },
   fileAssociations: [
     {
       extensions: ["txt", "md"],

@@ -41,11 +41,11 @@ export const AUTOLANG_DOC_SECTIONS: readonly AutolangDocSection[] = [
   {
     id: "manifest",
     title: "Manifest & hỗ trợ điện thoại",
-    summary: "Manifest là hợp đồng duy nhất OS tin tưởng: id, engine, quyền, giới hạn, kích thước và supportsMobile.",
+    summary: "Manifest là hợp đồng duy nhất OS tin tưởng: id, engine, quyền và supportsMobile. Phần còn lại có mặc định sẵn.",
     blocks: [
       {
         kind: "paragraph",
-        text: "Manifest được kiểm tra bằng zod ở chế độ strict. Mọi trường không khai báo sẽ bị từ chối; hãy chỉ thêm quyền thật sự dùng và giữ giới hạn vừa đủ.",
+        text: "Manifest được kiểm tra bằng zod ở chế độ strict. Mọi trường không khai báo sẽ bị từ chối; hãy chỉ thêm quyền thật sự dùng và trường khác mặc định.",
       },
       {
         kind: "code",
@@ -59,7 +59,6 @@ export const AUTOLANG_DOC_SECTIONS: readonly AutolangDocSection[] = [
   "entry": "main.atl",
   "description": "Mô tả ngắn hiển thị trong App Store",
   "icon": "notebook",
-  "multiInstance": true,
   "supportsMobile": true,
   "permissions": {
     "ui": true,
@@ -70,17 +69,6 @@ export const AUTOLANG_DOC_SECTIONS: readonly AutolangDocSection[] = [
       "paths": ["Documents/**"]
     },
     "net": { "allowedOrigins": ["https://api.demo.local"] }
-  },
-  "limits": {
-    "maxMemoryBytes": 33554432,
-    "maxOpcodeCount": 2000000,
-    "timeoutMs": 4000
-  },
-  "ui": {
-    "width": 680,
-    "height": 560,
-    "minWidth": 360,
-    "minHeight": 300
   }
 }`,
       },
@@ -95,13 +83,15 @@ export const AUTOLANG_DOC_SECTIONS: readonly AutolangDocSection[] = [
           ["icon", "Biểu tượng của app: notebook, plug, folder, editor, terminal, store, settings, monitor, calculator, timer. Giá trị khác sẽ hiện notebook."],
           ["supportsMobile: true", "App hiển thị trong Launcher/App Store trên điện thoại và được phép mở."],
           ["supportsMobile: false hoặc thiếu", "Trên màn hình ≤ 767px app bị ẩn khỏi danh sách và nếu cố mở sẽ báo: “Ứng dụng <tên> không hỗ trợ điện thoại.” (Áp dụng cả với danh sách phát hành trên Kho ứng dụng khi đã lưu cờ trong index.)"],
-          ["multiInstance", "Cho phép mở nhiều cửa sổ cho cùng app; mặc định true."],
+          ["multiInstance: true", "Cho phép mở nhiều cửa sổ của cùng app. Mặc định mỗi app một cửa sổ."],
+          ["autoStart: true", "Mở app cùng WebOS. Người dùng bật hoặc tắt được trong Cài đặt → Ứng dụng → Mở cùng WebOS, và lựa chọn đó được ưu tiên. Tối đa 8 app; app dòng lệnh không tự mở."],
+          ["ui, modules", "Không cần khai báo. WebOS tự chọn cỡ cửa sổ và nhớ cỡ bạn đã kéo; trình biên dịch tìm module từ @import. Manifest cũ còn hai trường này vẫn chạy."],
           ["keepAlive: true", "Giữ chương trình sống giữa các sự kiện: gọi thẳng callback, mỗi sự kiện dựng giao diện một lần. Gọi OsUi.skipRender() khi sự kiện không đổi gì trên màn hình để bỏ bước dựng lại. Trường var giữ giá trị, nhưng dữ liệu cần giữ vẫn phải dùng rememberSaveable vì app chạy lại từ giá trị đã lưu sau lỗi hoặc khi gần đầy bộ nhớ. Không cất Widget vào trường của app."],
           ["fileAssociations", "Khai báo phần mở rộng và vai trò editor/viewer để mở tệp từ Files hoặc Open With."],
           ["backgroundServices", "Khai báo tối đa 8 dịch vụ nền (id, name, entry, mode: 'once' | 'interval', intervalMinutes?, enabledByDefault?) chạy sau khi đồng bộ khởi động xong và chờ ổn định 3 giây; người dùng bật/tắt được trong Cài đặt → Ứng dụng. Hỗ trợ đường dẫn tương đối ./ cho entry, modules, tests và backgroundServices[].entry (vẫn chặn '..' và '/' đầu/cuối)."],
           ["tests", "Tối đa 16 đường dẫn tệp .json tương đối (không chứa '..', không bắt đầu/kết thúc bằng '/') mô tả kịch bản kiểm thử bắt buộc đạt trước khi phát hành lên App Store; tự động loại bỏ khỏi manifest phát hành."],
           ["permissions", "ui, notifications, fs { read, write, paths }, net { allowedOrigins }, cloud { read, write, readShared }, ai, scheduler — quyền được kiểm tra trong Worker."],
-          ["limits", "RAM tối đa, số opcode và timeout (ms) cho mỗi lần chạy; watchdog ở main thread sẽ dừng Worker khi vượt."],
+          ["limits", "Chỉ thêm khi cần nhiều hơn mặc định. RAM tối đa, số opcode và timeout (ms) cho mỗi lần chạy; watchdog ở main thread sẽ dừng Worker khi vượt."],
         ],
       },
       {
@@ -220,7 +210,7 @@ class MyApp extends Application {
     blocks: [
       {
         kind: "paragraph",
-        text: "OsCloud, OsScheduler, OsAi và Scheduler.<lịch>(...).start(...) dừng cả app cho tới khi có trả lời. Trong app có giao diện, dùng bản *Async: cùng tên, cùng tham số, thêm requestId ở đầu. Lệnh trả về ngay, giao diện vẽ ngay, kết quả đến ở onAsyncResult. Với lịch của app, dùng Scheduler.<lịch>(...).startAsync(requestId).",
+        text: "OsCloud, OsScheduler, OsAi và Scheduler.<lịch>(...).start(...) dừng cả app cho tới khi có trả lời. Trong app có giao diện, dùng bản *Async: cùng tên, cùng tham số, thêm requestId ở đầu. Lệnh trả về ngay, giao diện vẽ ngay, kết quả đến ở onAsyncResult. Với lịch của app, dùng Scheduler.<lịch>(...).startAsync(requestId), lastAsync(requestId) hoặc lastOrStartAsync(requestId). Callback của start/last/lastOrStart chỉ tra kết quả một lần ngay lúc gọi; tác vụ chưa xong thì callback không chạy. Gọi getInfo() trên tác vụ để hỏi lại trạng thái mới nhất.",
       },
       {
         kind: "code",
@@ -642,16 +632,16 @@ OsFs.writeText("Documents/note.txt", content + "\\nDòng mới")`,
           ["OsWindow","OsWindow.setTitle(title: String, windowId: String = \"\"): Void\nOsWindow.setDirty(dirty: Bool): Void\nOsWindow.create(windowId: String, title: String = \"\", kind: String = \"secondary\", width: Int = 520, height: Int = 420, alwaysOnTop: Bool = false): Bool\nOsWindow.show(windowId: String): Void\nOsWindow.hide(windowId: String): Void\nOsWindow.close(windowId: String): Void\nOsWindow.focus(windowId: String): Void\nOsWindow.render(windowId: String, schemaJson: String): Void\nOsWindow.getCurrent(): String\nOsWindow.getAll(): String[]\nOsWindow.setSize(windowId: String, width: Int, height: Int): Void\nOsWindow.minimize(windowId: String): Void\nOsWindow.maximize(windowId: String): Void\nOsWindow.restore(windowId: String): Void\nOsWindow.setAlwaysOnTop(windowId: String, alwaysOnTop: Bool): Void","Quản lý cửa sổ chính/phụ trong cùng phiên chạy và chỉ báo chưa lưu"],
           ["OsDialog","OsDialog.openFile(requestId: String = \"dialog.open\", startDir: String = \"\", title: String = \"\"): Void\nOsDialog.saveFile(requestId: String = \"dialog.save\", initialPath: String = \"\", startDir: String = \"\", title: String = \"\"): Void\nOsDialog.selectFolder(requestId: String = \"dialog.folder\", startDir: String = \"\", title: String = \"\"): Void\nOsDialog.confirm(requestId: String = \"dialog.confirm\", title: String = \"Xác nhận\", message: String = \"\", confirmLabel: String = \"Xác nhận\", cancelLabel: String = \"Hủy\", danger: Bool = false): Void\nOsDialog.responded(requestId: String): Bool\nOsDialog.result(requestId: String): String\nOsDialog.confirmed(requestId: String): Bool","Hộp thoại hệ thống dùng chung (kiểm tra quyền fs / ui)"],
           ["OsState","OsState.get(key: String, fallback: String = \"\"): String\nOsState.getOrNull(key: String): String?\nOsState.has(key: String): Bool\nOsState.keys(): String[]\nOsState.set(key: String, value: String): Void\nOsState.remove(key: String): Void\nOsState.clear(): Void","Lưu trạng thái giao diện, còn nguyên khi mở lại app (state.json, tách khỏi OsData)"],
-          ["OsData","OsData.exists(path: String): Bool\nOsData.readText(path: String): String\nOsData.writeText(path: String, data: String): Void\nOsData.readJson<T>(path: String, fallback: T): T\nOsData.readJsonList<T>(path: String): Array<T>\nOsData.writeJson(path: String, value: Json): Void\nOsData.writeJson<T>(path: String, items: Array<T>): Void\nOsData.remove(path: String): Bool\nOsData.mkdir(path: String): Bool\nOsData.list(dir: String = \"\"): Array<FsEntry>\nOsData.stat(path: String): FsEntry?\nOsData.clear(): Void\nOsData.usage(): Int","Kho riêng của ứng dụng, không cần quyền fs"],
+          ["OsData","OsData.exists(path: String): Bool\nOsData.readText(path: String): String\nOsData.writeText(path: String, data: String): Void\nOsData.readJson<T>(path: String, fallback: T): T\nOsData.readJsonList<T>(path: String): Array<T>\nOsData.readJsonOrThrow<T>(path: String, fallback: T): T\nOsData.readJsonListOrThrow<T>(path: String): Array<T>\nOsData.writeJson(path: String, value: Json): Void\nOsData.writeJson<T>(path: String, items: Array<T>): Void\nOsData.remove(path: String): Bool\nOsData.mkdir(path: String): Bool\nOsData.list(dir: String = \"\"): Array<FsEntry>\nOsData.stat(path: String): FsEntry?\nOsData.clear(): Void\nOsData.usage(): Int","Kho riêng của ứng dụng, không cần quyền fs. Bản OrThrow ném lỗi khi tệp hỏng; thiếu tệp vẫn trả fallback"],
           ["OsFs","OsFs.exists(path: String): Bool\nOsFs.isFile(path: String): Bool\nOsFs.isDir(path: String): Bool\nOsFs.readText(path: String): String\nOsFs.writeText(path: String, data: String): Void\nOsFs.remove(path: String): Bool\nOsFs.mkdir(path: String): Bool\nOsFs.treeNodes(dir: String = \"\"): String[]\nOsFs.list(dir: String = \"\"): Array<FsEntry>\nOsFs.stat(path: String): FsEntry?\nOsFs.copy(src: String, dest: String): Void\nOsFs.move(src: String, dest: String): Void\nOsFs.appendText(path: String, data: String): Void\nOsFs.writeAtomic(path: String, data: String): FileWriteResult\nOsFs.walk(dir: String = \"\", maxDepth: Int = 4): Array<FsEntry>\nOsFs.open(path: String, mode: String): Int\nOsFs.read(fd: Int): String\nOsFs.write(fd: Int, data: String): Void\nOsFs.flush(fd: Int): Void\nOsFs.close(fd: Int): Void","Cây ~/, kiểm tra theo permissions.fs.paths"],
           ["OsSearch","OsSearch.findInFiles(query: String, dir: String = \"\", caseSensitive: Bool = false): Array<GrepHit>\nOsSearch.findFiles(query: String, dir: String = \"\"): Array<FsEntry>\nOsSearch.findPaged(query: String, dir: String = \"\", offset: Int = 0, limit: Int = 50): SearchPage\nOsSearch.grepPaged(query: String, dir: String = \"\", caseSensitive: Bool = false, offset: Int = 0, limit: Int = 50): SearchPage","Tìm kiếm tệp và nội dung trong ~/ theo quyền fs.read"],
           ["OsEditor","OsEditor.format(text: String, language: String = \"auto\"): String\nOsEditor.highlight(text: String, language: String = \"auto\"): String\nOsEditor.highlightRange(text: String, language: String = \"auto\", startLine: Int = 1, maxLines: Int = 500): String\nOsEditor.detect(pathOrLang: String): String","Định dạng mã nguồn và tô sáng cú pháp (JSON { language, lines })"],
           ["OsPath","OsPath.join(a: String, b: String): String\nOsPath.dirname(path: String): String\nOsPath.basename(path: String): String\nOsPath.ext(path: String): String\nOsPath.normalize(path: String): String\nOsPath.relative(from: String, to: String): String\nOsPath.withoutExtension(path: String): String\nOsPath.changeExtension(path: String, newExt: String): String\nOsPath.equals(a: String, b: String): Bool","Chuẩn hóa đường dẫn"],
           ["OsText","OsText.stats(text: String): TextStats\nOsText.countCharacters(text: String): Int\nOsText.truncate(text: String, maxChars: Int, suffix: String = \"...\"): String\nOsText.findCount(text: String, query: String, matchCase: Bool = false): Int\nOsText.replaceAll(text: String, search: String, replacement: String, matchCase: Bool = false): ReplaceResult\nOsText.lines(text: String): String[]","Xử lý văn bản"],
           ["OsFormat","OsFormat.code(text: String, language: String = \"auto\"): String\nOsFormat.json(text: String, pretty: Bool = true): String\nOsFormat.minifyJson(text: String): String\nOsFormat.detect(pathOrLang: String): String\nOsFormat.currency(amount: Double, code: String = \"VND\"): String\nOsFormat.number(value: Double, decimals: Int = 0): String\nOsFormat.fileSize(bytes: Int): String\nOsFormat.percent(value: Double, decimals: Int = 1): String","Ném ngoại lệ nếu JSON lỗi (dùng try/catch)"],
-          ["OsTime","OsTime.now(): Int\nOsTime.iso(): String\nOsTime.local(): String\nOsTime.addMinutes(base: String = \"\", minutes: Int = 0): String\nOsTime.addMinutesOrNull(base: String = \"\", minutes: Int = 0): String?\nOsTime.diffMinutes(target: String): Int\nOsTime.diffMinutesOrNull(target: String): Int?\nOsTime.addDays(base: String = \"\", days: Int = 0): String\nOsTime.diffDays(target: String): Int\nOsTime.format(ms: Int, pattern: String = \"local\"): String\nOsTime.isValid(dateStr: String): Bool","Giờ địa phương dạng YYYY-MM-DD HH:mm"],
+          ["OsTime","OsTime.now(): Int\nOsTime.iso(): String\nOsTime.local(): String\nOsTime.addMinutes(base: String = \"\", minutes: Int = 0): String\nOsTime.addMinutesOrNull(base: String = \"\", minutes: Int = 0): String?\nOsTime.diffMinutes(target: String): Int\nOsTime.diffMinutesOrNull(target: String): Int?\nOsTime.addDays(base: String = \"\", days: Int = 0): String\nOsTime.addDaysOrNull(base: String = \"\", days: Int = 0): String?\nOsTime.diffDays(target: String): Int\nOsTime.diffDaysOrNull(target: String): Int?\nOsTime.format(ms: Int, pattern: String = \"local\"): String\nOsTime.isValid(dateStr: String): Bool","Giờ địa phương dạng YYYY-MM-DD HH:mm"],
           ["OsSchedule","OsSchedule.set(id: String, title: String, atTime: String, repeatMinutes: Int = 0, message: String = \"\"): Bool\nOsSchedule.enqueue(id: String, title: String, atTime: String, repeatMinutes: Int = 0, message: String = \"\", action: TaskAction = TaskAction.NOTIFY, targetUrl: String = \"\", payloadJson: String = \"\"): Bool\nOsSchedule.cancel(id: String): Void\nOsSchedule.runNow(id: String): Bool\nOsSchedule.get(id: String): String\nOsSchedule.listJson(): String","Hàng đợi tác vụ Edge Function (TaskAction.NOTIFY \\| WEBHOOK \\| TELEGRAM) và nhắc việc định kỳ"],
-          ["OsDb","OsDb.put(collection: String, id: String, valueJson: String): String\nOsDb.get(collection: String, id: String): String\nOsDb.exists(collection: String, id: String): Bool\nOsDb.update(collection: String, id: String, patchJson: String): String\nOsDb.remove(collection: String, id: String): Bool\nOsDb.list(collection: String, filterJson: String = \"\"): String\nOsDb.query(collection: String, filterJson: String = \"\", sortBy: String = \"id\", sortDir: String = \"asc\", offset: Int = 0, limit: Int = 50): String\nOsDb.count(collection: String): Int\nOsDb.clear(collection: String): Int","Kho JSON riêng theo collection"],
+          ["OsDb","OsDb.put(collection: String, id: String, valueJson: String): String\nOsDb.get(collection: String, id: String): String\nOsDb.getOrNull(collection: String, id: String): String?\nOsDb.exists(collection: String, id: String): Bool\nOsDb.update(collection: String, id: String, patchJson: String): String\nOsDb.updateOrNull(collection: String, id: String, patchJson: String): String?\nOsDb.remove(collection: String, id: String): Bool\nOsDb.list(collection: String, filterJson: String = \"\"): String\nOsDb.query(collection: String, filterJson: String = \"\", sortBy: String = \"id\", sortDir: String = \"asc\", offset: Int = 0, limit: Int = 50): String\nOsDb.count(collection: String): Int\nOsDb.clear(collection: String): Int","Kho JSON riêng theo collection. sortBy nhận id, createdAt, updatedAt hoặc tên trường trong value. update chỉ dùng cho giá trị là đối tượng"],
           ["OsNet","OsNet.fetch(requestJson: String): String\nOsNet.get(url: String): String\nOsNet.post(url: String, body: String = \"\"): String\nOsNet.put(url: String, body: String = \"\"): String\nOsNet.patch(url: String, body: String = \"\"): String\nOsNet.del(url: String): String","Chỉ gọi tới miền trong permissions.net.allowedOrigins"],
           ["OsEnv","OsEnv.profile(): String\nOsEnv.sdkVersion(): Int\nOsEnv.locale(): String\nOsEnv.timezone(): String\nOsEnv.hasCapability(name: String): Bool","Hồ sơ môi trường ảo và năng lực host"],
           ["OsApp","OsApp.launchFile(): String\nOsApp.open(appId: String, filePath: String = \"\"): Void\nOsApp.openWith(filePath: String, appId: String = \"\"): Void","Đọc tệp mở kèm, khởi chạy app hoặc mở tệp bằng app phù hợp"],
@@ -666,6 +656,9 @@ OsFs.writeText("Documents/note.txt", content + "\\nDòng mới")`,
           ["OsAsync", "OsAsync.isPending(requestId: String): Bool\nOsAsync.cancel(requestId: String): Void", "Theo dõi hoặc bỏ lệnh *Async đang chạy; luôn có sẵn, không cần @import. Lệnh ghi đã gửi vẫn hoàn tất sau cancel."],
           ["OsIntent", "OsIntent.start(requestId: String, action: String, dataJson: String, appId: String = \"\"): Void\nOsIntent.editText(requestId: String, text: String, title: String = \"\", minWords: Int = 0): Void\nOsIntent.request(): IntentRequest?\nOsIntent.finish(text: String): Void\nOsIntent.cancel(): Void", "Mở ứng dụng khác xử lý tác vụ và nhận văn bản trả về ở onAsyncResult; luôn có sẵn, không cần @import. Không dùng trong script lịch hoặc ứng dụng Terminal."],
           ["OsAi", "OsAi.ask(prompt: String, system: String = \"\", maxTokens: Int = 0): String\nOsAi.askJson(prompt: String, system: String = \"\", maxTokens: Int = 0): String\nOsAi.remaining(): Int", "Gọi AI qua máy chủ. Cần @import(\"os/ai\") và quyền ai (manifest ứng dụng permissions.ai: true; lịch \"ai\"). Mặc định 50 lượt/ngày (tính trước khi gửi, gồm cả retry), tối đa 24000 ký tự prompt + system. Trong ứng dụng, dùng askAsync/askJsonAsync (nhận kết quả ở onAsyncResult); bản thường dừng cả ứng dụng và tổng thời gian chờ mạng tối đa 60 giây mỗi lượt chạy (vượt mức sẽ dừng ứng dụng, không bắt được bằng try/catch). Trong lịch, máy chủ chờ AI tối đa 120 giây mỗi lượt gọi. Máy chủ tự chọn nhà cung cấp và chuyển sang nơi khác khi lỗi. Nội dung mặc định là riêng tư, chỉ gửi tới nơi được tin cậy; lịch chỉ gửi nội dung không riêng tư thì khai báo thêm quyền ai.public."],
+          ["OsTask (chỉ trong lịch)", "OsTask.getId(): String\nOsTask.getName(): String\nOsTask.getRunId(): String\nOsTask.now(): Int\nOsTask.iso(): String\nOsTask.parentId(): String\nOsTask.rootId(): String\nOsTask.log(message: String): Void\nOsTask.setMessage(message: String): Void\nOsTask.setProgress(percent: Int): Void\nOsTask.isCancelled(): Bool\nOsTask.fail(message: String): Void\nOsTask.getCheckpoint(): String\nOsTask.setCheckpoint(data: String): Void\nOsTask.spawn(scriptName: String, inputJson: String = \"{}\", childKey: String = \"\"): String\nOsTask.wait(childId: String): String\nOsTask.waitAll(): String\nOsTask.waitAny(): String\nOsTask.children(): String\nOsTask.result(childId: String): String\nOsTask.cancelChild(childId: String): Bool\nOsTask.retryChild(childId: String): String", "Tiến độ, nhật ký, điểm lưu và tác vụ con của lượt chạy hiện tại"],
+          ["OsCache (chỉ trong lịch)", "OsCache.set(key: String, value: String, ttlSeconds: Int = 300): Bool\nOsCache.get(key: String, defaultValue: String = \"\"): String\nOsCache.has(key: String): Bool\nOsCache.remove(key: String): Bool\nOsCache.clear(): Bool\nOsCache.keys(): String\nOsCache.ttl(key: String): Int\nOsCache.getUsage(): Int\nOsCache.getQuota(): Int", "Bộ nhớ đệm có hạn dùng. Cần quyền cache trong manifest của lịch"],
+          ["OsTemp (chỉ trong lịch)", "OsTemp.writeText(path: String, content: String): Bool\nOsTemp.readText(path: String): String\nOsTemp.appendText(path: String, content: String): Bool\nOsTemp.writeBase64(path: String, content: String): Bool\nOsTemp.readBase64(path: String): String\nOsTemp.exists(path: String): Bool\nOsTemp.delete(path: String): Bool\nOsTemp.list(path: String = \"\"): String\nOsTemp.size(path: String): Int\nOsTemp.mkdir(path: String): Bool\nOsTemp.copy(source: String, destination: String): Bool\nOsTemp.move(source: String, destination: String): Bool\nOsTemp.clear(): Bool\nOsTemp.getUsage(): Int\nOsTemp.getQuota(): Int\nOsTemp.downloadFromCloud(cloudPath: String, tempPath: String): Bool\nOsTemp.uploadToCloud(tempPath: String, cloudPath: String): Bool", "Tệp tạm của lượt chạy. Cần quyền temp trong manifest của lịch"],
           ["OsNotify", "OsNotify.send(title: String, body: String = \"\", key: String = \"\"): Bool", "Chỉ dùng trong script lịch (không có trong app). Cần @import(\"os/notify\") và quyền \"notify\" trong manifest lịch. Đưa thông báo vào hàng đợi gửi tới thiết bị đã bật thông báo; trả true nếu đã xếp hàng, false nếu trùng. Giới hạn 100 thông báo/ngày (tính cả gửi thử). Chạy thử chỉ kiểm tra hợp lệ và không gửi thật."],
         ],
       },
@@ -689,7 +682,7 @@ OsFs.writeText("Documents/note.txt", content + "\\nDòng mới")`,
       {
         kind: "bullets",
         items: [
-          "Khi mở hộp thoại, truyền requestId riêng. Trong lượt xử lý sự kiện tiếp theo, kiểm tra OsDialog.responded(requestId) trước khi đọc OsDialog.result(requestId) hoặc OsDialog.confirmed(requestId).",
+          "Khi mở hộp thoại, truyền requestId riêng. Trong lượt xử lý sự kiện tiếp theo, kiểm tra OsDialog.responded(requestId) trước khi đọc OsDialog.result(requestId) hoặc OsDialog.confirmed(requestId). Cũng có thể @override fun onDialogResult(id: String, result: String).",
           "Các hàm phẳng kiểu cũ (os_* / ui_*) và overload chuỗi đã được loại bỏ khỏi Autolang; QuickJS vẫn giữ đầy đủ os.*.",
           "Với JSON, dùng lớp @json và @import(\"std/json\") với Json.encodeToString và Json.decodeArrayFromString<T>; bắt lỗi từ Os* hoặc JSON bằng try { ... } catch (e) { ... }.",
           "Mọi lời gọi đều đi qua WorkerHostAPI: kiểm tra quyền, giới hạn kích thước, làm sạch chuỗi, chặn path ngoài phạm vi.",
@@ -893,16 +886,8 @@ fun saveTodos(items: Array<TodoItem>) {
   "entry": "main.atl",
   "description": "Ghi việc nhanh và lưu trong AppData",
   "icon": "notebook",
-  "multiInstance": true,
   "supportsMobile": true,
-  "permissions": {
-    "ui": true,
-    "notifications": true,
-    "fs": { "read": false, "write": false, "paths": [] },
-    "net": { "allowedOrigins": [] }
-  },
-  "limits": { "maxMemoryBytes": 16777216, "maxOpcodeCount": 1000000, "timeoutMs": 3000 },
-  "ui": { "width": 560, "height": 560, "minWidth": 340, "minHeight": 360 }
+  "permissions": { "ui": true, "notifications": true }
 }`,
       },
       {

@@ -15,6 +15,7 @@ import {
   PauseCircle,
   Play,
   RefreshCw,
+  Search,
   Square,
   Trash2,
 } from "lucide-react";
@@ -50,8 +51,10 @@ import {
   statusLabel,
   type TaskGroupKey,
 } from "./schedules-model";
+import { AutomationPanel } from "./automation-panel";
 import { STORE_APPS } from "./store/catalog";
-import { Dialog, EmptyState, NATIVE_APP_CLASS, Spinner, ToolButton, Toolbar } from "./ui";
+import { SwitchTrack } from "@/components/switch";
+import { ClearSearchButton, Dialog, EmptyState, NATIVE_APP_CLASS, Spinner, ToolButton, Toolbar } from "./ui";
 
 const HISTORY_PAGE_SIZE = 20;
 const REFRESH_IDLE_MS = 30_000;
@@ -114,7 +117,10 @@ export function SchedulesApp() {
   const [aiUsage, setAiUsage] = useState<AiUsageResponse | null>(null);
   const [now, setNow] = useState<number>(() => Date.now());
 
+  const [activeTab, setActiveTab] = useState<"schedules" | "automation">("schedules");
   const [appFilter, setAppFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | TaskGroupKey>("all");
+  const [query, setQuery] = useState<string>("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [finishedOpen, setFinishedOpen] = useState(false);
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
@@ -239,12 +245,39 @@ export function SchedulesApp() {
 
   const projectOptions = useMemo(() => collectProjectIds(tasks), [tasks]);
 
-  const filteredTasks = useMemo(
-    () => (appFilter === "all" ? tasks : tasks.filter((task) => task.projectId === appFilter)),
-    [tasks, appFilter],
-  );
+  const filteredTasks = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return tasks.filter((task) => {
+      if (appFilter !== "all" && task.projectId !== appFilter) return false;
+      if (!needle) return true;
+      const appLabel = resolveAppName(task.projectId).toLowerCase();
+      const title = scheduleTitle(task).toLowerCase();
+      return title.includes(needle) || appLabel.includes(needle) || (task.scriptName ?? "").toLowerCase().includes(needle);
+    });
+  }, [tasks, appFilter, query, resolveAppName]);
 
-  const grouped = useMemo(() => groupTasks(filteredTasks, now), [filteredTasks, now]);
+  const grouped = useMemo(() => {
+    const all = groupTasks(filteredTasks, now);
+    if (statusFilter === "all") return all;
+    return {
+      attention: statusFilter === "attention" ? all.attention : [],
+      upcoming: statusFilter === "upcoming" ? all.upcoming : [],
+      paused: statusFilter === "paused" ? all.paused : [],
+      finished: statusFilter === "finished" ? all.finished : [],
+    };
+  }, [filteredTasks, now, statusFilter]);
+
+  useEffect(() => {
+    if (!selectedId || confirmRunTask || confirmDeleteTask) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSelectedId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedId, confirmRunTask, confirmDeleteTask]);
 
   const onlyFinishedHasItems =
     grouped.finished.length > 0 &&
@@ -437,6 +470,39 @@ export function SchedulesApp() {
 
   return (
     <div className={cn(NATIVE_APP_CLASS, "@container text-[var(--os-fg)]")}>
+      <div className="flex shrink-0 items-center gap-1 border-b border-[var(--os-line-soft)] bg-[var(--os-theme-surface)] px-3 pt-1.5">
+        <button
+          type="button"
+          aria-pressed={activeTab === "schedules"}
+          onClick={() => setActiveTab("schedules")}
+          className={cn(
+            "border-b-2 px-2.5 pb-2 pt-1 text-[12px] font-medium transition-colors",
+            activeTab === "schedules"
+              ? "border-[var(--os-accent)] text-[var(--os-accent)]"
+              : "border-transparent text-[var(--os-muted)] hover:text-[var(--os-fg)]",
+          )}
+        >
+          Lịch chạy
+        </button>
+        <button
+          type="button"
+          aria-pressed={activeTab === "automation"}
+          onClick={() => setActiveTab("automation")}
+          className={cn(
+            "border-b-2 px-2.5 pb-2 pt-1 text-[12px] font-medium transition-colors",
+            activeTab === "automation"
+              ? "border-[var(--os-accent)] text-[var(--os-accent)]"
+              : "border-transparent text-[var(--os-muted)] hover:text-[var(--os-fg)]",
+          )}
+        >
+          Tự động hóa
+        </button>
+      </div>
+
+      {activeTab === "automation" ? (
+        <AutomationPanel />
+      ) : (
+      <>
       <Toolbar className="gap-2 bg-[var(--os-theme-surface)] px-3 py-2">
         <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--os-muted)]">
           <span className="sr-only">Lọc theo ứng dụng</span>
@@ -453,6 +519,38 @@ export function SchedulesApp() {
               </option>
             ))}
           </select>
+        </label>
+
+        <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--os-muted)]">
+          <span className="sr-only">Lọc theo trạng thái</span>
+          <select
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value as "all" | TaskGroupKey)}
+            aria-label="Lọc theo trạng thái"
+            className="os-field h-7 rounded-md px-2 !py-0 text-[11px] text-[var(--os-fg)] max-md:h-9"
+          >
+            <option value="all">Tất cả trạng thái</option>
+            {GROUP_ORDER.map((key) => (
+              <option key={key} value={key}>
+                {GROUP_LABELS[key]}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="flex min-w-[140px] max-w-xs flex-1 items-center gap-1.5 rounded-md border border-[var(--os-line)] bg-[var(--os-card-bg)] px-2 focus-within:ring-2 focus-within:ring-[var(--os-accent)]/40">
+          <Search className="size-3.5 shrink-0 text-[var(--os-muted)]" aria-hidden />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Tìm lịch chạy"
+            aria-label="Tìm lịch chạy"
+            spellCheck={false}
+            className="h-7 min-w-0 flex-1 bg-transparent text-[11px] text-[var(--os-fg)] outline-none placeholder:text-[var(--os-muted)] max-md:h-9"
+          />
+          {query ? (
+            <ClearSearchButton onClick={() => setQuery("")} />
+          ) : null}
         </label>
 
         <ToolButton onClick={() => void fetchTasks(true)} disabled={refreshing}>
@@ -490,16 +588,16 @@ export function SchedulesApp() {
           {!loaded ? (
             <Spinner label="Đang tải lịch chạy" />
           ) : loadError && tasks.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center gap-3 p-4">
-              <EmptyState
-                icon={<CircleAlert className="size-5 text-[#b91c1c]" aria-hidden />}
-                title="Chưa tải được danh sách lịch"
-                hint={loadError}
-              />
-              <ToolButton tone="primary" onClick={() => void fetchTasks(true)}>
-                Thử lại
-              </ToolButton>
-            </div>
+            <EmptyState
+              icon={<CircleAlert className="size-5 text-[#b91c1c]" aria-hidden />}
+              title="Chưa tải được danh sách lịch"
+              hint={loadError}
+              action={
+                <ToolButton tone="primary" onClick={() => void fetchTasks(true)}>
+                  Thử lại
+                </ToolButton>
+              }
+            />
           ) : tasks.length === 0 ? (
             <EmptyState
               icon={<CalendarClock className="size-5" aria-hidden />}
@@ -707,22 +805,7 @@ export function SchedulesApp() {
                       "border-[var(--os-line)] bg-[var(--os-card-bg)] text-[var(--os-fg)]",
                     )}
                   >
-                    <span
-                      aria-hidden
-                      className={cn(
-                        "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors",
-                        isTaskEnabled(selectedTask)
-                          ? "bg-[var(--os-accent)]"
-                          : "bg-[var(--os-line)]",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "inline-block size-3 rounded-full bg-white transition-transform",
-                          isTaskEnabled(selectedTask) ? "translate-x-3.5" : "translate-x-0.5",
-                        )}
-                      />
-                    </span>
+                    <SwitchTrack checked={isTaskEnabled(selectedTask)} />
                     {isTaskEnabled(selectedTask) ? "Đang bật" : "Đang tắt"}
                   </button>
                 ) : null}
@@ -941,6 +1024,8 @@ export function SchedulesApp() {
           </p>
         </Dialog>
       ) : null}
+      </>
+      )}
     </div>
   );
 }

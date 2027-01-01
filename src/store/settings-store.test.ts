@@ -91,6 +91,7 @@ describe("settings-store desktop settings", () => {
       studioAutoCompile: false,
       studioWordWrap: true,
       backgroundServiceOverrides: {},
+      autoStartOverrides: {},
     });
 
     snapshot.pinnedApps.push("store");
@@ -141,6 +142,7 @@ describe("settings-store desktop settings", () => {
       studioAutoCompile: true,
       studioWordWrap: true,
       backgroundServiceOverrides: {},
+      autoStartOverrides: {},
     });
 
     expect(JSON.parse(storage.get("webos:settings") ?? "{}")).toEqual(applied);
