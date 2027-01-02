@@ -5,7 +5,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -113,5 +115,79 @@ func TestSupabaseBridgeStorageAndKV(t *testing.T) {
 	}
 	if err := br.Delete("owner-1", "demo-app", "reports/a.txt"); err != nil {
 		t.Fatalf("Delete failed: %v", err)
+	}
+}
+
+// The CDN in front of Supabase Storage answers a repeated URL with the copy it kept.
+func TestSupabaseBridgeReadsNewestFileBehindCDN(t *testing.T) {
+	type cached struct {
+		status int
+		body   string
+	}
+	var mu sync.Mutex
+	files := map[string]string{}
+	cdn := map[string]cached{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/rest/v1/"), strings.HasPrefix(r.URL.Path, "/storage/v1/object/list/"):
+			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodPost:
+			body, _ := io.ReadAll(r.Body)
+			files[r.URL.Path] = string(body)
+		case r.Method == http.MethodDelete:
+			var in struct {
+				Prefixes []string `json:"prefixes"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			for _, prefix := range in.Prefixes {
+				delete(files, r.URL.Path+"/"+prefix)
+			}
+		default:
+			hit, ok := cdn[r.URL.String()]
+			if !ok {
+				body, found := files[r.URL.Path]
+				hit = cached{status: http.StatusOK, body: body}
+				if !found {
+					hit.status = http.StatusNotFound
+				}
+				cdn[r.URL.String()] = hit
+			}
+			w.Header().Set("Content-Length", strconv.Itoa(len(hit.body)))
+			w.WriteHeader(hit.status)
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(hit.body))
+			}
+		}
+	}))
+	defer srv.Close()
+	br, err := NewSupabaseBridge(Config{URL: srv.URL, ServiceRoleKey: "k", Bucket: "webos-app-storage"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if ok, err := br.Exists("owner-1", "demo-app", "a.txt"); err != nil || ok {
+		t.Fatalf("Exists before the first write: %v err=%v", ok, err)
+	}
+	for _, want := range []string{"one", "second"} {
+		if err := br.WriteText("owner-1", "demo-app", "a.txt", want); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := br.ReadText("owner-1", "demo-app", "a.txt"); err != nil || got != want {
+			t.Fatalf("ReadText = %q err=%v, want %q", got, err, want)
+		}
+		if size, err := br.Size("owner-1", "demo-app", "a.txt"); err != nil || size != int64(len(want)) {
+			t.Fatalf("Size = %d err=%v, want %d", size, err, len(want))
+		}
+		if ok, err := br.Exists("owner-1", "demo-app", "a.txt"); err != nil || !ok {
+			t.Fatalf("Exists after a write: %v err=%v", ok, err)
+		}
+	}
+	if err := br.Delete("owner-1", "demo-app", "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := br.Exists("owner-1", "demo-app", "a.txt"); err != nil || ok {
+		t.Fatalf("Exists after delete: %v err=%v", ok, err)
 	}
 }

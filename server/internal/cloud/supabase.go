@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -45,6 +46,7 @@ type SupabaseBridge struct {
 	quotaBytes   int64
 	maxFileBytes int64
 	client       *http.Client
+	reads        atomic.Uint64
 }
 
 func envPositiveInt64(key string, fallback int64) int64 {
@@ -160,6 +162,13 @@ func encodeStoragePath(objectPath string) string {
 	return strings.Join(parts, "/")
 }
 
+// freshObjectURL gives every read its own URL: the CDN in front of Supabase Storage
+// keeps serving the old copy for a while after a file is overwritten.
+func (b *SupabaseBridge) freshObjectURL(objPath string) string {
+	return fmt.Sprintf("%s/storage/v1/object/%s/%s?cacheNonce=%d-%d",
+		b.baseURL, url.PathEscape(b.bucket), encodeStoragePath(objPath), time.Now().UnixNano(), b.reads.Add(1))
+}
+
 func (b *SupabaseBridge) objectPath(ownerID, projectID, rel string) (string, string, error) {
 	owner := strings.TrimSpace(ownerID)
 	if owner == "" || strings.ContainsAny(owner, "/\\") || owner == ".." {
@@ -238,8 +247,7 @@ func (b *SupabaseBridge) readBytes(ownerID, projectID, rel string) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
-	endpoint := fmt.Sprintf("%s/storage/v1/object/%s/%s", b.baseURL, url.PathEscape(b.bucket), encodeStoragePath(objPath))
-	req, err := b.newRequest(http.MethodGet, endpoint, nil, "")
+	req, err := b.newRequest(http.MethodGet, b.freshObjectURL(objPath), nil, "")
 	if err != nil {
 		return nil, err
 	}
@@ -291,8 +299,7 @@ func (b *SupabaseBridge) Exists(ownerID, projectID, path string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	endpoint := fmt.Sprintf("%s/storage/v1/object/%s/%s", b.baseURL, url.PathEscape(b.bucket), encodeStoragePath(objPath))
-	req, err := b.newRequest(http.MethodHead, endpoint, nil, "")
+	req, err := b.newRequest(http.MethodHead, b.freshObjectURL(objPath), nil, "")
 	if err != nil {
 		return false, err
 	}
@@ -315,8 +322,7 @@ func (b *SupabaseBridge) Size(ownerID, projectID, path string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	endpoint := fmt.Sprintf("%s/storage/v1/object/%s/%s", b.baseURL, url.PathEscape(b.bucket), encodeStoragePath(objPath))
-	req, err := b.newRequest(http.MethodHead, endpoint, nil, "")
+	req, err := b.newRequest(http.MethodHead, b.freshObjectURL(objPath), nil, "")
 	if err != nil {
 		return 0, err
 	}

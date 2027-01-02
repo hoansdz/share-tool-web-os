@@ -15,6 +15,7 @@ Gói này cung cấp cầu nối `SupabaseBridge` triển khai lưu trữ tệp 
 - Mọi thao tác đều giới hạn trong phạm vi `(ownerID, projectID)` tại tiến trình máy chủ; khóa dịch vụ không bao giờ được truyền xuống tiến trình con chạy kịch bản.
 - Đường dẫn tương đối bị chuẩn hóa và chặn ký tự null, đường dẫn tuyệt đối và `..`.
 - `storage_key.go` dùng tiền tố `=u=` và mã hóa theo từng byte `=%02X`. Quy tắc này phải đồng bộ với `src/lib/storage-key.ts`.
+- Mỗi lần đọc nội dung, kích thước hoặc kiểm tra tồn tại dùng một địa chỉ riêng (`freshObjectURL`), vì CDN của Supabase Storage còn trả bản cũ một lúc sau khi tệp bị ghi đè hoặc xóa.
 - Khi liệt kê dung lượng, `listFolder` phân trang `500` mục mỗi lượt và `listKV` phân trang `1000` hàng mỗi lượt trên bảng `webos_app_cloud_kv`.
 
 ## Hợp đồng và giới hạn
