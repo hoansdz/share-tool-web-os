@@ -347,6 +347,30 @@ describe("OsFileSystem syncAndMergeLocalWithSupabase", () => {
     }
   });
 
+  it("lists a folder that is still only in the cloud, and still fails for one that is nowhere", async () => {
+    const userId = "user-cloud-only-dir";
+    const fs = new OsFileSystem({ backend: "memory", enforcePermissions: true });
+    useAuthStore.getState().setSupabaseUser({ id: userId, role: "editor" });
+    await fs.setUserScope(userId);
+    // The browser's storage throws for a missing folder; the memory one answers with nothing.
+    const { backend } = fs as unknown as {
+      backend: { list(path: string): Promise<unknown[]>; stat(path: string): Promise<unknown> };
+    };
+    const list = backend.list.bind(backend);
+    backend.list = async (path) => {
+      if ((await backend.stat(path)) === null) throw new Error(`Không tìm thấy: ${path}`);
+      return list(path);
+    };
+    remoteFiles.set("/home/Apps/game/schedule/save.atl", { text: "x", updatedAt: Date.now() + 10_000 });
+    try {
+      await fs.syncAndMergeLocalWithSupabase({ lazy: true });
+      expect((await fs.list("/home/Apps/game/schedule")).map((entry) => entry.name)).toEqual(["save.atl"]);
+      await expect(fs.list("/home/Apps/nowhere")).rejects.toThrow("Không tìm thấy");
+    } finally {
+      clearSyncQueueForTests(userId);
+    }
+  });
+
   it("downloads only the requested remote-only file on demand, caches it, and deduplicates concurrent reads", async () => {
     const userId = "user-lazy-read";
     const fs = new OsFileSystem({ backend: "memory", enforcePermissions: true });

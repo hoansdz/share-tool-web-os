@@ -752,7 +752,10 @@ export class OsFileSystem {
     this.assertPermission("fs.read");
     await this.init();
     const normalized = this.resolve(dir);
-    const localEntries = await this.backend.list(normalized);
+    // A folder whose files are still only in the cloud does not exist locally yet.
+    const cloudOnly =
+      this.findRemoteStat(normalized)?.kind === "dir" && (await this.backend.stat(normalized)) === null;
+    const localEntries = cloudOnly ? [] : await this.backend.list(normalized);
     if (this.remoteIndex.size === 0) return localEntries;
 
     const byName = new Map<string, FsEntry>();

@@ -29,6 +29,7 @@ Thư viện các hàm tiện ích dùng chung, hệ thống tệp `os-fs.ts`, đ
 
 - Phạm vi mặc định của hệ thống tệp là `local`; phiên thật chỉ đồng bộ khi ID trùng phạm vi đang mở.
 - Khi sao chép hoặc di chuyển thư mục bị lỗi giữa chừng, `os-fs.ts` xóa phần đích đang dở và giữ nguyên thư mục nguồn; sự kiện `remove` do `move()` phát có thêm `movedTo`.
+- `osFs.list()` liệt kê được cả thư mục mới chỉ có trên đám mây (chưa có ở máy này); thư mục không có ở đâu vẫn báo lỗi.
 - `osFs.stats()` đếm đúng những gì `list()` hiển thị: tệp trên máy cộng tệp trên đám mây chưa tải về; tệp có ở cả hai nơi chỉ tính một lần theo bản trên máy.
 - `stat()` chỉ trả `null` khi tệp thật sự không có; tệp có mà không đọc được báo lỗi và bị bỏ qua khi đồng bộ.
 - `hydrateSyncQueue()` dùng chung một lượt đọc cho mỗi tài khoản. Hàng đợi trong IndexedDB được nạp lại sau khi tải trang.
