@@ -15,7 +15,7 @@
 ### Phân loại và nạp ứng dụng
 
 - **Native** (`kind: "native"`): mã tin cậy nằm trong `src/apps/native/`, bỏ qua Worker/sandbox, manifest sinh từ descriptor (`supportsMobile: true`, riêng `app-studio` là `false` để ẩn trên điện thoại), dùng chung window chrome, settings, thông báo và `src/lib/os-fs.ts`. Lỗi runtime của native app vẫn được ghi vào `useErrorStore`.
-- **Sandbox** (`kind: "sandbox"`, `engine`: `"autolang"` | `"quickjs"`): gói chạy trong Worker. `~/Apps/<id>` luôn ưu tiên trước `public/apps/<id>/`. Các gói mẫu công khai nằm ở `public/apps/` (`assistant`, `data-explorer`, `journal`, `mock-api-tester`, `note`, `quickjs-lab`, `uptime-monitor`).
+- **Sandbox** (`kind: "sandbox"`, `engine`: `"autolang"` | `"quickjs"`): gói chạy trong Worker. `~/Apps/<id>` luôn ưu tiên trước `public/apps/<id>/`. Các gói mẫu công khai nằm ở `public/apps/` (`assistant`, `data-explorer`, `journal`, `mock-api-tester`, `note`, `quickjs-lab`, `save-game`, `uptime-monitor`).
 - `loadCustomApp`, `saveCustomApp`, `removeCustomApp` dùng chung khóa Web Locks theo người dùng và app: mở app giữa lúc cập nhật sẽ chờ ghi xong kể cả khi tab khác đang ghi. Không gọi lồng các hàm này cho cùng một app.
 - `fetch` dùng `cache: "no-store"`; PWA dùng NetworkFirst cho `/apps/` và dùng bản lưu khi mất mạng. Không giữ cache mã nguồn theo phiên.
 - `installedPublicIds` đối chiếu lịch sử cài đặt với danh sách động từ `/api/apps/public-ids`; ID trong lịch sử không tự tạo đường dẫn tải manifest tĩnh.

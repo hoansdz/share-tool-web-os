@@ -39,3 +39,4 @@ Khi yêu cầu có tiêu đề `x-webos-app-id` (slug `/^[a-z0-9][a-z0-9-]{1,63}
 
 - Gateway giữ cache dung lượng trong tiến trình (`Map`, TTL `30 s`, tối đa `500` mục) theo khóa `${userId}:${appId}` để tránh quét lại toàn bộ bucket và bảng KV sau mỗi lần ghi.
 - Khi ghi/xóa/sao chép/di chuyển tệp hoặc KV thành công, kích thước và `usedBytes` được cập nhật tại chỗ; khi có lỗi lưu trữ, mục cache của ứng dụng đó bị hủy để đọc lại ở lần kế tiếp.
+- Mỗi lần đọc nội dung tệp dùng một địa chỉ riêng (`cacheNonce`), vì CDN của Supabase Storage còn trả bản cũ một lúc sau khi tệp bị ghi đè.

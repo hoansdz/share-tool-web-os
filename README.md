@@ -7,7 +7,7 @@ Hệ điều hành web nền sáng trên Next.js 16 và React 19: desktop kéo/t
 | Nhóm | Nội dung | Tài liệu chi tiết |
 | --- | --- | --- |
 | Ứng dụng native | Tệp tin, Editor, Terminal, App Studio, Kho ứng dụng, Cài đặt, Nhật ký hệ thống, Lịch chạy | [docs/features.md](docs/features.md) |
-| Ứng dụng công khai (`public/apps/`) | `assistant`, `journal`, `uptime-monitor`, `data-explorer`, `mock-api-tester`, `note`, `quickjs-lab` | [public/apps/README.md](public/apps/README.md) |
+| Ứng dụng công khai (`public/apps/`) | `assistant`, `journal`, `uptime-monitor`, `save-game`, `data-explorer`, `mock-api-tester`, `note`, `quickjs-lab` | [public/apps/README.md](public/apps/README.md) |
 | Scheduler (Go) | Chạy tác vụ nền `schedule/*.atl` bằng `github.com/hoansdz/autolang-compiler v0.0.9` (CGO) và PostgreSQL | [server/README.md](server/README.md) |
 | AI (`OsAi`, `os/ai`) | Gateway OpenAI-compatible nhiều nhà cung cấp (`AI_PROVIDERS`), mặc định `50` lượt/ngày, `24000` ký tự | [server/internal/ai/README.md](server/internal/ai/README.md) |
 | API của lịch (`export`) | Chương trình ngoài WebOS gọi lịch qua link và khóa riêng; mở bằng **Lấy link API** trong menu "..." của App Studio (kèm mã mẫu Flutter, curl và nút gọi thử), xem và quản lý tất cả trong **Lịch chạy** | [server/internal/api/README.md](server/internal/api/README.md) |

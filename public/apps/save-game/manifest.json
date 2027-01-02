@@ -1,0 +1,12 @@
+{
+  "id": "save-game",
+  "name": "Lưu game",
+  "version": "1.0.0",
+  "author": { "name": "WebOS Admin", "id": "a41439fe-3096-402b-873b-6c577daf454c" },
+  "engine": "autolang",
+  "entry": "main.atl",
+  "description": "Giữ dữ liệu chơi của game offline để người chơi không mất khi gỡ game",
+  "icon": "folder",
+  "supportsMobile": true,
+  "permissions": { "notifications": true, "cloud": { "read": true, "write": true } }
+}

@@ -1,0 +1,62 @@
+@import("std/json")
+
+val SAVES_DIR = "saves"
+val MIN_CODE_LENGTH = 16
+val MAX_CODE_LENGTH = 64
+val MAX_GAME_LENGTH = 40
+val MAX_DATA_LENGTH = 60000
+// Keeps an extracted key from filling the storage of the account owner.
+val MAX_SAVES_PER_GAME = 1000
+val MAX_GAMES = 20
+
+@json
+class GameSave(
+    val version: Int,
+    // Milliseconds since 1970, UTC.
+    val savedAt: Int,
+    val data: String
+)
+
+@json
+class CloudItem(
+    val name: String,
+    val isDir: Bool? = null,
+    val size: Int? = null,
+    val updatedAt: String? = null
+)
+
+fun isSmallLetterOrDigit(ch: Char): Bool {
+    return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
+}
+
+// Players may type the code in any case and with any grouping. Returns "" when it is not usable.
+fun cleanCode(raw: String): String {
+    if (raw.length() > MAX_CODE_LENGTH * 2) { return "" }
+    val text = raw.toLowerCase().replace("-", "").replace(" ", "")
+    if (text.length() < MIN_CODE_LENGTH || text.length() > MAX_CODE_LENGTH) { return "" }
+    var i: Int = 0
+    while (i < text.length()) {
+        if (!isSmallLetterOrDigit(text[i])) { return "" }
+        i = i + 1
+    }
+    return text
+}
+
+// The name becomes a folder, so only a-z, 0-9 and "-" are allowed.
+fun isGameName(name: String): Bool {
+    if (name.length() == 0 || name.length() > MAX_GAME_LENGTH) { return false }
+    var i: Int = 0
+    while (i < name.length()) {
+        if (name[i] != '-' && !isSmallLetterOrDigit(name[i])) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fun gameFolder(game: String): String {
+    return "$SAVES_DIR/$game"
+}
+
+fun savePath(game: String, code: String): String {
+    return "$SAVES_DIR/$game/$code.json"
+}

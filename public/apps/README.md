@@ -51,6 +51,12 @@ App chỉ hiển thị và mở được trên điện thoại khi manifest khai
 
 - Chi tiết kiến trúc và chính sách lưu trữ: [uptime-monitor/README.md](uptime-monitor/README.md).
 
+### `save-game` (Lưu game)
+
+- Mẫu cho link API của lịch: game offline lưu và tải dữ liệu chơi theo mã khôi phục.
+- Quyền: `notifications`, `cloud: { read: true, write: true }`.
+- Cách gọi từ game và các giới hạn: [save-game/README.md](save-game/README.md).
+
 ### `data-explorer`
 
 - Engine QuickJS; minh họa `LazyList`, `LazyTable`, `Grid`, `Collapsible` và `ContextMenu`.

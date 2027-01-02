@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "description": "Nhận yêu cầu từ game: lưu hoặc tải dữ liệu chơi theo mã khôi phục.",
+  "export": { "rateLimitPerMinute": 30 },
+  "input": {
+    "type": "object",
+    "required": ["action", "game", "code"],
+    "properties": {
+      "action": { "type": "string" },
+      "game": { "type": "string" },
+      "code": { "type": "string" },
+      "version": { "type": "integer", "default": 0 },
+      "data": { "type": "string", "default": "" }
+    }
+  },
+  "output": {
+    "type": "object",
+    "required": ["status", "version", "data", "savedAt", "message"],
+    "properties": {
+      "status": { "type": "string" },
+      "version": { "type": "integer" },
+      "data": { "type": "string" },
+      "savedAt": { "type": "integer" },
+      "message": { "type": "string" }
+    }
+  },
+  "execution": {
+    "maxTasks": 5,
+    "maxConcurrent": 1,
+    "timeoutSeconds": 25,
+    "onDuplicate": "returnExisting",
+    "onBusy": "queue",
+    "retry": 0
+  },
+  "result": { "enabled": true, "retentionDays": 1 },
+  "permissions": ["cloud.read", "cloud.write"],
+  "test": { "input": { "action": "save", "game": "ban-thu", "code": "TEST-TEST-TEST-TEST", "data": "{\"level\":1}" } }
+}

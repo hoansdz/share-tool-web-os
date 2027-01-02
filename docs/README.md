@@ -24,6 +24,7 @@ Danh mục toàn bộ tài liệu `.md` trong kho mã, phân nhóm theo chủ đ
 - [public/apps/assistant/README.md](../public/apps/assistant/README.md) — ứng dụng Trợ lý.
 - [public/apps/journal/README.md](../public/apps/journal/README.md) — ứng dụng Nhật ký.
 - [public/apps/uptime-monitor/README.md](../public/apps/uptime-monitor/README.md) — ứng dụng Uptime Monitor.
+- [public/apps/save-game/README.md](../public/apps/save-game/README.md) — ứng dụng Lưu game, mẫu dùng link API của lịch.
 - [scheduler-demo/README.md](../scheduler-demo/README.md) — dự án mẫu Scheduler.
 - [scheduler-demo/schedule/README.md](../scheduler-demo/schedule/README.md) — lịch mẫu của Scheduler.
 - [scheduler-demo/shared/README.md](../scheduler-demo/shared/README.md) — module dùng chung của dự án mẫu.

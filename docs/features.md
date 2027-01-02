@@ -24,6 +24,7 @@ Các ứng dụng tin cậy khai báo trong `src/apps/registry.ts`, chạy trự
 | `assistant` | Tick việc hằng ngày, xem 14 ngày gần nhất, gợi ý lịch nhắc qua AI | [public/apps/assistant/README.md](../public/apps/assistant/README.md) |
 | `journal` | Nhật ký trên `OsCloud`, nhận xét AI, bài học tuần, đặt câu, luyện tập TOEIC | [public/apps/journal/README.md](../public/apps/journal/README.md) |
 | `uptime-monitor` | Theo dõi trạng thái dịch vụ và quản lý sự cố | [public/apps/uptime-monitor/README.md](../public/apps/uptime-monitor/README.md) |
+| `save-game` | Giữ dữ liệu chơi của game offline qua link API, xem và xóa từng bản lưu | [public/apps/save-game/README.md](../public/apps/save-game/README.md) |
 | `data-explorer`, `mock-api-tester`, `note`, `quickjs-lab` | Ứng dụng mẫu và công cụ thử nghiệm | [public/apps/README.md](../public/apps/README.md) |
 
 ## Giao diện, Desktop và Mobile

@@ -1,0 +1,98 @@
+@import("std/json")
+@import("shared/saves")
+
+// One run at a time (maxConcurrent = 1), so nobody writes between the version check and the write.
+val input = getInput()
+val code: String = cleanCode(input.code)
+
+var status: String = ""
+var version: Int = 0
+var data: String = ""
+var savedAt: Int = 0
+var message: String = ""
+
+fun reject(reason: String): Void {
+    status = "invalid"
+    message = reason
+}
+
+fun readSave(path: String): GameSave? {
+    if (!OsCloud.exists(path)) { return null }
+    return Json.decodeFromString<GameSave>(OsCloud.readText(path))
+}
+
+fun countItems(folder: String): Int {
+    return Json.decodeArrayFromString<CloudItem>(OsCloud.list(folder)).size()
+}
+
+fun hasRoom(game: String): Bool {
+    val used = countItems(gameFolder(game))
+    if (used == 0) { return countItems(SAVES_DIR) < MAX_GAMES }
+    return used < MAX_SAVES_PER_GAME
+}
+
+fun loadGame(path: String): Void {
+    val saved = readSave(path)
+    if (saved == null) {
+        status = "not_found"
+        message = "Chưa có dữ liệu nào với mã này"
+        return
+    }
+    status = "loaded"
+    version = saved.version
+    data = saved.data
+    savedAt = saved.savedAt
+}
+
+fun saveGame(path: String): Void {
+    val saved = readSave(path)
+    if (saved != null) {
+        // The game sends again when it lost the answer of a save that did arrive.
+        if (saved.version == input.version + 1 && saved.data == input.data) {
+            status = "saved"
+            version = saved.version
+            savedAt = saved.savedAt
+            return
+        }
+        if (saved.version != input.version) {
+            status = "conflict"
+            version = saved.version
+            data = saved.data
+            savedAt = saved.savedAt
+            message = "Máy chủ có bản khác với bản game đã tải"
+            return
+        }
+    } else if (!hasRoom(input.game)) {
+        status = "full"
+        message = "Kho lưu game đã đầy"
+        return
+    }
+    val next = GameSave(version = input.version + 1, savedAt = OsTask.now(), data = input.data)
+    val json: Json = next
+    OsCloud.writeText(path, json.toString())
+    status = "saved"
+    version = next.version
+    savedAt = next.savedAt
+}
+
+if (!isGameName(input.game)) {
+    reject("game chỉ gồm a-z, 0-9 và dấu -, tối đa $MAX_GAME_LENGTH ký tự")
+} else if (code == "") {
+    reject("code cần từ $MIN_CODE_LENGTH đến $MAX_CODE_LENGTH chữ cái không dấu hoặc chữ số")
+} else if (input.version < 0) {
+    reject("version không được âm")
+} else if (input.data.length() > MAX_DATA_LENGTH) {
+    reject("data dài quá $MAX_DATA_LENGTH ký tự")
+} else if (input.action == "load") {
+    loadGame(savePath(input.game, code))
+} else if (input.action == "save") {
+    if (input.data == "") {
+        reject("data đang trống")
+    } else {
+        saveGame(savePath(input.game, code))
+    }
+} else {
+    reject("action phải là save hoặc load")
+}
+
+setOutput(status = status, version = version, data = data, savedAt = savedAt, message = message)

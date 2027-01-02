@@ -41,6 +41,11 @@ describe("App Store catalog", () => {
     expect(app.available).toBe(true);
   });
 
+  it("lists save-game as an installable Autolang app in the dev category", () => {
+    const app = STORE_APPS.find((item) => item.id === "save-game");
+    expect(app).toMatchObject({ builtIn: false, category: "dev", supportsMobile: true, badge: "Autolang", available: true });
+  });
+
   it("lists journal as an installable Autolang utility app with notebook icon", () => {
     const app = STORE_APPS.find((item) => item.id === "journal");
     if (!app) throw new Error("missing journal");

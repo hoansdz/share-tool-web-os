@@ -1,0 +1,384 @@
+@import("std/json")
+@import("os/cloud")
+@import("os/clipboard")
+@import("ui/navigation")
+@import("ui/forms")
+@import("ui/data")
+@import("ui/overlay")
+@import("shared/saves")
+
+val PAGE_SIZE = 50
+val PREVIEW_LENGTH = 2000
+
+@json
+class SaveItem(
+    val code: String,
+    val size: Int,
+    // Minutes from now, negative in the past: only used for sorting.
+    val age: Int,
+    val updatedAt: String
+)
+
+// Cloud times are UTC ("2027-01-02T03:04:05Z"); OsTime works with local text.
+fun cloudTimeToLocal(raw: String): String {
+    if (raw.length() < 19) { return "" }
+    val behind = OsTime.diffMinutes(OsTime.iso().substring(0, 19))
+    return OsTime.addMinutesOrNull(raw.substring(0, 19), 0 - behind) ?? ""
+}
+
+fun sizeLabel(bytes: Int): String {
+    if (bytes < 1024) { return "$bytes byte" }
+    return (bytes / 1024).toString() + " KB"
+}
+
+// Groups of four are easier to compare with the code the player reads out.
+fun groupedCode(code: String): String {
+    var text: String = ""
+    var i: Int = 0
+    while (i < code.length()) {
+        if (i > 0 && i % 4 == 0) { text = text + "-" }
+        val end = if (i + 4 < code.length()) i + 4 else code.length()
+        text = text + code.substring(i, end)
+        i = end
+    }
+    return text.toUpperCase()
+}
+
+class SaveGameApp extends Application {
+    var games: String[] = rememberSaveable("games", [])
+    var gamesReady: Bool = rememberSaveable("gamesReady", false)
+    var game: String = rememberSaveable("game", "")
+    var saves: Array<SaveItem> = rememberSaveable("saves", [])
+    var savesReady: Bool = rememberSaveable("savesReady", false)
+    var loading: Bool = rememberSaveable("loading", false)
+    var error: String = rememberSaveable("error", "")
+    var query: String = rememberSaveable("query", "")
+    var shown: Int = rememberSaveable("shown", 50)
+    var openCode: String = rememberSaveable("openCode", "")
+    var openReady: Bool = rememberSaveable("openReady", false)
+    var openError: String = rememberSaveable("openError", "")
+    var openVersion: Int = rememberSaveable("openVersion", 0)
+    var openSavedAt: Int = rememberSaveable("openSavedAt", 0)
+    var openData: String = rememberSaveable("openData", "")
+    var confirmDelete: Bool = rememberSaveable("confirmDelete", false)
+    var deleting: Bool = rememberSaveable("deleting", false)
+    var guideOpen: Bool = rememberSaveable("guideOpen", false)
+
+    constructor() { super() }
+
+    @override
+    fun onCreate() {
+        this.refresh()
+    }
+
+    fun refresh(): Void {
+        this.loading = true
+        this.error = ""
+        if (this.game == "") {
+            OsCloud.listAsync("games", SAVES_DIR)
+        } else {
+            OsCloud.listAsync("saves:" + this.game, gameFolder(this.game))
+        }
+    }
+
+    fun openGame(name: String): Void {
+        this.game = name
+        this.saves = []
+        this.savesReady = false
+        this.query = ""
+        this.shown = PAGE_SIZE
+        this.refresh()
+    }
+
+    fun openSave(code: String): Void {
+        this.openCode = code
+        this.openReady = false
+        this.openError = ""
+        this.openData = ""
+        this.confirmDelete = false
+        OsCloud.readTextAsync("read:$code", savePath(this.game, code))
+    }
+
+    fun closeSave(): Void {
+        this.openCode = ""
+        this.openData = ""
+        this.confirmDelete = false
+    }
+
+    fun deleteSave(): Void {
+        this.deleting = true
+        this.openError = ""
+        OsCloud.deleteAsync("delete:" + this.openCode, savePath(this.game, this.openCode))
+    }
+
+    fun readItems(raw: String): Array<CloudItem> {
+        return Json.decodeArrayFromString<CloudItem>(raw)
+    }
+
+    fun showGames(raw: String): Void {
+        var names: String[] = []
+        for (item in this.readItems(raw)) {
+            if (isGameName(item.name)) { names.add(item.name) }
+        }
+        this.games = names
+        this.gamesReady = true
+    }
+
+    fun showSaves(raw: String): Void {
+        var found: Array<SaveItem> = []
+        for (item in this.readItems(raw)) {
+            if (item.name.endsWith(".json")) {
+                val local = cloudTimeToLocal(item.updatedAt ?? "")
+                found.add(SaveItem(
+                    code = item.name.substring(0, item.name.length() - 5),
+                    size = item.size ?? 0,
+                    age = OsTime.diffMinutes(local),
+                    updatedAt = local
+                ))
+            }
+        }
+        this.saves = found.sortedBy { it -> 0 - it.age }
+        this.savesReady = true
+    }
+
+    fun showSave(raw: String): Void {
+        val save = Json.decodeFromString<GameSave>(raw)
+        this.openVersion = save.version
+        this.openSavedAt = save.savedAt
+        this.openData = save.data
+        this.openReady = true
+    }
+
+    @override
+    fun onAsyncResult(id: String, result: AsyncResult) {
+        if (id == "games" || id.startsWith("saves:")) {
+            // An answer for a list the user has already left.
+            if (id != "games" && id != "saves:" + this.game) { return }
+            if (id == "games" && this.game != "") { return }
+            this.loading = false
+            if (!result.ok) {
+                this.error = result.error
+                return
+            }
+            if (id == "games") { this.showGames(result.text) } else { this.showSaves(result.text) }
+            return
+        }
+        if (id == "read:" + this.openCode) {
+            if (!result.ok) {
+                this.openError = result.error
+                return
+            }
+            try {
+                this.showSave(result.text)
+            } catch (e) {
+                this.openError = "Bản lưu này bị hỏng, không đọc được."
+            }
+            return
+        }
+        if (id.startsWith("delete:")) {
+            this.deleting = false
+            this.confirmDelete = false
+            if (!result.ok) {
+                this.openError = result.error
+                return
+            }
+            val code = id.substring(7, id.length())
+            this.saves = this.saves.filter { it -> it.code != code }
+            if (this.openCode == code) { this.closeSave() }
+            Os.notify("Đã xóa bản lưu", Tone.INFO)
+        }
+    }
+
+    fun buildGames(): Widget {
+        val self = this
+        if (!this.gamesReady) {
+            if (this.error != "") { return Column([]) }
+            return Skeleton(variant = "text", lines = 3)
+        }
+        if (this.games.size() == 0) {
+            return EmptyState(
+                title = "Chưa có game nào",
+                description = "Game sẽ hiện ở đây sau lần lưu đầu tiên.",
+                actionLabel = "Xem cách kết nối",
+                actionId = "save-game.guide.empty",
+                onAction = { self.guideOpen = true }
+            )
+        }
+        var rows: Widget[] = []
+        for (name in this.games) {
+            val target = name
+            rows.add(ListItem(title = name, id = "save-game.game.$name", onClick = { self.openGame(target) }))
+        }
+        return Items(rows)
+    }
+
+    fun buildSaves(): Widget {
+        val self = this
+        if (!this.savesReady) {
+            if (this.error != "") { return Column([]) }
+            return Skeleton(variant = "text", lines = 4)
+        }
+        if (this.saves.size() == 0) {
+            return EmptyState(title = "Không còn bản lưu nào", description = "Bản lưu mới sẽ hiện ở đây.")
+        }
+        val wanted = this.query.toLowerCase().replace("-", "").replace(" ", "")
+        val matches = this.saves.filter { it -> wanted == "" || it.code.contains(wanted) }
+        var nodes: Widget[] = [
+            SearchBar(
+                value = this.query,
+                placeholder = "Tìm theo mã khôi phục",
+                id = "save-game.search",
+                onChange = { text ->
+                    self.query = text
+                    self.shown = PAGE_SIZE
+                }
+            ),
+            Muted(matches.size().toString() + " bản lưu")
+        ]
+        var rows: Widget[] = []
+        var i: Int = 0
+        while (i < matches.size() && i < this.shown) {
+            val item = matches[i]
+            rows.add(ListItem(
+                title = groupedCode(item.code),
+                subtitle = item.updatedAt,
+                meta = sizeLabel(item.size),
+                id = "save-game.save." + item.code,
+                onClick = { self.openSave(item.code) }
+            ))
+            i = i + 1
+        }
+        if (rows.size() > 0) { nodes.add(Items(rows)) }
+        if (matches.size() > this.shown) {
+            nodes.add(Button(
+                label = "Xem thêm",
+                tone = ButtonTone.SECONDARY,
+                id = "save-game.more",
+                onClick = { self.shown = self.shown + PAGE_SIZE }
+            ))
+        }
+        return Column(nodes, gap = 8)
+    }
+
+    fun buildSaveModal(): Widget {
+        val self = this
+        var children: Widget[] = [
+            KeyValue("Mã khôi phục", groupedCode(this.openCode), mono = true, copyable = true)
+        ]
+        if (this.openError != "") {
+            children.add(Alert(Tone.ERROR, "Chưa làm được", this.openError))
+        }
+        if (this.openReady) {
+            children.add(KeyValue("Phiên bản", this.openVersion.toString()))
+            children.add(KeyValue("Lưu lúc", OsTime.format(this.openSavedAt)))
+            if (this.openData.length() > PREVIEW_LENGTH) {
+                children.add(Muted("Phần đầu của dữ liệu:"))
+                children.add(Code(this.openData.substring(0, PREVIEW_LENGTH)))
+            } else {
+                children.add(Code(this.openData))
+            }
+        } else if (this.openError == "") {
+            children.add(Skeleton(variant = "text", lines = 3))
+        }
+        return Modal(
+            title = "Bản lưu",
+            open = this.openCode != "" && !this.confirmDelete,
+            children = children,
+            onClose = { self.closeSave() },
+            closeId = "save-game.detail.close",
+            footer = [
+                Button(
+                    label = "Xóa",
+                    tone = ButtonTone.DANGER,
+                    id = "save-game.delete",
+                    onClick = { self.confirmDelete = true }
+                ),
+                Button(
+                    label = "Sao chép dữ liệu",
+                    tone = ButtonTone.SECONDARY,
+                    id = "save-game.copy",
+                    disabled = !this.openReady,
+                    onClick = {
+                        OsClipboard.set(self.openData)
+                        Os.notify("Đã sao chép", Tone.INFO)
+                    }
+                )
+            ]
+        )
+    }
+
+    fun buildGuide(): Widget {
+        val self = this
+        return Modal(
+            title = "Kết nối game",
+            open = this.guideOpen,
+            onClose = { self.guideOpen = false },
+            closeId = "save-game.guide.close",
+            children = [
+                Text("1. Mở App Studio, mở dự án Lưu game và triển khai lịch syncSave."),
+                Text("2. Bấm Lấy link API, bật link rồi sao chép link và khóa."),
+                Text("3. Trong game, gửi yêu cầu lưu hoặc tải như mẫu:"),
+                Code("{\n  \"action\": \"save\",\n  \"game\": \"ten-game\",\n  \"code\": \"mã khôi phục\",\n  \"version\": 0,\n  \"data\": \"{\\\"level\\\": 1}\"\n}"),
+                Muted("Ai có bản game đều có thể lấy được khóa. Chỉ lưu dữ liệu chơi, không lưu thông tin riêng tư.")
+            ]
+        )
+    }
+
+    @override
+    fun onBuild(): Widget {
+        val self = this
+        val atHome = this.game == ""
+        var actions: Widget[] = [
+            Button(
+                label = "Làm mới",
+                tone = ButtonTone.SECONDARY,
+                size = ButtonSize.SM,
+                id = "save-game.refresh",
+                loading = this.loading,
+                disabled = this.loading,
+                onClick = { self.refresh() }
+            )
+        ]
+        if (atHome && this.games.size() > 0) {
+            actions.add(Button(
+                label = "Cách kết nối",
+                tone = ButtonTone.SECONDARY,
+                size = ButtonSize.SM,
+                id = "save-game.guide",
+                onClick = { self.guideOpen = true }
+            ))
+        }
+        val bar: Widget = if (atHome) AppBar(
+            title = "Lưu game",
+            subtitle = "Dữ liệu chơi mà game gửi về",
+            actions = actions
+        ) else AppBar(
+            title = this.game,
+            actions = actions,
+            backId = "save-game.back",
+            onBack = {
+                self.game = ""
+                self.refresh()
+            }
+        )
+        var nodes: Widget[] = [bar]
+        if (this.error != "") {
+            nodes.add(Alert(Tone.ERROR, "Không tải được danh sách", this.error))
+        }
+        nodes.add(if (atHome) this.buildGames() else this.buildSaves())
+        nodes.add(this.buildSaveModal())
+        nodes.add(ConfirmDialog(
+            title = "Xóa bản lưu này?",
+            message = "Người chơi sẽ không tải lại được dữ liệu này. Không thể hoàn tác.",
+            open = this.confirmDelete,
+            danger = true,
+            confirmLabel = if (this.deleting) "Đang xóa" else "Xóa",
+            confirmId = "save-game.delete.confirm",
+            cancelId = "save-game.delete.cancel",
+            onConfirm = { if (!self.deleting) { self.deleteSave() } },
+            onCancel = { self.confirmDelete = false }
+        ))
+        nodes.add(this.buildGuide())
+        return Column(nodes, gap = 12)
+    }
+}

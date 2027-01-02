@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { assertWithinQuota, CloudQuotaError, collectCloudFileSizes, readAllRows, sumSizes } from "@/lib/cloud-usage";
 import { decodeStorageName, decodeStoragePath, encodeStorageName, encodeStoragePath } from "@/lib/storage-key";
@@ -371,7 +372,12 @@ export async function GET(
       if (!rel) return NextResponse.json({ error: "INVALID_PATH: Đường dẫn không hợp lệ." }, { status: 400 });
       const encoding = req.nextUrl.searchParams.get("encoding") === "base64" ? "base64" : "utf8";
       const storagePath = `${userId}/${appId}/${encodeStoragePath(rel)}`;
-      const { data, error } = await client.storage.from(bucket).download(storagePath);
+      const { data, error } = await client.storage.from(bucket).download(
+        storagePath,
+        // Supabase's CDN keeps serving the old copy for a while after a file is overwritten.
+        { cacheNonce: randomUUID() },
+        { cache: "no-store" },
+      );
       if (error && !isMissingObject(error)) {
         return NextResponse.json({ error: `STORAGE_UNAVAILABLE: ${error.message}` }, { status: 503 });
       }
