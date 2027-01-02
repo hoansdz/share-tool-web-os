@@ -464,6 +464,28 @@ class DemoApp extends Application {
     expect(sch012.diagnostics.filter((d) => d.code === "SCH012").length).toBeGreaterThanOrEqual(2);
   });
 
+  it("reads export and rejects values the server cannot honour", () => {
+    const parse = (body: string) => parseScheduleManifest(`{ "version": 1, ${body} }`, "save");
+    expect(parse(`"export": {}`).manifest?.export).toEqual({ rateLimitPerMinute: 30 });
+    expect(parse(`"export": { "rateLimitPerMinute": 5 }`).manifest?.export).toEqual({
+      rateLimitPerMinute: 5,
+    });
+    expect(parse(`"description": "Private"`).manifest).not.toHaveProperty("export");
+    for (const bad of [
+      `"export": true`,
+      `"export": null`,
+      `"export": []`,
+      `"export": { "rateLimitPerMinute": 0 }`,
+      `"export": { "rateLimitPerMinute": 121 }`,
+      `"export": { "rateLimitPerMinute": "5" }`,
+      `"export": {}, "result": { "enabled": false }`,
+    ]) {
+      const parsed = parse(bad);
+      expect(parsed.manifest, bad).toBeUndefined();
+      expect(parsed.diagnostics.map((d) => d.code), bad).toEqual(["SCH012"]);
+    }
+  });
+
   it("compiles builder without premature execution and supports positional + named calls", async () => {
     const diags = await checkAutolangSyntaxAndTypes({
       entryFile: "main.atl",

@@ -28,6 +28,7 @@ function isBlockedForScopedApp(segments: string[]): boolean {
   if (segments[0] !== "v1") return false;
   const joined = segments.join("/");
   if (segments[1] === "notify") return true;
+  if (segments[1] === "exports") return true;
   if (segments[1] === "deployments") return true;
   if (segments[1] === "metrics") return true;
   if (joined === "v1/system/resources") return true;
@@ -59,6 +60,16 @@ function isAllowedPath(segments: string[], method: string): boolean {
         (method === "GET" && segments[2] === "usage"))
     );
   }
+  if (section === "exports") {
+    if (method === "GET") return segments.length === 2;
+    return (
+      method === "POST" &&
+      segments.length === 3 &&
+      (segments[2] === "enable" || segments[2] === "disable" || segments[2] === "rotate")
+    );
+  }
+  // The public link is called on the scheduler directly, never with the owner's token.
+  if (section === "public") return false;
   if (section === "notify") {
     if (segments.length !== 3) return false;
     const action = segments[2];

@@ -500,6 +500,10 @@ setOutput(id = input.id, label = label)
   - `input` có trường bắt buộc thì phải khai báo dữ liệu chạy thử trong `<ten>.manifest.json`, cạnh `input`: `"test": { "input": { "url": "https://example.com" } }`. Thiếu hoặc sai kiểu báo `SCH013`.
   - Khi chạy thử, `OsCloud` và `OsCache` rỗng, mỗi lịch có 30 giây. Script phải tự xử lý trường hợp chưa có tệp (`OsCloud.exists`) thay vì ném lỗi. `OsHttp` gọi mạng thật.
 - Dự án không có `schedule/` tiếp tục hoạt động bình thường.
+- **Cho chương trình bên ngoài gọi lịch** (ví dụ game offline lưu dữ liệu): thêm `"export": { "rateLimitPerMinute": 30 }` vào `<ten>.manifest.json` (1–120, mặc định 30; cần `result.enabled` là `true`, sai báo `SCH012`).
+  - Khai báo chưa mở link. Chủ tài khoản mở, tắt hoặc đổi khóa qua `/v1/exports`; không ghi khóa vào manifest hay mã nguồn.
+  - Bên ngoài gửi `POST <link>` với `Authorization: Bearer <khóa>` và body là JSON `input`, nhận `{"output": ...}` hoặc `{"code", "error"}`. Lịch phải xong trong 30 giây, body tối đa 256 KB.
+  - Khóa đặt trong game có thể bị lấy ra. Coi mọi `input` là không đáng tin: khai báo `input` chặt, giới hạn kích thước, không trả dữ liệu riêng của chủ tài khoản.
 - Các tên thuộc tính cấp gốc `taskName`, `trigger`, `autoDelete`, `maxAgeSeconds` được dành riêng cho hệ thống.
 
 ---

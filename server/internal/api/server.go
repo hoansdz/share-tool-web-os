@@ -38,6 +38,7 @@ type Server struct {
 	WorkerCount int
 	TempRoot    string
 	StartedAt   time.Time
+	exports     *exportGate
 	mux         *http.ServeMux
 }
 
@@ -75,6 +76,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+	}
+	// Exported schedules are called from games and sites on any origin.
+	if strings.HasPrefix(r.URL.Path, publicPathPrefix) {
+		allowOrigin = "*"
 	}
 	if allowOrigin != "" {
 		w.Header().Set("Access-Control-Allow-Origin", allowOrigin)
@@ -252,6 +257,15 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /v1/notify/inbox", s.withAuth(s.handleNotifyInbox))
 	s.mux.HandleFunc("POST /v1/notify/read", s.withAuth(s.handleNotifyRead))
 	s.mux.HandleFunc("POST /v1/notify/clear", s.withAuth(s.handleNotifyClear))
+
+	s.mux.HandleFunc("GET /v1/exports", s.withAuth(s.handleListExports))
+	s.mux.HandleFunc("POST /v1/exports/enable", s.withAuth(s.handleChangeExport(
+		func(st ExportStore) exportChange { return st.EnableExport })))
+	s.mux.HandleFunc("POST /v1/exports/disable", s.withAuth(s.handleChangeExport(
+		func(st ExportStore) exportChange { return st.DisableExport })))
+	s.mux.HandleFunc("POST /v1/exports/rotate", s.withAuth(s.handleChangeExport(
+		func(st ExportStore) exportChange { return st.RotateExportKey })))
+	s.mux.HandleFunc("POST /v1/public/{id}", s.handlePublicCall)
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request, ownerID string) {
@@ -327,6 +341,10 @@ func (s *Server) handleCreateDeployment(w http.ResponseWriter, r *http.Request, 
 		}
 		if item.Manifest != nil && item.Manifest.Result != nil && item.Manifest.Result.RetentionDays > store.DefaultRetentionDays {
 			writeErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("Schedule %q có retentionDays vượt quá giới hạn %d ngày", item.Name, store.DefaultRetentionDays))
+			return
+		}
+		if err := store.ValidateExportManifest(item.Manifest); err != nil {
+			writeErr(w, http.StatusUnprocessableEntity, fmt.Sprintf("Schedule %q: %v", item.Name, err))
 			return
 		}
 		scheduleSources[item.Name] = item.Source

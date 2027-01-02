@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -380,7 +381,7 @@ func (p *PostgresStore) allocateAutoNameTx(tx *sql.Tx, ownerID, projectID, scrip
 	return fmt.Sprintf("none%d", num), nil
 }
 
-func checkTaskLimitsTx(tx *sql.Tx, script *Script, ownerID, projectID, scriptName string) error {
+func checkTaskLimitsTx(tx *sql.Tx, script *Script, ownerID, projectID, scriptName, taskName string) error {
 	if _, err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", ownerID, projectID); err != nil {
 		return err
 	}
@@ -402,12 +403,13 @@ func checkTaskLimitsTx(tx *sql.Tx, script *Script, ownerID, projectID, scriptNam
 	}
 	var taskCount int
 	if err := tx.QueryRow(
-		`SELECT COUNT(*) FROM scheduler_tasks WHERE owner_id=$1 AND project_id=$2 AND script_name=$3`,
-		ownerID, projectID, scriptName,
+		`SELECT COUNT(*) FROM scheduler_tasks WHERE owner_id=$1 AND project_id=$2 AND script_name=$3
+		   AND NOT starts_with(task_name, $4)`,
+		ownerID, projectID, scriptName, ExportTaskPrefix,
 	).Scan(&taskCount); err != nil {
 		return err
 	}
-	if taskCount >= maxTasks {
+	if taskCount >= maxTasks && !strings.HasPrefix(taskName, ExportTaskPrefix) {
 		return fmt.Errorf("%w: vượt quá giới hạn maxTasks (%d) cho Schedule %q", ErrConflict, maxTasks, scriptName)
 	}
 	if onBusy == "reject" {
@@ -471,7 +473,7 @@ func (p *PostgresStore) CreateTask(in CreateTaskInput) (*TaskSummary, bool, erro
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, false, err
 	}
-	if err := checkTaskLimitsTx(tx, script, in.OwnerID, in.ProjectID, in.ScriptName); err != nil {
+	if err := checkTaskLimitsTx(tx, script, in.OwnerID, in.ProjectID, in.ScriptName, in.TaskName); err != nil {
 		return nil, false, err
 	}
 	triggerType := "immediate"
@@ -1184,7 +1186,7 @@ func (p *PostgresStore) ExecuteAt(in ExecuteInput, now time.Time) (*ExecuteResul
 	}
 
 	if !taskExisted {
-		if err := checkTaskLimitsTx(tx, script, in.OwnerID, in.ProjectID, in.ScriptName); err != nil {
+		if err := checkTaskLimitsTx(tx, script, in.OwnerID, in.ProjectID, in.ScriptName, taskName); err != nil {
 			return nil, err
 		}
 		taskID = newID("tsk")

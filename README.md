@@ -10,6 +10,7 @@ Hệ điều hành web nền sáng trên Next.js 16 và React 19: desktop kéo/t
 | Ứng dụng công khai (`public/apps/`) | `assistant`, `journal`, `uptime-monitor`, `data-explorer`, `mock-api-tester`, `note`, `quickjs-lab` | [public/apps/README.md](public/apps/README.md) |
 | Scheduler (Go) | Chạy tác vụ nền `schedule/*.atl` bằng `github.com/hoansdz/autolang-compiler v0.0.9` (CGO) và PostgreSQL | [server/README.md](server/README.md) |
 | AI (`OsAi`, `os/ai`) | Gateway OpenAI-compatible nhiều nhà cung cấp (`AI_PROVIDERS`), mặc định `50` lượt/ngày, `24000` ký tự | [server/internal/ai/README.md](server/internal/ai/README.md) |
+| API của lịch (`export`) | Chương trình ngoài WebOS gọi lịch qua link và khóa riêng; hiện quản lý bằng `/v1/exports`, chưa có giao diện | [server/internal/api/README.md](server/internal/api/README.md) |
 | Thông báo (`OsNotify`, `os/notify`) | Web Push cho lịch chạy qua `/api/scheduler/v1/notify/*` | [server/internal/notify/README.md](server/internal/notify/README.md) |
 | Terminal Linux (Go) | `@xterm/xterm` kết nối WebSocket tới Go Terminal Service (Docker cục bộ hoặc `local-process` trên cloud) | [docs/terminal.md](docs/terminal.md) |
 
@@ -48,6 +49,7 @@ Danh sách đầy đủ của máy chủ Go nằm tại `server/.env.example` v�
 | AI (`OsAi`) | `AI_PROVIDERS`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`, `AI_GEMINI_API_KEY`, `AI_DAILY_LIMIT` | `server/` ([internal/ai](server/internal/ai/README.md)) |
 | Supabase & Cloud | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `WEBOS_CLOUD_BUCKET`, `WEBOS_CLOUD_QUOTA_MB`, `WEBOS_CLOUD_MAX_FILE_MB` | Next.js và `server/` |
 | Terminal Linux | `TERMINAL_SERVICE_URL`, `TERMINAL_AUTH_SECRET`, `TERMINAL_ALLOWED_ORIGINS`, `TERMINAL_CONTAINER_DRIVER` | Next.js và `server/` ([render-terminal.yaml](render-terminal.yaml)) |
+| Link API của lịch | `SCHEDULER_PUBLIC_URL` (tùy chọn) | `server/` ([internal/api](server/internal/api/README.md)) |
 | Web Push | `SCHEDULER_NOTIFY_SUBJECT` | `server/` ([internal/notify](server/internal/notify/README.md)) |
 
 Không lưu khóa, mật khẩu, token hay UUID người dùng trong Git, tài liệu hoặc biến `NEXT_PUBLIC_`.

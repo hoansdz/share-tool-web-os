@@ -18,6 +18,7 @@ Cung cấp nền tảng biên dịch, sinh mã tự động và thực thi tách
 
 - Gateway Next.js `src/app/api/scheduler/[...path]/route.ts` chuyển tiếp an toàn từ trình duyệt tới Scheduler Server (`SCHEDULER_BASE_URL` và `SCHEDULER_API_TOKEN` chỉ ở server).
 - `test.input` là dữ liệu đầu vào và `test.ai` là phản hồi giả cho `OsAi.askJson` khi máy chủ chạy thử trước khi nhận bản mới (cần ít nhất một trong hai nếu khai báo `test`).
+- `export` (`{ "rateLimitPerMinute": 1–120 }`, mặc định `30`) cho phép chủ tài khoản mở link để chương trình ngoài WebOS gọi lịch. Khai báo không tự mở link; lịch cần `result.enabled` là `true`, sai báo `SCH012`.
 - `OsCloud` hỗ trợ chỉ đọc thư mục `shared/` của ứng dụng khác qua `readShared`, `existsShared`, `listShared` với quyền riêng `"cloud.readShared"` (độc lập với `"cloud.read"`).
 - `OsAi` cần `@import("os/ai")` và quyền `"ai"` (app hoặc manifest lịch). Mặc định `50` lượt/ngày (tính trước khi gửi, gồm cả retry), tối đa `24000` ký tự `prompt + system`; lịch nên đặt `timeoutSeconds >= 60`. Quyền `"ai.public"` (kèm `"ai"`) báo nội dung không riêng tư; thiếu quyền này chỉ gửi tới nơi tin cậy.
 - `OsNotify` (`send(title: String, body: String = "", key: String = ""): Bool`) chỉ đăng ký cho target `schedule`/`server` qua `@import("os/notify")` và quyền `"notify"`; trả `true` khi xếp hàng, `false` khi trùng. Chạy thử chỉ kiểm tra hợp lệ.

@@ -112,6 +112,11 @@ export interface ScheduleManifest {
   permissions: SchedulePermission[];
   /** Input and fake AI JSON response for the trial run before deployment. */
   test?: { input?: Record<string, unknown>; ai?: Record<string, unknown> };
+  /**
+   * Lets the owner open a public link that programs outside WebOS can call.
+   * Declaring it does not open the link.
+   */
+  export?: { rateLimitPerMinute: number };
 }
 
 export interface ScheduleEntry {

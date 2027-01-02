@@ -306,6 +306,16 @@ func Run() {
 	apiSrv.StoreKind = storeKind
 	apiSrv.WorkerCount = workerCount
 	apiSrv.TempRoot = tempCfg.RootDir
+	if es, ok := st.(api.ExportStore); ok {
+		initCtx, cancelInit := context.WithTimeout(context.Background(), 15*time.Second)
+		if err := es.EnsureExportSchema(initCtx); err != nil {
+			log.Printf("[scheduler-server] exported schedules disabled (schema error): %v", err)
+		} else {
+			// Keep one worker free of outside calls so the owner's schedules still start on time.
+			apiSrv.EnableExports(es, workerCount-1)
+		}
+		cancelInit()
+	}
 
 	srv := &http.Server{
 		Addr:              ":" + port,

@@ -13,6 +13,7 @@ Gói này cung cấp giao diện `Store` với hai bản cài đặt `MemoryStor
 - `save_error.go`: Chuyển lỗi ghi deployment (`SaveDeployment`) thành thông báo dễ hiểu không lộ địa chỉ hay câu lệnh SQL.
 - `ai_usage.go`: Đếm hạn mức gọi AI theo ngày trên `scheduler_ai_usage`.
 - `notify.go`: Lưu trữ khóa VAPID, thiết bị, hộp thư và hàng đợi gửi thông báo (`EnsureNotifySchema` tự tạo bảng khi khởi động).
+- `exports.go`: Link, khóa, trạng thái và số lần gọi của lịch có `export` (`EnsureExportSchema`). Task tạo từ bên ngoài có tên bắt đầu bằng `webosapi-` và không tính vào `maxTasks`. Khóa lưu dạng đọc được để chủ tài khoản sao chép lại; bảng chỉ máy chủ truy cập được.
 - `*_test.go`: Bộ kiểm thử bộ nhớ, hồi quy, validation, lưu lỗi, thông báo (`notify_shared_test.go`) và tích hợp PostgreSQL.
 
 ## Cách hoạt động

@@ -1512,6 +1512,132 @@
           "503": { "description": "Dịch vụ thông báo chưa sẵn sàng (NOTIFY_UNAVAILABLE)" }
         }
       }
+    },
+    "/v1/exports": {
+      "get": {
+        "operationId": "listExports",
+        "summary": "Liệt kê lịch có khai báo export, kèm link, khóa, trạng thái (declared, open, off, removed) và số lần gọi",
+        "parameters": [
+          { "name": "projectId", "in": "query", "required": false, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "Danh sách API của chủ tài khoản" },
+          "401": { "description": "Chưa xác thực hoặc token không hợp lệ" },
+          "503": { "description": "Chức năng mở API chưa sẵn sàng" }
+        }
+      }
+    },
+    "/v1/exports/enable": {
+      "post": {
+        "operationId": "enableExport",
+        "summary": "Mở link gọi từ ngoài cho một lịch (giữ nguyên link và khóa cũ nếu đã có)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["projectId", "schedule"],
+                "properties": {
+                  "projectId": { "type": "string" },
+                  "schedule": { "type": "string" }
+                }
+              },
+              "example": { "projectId": "my_game", "schedule": "save" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Trạng thái mới của API" },
+          "400": { "description": "Thiếu projectId hoặc schedule" },
+          "401": { "description": "Chưa xác thực hoặc token không hợp lệ" },
+          "404": { "description": "Lịch không khai báo export hoặc chưa có link" },
+          "503": { "description": "Chức năng mở API chưa sẵn sàng" }
+        }
+      }
+    },
+    "/v1/exports/disable": {
+      "post": {
+        "operationId": "disableExport",
+        "summary": "Tắt link; triển khai lại không tự mở",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["projectId", "schedule"],
+                "properties": {
+                  "projectId": { "type": "string" },
+                  "schedule": { "type": "string" }
+                }
+              },
+              "example": { "projectId": "my_game", "schedule": "save" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Trạng thái mới của API" },
+          "400": { "description": "Thiếu projectId hoặc schedule" },
+          "401": { "description": "Chưa xác thực hoặc token không hợp lệ" },
+          "404": { "description": "Lịch không khai báo export hoặc chưa có link" },
+          "503": { "description": "Chức năng mở API chưa sẵn sàng" }
+        }
+      }
+    },
+    "/v1/exports/rotate": {
+      "post": {
+        "operationId": "rotateExportKey",
+        "summary": "Đổi khóa; khóa cũ hết hiệu lực ngay",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["projectId", "schedule"],
+                "properties": {
+                  "projectId": { "type": "string" },
+                  "schedule": { "type": "string" }
+                }
+              },
+              "example": { "projectId": "my_game", "schedule": "save" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Trạng thái mới của API" },
+          "400": { "description": "Thiếu projectId hoặc schedule" },
+          "401": { "description": "Chưa xác thực hoặc token không hợp lệ" },
+          "404": { "description": "Lịch không khai báo export hoặc chưa có link" },
+          "503": { "description": "Chức năng mở API chưa sẵn sàng" }
+        }
+      }
+    },
+    "/v1/public/{id}": {
+      "post": {
+        "operationId": "callPublicSchedule",
+        "summary": "Chạy lịch đã mở API. Gửi khóa của link ở Authorization: Bearer; body là đối tượng JSON input của lịch, tối đa 256 KB",
+        "security": [],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": { "application/json": { "schema": { "type": "object" } } }
+        },
+        "responses": {
+          "200": { "description": "Kết quả dạng { output }" },
+          "400": { "description": "Dữ liệu không khớp input của lịch (INVALID_INPUT)" },
+          "401": { "description": "Link hoặc khóa không đúng (INVALID_KEY)" },
+          "403": { "description": "API đã tắt (API_OFF)" },
+          "413": { "description": "Dữ liệu vượt quá 256 KB (TOO_LARGE)" },
+          "422": { "description": "Lịch chạy lỗi (RUN_FAILED)" },
+          "429": { "description": "Vượt số lần gọi mỗi phút (RATE_LIMITED), xem Retry-After" },
+          "503": { "description": "Máy chủ bận hoặc chưa sẵn sàng (BUSY, UNAVAILABLE)" },
+          "504": { "description": "Chạy quá 30 giây (TIMEOUT)" }
+        }
+      }
     }
   },
   "components": {

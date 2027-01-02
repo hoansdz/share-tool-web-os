@@ -43,6 +43,30 @@ describe("/api/scheduler/[...path] notify proxy", () => {
     mockGetClaims.mockReset();
   });
 
+  it("lets only the owner's shell manage exported schedules", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => Response.json([]));
+    const call = async (method: "GET" | "POST", path: string, headers?: Record<string, string>) => {
+      const req = makeReq(path, { method, headers, body: method === "POST" ? "{}" : undefined });
+      return (await (method === "GET" ? GET : POST)(req, makeCtx(path))).status;
+    };
+
+    expect(await call("GET", "v1/exports?projectId=game")).toBe(200);
+    for (const action of ["enable", "disable", "rotate"]) {
+      expect(await call("POST", `v1/exports/${action}`)).toBe(200);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    expect(await call("POST", "v1/exports")).toBe(400);
+    expect(await call("GET", "v1/exports/enable")).toBe(400);
+    expect(await call("POST", "v1/exports/delete")).toBe(400);
+    expect(await call("POST", "v1/public/abc")).toBe(400);
+    expect(await call("GET", "v1/exports", { ["x-webos-app-id"]: "game" })).toBe(403);
+    expect(await call("POST", "v1/exports/enable", { ["x-webos-app-id"]: "game" })).toBe(403);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
   it("allows only listed method/path pairs under v1/notify", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
       async () =>

@@ -117,11 +117,12 @@ func (s *MemoryStore) createTaskAndRunLocked(
 
 	taskCount := 0
 	for _, t := range s.tasks {
-		if t.OwnerID == in.OwnerID && t.ProjectID == in.ProjectID && t.ScriptName == in.ScriptName {
+		if t.OwnerID == in.OwnerID && t.ProjectID == in.ProjectID && t.ScriptName == in.ScriptName &&
+			!strings.HasPrefix(t.TaskName, ExportTaskPrefix) {
 			taskCount++
 		}
 	}
-	if taskCount >= maxTasks {
+	if taskCount >= maxTasks && !strings.HasPrefix(taskName, ExportTaskPrefix) {
 		return nil, nil, fmt.Errorf("%w: vượt quá giới hạn maxTasks (%d) cho Schedule %q", ErrConflict, maxTasks, in.ScriptName)
 	}
 

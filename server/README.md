@@ -40,7 +40,7 @@ Module Go `webos-autolang-scheduler` (Go `1.23.0`) cung cấp backend độc l�
 ### Tệp liên quan khác
 
 - `openapi.json`: Đặc tả OpenAPI 3.0.3 cho toàn bộ REST API của Scheduler.
-- [`migrations/`](migrations/README.md): Kịch bản SQL PostgreSQL (`001`–`007` và `all_scheduler_migrations.sql`).
+- [`migrations/`](migrations/README.md): Kịch bản SQL PostgreSQL (`001`–`008` và `all_scheduler_migrations.sql`).
 - `Dockerfile`, `.dockerignore`, `.env.example`: Cấu hình container và biến môi trường cho Scheduler.
 - `Dockerfile.terminal`, `Dockerfile.render-terminal`, `docker-compose.terminal.yml`, `terminal-runtime/`: Cấu hình build và runtime cho dịch vụ Terminal.
 - [`PRODUCTION_CHECKLIST.md`](PRODUCTION_CHECKLIST.md): Danh sách kiểm tra trước khi vận hành.
@@ -50,7 +50,7 @@ Module Go `webos-autolang-scheduler` (Go `1.23.0`) cung cấp backend độc l�
 
 - `openapi.json` (OpenAPI 3.0.3) mô tả xác thực Bearer (`SCHEDULER_API_TOKEN`); riêng `GET /health`, `GET /health/live` và `GET /health/ready` không yêu cầu xác thực.
 - Xác thực Bearer duyệt toàn bộ token bằng `crypto/subtle.ConstantTimeCompare` không thoát sớm. Thân yêu cầu HTTP được giới hạn dung lượng (`4 MB` cho `POST /v1/deployments`, `256 KB` cho `POST /v1/tasks`, `POST /v1/execute`, `POST /v1/call`, `POST /v1/ai/ask`) và trả HTTP `413` khi vượt ngưỡng.
-- Các đường dẫn trong đặc tả bao phủ toàn bộ 40 route (37 path): `/health`, `/health/live`, `/health/ready`, `/v1/execute`, `/v1/call`, `/v1/storage/usage`, `/v1/metrics`, `/v1/metrics/scripts`, `/v1/system/resources`, `/v1/scheduler/wake`, `/v1/deployments`, `/v1/deployments/{id}`, `/v1/cache`, `/v1/cache/usage`, `/v1/tasks`, `/v1/tasks/{id}`, `/v1/tasks/{id}/{cancel,restart,enable,disable,runs}`, `/v1/runs/tree`, `/v1/runs/{id}`, `/v1/runs/{id}/cancel-tree`, `/v1/runs/{id}/{logs,output}`, `/v1/events`, `/v1/ai/{ask,usage}`, `/v1/notify/{config,subscribe,unsubscribe,test,inbox,read,clear}`.
+- Các đường dẫn trong đặc tả bao phủ toàn bộ 45 route (42 path): `/health`, `/health/live`, `/health/ready`, `/v1/execute`, `/v1/call`, `/v1/storage/usage`, `/v1/metrics`, `/v1/metrics/scripts`, `/v1/system/resources`, `/v1/scheduler/wake`, `/v1/deployments`, `/v1/deployments/{id}`, `/v1/cache`, `/v1/cache/usage`, `/v1/tasks`, `/v1/tasks/{id}`, `/v1/tasks/{id}/{cancel,restart,enable,disable,runs}`, `/v1/runs/tree`, `/v1/runs/{id}`, `/v1/runs/{id}/cancel-tree`, `/v1/runs/{id}/{logs,output}`, `/v1/events`, `/v1/ai/{ask,usage}`, `/v1/notify/{config,subscribe,unsubscribe,test,inbox,read,clear}`, `/v1/exports`, `/v1/exports/{enable,disable,rotate}`, `/v1/public/{id}`.
 - Các endpoint tác vụ theo `{id}` hỗ trợ `?projectId=` tùy chọn để giới hạn phạm vi sở hữu theo dự án (trả `404` nếu không khớp). `POST /v1/ai/ask` nhận thêm `projectId` tùy chọn và không ghi nhật ký nội dung `prompt`/`system`.
 - `POST /v1/tasks` trả `201` khi tạo mới và `200` khi trả về tác vụ hiện có (`onDuplicate: "returnExisting"`).
 - `POST /v1/deployments` từ chối lịch có `name` rỗng (`400`), từ chối vi phạm ranh giới hoặc lỗi chạy thử (`422`), và trả `500` khi không ghi được vào cơ sở dữ liệu.
@@ -60,7 +60,7 @@ Module Go `webos-autolang-scheduler` (Go `1.23.0`) cung cấp backend độc l�
 
 ## Cơ sở dữ liệu PostgreSQL
 
-1. Sao lưu dữ liệu hiện có rồi chạy [`migrations/all_scheduler_migrations.sql`](migrations/all_scheduler_migrations.sql) (`001`–`007`) trên PostgreSQL hoặc Supabase SQL Editor.
+1. Sao lưu dữ liệu hiện có rồi chạy [`migrations/all_scheduler_migrations.sql`](migrations/all_scheduler_migrations.sql) (`001`–`008`) trên PostgreSQL hoặc Supabase SQL Editor.
 2. Driver `pgx` đã được đăng ký sẵn trong `internal/serverapp/run.go` (yêu cầu Go `1.23+`).
 3. Đặt `DATABASE_URL=<connection string>`; máy chủ tự chọn `postgres` khi có `DATABASE_URL` (chỉ cần đặt `SCHEDULER_STORE=memory` nếu muốn ép dùng RAM).
 
@@ -77,6 +77,7 @@ Module Go `webos-autolang-scheduler` (Go `1.23.0`) cung cấp backend độc l�
 | `SCHEDULER_API_TOKEN` | — | Bắt buộc |
 | `SCHEDULER_OWNER_ID` | `default-owner` | UUID chủ tài khoản khớp với Next.js |
 | `SCHEDULER_API_TOKENS` | — | Tùy chọn nhiều tenant dạng `tok1:owner1,tok2:owner2` |
+| `SCHEDULER_PUBLIC_URL` | `RENDER_EXTERNAL_URL` hoặc host của yêu cầu | Địa chỉ gốc ghi vào link API của lịch có `export` |
 | `SCHEDULER_STORE` | tự động | `postgres` khi có `DATABASE_URL`, ngược lại `memory`; `render.yaml` đặt `postgres` |
 | `DATABASE_URL` | — | Chuỗi kết nối PostgreSQL |
 | `SCHEDULER_PG_DRIVER` | `pgx` | Driver SQL |

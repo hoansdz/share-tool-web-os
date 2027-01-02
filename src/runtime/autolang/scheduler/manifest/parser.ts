@@ -228,6 +228,9 @@ function parseResultConfig(
   return cfg;
 }
 
+const DEFAULT_EXPORT_RATE_LIMIT = 30;
+const MAX_EXPORT_RATE_LIMIT = 120;
+
 /**
  * Parse and validate a `<name>.manifest.json` raw string or object using a full
  * recursive-descent JSON AST parser (no regex) with exact line/column diagnostics.
@@ -446,6 +449,42 @@ export function parseScheduleManifest(
     }
   }
 
+  let exportConfig: ScheduleManifest["export"];
+  if (rec.export !== undefined) {
+    const raw = rec.export;
+    const limit =
+      raw !== null && typeof raw === "object" && !Array.isArray(raw)
+        ? ((raw as Record<string, unknown>).rateLimitPerMinute ?? DEFAULT_EXPORT_RATE_LIMIT)
+        : undefined;
+    const exportSpan = getObjectProperty(rootNode, "export")?.keySpan;
+    if (
+      typeof limit !== "number" ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > MAX_EXPORT_RATE_LIMIT
+    ) {
+      pushDiag(
+        diagnostics,
+        errors,
+        manifestFile,
+        "SCH012",
+        `Trường export phải có dạng { "rateLimitPerMinute": số nguyên từ 1 đến ${MAX_EXPORT_RATE_LIMIT} }.`,
+        exportSpan,
+      );
+    } else if (result?.enabled === false) {
+      pushDiag(
+        diagnostics,
+        errors,
+        manifestFile,
+        "SCH012",
+        "Lịch có export cần result.enabled là true để trả kết quả cho bên gọi.",
+        exportSpan,
+      );
+    } else {
+      exportConfig = { rateLimitPerMinute: limit };
+    }
+  }
+
   if (diagnostics.length > 0) {
     return { errors, diagnostics };
   }
@@ -460,6 +499,7 @@ export function parseScheduleManifest(
       result,
       permissions,
       ...(test ? { test } : {}),
+      ...(exportConfig ? { export: exportConfig } : {}),
     },
     errors: [],
     diagnostics: [],

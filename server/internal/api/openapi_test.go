@@ -108,6 +108,11 @@ func TestOpenAPIContractMatchesRoutes(t *testing.T) {
 		"/v1/notify/inbox":         {"get"},
 		"/v1/notify/read":          {"post"},
 		"/v1/notify/clear":         {"post"},
+		"/v1/exports":              {"get"},
+		"/v1/exports/enable":       {"post"},
+		"/v1/exports/disable":      {"post"},
+		"/v1/exports/rotate":       {"post"},
+		"/v1/public/{id}":          {"post"},
 	}
 
 	if len(doc.Paths) != len(expected) {
@@ -139,6 +144,9 @@ func TestOpenAPIContractMatchesRoutes(t *testing.T) {
 		if health.Security == nil || len(*health.Security) != 0 {
 			t.Fatalf("GET %s must declare empty security array", hp)
 		}
+	}
+	if call := doc.Paths["/v1/public/{id}"]["post"]; call.Security == nil || len(*call.Security) != 0 {
+		t.Fatal("POST /v1/public/{id} uses the link's own key, not the owner token")
 	}
 }
 
