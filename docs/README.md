@@ -12,6 +12,7 @@ Danh mục toàn bộ tài liệu `.md` trong kho mã, phân nhóm theo chủ đ
 ## Tài liệu chuyên đề (`docs/`)
 
 - [architecture.md](architecture.md) — các lớp hệ thống, luồng dữ liệu, nạp/tự tải lại app, lưu trữ và hiệu năng.
+- [design-style.md](design-style.md) — phong cách giao diện: màu, chữ, khoảng cách, cửa sổ và thanh tác vụ.
 - [features.md](features.md) — bảng tính năng và vị trí mã nguồn.
 - [security.md](security.md) — mô hình bảo mật, quyền, giới hạn sandbox và UI schema.
 - [terminal.md](terminal.md) — dịch vụ Terminal Linux bằng Go, API và triển khai.

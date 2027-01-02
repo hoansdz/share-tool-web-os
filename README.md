@@ -68,6 +68,7 @@ Không lưu khóa, mật khẩu, token hay UUID người dùng trong Git, tài l
 
 - [docs/README.md](docs/README.md) — danh mục toàn bộ tài liệu trong kho mã theo chủ đề.
 - [docs/architecture.md](docs/architecture.md) — lớp kiến trúc, luồng dữ liệu, nạp/tự tải lại ứng dụng, lưu trữ và hiệu năng.
+- [docs/design-style.md](docs/design-style.md) — quy tắc phong cách giao diện chung.
 - [docs/features.md](docs/features.md) — bảng tính năng và vị trí mã nguồn.
 - [docs/security.md](docs/security.md) — nguyên tắc sandbox, phân quyền và giới hạn an toàn.
 - [docs/terminal.md](docs/terminal.md) — kiến trúc, API và cách chạy dịch vụ Terminal Linux.

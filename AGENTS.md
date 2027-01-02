@@ -35,6 +35,11 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
   4. App Studio docs in [`src/apps/native/studio/autolang-docs.ts`](src/apps/native/studio/autolang-docs.ts) (when Autolang APIs, widgets, enums, modifiers, templates, or usage guides change).
 - Run `npm run test:autolang` (which includes `src/apps/native/studio/autolang-docs.test.ts`) to confirm App Studio documentation stays in sync with the SDK and compiler.
 
+## UI Style (Mandatory)
+
+- Before creating or changing any UI (shell, native apps, or Autolang/QuickJS apps), read [`docs/design-style.md`](docs/design-style.md) and follow it. It is light-theme only.
+- When existing code differs from that document, the document wins for the parts you touch; do not copy the old style.
+
 ## Keep-Alive Cron Job (Do Not Mention 15-Minute Sleep)
 
 - The deployed backend service already has an external cron job pinging it to keep it active continuously.
