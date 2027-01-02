@@ -35,8 +35,10 @@ func NewPostgresStore(driverName, dsn string) (*PostgresStore, error) {
 	}
 	db.SetMaxOpenConns(20)
 	db.SetMaxIdleConns(10)
-	db.SetConnMaxLifetime(30 * time.Minute)
-	db.SetConnMaxIdleTime(5 * time.Minute)
+	// A new connection costs several round trips to log in, then one more the first time it
+	// runs each statement, so keep the warm ones.
+	db.SetConnMaxLifetime(2 * time.Hour)
+	db.SetConnMaxIdleTime(30 * time.Minute)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
@@ -336,6 +338,16 @@ func (p *PostgresStore) findScriptTx(tx *sql.Tx, ownerID, projectID, scriptName,
 	return scanScript(row)
 }
 
+// prefixScanner reads extra leading columns from the same row as a script.
+type prefixScanner struct {
+	row    *sql.Row
+	prefix []any
+}
+
+func (s prefixScanner) Scan(dest ...any) error {
+	return s.row.Scan(append(append([]any{}, s.prefix...), dest...)...)
+}
+
 func scanScript(scanner interface{ Scan(dest ...any) error }) (*Script, error) {
 	var scr Script
 	var manifestRaw, sharedRaw, serverRaw sql.NullString
@@ -382,9 +394,6 @@ func (p *PostgresStore) allocateAutoNameTx(tx *sql.Tx, ownerID, projectID, scrip
 }
 
 func checkTaskLimitsTx(tx *sql.Tx, script *Script, ownerID, projectID, scriptName, taskName string) error {
-	if _, err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", ownerID, projectID); err != nil {
-		return err
-	}
 	// Enforce maxTasks and onBusy/maxConcurrent matching MemoryStore
 	maxTasks := 10
 	maxConcurrent := 2
@@ -401,6 +410,16 @@ func checkTaskLimitsTx(tx *sql.Tx, script *Script, ownerID, projectID, scriptNam
 			onBusy = cfg.OnBusy
 		}
 	}
+	// Calls from outside do not count towards maxTasks, so most need no check at all.
+	exported := strings.HasPrefix(taskName, ExportTaskPrefix)
+	if exported && onBusy != "reject" {
+		return nil
+	}
+	// The counts below must run after this statement: a query does not see what was committed
+	// while it waited for the lock.
+	if _, err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", ownerID, projectID); err != nil {
+		return err
+	}
 	var taskCount int
 	if err := tx.QueryRow(
 		`SELECT COUNT(*) FROM scheduler_tasks WHERE owner_id=$1 AND project_id=$2 AND script_name=$3
@@ -409,7 +428,7 @@ func checkTaskLimitsTx(tx *sql.Tx, script *Script, ownerID, projectID, scriptNam
 	).Scan(&taskCount); err != nil {
 		return err
 	}
-	if taskCount >= maxTasks && !strings.HasPrefix(taskName, ExportTaskPrefix) {
+	if taskCount >= maxTasks && !exported {
 		return fmt.Errorf("%w: vượt quá giới hạn maxTasks (%d) cho Schedule %q", ErrConflict, maxTasks, scriptName)
 	}
 	if onBusy == "reject" {
@@ -1185,18 +1204,31 @@ func (p *PostgresStore) ExecuteAt(in ExecuteInput, now time.Time) (*ExecuteResul
 		}, nil
 	}
 
+	var runID string
 	if !taskExisted {
 		if err := checkTaskLimitsTx(tx, script, in.OwnerID, in.ProjectID, in.ScriptName, taskName); err != nil {
 			return nil, err
 		}
 		taskID = newID("tsk")
-		_, err = tx.Exec(
-			`INSERT INTO scheduler_tasks
+		const insertTask = `INSERT INTO scheduler_tasks
 			 (id, owner_id, project_id, script_name, task_name, deployment_id, input, input_hash, auto_delete, is_auto_named, trigger_type, trigger_config, timezone, enabled, next_run_at, created_at, updated_at)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,TRUE,$14,$15,$15)`,
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,TRUE,$14,$15,$15)`
+		args := []any{
 			taskID, in.OwnerID, in.ProjectID, in.ScriptName, taskName, script.DeploymentID,
 			string(inputJSON), inputHash, autoDel, isAuto, triggerType, string(trigJSON), tz, nextRunAt, now,
-		)
+		}
+		if triggerType == "immediate" {
+			// The task and its first run go in one statement to save a round trip.
+			runID = newID("run")
+			_, err = tx.Exec(
+				`WITH new_task AS (`+insertTask+`)
+				 INSERT INTO scheduler_runs (id, task_id, script_id, deployment_id, input_snapshot, input_hash, status, progress, message, attempt, created_at)
+				 VALUES ($16,$1,$17,$6,$7,$8,'QUEUED',0,'Đang chờ thực thi',1,$15)`,
+				append(args, runID, script.ID)...,
+			)
+		} else {
+			_, err = tx.Exec(insertTask, args...)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -1232,8 +1264,7 @@ func (p *PostgresStore) ExecuteAt(in ExecuteInput, now time.Time) (*ExecuteResul
 		}
 	}
 
-	var runID string
-	if triggerType == "immediate" {
+	if triggerType == "immediate" && runID == "" {
 		runID = newID("run")
 		_, err = tx.Exec(
 			`INSERT INTO scheduler_runs (id, task_id, script_id, deployment_id, input_snapshot, input_hash, status, progress, message, attempt, created_at)
@@ -1398,6 +1429,7 @@ func (p *PostgresStore) ClaimNextQueuedRunAt(workerID string, lease time.Duratio
 
 	// Fairly order candidates by owner's active running count ASC, then FIFO created_at ASC.
 	// Inspect a bounded batch with SKIP LOCKED so blocked runs never starve eligible ones.
+	// The running counts come along, so checking the limits needs no further round trips.
 	rows, err := tx.Query(
 		`SELECT r.id, r.task_id, r.script_id, COALESCE(r.deployment_id,''),
 		        COALESCE(r.parent_run_id,''), COALESCE(r.root_run_id,''), r.depth,
@@ -1406,7 +1438,13 @@ func (p *PostgresStore) ClaimNextQueuedRunAt(workerID string, lease time.Duratio
 		        COALESCE(r.recovery_policy,'restart'), COALESCE(r.execution_target,'server'),
 		        COALESCE(r.idempotency_key,''), COALESCE(r.checkpoint,''),
 		        r.attempt, r.input_snapshot::text,
-		        t.owner_id, s.manifest
+		        s.manifest,
+		        (SELECT COUNT(*) FROM scheduler_runs x JOIN scheduler_tasks xt ON xt.id = x.task_id
+		          WHERE xt.owner_id = t.owner_id AND x.status = 'RUNNING'),
+		        (SELECT COUNT(*) FROM scheduler_runs x WHERE x.parent_run_id = r.parent_run_id AND x.status = 'RUNNING'),
+		        (SELECT COUNT(*) FROM scheduler_runs x WHERE x.script_id = r.script_id AND x.status = 'RUNNING'),
+		        (SELECT COUNT(*) FROM scheduler_runs x JOIN scheduler_scripts xs ON xs.id = x.script_id
+		          WHERE x.status = 'RUNNING' AND COALESCE(xs.manifest->'execution'->>'workload','') = 'cpu')
 		 FROM scheduler_runs r
 		 JOIN scheduler_tasks t ON t.id = r.task_id
 		 JOIN scheduler_scripts s ON s.id = r.script_id
@@ -1425,8 +1463,9 @@ func (p *PostgresStore) ClaimNextQueuedRunAt(workerID string, lease time.Duratio
 	type candidate struct {
 		run         Run
 		inputRaw    string
-		ownerID     string
 		manifestRaw sql.NullString
+		// Runs going on now for the same owner, parent and script, and of CPU-heavy scripts.
+		userRunning, childRunning, scriptRunning, cpuRunning int
 	}
 	cands := make([]candidate, 0, 8)
 	for rows.Next() {
@@ -1439,7 +1478,8 @@ func (p *PostgresStore) ClaimNextQueuedRunAt(workerID string, lease time.Duratio
 			&c.run.RecoveryPolicy, &c.run.ExecutionTarget,
 			&c.run.IdempotencyKey, &c.run.Checkpoint,
 			&c.run.Attempt, &c.inputRaw,
-			&c.ownerID, &c.manifestRaw,
+			&c.manifestRaw,
+			&c.userRunning, &c.childRunning, &c.scriptRunning, &c.cpuRunning,
 		) == nil {
 			cands = append(cands, c)
 		}
@@ -1450,16 +1490,8 @@ func (p *PostgresStore) ClaimNextQueuedRunAt(workerID string, lease time.Duratio
 	for i := range cands {
 		c := &cands[i]
 		// 1. Per-user concurrency cap
-		if limits.MaxUserConcurrency > 0 {
-			var userRunning int
-			if tx.QueryRow(
-				`SELECT COUNT(*) FROM scheduler_runs r
-				 JOIN scheduler_tasks t ON t.id = r.task_id
-				 WHERE t.owner_id = $1 AND r.status = 'RUNNING'`,
-				c.ownerID,
-			).Scan(&userRunning) == nil && userRunning >= limits.MaxUserConcurrency {
-				continue
-			}
+		if limits.MaxUserConcurrency > 0 && c.userRunning >= limits.MaxUserConcurrency {
+			continue
 		}
 		// 2. Per-parent child concurrency cap
 		if c.run.ParentRunID != "" {
@@ -1467,14 +1499,8 @@ func (p *PostgresStore) ClaimNextQueuedRunAt(workerID string, lease time.Duratio
 			if parentLimit <= 0 || (limits.MaxChildConcurrency > 0 && parentLimit > limits.MaxChildConcurrency) {
 				parentLimit = limits.MaxChildConcurrency
 			}
-			if parentLimit > 0 {
-				var childRunning int
-				if tx.QueryRow(
-					`SELECT COUNT(*) FROM scheduler_runs WHERE parent_run_id = $1 AND status = 'RUNNING'`,
-					c.run.ParentRunID,
-				).Scan(&childRunning) == nil && childRunning >= parentLimit {
-					continue
-				}
+			if parentLimit > 0 && c.childRunning >= parentLimit {
+				continue
 			}
 		}
 		// 3. Per-script maxConcurrent & CPU-heavy cap from manifest
@@ -1489,22 +1515,11 @@ func (p *PostgresStore) ClaimNextQueuedRunAt(workerID string, lease time.Duratio
 				workload = m.Execution.Workload
 			}
 		}
-		var scriptRunning int
-		if tx.QueryRow(
-			`SELECT COUNT(*) FROM scheduler_runs WHERE script_id = $1 AND status = 'RUNNING'`,
-			c.run.ScriptID,
-		).Scan(&scriptRunning) == nil && scriptRunning >= maxConcurrent {
+		if c.scriptRunning >= maxConcurrent {
 			continue
 		}
-		if workload == "cpu" && limits.MaxCPUHeavyTasks > 0 {
-			var cpuRunning int
-			if tx.QueryRow(
-				`SELECT COUNT(*) FROM scheduler_runs r
-				 JOIN scheduler_scripts s ON s.id = r.script_id
-				 WHERE r.status = 'RUNNING' AND COALESCE(s.manifest->'execution'->>'workload','') = 'cpu'`,
-			).Scan(&cpuRunning) == nil && cpuRunning >= limits.MaxCPUHeavyTasks {
-				continue
-			}
+		if workload == "cpu" && limits.MaxCPUHeavyTasks > 0 && c.cpuRunning >= limits.MaxCPUHeavyTasks {
+			continue
 		}
 		picked = c
 		break
@@ -1515,31 +1530,19 @@ func (p *PostgresStore) ClaimNextQueuedRunAt(workerID string, lease time.Duratio
 
 	exp := now.Add(lease)
 	leaseToken := newLeaseToken()
-	res, err := tx.Exec(
-		`UPDATE scheduler_runs
-		 SET status = 'RUNNING', worker_id = $1, lease_token = $2, started_at = $3, heartbeat_at = $3, lease_expires_at = $4
-		 WHERE id = $5 AND status = 'QUEUED'`,
-		workerID, leaseToken, now, exp, picked.run.ID,
-	)
-	if err != nil {
-		return nil
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil
-	}
-
 	var task Task
-	if tx.QueryRow(
-		`SELECT id, owner_id, project_id, script_name, task_name, deployment_id, trigger_type, auto_delete
-		 FROM scheduler_tasks WHERE id=$1`,
-		picked.run.TaskID,
-	).Scan(&task.ID, &task.OwnerID, &task.ProjectID, &task.ScriptName, &task.TaskName, &task.DeploymentID, &task.TriggerType, &task.AutoDelete) != nil {
-		return nil
-	}
-	scr, err := scanScript(tx.QueryRow(
-		`SELECT id, deployment_id, name, source, manifest, shared_modules, server_modules, created_at FROM scheduler_scripts WHERE id=$1`,
-		picked.run.ScriptID,
-	))
+	scr, err := scanScript(prefixScanner{
+		row: tx.QueryRow(
+			`UPDATE scheduler_runs r
+			 SET status = 'RUNNING', worker_id = $1, lease_token = $2, started_at = $3, heartbeat_at = $3, lease_expires_at = $4
+			 FROM scheduler_tasks t, scheduler_scripts s
+			 WHERE r.id = $5 AND r.status = 'QUEUED' AND t.id = r.task_id AND s.id = r.script_id
+			 RETURNING t.id, t.owner_id, t.project_id, t.script_name, t.task_name, t.deployment_id, t.trigger_type, t.auto_delete,
+			           s.id, s.deployment_id, s.name, s.source, s.manifest, s.shared_modules, s.server_modules, s.created_at`,
+			workerID, leaseToken, now, exp, picked.run.ID,
+		),
+		prefix: []any{&task.ID, &task.OwnerID, &task.ProjectID, &task.ScriptName, &task.TaskName, &task.DeploymentID, &task.TriggerType, &task.AutoDelete},
+	})
 	if err != nil {
 		return nil
 	}
@@ -1623,12 +1626,21 @@ func (p *PostgresStore) completeRunInternal(runID, workerID, leaseToken string, 
 	defer func() { _ = tx.Rollback() }()
 
 	var taskID, scriptID, depID, inputHash, status, dbWorker, dbToken string
+	var ownerID, projectID, scriptName, taskName, triggerType string
+	var autoDelete bool
+	var manifestRaw sql.NullString
 	err = tx.QueryRow(
-		`SELECT task_id, script_id, COALESCE(deployment_id,''), COALESCE(input_hash,''),
-		        status, COALESCE(worker_id,''), COALESCE(lease_token,'')
-		 FROM scheduler_runs WHERE id=$1 FOR UPDATE`,
+		`SELECT r.task_id, r.script_id, COALESCE(r.deployment_id,''), COALESCE(r.input_hash,''),
+		        r.status, COALESCE(r.worker_id,''), COALESCE(r.lease_token,''),
+		        t.owner_id, t.project_id, t.script_name, t.task_name, t.auto_delete, t.trigger_type,
+		        s.manifest
+		 FROM scheduler_runs r
+		 JOIN scheduler_tasks t ON t.id = r.task_id
+		 JOIN scheduler_scripts s ON s.id = r.script_id
+		 WHERE r.id=$1 FOR UPDATE OF r`,
 		runID,
-	).Scan(&taskID, &scriptID, &depID, &inputHash, &status, &dbWorker, &dbToken)
+	).Scan(&taskID, &scriptID, &depID, &inputHash, &status, &dbWorker, &dbToken,
+		&ownerID, &projectID, &scriptName, &taskName, &autoDelete, &triggerType, &manifestRaw)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -1644,18 +1656,6 @@ func (p *PostgresStore) completeRunInternal(runID, workerID, leaseToken string, 
 		}
 	}
 
-	var ownerID, projectID, scriptName, taskName, triggerType string
-	var autoDelete bool
-	if err := tx.QueryRow(
-		`SELECT owner_id, project_id, script_name, task_name, auto_delete, trigger_type
-		 FROM scheduler_tasks WHERE id=$1`,
-		taskID,
-	).Scan(&ownerID, &projectID, &scriptName, &taskName, &autoDelete, &triggerType); err != nil {
-		return nil, err
-	}
-
-	var manifestRaw sql.NullString
-	_ = tx.QueryRow(`SELECT manifest FROM scheduler_scripts WHERE id=$1`, scriptID).Scan(&manifestRaw)
 	var script *Script
 	if manifestRaw.Valid && manifestRaw.String != "" {
 		var m ScriptManifest
@@ -1665,8 +1665,9 @@ func (p *PostgresStore) completeRunInternal(runID, workerID, leaseToken string, 
 	}
 
 	var saved *ResultRecord
-	hasOutput := false
 	var outJSONArg any
+	var saveResult string
+	var resultArgs []any
 	if output != nil && resultStorageEnabledForScript(script) {
 		encoded, err := json.Marshal(output)
 		if err != nil {
@@ -1674,22 +1675,18 @@ func (p *PostgresStore) completeRunInternal(runID, workerID, leaseToken string, 
 		}
 		sizeBytes := int64(len(encoded))
 
-		// Lock and initialize per-owner storage usage row atomically
-		_, _ = tx.Exec(
+		// Create or lock the owner's storage usage row and read its latest numbers.
+		var usedBytes, quotaBytes, prevBytes int64
+		if err := tx.QueryRow(
 			`INSERT INTO scheduler_storage_usage (owner_id, used_bytes, quota_bytes, updated_at)
 			 VALUES ($1, 0, $2, $3)
-			 ON CONFLICT (owner_id) DO NOTHING`,
-			ownerID, p.quotaBytes, now,
-		)
-		var usedBytes, quotaBytes int64
-		if err := tx.QueryRow(
-			`SELECT used_bytes, quota_bytes FROM scheduler_storage_usage WHERE owner_id=$1 FOR UPDATE`,
-			ownerID,
-		).Scan(&usedBytes, &quotaBytes); err != nil {
+			 ON CONFLICT (owner_id) DO UPDATE SET updated_at = EXCLUDED.updated_at
+			 RETURNING used_bytes, quota_bytes,
+			           COALESCE((SELECT size_bytes FROM scheduler_results WHERE run_id = $4), 0)`,
+			ownerID, p.quotaBytes, now, runID,
+		).Scan(&usedBytes, &quotaBytes, &prevBytes); err != nil {
 			return nil, err
 		}
-		var prevBytes int64
-		_ = tx.QueryRow(`SELECT size_bytes FROM scheduler_results WHERE run_id=$1`, runID).Scan(&prevBytes)
 		delta := sizeBytes - prevBytes
 		if quotaBytes <= 0 {
 			quotaBytes = p.quotaBytes
@@ -1702,27 +1699,21 @@ func (p *PostgresStore) completeRunInternal(runID, workerID, leaseToken string, 
 		expiresAt := now.Add(retention)
 		storagePath := fmt.Sprintf("scheduler-results/%s/%s/%s.json", ownerID, projectID, runID)
 		resID := newID("res")
-		_, err = tx.Exec(
-			`INSERT INTO scheduler_results
-			 (id, owner_id, project_id, task_id, run_id, script_name, task_name, deployment_id, input_hash, storage_path, size_bytes, expires_at, created_at)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-			 ON CONFLICT (run_id) DO UPDATE SET
-			   size_bytes = EXCLUDED.size_bytes,
-			   expires_at = EXCLUDED.expires_at,
-			   created_at = EXCLUDED.created_at`,
-			resID, ownerID, projectID, taskID, runID, scriptName, taskName, depID, inputHash,
-			storagePath, sizeBytes, expiresAt, now,
-		)
-		if err != nil {
-			return nil, err
+		saveResult = `saved_result AS (
+			INSERT INTO scheduler_results
+			  (id, owner_id, project_id, task_id, run_id, script_name, task_name, deployment_id, input_hash, storage_path, size_bytes, expires_at, created_at)
+			VALUES ($7,$8,$9,$3,$5,$10,$11,$12,$13,$14,$15,$16,$2)
+			ON CONFLICT (run_id) DO UPDATE SET
+			  size_bytes = EXCLUDED.size_bytes,
+			  expires_at = EXCLUDED.expires_at,
+			  created_at = EXCLUDED.created_at
+		), saved_usage AS (
+			UPDATE scheduler_storage_usage SET used_bytes = GREATEST(0, used_bytes + $17), updated_at = $2 WHERE owner_id = $8
+		), `
+		resultArgs = []any{
+			resID, ownerID, projectID, scriptName, taskName, depID, inputHash,
+			storagePath, sizeBytes, expiresAt, delta,
 		}
-		if _, err := tx.Exec(
-			`UPDATE scheduler_storage_usage SET used_bytes = GREATEST(0, used_bytes + $1), updated_at = $2 WHERE owner_id = $3`,
-			delta, now, ownerID,
-		); err != nil {
-			return nil, err
-		}
-		hasOutput = true
 		outJSONArg = string(encoded)
 		saved = &ResultRecord{
 			ID:           resID,
@@ -1742,23 +1733,22 @@ func (p *PostgresStore) completeRunInternal(runID, workerID, leaseToken string, 
 		}
 	}
 
-	_, err = tx.Exec(
-		`UPDATE scheduler_runs
-		 SET status='COMPLETED', progress=100, message='Hoàn tất', output=$1, has_output=$2,
-		     finished_at=$3, lease_expires_at=NULL, heartbeat_at=NULL, lease_token=''
-		 WHERE id=$4`,
-		outJSONArg, hasOutput, now, runID,
-	)
-	if err != nil {
-		return nil, err
-	}
+	var deleteAfter sql.NullTime
 	if autoDelete && !isPeriodicTrigger(triggerType) {
-		_, _ = tx.Exec(
-			`UPDATE scheduler_tasks SET updated_at=$1, delete_after_at=$2 WHERE id=$3`,
-			now, now.Add(DefaultTempTaskTTL), taskID,
-		)
-	} else {
-		_, _ = tx.Exec(`UPDATE scheduler_tasks SET updated_at=$1 WHERE id=$2`, now, taskID)
+		deleteAfter = sql.NullTime{Time: now.Add(DefaultTempTaskTTL), Valid: true}
+	}
+	// Everything is written in one statement to save round trips.
+	if _, err := tx.Exec(
+		`WITH `+saveResult+`touched_task AS (
+			UPDATE scheduler_tasks SET updated_at = $2, delete_after_at = COALESCE($4, delete_after_at) WHERE id = $3
+		 )
+		 UPDATE scheduler_runs
+		 SET status='COMPLETED', progress=100, message='Hoàn tất', output=$1, has_output=$6,
+		     finished_at=$2, lease_expires_at=NULL, heartbeat_at=NULL, lease_token=''
+		 WHERE id=$5`,
+		append([]any{outJSONArg, now, taskID, deleteAfter, runID, saved != nil}, resultArgs...)...,
+	); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

@@ -11,6 +11,8 @@ Gói này điều phối các worker nhận lượt chạy từ store theo cơ c
 
 ## Cách hoạt động
 
+- Worker rảnh hỏi hàng đợi theo `PollInterval`. `Pool.Wake()` đánh thức một worker ngay khi có lượt chạy vừa xếp hàng trong cùng máy chủ.
+- Sự kiện kết thúc (`output`, `error`) được phát ngay sau khi lưu kết quả, trước khi đánh thức tác vụ cha và ghi chỉ số, vì lệnh gọi đồng bộ đang chờ sự kiện này.
 - Trước khi chạy, worker điền giá trị `default` từ schema vào `input` và nối `manifest.serverSdk` (mã `getInput()`/`setOutput()` do App Studio sinh) vào script.
 - Script có dùng `getInput()` hoặc `setOutput()` từ bản triển khai không có `serverSdk` cần được triển khai lại từ App Studio.
 

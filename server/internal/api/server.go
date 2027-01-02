@@ -23,13 +23,15 @@ import (
 )
 
 type Server struct {
-	Store          store.Store
-	Cache          cache.Store
-	AI             *ai.Service
-	Notify         *notify.Service
-	AuthTokens     map[string]string // bearer token -> ownerId
-	Dispatcher     *scheduler.Dispatcher
-	Monitor        *monitor.Monitor
+	Store      store.Store
+	Cache      cache.Store
+	AI         *ai.Service
+	Notify     *notify.Service
+	AuthTokens map[string]string // bearer token -> ownerId
+	Dispatcher *scheduler.Dispatcher
+	Monitor    *monitor.Monitor
+	// WakeWorkers tells the worker pool that a run may have been queued. Nil leaves it to polling.
+	WakeWorkers    func()
 	AllowedOrigins []string
 	// Trial runs every schedule once before a deployment replaces the live version.
 	// Nil skips the trial (unit tests only).
@@ -63,6 +65,12 @@ func NewServer(st store.Store, authTokens map[string]string) *Server {
 	}
 	s.registerRoutes()
 	return s
+}
+
+func (s *Server) wakeWorkers() {
+	if s.WakeWorkers != nil {
+		s.WakeWorkers()
+	}
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -451,6 +459,8 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, ownerID stri
 	if timeoutSec > 60 {
 		timeoutSec = 60
 	}
+	watch := s.watchRuns(ownerID)
+	defer watch.stop()
 	autoDel := true
 	execRes, err := s.Store.Execute(store.ExecuteInput{
 		OwnerID:      ownerID,
@@ -474,51 +484,36 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request, ownerID stri
 		}
 		return
 	}
-	deadline := time.Now().Add(time.Duration(timeoutSec) * time.Second)
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-
-	for {
-		run, ok := s.Store.GetRun(ownerID, execRes.RunID)
-		if ok {
-			switch run.Status {
-			case store.StatusCompleted:
-				out, _, _ := s.Store.GetRunValidOutput(ownerID, run.ID, time.Now().UTC())
-				writeJSON(w, http.StatusOK, map[string]any{
-					"taskId":       execRes.TaskID,
-					"runId":        run.ID,
-					"deploymentId": execRes.DeploymentID,
-					"status":       run.Status,
-					"output":       out,
-				})
-				return
-			case store.StatusFailed, store.StatusCancelled, store.StatusTimeout:
-				writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
-					"taskId":       execRes.TaskID,
-					"runId":        run.ID,
-					"deploymentId": execRes.DeploymentID,
-					"status":       run.Status,
-					"error":        run.Error,
-				})
-				return
-			}
-		}
-		if time.Now().After(deadline) {
-			_, _ = s.Store.CancelTask(ownerID, execRes.TaskID)
-			writeJSON(w, http.StatusGatewayTimeout, map[string]any{
-				"taskId": execRes.TaskID,
-				"runId":  execRes.RunID,
-				"status": store.StatusTimeout,
-				"error":  fmt.Sprintf("Yêu cầu .call() vượt quá thời gian chờ (%ds)", timeoutSec),
-			})
-			return
-		}
-		select {
-		case <-r.Context().Done():
-			_, _ = s.Store.CancelTask(ownerID, execRes.TaskID)
-			return
-		case <-ticker.C:
-		}
+	s.wakeWorkers()
+	run, err := watch.wait(r.Context(), execRes.RunID, time.Duration(timeoutSec)*time.Second)
+	switch {
+	case errors.Is(err, errRunWaitTimeout):
+		_, _ = s.Store.CancelTask(ownerID, execRes.TaskID)
+		writeJSON(w, http.StatusGatewayTimeout, map[string]any{
+			"taskId": execRes.TaskID,
+			"runId":  execRes.RunID,
+			"status": store.StatusTimeout,
+			"error":  fmt.Sprintf("Yêu cầu .call() vượt quá thời gian chờ (%ds)", timeoutSec),
+		})
+	case err != nil:
+		_, _ = s.Store.CancelTask(ownerID, execRes.TaskID)
+	case run.Status == store.StatusCompleted:
+		out, _, _ := s.Store.GetRunValidOutput(ownerID, run.ID, time.Now().UTC())
+		writeJSON(w, http.StatusOK, map[string]any{
+			"taskId":       execRes.TaskID,
+			"runId":        run.ID,
+			"deploymentId": execRes.DeploymentID,
+			"status":       run.Status,
+			"output":       out,
+		})
+	default:
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"taskId":       execRes.TaskID,
+			"runId":        run.ID,
+			"deploymentId": execRes.DeploymentID,
+			"status":       run.Status,
+			"error":        run.Error,
+		})
 	}
 }
 
@@ -714,6 +709,7 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request, ownerI
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.wakeWorkers()
 	status := http.StatusCreated
 	if existing {
 		status = http.StatusOK
@@ -779,6 +775,7 @@ func (s *Server) handleRestartTask(w http.ResponseWriter, r *http.Request, owner
 		writeErr(w, http.StatusConflict, err.Error())
 		return
 	}
+	s.wakeWorkers()
 	writeJSON(w, http.StatusOK, sum)
 }
 
@@ -882,6 +879,9 @@ func (s *Server) handleExecute(w http.ResponseWriter, r *http.Request, ownerID s
 			writeErr(w, http.StatusBadRequest, err.Error())
 		}
 		return
+	}
+	if !res.Reused {
+		s.wakeWorkers()
 	}
 	status := http.StatusCreated
 	if res.Reused || res.Operation == "last" {

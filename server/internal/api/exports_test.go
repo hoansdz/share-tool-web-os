@@ -3,11 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"webos-autolang-scheduler/internal/scheduler"
 	"webos-autolang-scheduler/internal/store"
 )
 
@@ -122,6 +125,63 @@ func TestPublicCallRejectsBadRequests(t *testing.T) {
 	wantCode(t, srv, path, old, ok, 401, "INVALID_KEY")
 	changeExport(t, srv, "disable")
 	wantCode(t, srv, path, v.Key, ok, 403, "API_OFF")
+}
+
+// slowDeleteStore holds back the clean-up of finished calls until it is released.
+type slowDeleteStore struct {
+	*store.MemoryStore
+	release chan struct{}
+}
+
+func (s *slowDeleteStore) DeleteTask(ownerID, taskID string) bool {
+	<-s.release
+	return s.MemoryStore.DeleteTask(ownerID, taskID)
+}
+
+func TestPublicCallAnswersBeforeCleaningUp(t *testing.T) {
+	srv, st, v, path := newExportServer(t, 30)
+	slow := &slowDeleteStore{MemoryStore: st, release: make(chan struct{})}
+	srv.Store = slow
+	srv.Dispatcher = scheduler.NewDispatcher()
+	queued := make(chan struct{}, 1)
+	srv.WakeWorkers = func() { queued <- struct{}{} }
+	go func() {
+		<-queued
+		job := st.ClaimNextQueuedRun("w", time.Minute)
+		_, _ = st.CompleteRunByWorker(job.Run.ID, "w", map[string]any{"saved": true}, time.Now().UTC())
+		srv.Dispatcher.Publish(scheduler.Event{Type: "output", OwnerID: "owner", RunID: job.Run.ID})
+	}()
+
+	web := httptest.NewServer(srv)
+	defer web.Close()
+	released := false
+	defer func() {
+		if !released {
+			close(slow.release)
+		}
+	}()
+	req, _ := http.NewRequest(http.MethodPost, web.URL+path, strings.NewReader(`{"player":"p1"}`))
+	req.Header.Set("Authorization", "Bearer "+v.Key)
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 5 * time.Second}
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if err != nil || res.StatusCode != http.StatusOK || string(body) != `{"output":{"saved":true}}` {
+		t.Fatalf("%d %s %v", res.StatusCode, body, err)
+	}
+	close(slow.release)
+	released = true
+	web.Close() // waits for the handler, clean-up included
+	if tasks := doReq(srv, http.MethodGet, "/v1/tasks?projectId=game", "tok", nil); strings.Contains(tasks.Body.String(), store.ExportTaskPrefix) {
+		t.Fatalf("finished call left a task: %s", tasks.Body.String())
+	}
+	if list := doReq(srv, http.MethodGet, "/v1/exports", "tok", nil).Body.String(); !strings.Contains(list, `"callCount":1`) {
+		t.Fatalf("list=%s", list)
+	}
 }
 
 func TestPublicCallHidesFailuresFromCallers(t *testing.T) {

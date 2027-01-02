@@ -33,7 +33,9 @@ type Worker struct {
 	PollInterval      time.Duration
 	LeaseDuration     time.Duration
 	HeartbeatInterval time.Duration
-	AcceptCtx         context.Context // Cancelled first on SIGTERM to stop claiming new jobs
+	// Wake cuts the wait for the next poll short when a run was just queued. Nil means polling only.
+	Wake      <-chan struct{}
+	AcceptCtx context.Context // Cancelled first on SIGTERM to stop claiming new jobs
 }
 
 func (w *Worker) Run(execCtx context.Context) {
@@ -75,6 +77,7 @@ func (w *Worker) Run(execCtx context.Context) {
 				return
 			case <-execCtx.Done():
 				return
+			case <-w.Wake:
 			case <-ticker.C:
 			}
 			continue
@@ -284,8 +287,8 @@ func (w *Worker) executeJob(parentCtx context.Context, job *store.ClaimedJob) {
 			}
 			if validationErr != nil {
 				if failErr := w.Store.FailRunByWorkerFenced(runID, w.ID, leaseToken, store.StatusFailed, validationErr.Error(), now); failErr == nil {
-					_ = w.Store.ResolveWaitingParents(now)
 					w.publish(ownerID, "error", taskID, runID, map[string]any{"status": store.StatusFailed, "error": validationErr.Error()})
+					_ = w.Store.ResolveWaitingParents(now)
 					recordMetric(store.StatusFailed)
 				}
 				return
@@ -298,19 +301,20 @@ func (w *Worker) executeJob(parentCtx context.Context, job *store.ClaimedJob) {
 			}
 			errMsg := fmt.Sprintf("Không thể lưu kết quả: %v", err)
 			if failErr := w.Store.FailRunByWorkerFenced(runID, w.ID, leaseToken, store.StatusFailed, errMsg, now); failErr == nil {
-				_ = w.Store.ResolveWaitingParents(now)
 				w.publish(ownerID, "error", taskID, runID, map[string]any{"status": store.StatusFailed, "error": errMsg})
+				_ = w.Store.ResolveWaitingParents(now)
 				recordMetric(store.StatusFailed)
 			}
 			return
 		}
-		_ = w.Store.ResolveWaitingParents(now)
-		recordMetric(store.StatusCompleted)
+		// Publish before the bookkeeping below: a synchronous caller is waiting for this event.
 		w.publish(ownerID, "output", taskID, runID, map[string]any{
 			"status":   store.StatusCompleted,
 			"progress": 100,
 			"output":   parsedOutput,
 		})
+		_ = w.Store.ResolveWaitingParents(now)
+		recordMetric(store.StatusCompleted)
 	case "CANCELLED":
 		if leaseLost.Load() {
 			return
@@ -326,16 +330,16 @@ func (w *Worker) executeJob(parentCtx context.Context, job *store.ClaimedJob) {
 		if err := w.Store.FailRunByWorkerFenced(runID, w.ID, leaseToken, store.StatusCancelled, res.Message, now); err != nil {
 			return
 		}
+		w.publish(ownerID, "run", taskID, runID, map[string]any{"status": store.StatusCancelled, "message": res.Message})
 		_ = w.Store.ResolveWaitingParents(now)
 		recordMetric(store.StatusCancelled)
-		w.publish(ownerID, "run", taskID, runID, map[string]any{"status": store.StatusCancelled, "message": res.Message})
 	case "TIMEOUT":
 		if err := w.Store.FailRunByWorkerFenced(runID, w.ID, leaseToken, store.StatusTimeout, res.Error, now); err != nil {
 			return
 		}
+		w.publish(ownerID, "error", taskID, runID, map[string]any{"status": store.StatusTimeout, "error": res.Error})
 		_ = w.Store.ResolveWaitingParents(now)
 		recordMetric(store.StatusTimeout)
-		w.publish(ownerID, "error", taskID, runID, map[string]any{"status": store.StatusTimeout, "error": res.Error})
 	default:
 		msg := res.Error
 		if msg == "" {
@@ -344,8 +348,8 @@ func (w *Worker) executeJob(parentCtx context.Context, job *store.ClaimedJob) {
 		if err := w.Store.FailRunByWorkerFenced(runID, w.ID, leaseToken, store.StatusFailed, msg, now); err != nil {
 			return
 		}
+		w.publish(ownerID, "error", taskID, runID, map[string]any{"status": store.StatusFailed, "error": msg})
 		_ = w.Store.ResolveWaitingParents(now)
 		recordMetric(store.StatusFailed)
-		w.publish(ownerID, "error", taskID, runID, map[string]any{"status": store.StatusFailed, "error": msg})
 	}
 }

@@ -19,7 +19,8 @@ Gói này cung cấp giao diện `Store` với hai bản cài đặt `MemoryStor
 ## Cách hoạt động
 
 - Payload kết quả nằm ở `scheduler_runs.output`; bảng `scheduler_results` lưu metadata, dung lượng và hạn dùng. Hai bảng được ghi trong cùng một giao dịch.
-- `CreateTask` và `ExecuteAt` dùng chung kiểm tra giới hạn `maxTasks` và chính sách `onBusy` (PostgreSQL tuần tự hóa bằng khóa giao dịch theo chủ sở hữu và dự án).
+- Mỗi câu lệnh SQL là một lượt đi về tới cơ sở dữ liệu, nên các đường chạy thường xuyên gộp câu lệnh: `ClaimNextQueuedRunAt` đọc luôn số lượt đang chạy cùng danh sách ứng viên, `ExecuteAt` tạo tác vụ và lượt chạy trong một câu, `completeRunInternal` ghi kết quả, dung lượng, tác vụ và lượt chạy trong một câu. Giữ kết nối rảnh tới 30 phút để không phải đăng nhập lại.
+- `CreateTask` và `ExecuteAt` dùng chung kiểm tra giới hạn `maxTasks` và chính sách `onBusy` (PostgreSQL tuần tự hóa bằng khóa giao dịch theo chủ sở hữu và dự án; lượt gọi từ bên ngoài bỏ qua bước này khi `onBusy` khác `reject`).
 - `CreateDeployment` thay bản cũ trong một giao dịch: mọi tác vụ chuyển sang bản mới, lượt đang chờ chạy mã mới, lượt đang chạy dở chạy nốt mã cũ; lịch bị bỏ sẽ tắt tác vụ và hủy lượt chưa xong; bản cũ bị xóa trừ phần lịch sử còn tham chiếu (sẽ dọn ở lần triển khai sau khi lịch sử hết).
 - `EnqueueDueTasks` đọc hết tác vụ đến hạn rồi mới ghi (vì giao dịch `pgx` từ chối lệnh mới khi kết quả truy vấn còn mở). Tác vụ còn lượt đang chờ/đang chạy chưa được xếp thêm; một tác vụ lỗi chỉ ghi log và không chặn tác vụ khác.
 - `ListTasks` và `GetTask` dùng chung một truy vấn, đọc tác vụ kèm lượt chạy mới nhất trong một lượt gọi cơ sở dữ liệu.

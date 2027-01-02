@@ -38,6 +38,7 @@ type PoolConfig struct {
 // Pool manages a set of background Workers with dynamic concurrency & graceful shutdown.
 type Pool struct {
 	workers []*Worker
+	wake    chan struct{}
 	wg      sync.WaitGroup
 }
 
@@ -51,6 +52,7 @@ func NewPool(st store.Store, exec JobExecutor, disp *scheduler.Dispatcher, cfg P
 		instID = makeInstanceID()
 	}
 	workers := make([]*Worker, 0, count)
+	wake := make(chan struct{}, count)
 	for i := 0; i < count; i++ {
 		workers = append(workers, &Worker{
 			ID:                fmt.Sprintf("%s:worker-%d", instID, i+1),
@@ -62,10 +64,20 @@ func NewPool(st store.Store, exec JobExecutor, disp *scheduler.Dispatcher, cfg P
 			PollInterval:      cfg.PollInterval,
 			LeaseDuration:     cfg.LeaseDuration,
 			HeartbeatInterval: cfg.HeartbeatInterval,
+			Wake:              wake,
 			AcceptCtx:         cfg.AcceptCtx,
 		})
 	}
-	return &Pool{workers: workers}
+	return &Pool{workers: workers, wake: wake}
+}
+
+// Wake makes an idle worker look for a queued run now instead of at its next poll.
+// It never blocks; busy workers look again by themselves when they finish.
+func (p *Pool) Wake() {
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (p *Pool) Start(ctx context.Context) {

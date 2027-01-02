@@ -116,3 +116,38 @@ func TestWorkerPoolStreamsProgressLogsAndOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestWakeStartsAQueuedRunWithoutWaitingForThePoll(t *testing.T) {
+	st := store.NewMemoryStore()
+	in := store.CreateDeploymentInput{OwnerID: "o", ProjectID: "p"}
+	in.Schedules = append(in.Schedules, struct {
+		Name     string                `json:"name"`
+		Source   string                `json:"source"`
+		Manifest *store.ScriptManifest `json:"manifest,omitempty"`
+	}{"job", "x", &store.ScriptManifest{Version: 1}})
+	st.CreateDeployment(in)
+
+	started := make(chan struct{}, 1)
+	pool := NewPool(st, &fakeExecutor{
+		fn: func(_ context.Context, req executor.ExecutionRequest, _ executor.EventEmitter) executor.ExecutionResult {
+			started <- struct{}{}
+			return executor.ExecutionResult{TaskID: req.TaskID, RunID: req.RunID, Status: "COMPLETED"}
+		},
+	}, scheduler.NewDispatcher(), PoolConfig{
+		Workers: 2, PollInterval: time.Hour, LeaseDuration: time.Minute, HeartbeatInterval: time.Minute,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() { cancel(); pool.Wait() }()
+	pool.Start(ctx)
+	time.Sleep(50 * time.Millisecond) // let both workers find an empty queue
+
+	if _, err := st.Execute(store.ExecuteInput{OwnerID: "o", ProjectID: "p", ScriptName: "job", TaskName: "t", Operation: "start"}); err != nil {
+		t.Fatal(err)
+	}
+	pool.Wake()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no worker woke up")
+	}
+}

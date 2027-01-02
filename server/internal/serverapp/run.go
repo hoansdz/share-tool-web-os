@@ -289,6 +289,7 @@ func Run() {
 	apiSrv.AI = aiSvc
 	apiSrv.Notify = notifySvc
 	apiSrv.Dispatcher = disp
+	apiSrv.WakeWorkers = pool.Wake
 	apiSrv.Monitor = resMonitor
 	apiSrv.AllowedOrigins = parseCORSOrigins()
 	apiSrv.Trial = &trial.Runner{

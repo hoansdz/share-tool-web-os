@@ -265,6 +265,8 @@ func (s *Server) runPublicCall(
 		fail(http.StatusServiceUnavailable, "UNAVAILABLE", "API tạm thời không dùng được", err.Error())
 		return
 	}
+	watch := s.watchRuns(e.OwnerID)
+	defer watch.stop()
 	autoDelete := true
 	started, err := s.Store.Execute(store.ExecuteInput{
 		OwnerID: e.OwnerID, ProjectID: e.ProjectID, ScriptName: e.ScriptName,
@@ -287,42 +289,45 @@ func (s *Server) runPublicCall(
 		return
 	}
 
-	deadline := time.NewTimer(s.exports.callTimeout)
-	defer deadline.Stop()
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if run, ok := s.Store.GetRun(e.OwnerID, started.RunID); ok {
-			switch run.Status {
-			case store.StatusCompleted:
-				out, _, _ := s.Store.GetRunValidOutput(e.OwnerID, run.ID, time.Now().UTC())
-				// The answer is on its way to the caller; keeping a copy would fill the owner's storage.
-				s.Store.DeleteTask(e.OwnerID, started.TaskID)
-				record("")
-				writeJSON(w, http.StatusOK, map[string]any{"output": out})
-				return
-			case store.StatusFailed, store.StatusCancelled, store.StatusTimeout:
-				// The failed run stays for a few minutes so the owner can read its log.
-				detail := run.Error
-				if detail == "" {
-					detail = string(run.Status)
-				}
-				fail(http.StatusUnprocessableEntity, "RUN_FAILED", "Xử lý yêu cầu thất bại", detail)
-				return
-			}
+	s.wakeWorkers()
+	run, err := watch.wait(r.Context(), started.RunID, s.exports.callTimeout)
+	switch {
+	case errors.Is(err, errRunWaitTimeout):
+		s.Store.CancelTask(e.OwnerID, started.TaskID)
+		fail(http.StatusGatewayTimeout, "TIMEOUT", "Xử lý quá lâu, hãy thử lại sau", "Quá thời gian chờ của API")
+	case err != nil:
+		s.Store.CancelTask(e.OwnerID, started.TaskID)
+		record("Bên gọi ngắt kết nối trước khi có kết quả")
+	case run.Status == store.StatusCompleted:
+		out, _, _ := s.Store.GetRunValidOutput(e.OwnerID, run.ID, time.Now().UTC())
+		sendJSONNow(w, map[string]any{"output": out})
+		// The caller has its answer, so the clean-up no longer adds to its wait. Keeping the
+		// finished run would fill the owner's storage.
+		s.Store.DeleteTask(e.OwnerID, started.TaskID)
+		record("")
+	default:
+		// The failed run stays for a few minutes so the owner can read its log.
+		detail := run.Error
+		if detail == "" {
+			detail = string(run.Status)
 		}
-		select {
-		case <-deadline.C:
-			s.Store.CancelTask(e.OwnerID, started.TaskID)
-			fail(http.StatusGatewayTimeout, "TIMEOUT", "Xử lý quá lâu, hãy thử lại sau", "Quá thời gian chờ của API")
-			return
-		case <-r.Context().Done():
-			s.Store.CancelTask(e.OwnerID, started.TaskID)
-			record("Bên gọi ngắt kết nối trước khi có kết quả")
-			return
-		case <-ticker.C:
-		}
+		fail(http.StatusUnprocessableEntity, "RUN_FAILED", "Xử lý yêu cầu thất bại", detail)
 	}
+}
+
+// sendJSONNow sends the whole answer before the handler returns. The length header is what
+// tells the caller that nothing more follows.
+func sendJSONNow(w http.ResponseWriter, data any) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		writePublicErr(w, http.StatusInternalServerError, "UNAVAILABLE", "API tạm thời không dùng được")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
+	_ = http.NewResponseController(w).Flush()
 }
 
 func setRetryAfter(w http.ResponseWriter, wait time.Duration) {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,86 @@ import (
 
 func runSharedBehaviorSuite(t *testing.T, st Store, label string) {
 	now := time.Now().UTC().Truncate(time.Second)
+
+	t.Run(label+"/finishing_a_run_keeps_usage_and_quota", func(t *testing.T) {
+		const owner = "u-fin"
+		// Other tests may have left runs in a shared queue.
+		for job := st.ClaimNextQueuedRunAt("w-drain", time.Minute, now); job != nil; job = st.ClaimNextQueuedRunAt("w-drain", time.Minute, now) {
+			_ = st.FailRunByWorkerFenced(job.Run.ID, "w-drain", job.Run.LeaseToken, StatusCancelled, "", now)
+		}
+		off := false
+		in := CreateDeploymentInput{OwnerID: owner, ProjectID: "p-fin"}
+		for name, result := range map[string]*ResultConfig{"kept": nil, "dropped": {Enabled: &off}} {
+			in.Schedules = append(in.Schedules, struct {
+				Name     string          `json:"name"`
+				Source   string          `json:"source"`
+				Manifest *ScriptManifest `json:"manifest,omitempty"`
+			}{name, "OsTask.log(\"x\")", &ScriptManifest{Version: 1, Result: result}})
+		}
+		st.CreateDeployment(in)
+		autoDelete := true
+		claim := func(script string) *ClaimedJob {
+			t.Helper()
+			res, err := st.ExecuteAt(ExecuteInput{
+				OwnerID: owner, ProjectID: "p-fin", ScriptName: script, Operation: "start", TaskName: "none",
+				AutoDelete: &autoDelete, Input: map[string]any{"name": "Ánh"},
+			}, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			job := st.ClaimNextQueuedRunAt("w-fin", time.Minute, now)
+			if job == nil || job.Run.ID != res.RunID || job.Task.ID != res.TaskID || job.Task.OwnerID != owner ||
+				job.Script.Name != script || job.Run.InputSnapshot["name"] != "Ánh" {
+				t.Fatalf("claimed the wrong job: want %+v, got %+v %+v", res, job.Run, job.Task)
+			}
+			return job
+		}
+
+		job := claim("kept")
+		if _, err := st.CompleteRunByWorkerFenced(job.Run.ID, "w-fin", "stale", map[string]any{"a": 1}, now); !errors.Is(err, ErrConflict) {
+			t.Fatalf("stale token: %v", err)
+		}
+		rec, err := st.CompleteRunByWorkerFenced(job.Run.ID, "w-fin", job.Run.LeaseToken, map[string]any{"a": 1}, now)
+		if err != nil || rec == nil {
+			t.Fatalf("rec=%+v err=%v", rec, err)
+		}
+		used := st.GetStorageUsage(owner).UsedBytes
+		if used != rec.SizeBytes || used == 0 {
+			t.Fatalf("used=%d size=%d", used, rec.SizeBytes)
+		}
+		if _, err := st.CompleteRunByWorkerFenced(job.Run.ID, "w-fin", job.Run.LeaseToken, map[string]any{"a": 2}, now); !errors.Is(err, ErrConflict) {
+			t.Fatalf("finished twice: %v", err)
+		}
+
+		dropped := claim("dropped")
+		if rec, err := st.CompleteRunByWorkerFenced(dropped.Run.ID, "w-fin", dropped.Run.LeaseToken, map[string]any{"a": 1}, now); err != nil || rec != nil {
+			t.Fatalf("rec=%+v err=%v", rec, err)
+		}
+		if run, ok := st.GetRun(owner, dropped.Run.ID); !ok || run.Status != StatusCompleted || run.HasOutput {
+			t.Fatalf("run=%+v", run)
+		}
+
+		big := claim("kept")
+		tooBig := map[string]any{"a": strings.Repeat("x", int(st.GetStorageUsage(owner).QuotaBytes))}
+		if _, err := st.CompleteRunByWorkerFenced(big.Run.ID, "w-fin", big.Run.LeaseToken, tooBig, now); !errors.Is(err, ErrQuotaExceeded) {
+			t.Fatalf("quota: %v", err)
+		}
+		if run, _ := st.GetRun(owner, big.Run.ID); run.Status != StatusRunning || st.GetStorageUsage(owner).UsedBytes != used {
+			t.Fatalf("a refused result changed something: %+v", run)
+		}
+		if err := st.FailRunByWorkerFenced(big.Run.ID, "w-fin", big.Run.LeaseToken, StatusFailed, "x", now); err != nil {
+			t.Fatal(err)
+		}
+
+		// Both finished tasks delete themselves, which gives their storage back.
+		st.CleanupExpiredAutoDeleteTasks(now.Add(DefaultTempTaskTTL + time.Second))
+		if _, ok := st.GetTask(owner, job.Task.ID); ok {
+			t.Fatal("finished task was not cleaned up")
+		}
+		if left := st.GetStorageUsage(owner).UsedBytes; left != 0 {
+			t.Fatalf("left=%d", left)
+		}
+	})
 
 	t.Run(label+"/list_returns_input_and_resume_waits", func(t *testing.T) {
 		st.SetLimits(DefaultSchedulerLimits())
