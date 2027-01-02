@@ -125,7 +125,11 @@ func runExportSuite(t *testing.T, st exportTestStore) {
 	// Outside calls neither use nor obey the owner's maxTasks of 1.
 	deployExport(t, st, owner, &ExportConfig{})
 	start := func(name string) error {
-		_, err := st.Execute(ExecuteInput{OwnerID: owner, ProjectID: "game", ScriptName: "save", Operation: "start", TaskName: name})
+		res, err := st.Execute(ExecuteInput{OwnerID: owner, ProjectID: "game", ScriptName: "save", Operation: "start", TaskName: name})
+		if err == nil {
+			// Other suites share the database and would claim the queued run.
+			t.Cleanup(func() { st.DeleteTask(owner, res.TaskID) })
+		}
 		return err
 	}
 	for _, name := range []string{ExportTaskPrefix + "1", "mine", ExportTaskPrefix + "2"} {
@@ -151,6 +155,6 @@ func TestExportsPostgresStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	defer func() { _ = pg.Close() }()
+	t.Cleanup(func() { _ = pg.Close() })
 	runExportSuite(t, pg)
 }
