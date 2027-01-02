@@ -19,7 +19,7 @@ export const SpinnerNodeView = memo(function SpinnerNodeView({
   return (
     <div
       role="status"
-      className="inline-flex items-center gap-2 text-[12.5px] text-[var(--os-theme-text-muted)]"
+      className="os-loading-in inline-flex items-center gap-2 text-[12.5px] text-[var(--os-theme-text-muted)]"
       style={node.modifier ? modifierStyle(node.modifier) : undefined}
     >
       <span className={cn("os-spinner shrink-0 text-[var(--os-theme-primary)]", sizeCls)} aria-hidden />
@@ -42,7 +42,7 @@ export const LoadingOverlayNodeView = memo(function LoadingOverlayNodeView({
         <div
           role="status"
           aria-busy="true"
-          className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 rounded-lg bg-[var(--os-theme-surface)]/80 backdrop-blur-[2px]"
+          className="os-loading-in absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 rounded-lg bg-[var(--os-theme-surface)]/80 backdrop-blur-[2px]"
         >
           <span className="os-spinner size-6 text-[var(--os-theme-primary)]" aria-hidden />
           {node.label ? (

@@ -250,7 +250,7 @@ class NotesApp extends Application {
       {
         kind: "bullets",
         items: [
-          "Chỉ vẽ Skeleton khi mở lần đầu và chưa có dữ liệu nào. Khi quay lại, hiện ngay dữ liệu đã lưu rồi tải lại ở nền.",
+          "Chỉ vẽ Skeleton khi mở lần đầu và chưa có dữ liệu nào. Khi quay lại, hiện ngay dữ liệu đã lưu rồi tải lại ở nền. Skeleton, Spinner và LoadingOverlay chỉ hiện sau khoảng 0,2 giây nên tải nhanh không bị nháy.",
           "Khi lưu hoặc hỏi AI, chỉ báo đang chạy ở nút (loading = true) hoặc vùng kết quả; phần còn lại vẫn dùng được.",
           "Callback không giữ được tới lúc có trả lời. Đưa ngữ cảnh vào requestId, ví dụ \"day:2026-05-01\", rồi so với ngày đang mở khi kết quả đến.",
           "Gọi lại cùng requestId: lệnh giống hệt đang chạy thì bỏ qua, lệnh đọc hoặc AI khác thì thay lệnh cũ. Lệnh ghi luôn chạy xong và luôn báo kết quả.",

@@ -400,6 +400,14 @@
   animation: os-spin 1.2s linear infinite;
 }
 
+/* Loading placeholders stay hidden for a moment, so a fast load never flashes them. */
+@keyframes os-loading-in {
+  from { opacity: 0; }
+}
+.os-loading-in {
+  animation: os-loading-in 160ms ease-out 200ms backwards;
+}
+
 /* Skeleton loading: gentle opacity pulse running on GPU without flashing sweep. */
 @keyframes os-shimmer {
   0%, 100% { opacity: 1; }
@@ -409,13 +417,14 @@
   --os-skeleton-base: color-mix(in srgb, var(--os-theme-text) 9%, var(--os-theme-surface));
   background: var(--os-skeleton-base);
   border-radius: 6px;
-  animation: os-shimmer 2.8s ease-in-out infinite;
+  animation:
+    os-loading-in 160ms ease-out 200ms backwards,
+    os-shimmer 2.8s ease-in-out 360ms infinite;
   will-change: opacity;
 }
 @media (prefers-reduced-motion: reduce) {
   .os-skeleton {
-    background: var(--os-skeleton-base);
-    animation: none;
+    animation: os-loading-in 1ms 200ms backwards;
   }
 }
 

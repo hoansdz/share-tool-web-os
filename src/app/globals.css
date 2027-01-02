@@ -1293,9 +1293,20 @@ html[data-reduced-effects="true"] .os-launcher-surface {
   box-shadow: 0 4px 12px -4px rgb(15 23 42 / 0.16) !important;
 }
 
-html[data-reduced-effects="true"] * {
+/* One run only: an endless animation this short strobes. */
+html[data-reduced-effects="true"] *,
+html[data-reduced-effects="true"] *::before,
+html[data-reduced-effects="true"] *::after {
   transition-duration: 0ms !important;
   animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+}
+
+/* Spinners keep turning, or a busy app looks frozen. */
+html[data-reduced-effects="true"] .os-spinner,
+html[data-reduced-effects="true"] .animate-spin {
+  animation-duration: 1.2s !important;
+  animation-iteration-count: infinite !important;
 }
 
 html[data-reduced-effects="true"] .os-desktop-bg {

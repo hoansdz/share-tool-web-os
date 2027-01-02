@@ -109,7 +109,7 @@ fun onAsyncResult(id: String, result: AsyncResult) {
 
 **Trạng thái tải:**
 
-- Chưa có dữ liệu nào: vẽ `Skeleton(...)` đúng chỗ nội dung sẽ hiện.
+- Chưa có dữ liệu nào: vẽ `Skeleton(...)` đúng chỗ nội dung sẽ hiện. WebOS chỉ cho `Skeleton`, `Spinner` và `LoadingOverlay` hiện ra sau khoảng 0,2 giây nên tải nhanh không bị nháy; app không cần tự hẹn giờ.
 - Đã có dữ liệu lần trước: hiện ngay dữ liệu đó (lưu bằng `OsData` hoặc `rememberSaveable`) và tải lại ở nền. Đừng thay nó bằng `Skeleton`.
 - Khi lưu hoặc hỏi AI: chỉ báo đang chạy ở nút (`loading = true`) hoặc vùng kết quả; phần còn lại vẫn dùng được.
 

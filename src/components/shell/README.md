@@ -16,7 +16,7 @@ Chứa các thành phần khung giao diện của hệ điều hành WebOS gồm
 | `WindowFrame.tsx` | `react-rnd`: kéo, resize, min/max; lưu rect khi thả tay; giữ nguyên app khi thu nhỏ/phóng to và trả tiêu điểm về ô dùng gần nhất |
 | `WindowChrome.tsx` | Khung kính mờ bo góc nền sáng; shadow/viền đổi theo cửa sổ active |
 | `TitleBar.tsx` | Ba traffic light bên trái, tên app + tác giả + trạng thái căn giữa, badge sandbox/native bên phải; chuột phải mở menu cửa sổ |
-| `AppViewport.tsx` | `.os-app-viewport` (containment); render native app hoặc `SchemaRenderer`; trước màn hình đầu hiện `os-skeleton` có `data-webos-loading` |
+| `AppViewport.tsx` | `.os-app-viewport` (containment); render native app hoặc `SchemaRenderer`; trước màn hình đầu hiện `os-skeleton` có `data-webos-loading` (chờ 0,2 giây mới hiện để không nháy) |
 | `MobileWorkspace.tsx` | Lưới ứng dụng điện thoại mở liên kết `/share/<appId>` trong cùng tab |
 | `Taskbar.tsx` | Thanh tác vụ dành riêng cho desktop |
 | `AppIcon.tsx` | Icon gradient bo góc; lấy biểu tượng và màu từ `resolveAppVisual` (`src/apps/app-visual.ts`) |

@@ -248,7 +248,7 @@ export function SharedAppShell({ appId: requestedId, initialUser = null }: Share
       ) : (
         <div
           role="status"
-          className="flex h-full flex-1 flex-col items-center justify-center gap-2 px-5 text-center"
+          className="os-loading-in flex h-full flex-1 flex-col items-center justify-center gap-2 px-5 text-center"
         >
           <span className="size-5 animate-spin rounded-full border-2 border-[var(--os-line)] border-t-[var(--os-accent)]" />
           <p className="text-[12px] text-[var(--os-muted)]">

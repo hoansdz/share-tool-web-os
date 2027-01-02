@@ -261,7 +261,7 @@ export function TextField({
 
 export function Spinner({ label = "Đang tải" }: { label?: string }) {
   return (
-    <div className="flex items-center justify-center gap-2 py-8 text-[11px] text-[var(--os-muted)]" role="status">
+    <div className="os-loading-in flex items-center justify-center gap-2 py-8 text-[11px] text-[var(--os-muted)]" role="status">
       <span className="size-3.5 animate-spin rounded-full border-2 border-[var(--os-line)] border-t-[var(--os-accent)]" />
       {label}
     </div>
