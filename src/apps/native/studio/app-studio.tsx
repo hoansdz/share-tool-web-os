@@ -13,11 +13,13 @@ import { useOpenWithStore } from "@/store/open-with-store";
 import { useSettingsStore } from "@/store/settings-store";
 import { useShellStore } from "@/store/shell-store";
 import type { NativeAppProps } from "../index";
+import { Dialog, Spinner } from "../ui";
 import { deployProjectSchedules } from "./scheduler/deploy-service";
+import { ExportLinkDialog } from "./scheduler/ExportLinkDialog";
 import { RunScheduleDialog } from "./scheduler/RunScheduleDialog";
 import { discoverScheduleProject } from "@/runtime/autolang/scheduler/manifest/discovery";
 import { SchedulerHttpTransport } from "@/runtime/autolang/scheduler/transport/http-transport";
-import type { JsonSchemaObject, ScheduleTriggerConfig } from "@/runtime/autolang/scheduler/contracts/types";
+import type { JsonSchemaObject, ScheduleEntry, ScheduleTriggerConfig } from "@/runtime/autolang/scheduler/contracts/types";
 import { StudioBottomPanel } from "./StudioBottomPanel";
 import { StudioCommandPalette } from "./components/StudioCommandPalette";
 import { StudioDialogs } from "./components/StudioDialogs";
@@ -55,7 +57,7 @@ import {
   type ReferenceLocation,
 } from "./autolang-language-service";
 import { useBuildNotes } from "./hooks/use-build-notes";
-import { resolveAppFolderForContext, useStudioCompiler } from "./hooks/use-studio-compiler";
+import { resolveAppFolderForContext, useStudioCompiler, type ActiveAppContext } from "./hooks/use-studio-compiler";
 import { useStudioFileBuffer, type ExternalFileConflict } from "./hooks/use-studio-file-buffer";
 import { useStudioModals } from "./hooks/use-studio-modals";
 import { useStudioPersistedState } from "./hooks/use-studio-persisted-state";
@@ -100,6 +102,12 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
   const [building, setBuilding] = useState(false);
   const [deploying, setDeploying] = useState(false);
   const [deployVersion, setDeployVersion] = useState<number | null>(null);
+  const [exportLinkState, setExportLinkState] = useState<{
+    projectId: string;
+    appDir: string;
+    schedules: ScheduleEntry[];
+    initialSchedule: string;
+  } | "loading" | null>(null);
   const [runScheduleState, setRunScheduleState] = useState<{
     open: boolean;
     scriptName: string;
@@ -1219,24 +1227,51 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     };
   }, [activeAppContext, handleDeploySchedule]);
 
+  /** The project's schedules, and the one being edited (else the first). */
+  const readProjectSchedules = useCallback(async (context: ActiveAppContext) => {
+    const files = await readProjectFilesWithDrafts(context.appId, draftFilesRef.current);
+    const { schedules } = discoverScheduleProject(files);
+    const prefix = `${context.appDir.replace(/\/$/, "")}/schedule/`;
+    const activeName = activeTab?.startsWith(prefix)
+      ? activeTab.slice(prefix.length).replace(/\.(atl|manifest\.json)$/i, "")
+      : null;
+    return { schedules, target: schedules.find((s) => s.name === activeName) ?? schedules[0] };
+  }, [activeTab]);
+
+  const handleOpenExportLink = useCallback(async () => {
+    if (!activeAppContext) return;
+    setError(null);
+    // A project that is still only in the cloud takes a while to read the first time.
+    setExportLinkState("loading");
+    try {
+      const { schedules, target } = await readProjectSchedules(activeAppContext);
+      if (!target) {
+        setExportLinkState(null);
+        setError("Dự án chưa có tệp lịch chạy nào trong thư mục schedule/.");
+        return;
+      }
+      const ready = {
+        projectId: activeAppContext.appId,
+        appDir: activeAppContext.appDir,
+        schedules,
+        initialSchedule: target.name,
+      };
+      // Closed while it was loading: leave it closed.
+      setExportLinkState((current) => (current === "loading" ? ready : current));
+    } catch (err) {
+      setExportLinkState(null);
+      setError(err instanceof Error ? err.message : "Không thể đọc danh sách lịch chạy.");
+    }
+  }, [activeAppContext, readProjectSchedules]);
+
   const handleOpenRunSchedule = useCallback(async () => {
     if (!activeAppContext) return;
     setError(null);
     try {
-      const files = await readProjectFilesWithDrafts(activeAppContext.appId, draftFilesRef.current);
-      const discovery = discoverScheduleProject(files);
-      if (discovery.schedules.length === 0) {
+      const { target } = await readProjectSchedules(activeAppContext);
+      if (!target) {
         setError("Dự án chưa có tệp lịch chạy nào trong thư mục schedule/.");
         return;
-      }
-      const prefix = activeAppContext.appDir.endsWith("/")
-        ? `${activeAppContext.appDir}schedule/`
-        : `${activeAppContext.appDir}/schedule/`;
-      let target = discovery.schedules[0];
-      if (activeTab && activeTab.startsWith(prefix) && activeTab.endsWith(".atl")) {
-        const activeName = activeTab.slice(prefix.length).replace(/\.atl$/i, "");
-        const matched = discovery.schedules.find((s) => s.name === activeName);
-        if (matched) target = matched;
       }
       setRunScheduleState({
         open: true,
@@ -1246,7 +1281,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Không thể đọc danh sách lịch chạy.");
     }
-  }, [activeAppContext, activeTab]);
+  }, [activeAppContext, readProjectSchedules]);
 
   const handleSubmitRunSchedule = useCallback(
     async (payload: {
@@ -1338,6 +1373,7 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
         onBuild={() => void handleBuildProject()}
         onDeploySchedule={() => void handleDeploySchedule()}
         onRunSchedule={() => void handleOpenRunSchedule()}
+        onExportLink={() => void handleOpenExportLink()}
         onRun={() => void runCurrentApp()}
         onExportProject={() => void exportProjectBundle()}
         onImportProject={() => importInputRef.current?.click()}
@@ -1676,6 +1712,24 @@ export function AppStudioApp({ instanceId, launchPath }: NativeAppProps) {
           matchCount={renameState.matchCount}
           onConfirm={(newName) => void confirmRenameSymbol(newName)}
           onClose={() => setRenameState(null)}
+        />
+      ) : null}
+
+      {exportLinkState === "loading" ? (
+        <Dialog title="API cho chương trình ngoài" width="max-w-xl" className="rounded-2xl" onClose={() => setExportLinkState(null)}>
+          <Spinner label="Đang đọc lịch chạy của dự án" />
+        </Dialog>
+      ) : exportLinkState ? (
+        <ExportLinkDialog
+          projectId={exportLinkState.projectId}
+          schedules={exportLinkState.schedules}
+          initialSchedule={exportLinkState.initialSchedule}
+          onClose={() => setExportLinkState(null)}
+          onDeploy={() => handleDeploySchedule()}
+          onOpenManifest={(schedule) => {
+            setExportLinkState(null);
+            void openFile(joinPath(exportLinkState.appDir, schedule.manifestPath ?? ""));
+          }}
         />
       ) : null}
 

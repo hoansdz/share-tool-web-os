@@ -89,6 +89,24 @@ export interface DeploymentInfo {
   scriptDetails?: DeploymentScriptDetail[];
 }
 
+/** One schedule whose manifest declares, or once declared, `export`. */
+export interface ScheduleExportInfo {
+  projectId: string;
+  schedule: string;
+  description: string;
+  /** `removed`: the live deployment no longer declares `export`, so the link is stopped. */
+  state: "declared" | "open" | "off" | "removed";
+  /** Missing until the link is opened for the first time. */
+  url?: string;
+  key?: string;
+  rateLimitPerMinute: number;
+  callCount: number;
+  errorCount: number;
+  lastCalledAt: string | null;
+  lastError: string;
+  lastErrorAt: string | null;
+}
+
 export interface AiUsageResponse {
   configured: boolean;
   limit: number;
@@ -165,6 +183,19 @@ export class SchedulerHttpTransport {
 
   getDeployment(id: string) {
     return this.request<DeploymentInfo>(`/v1/deployments/${encodeURIComponent(id)}`);
+  }
+
+  listExports(projectId?: string) {
+    const suffix = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+    return this.request<ScheduleExportInfo[]>(`/v1/exports${suffix}`);
+  }
+
+  /** `enable` keeps an existing link and key; only `rotate` changes the key. */
+  changeExport(action: "enable" | "disable" | "rotate", projectId: string, schedule: string) {
+    return this.request<ScheduleExportInfo>(`/v1/exports/${action}`, {
+      method: "POST",
+      body: JSON.stringify({ projectId, schedule }),
+    });
   }
 
   getAiUsage() {

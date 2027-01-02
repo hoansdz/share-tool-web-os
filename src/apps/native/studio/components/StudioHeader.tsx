@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Clock, CloudUpload, Ellipsis, Files, BookOpen, Download, FolderOpen, PackageCheck, PanelBottom, PanelLeft, PanelRight, Play, Plus, Save, Search, Settings2, ShieldCheck, Upload } from "lucide-react";
+import { Clock, CloudUpload, Ellipsis, Files, BookOpen, Download, FolderOpen, Link, PackageCheck, PanelBottom, PanelLeft, PanelRight, Play, Plus, Save, Search, Settings2, ShieldCheck, Upload } from "lucide-react";
 import { displayPath } from "@/lib/path";
 import { ToolButton } from "../../ui";
 import type { ActiveAppContext } from "../hooks/use-studio-compiler";
@@ -37,6 +37,7 @@ interface StudioHeaderProps {
   onBuild?(): void;
   onDeploySchedule?(): void;
   onRunSchedule?(): void;
+  onExportLink?(): void;
   onRun(): void;
   onExportProject(): void;
   onImportProject(): void;
@@ -72,6 +73,7 @@ export function StudioHeader({
   onBuild,
   onDeploySchedule,
   onRunSchedule,
+  onExportLink,
   onRun,
   onExportProject,
   onImportProject,
@@ -117,6 +119,9 @@ export function StudioHeader({
             disabled: busy,
           },
         ]
+      : []),
+    ...(activeAppContext && onExportLink
+      ? [{ label: "Lấy link API", icon: Link, action: onExportLink, disabled: busy }]
       : []),
     { label: "Tạo ứng dụng từ mẫu", icon: Plus, action: onNewApp, disabled: !canWrite },
     { label: "Nhập dự án", icon: Upload, action: onImportProject, disabled: !canWrite },
