@@ -40,6 +40,7 @@ Khi mở WebOS, sau bước đồng bộ đám mây, `autoUpdateApps()` cập nh
 - `templateHash`, `RELEASED_STARTER_HASHES` và `public/apps/bundle-history.json` (do `npm run sync:bundles` ghi) cho biết bản trên máy là bản phát hành hay bản đã sửa.
 - Trang hoặc máy chủ cũ hơn không hạ cấp bản phát hành mới hơn: bỏ qua khi số phiên bản trên máy cao hơn hoặc khi bản chưa sửa không có trong danh sách đã phát hành. Bản trước khi cập nhật vẫn nằm trong lịch sử phiên bản.
 - `saveCustomApp()` ghi các module, rồi tệp chính, rồi `manifest.json`, sau cùng mới xóa tệp thừa; tệp không đổi thì không ghi lại. Đóng tab giữa chừng không làm app mất tệp chính, lần mở WebOS sau sẽ cập nhật tiếp.
+- App có mã trong `RETIRED_APP_IDS` (`note`, `qa-studio-lab`) bị gỡ khi mở WebOS: xóa cả thư mục `~/Apps/<mã>` mà không hỏi, kể cả bản đã sửa, rồi báo cho người dùng. Muốn giữ bản riêng thì dùng mã app khác.
 - `repairIncompleteApp()` tải lại app mẫu hoặc app có gói public khi thư mục thiếu `manifest.json` hoặc tệp chính. Hàm chạy đầu `autoUpdateApps()` và khi mở app; không thay bản trên máy có số phiên bản cao hơn.
 
 ## Hợp đồng và giới hạn

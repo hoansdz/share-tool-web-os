@@ -1648,7 +1648,19 @@ export function bootstrapShell(options: BootstrapShellOptions = {}): Promise<voi
 
     const updateInstalledApps = async () => {
       if (!useAuthStore.getState().can("fs.write")) return;
-      const { updated, overwritten, failed, skipped } = await autoUpdateApps();
+      const { updated, overwritten, failed, skipped, removed = [] } = await autoUpdateApps();
+      for (const item of removed) {
+        closeAllAppWindows(item.id);
+        useShellStore.getState().unregisterApp(item.id);
+        notifySystem("info", `Đã tự động gỡ ${item.name}: ${item.reason}.`);
+        logEvent({
+          level: "info",
+          source: "update",
+          event: "update.removed",
+          message: `Đã tự động gỡ ${item.name}`,
+          detail: item.reason,
+        });
+      }
       if (updated.length > 0) notifySystem("info", `Đã tự cập nhật ${updated.join(", ")} lên bản mới nhất.`);
       if (overwritten.length > 0) {
         notifySystem(

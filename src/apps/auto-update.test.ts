@@ -294,3 +294,16 @@ it("updates an app when the same version adds manifest permissions, including st
   expect((await loadCustomApp(BUNDLE_APP))!.manifest.permissions.scheduler).toBe(true);
   expect(await autoUpdateApps()).toEqual({ updated: [], overwritten: [], failed: [], skipped: [] });
 });
+
+it("removes retired apps, edited ones included, and leaves other apps alone", async () => {
+  await installBundle("", { pristine: true });
+  const note = PROJECT_TEMPLATES.find((tpl) => tpl.id === "note")!;
+  const { [note.entry]: source, ...rest } = note.files;
+  const manifest = buildProjectManifest({ id: note.id, name: note.name, version: note.version, engine: note.engine, entry: note.entry });
+  await saveCustomApp(manifest, `${source}\n// người dùng sửa`, rest);
+
+  expect((await autoUpdateApps()).removed?.map((app) => app.id)).toEqual(["note"]);
+  expect(await osFs.exists("~/Apps/note")).toBe(false);
+  expect(await loadCustomApp(BUNDLE_APP)).not.toBeNull();
+  expect((await autoUpdateApps()).removed).toBeUndefined();
+});

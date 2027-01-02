@@ -233,5 +233,5 @@ describe("Đặt câu (journal)", () => {
     expect(st.evidence).toHaveLength(200);
     expect(st.revision).toBe(6);
     h.dispose();
-  });
+  }, 120_000); // Counts opcodes, not time: a busy machine can take over 30s.
 });

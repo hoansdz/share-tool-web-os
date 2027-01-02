@@ -3,6 +3,7 @@ import {
   isAppIncomplete,
   listCustomApps,
   loadCustomApp,
+  removeCustomApp,
   saveCustomApp,
   type CustomAppPackage,
 } from "@/apps/custom-apps";
@@ -729,6 +730,12 @@ async function loadBundleHistory(): Promise<Record<string, string[]>> {
 const newerHere = (local: string, page: string) =>
   `Bản trên máy (${local}) mới hơn trang đang mở (${page})`;
 
+/** Explicit allow-list of retired app IDs that are automatically uninstalled on startup. */
+export const RETIRED_APP_IDS: ReadonlyArray<{ id: string; name: string; reason: string }> = [
+  { id: "qa-studio-lab", name: "QA Studio Lab", reason: "Ứng dụng ngừng hỗ trợ" },
+  { id: "note", name: "Lịch & Tự động hóa (bản cũ)", reason: "Đã gộp vào Lịch & Tự động hóa hệ thống" },
+];
+
 export interface AutoUpdateResult {
   /** Names of the apps that now run the latest code. */
   updated: string[];
@@ -737,15 +744,19 @@ export interface AutoUpdateResult {
   failed: Array<{ name: string; error: string }>;
   /** Left alone because the copy here is newer than the page that is open. */
   skipped: Array<{ name: string; reason: string }>;
+  /** Present when retired apps declared in RETIRED_APP_IDS were automatically removed. */
+  removed?: Array<{ id: string; name: string; reason: string }>;
 }
 
 /**
  * Brings every installed starter and public bundle app to the latest released code without
  * asking, including copies that were edited or rolled back. The one exception is a copy
  * released after this page or server, which an old tab must not downgrade.
+ * Also uninstalls apps explicitly listed in RETIRED_APP_IDS.
  */
 export async function autoUpdateApps(): Promise<AutoUpdateResult> {
   const result: AutoUpdateResult = { updated: [], overwritten: [], failed: [], skipped: [] };
+  const removed: Array<{ id: string; name: string; reason: string }> = [];
   const attempt = async (name: string, edited: boolean, update: () => Promise<{ ok: boolean; error?: string }>) => {
     try {
       const { ok, error } = await update();
@@ -758,9 +769,29 @@ export async function autoUpdateApps(): Promise<AutoUpdateResult> {
     }
   };
   const installById = new Map((await listInstalls()).map((record) => [record.appId, record]));
+  const customApps = await listCustomApps();
+  const presentIds = new Set([...installById.keys(), ...customApps.map((app) => app.id)]);
+
+  // Automatically remove explicitly retired apps first.
+  for (const retired of RETIRED_APP_IDS) {
+    if (!presentIds.has(retired.id)) continue;
+    try {
+      await removeCustomApp(retired.id);
+      presentIds.delete(retired.id);
+      installById.delete(retired.id);
+      removed.push(retired);
+    } catch (cause) {
+      result.failed.push({
+        name: retired.name,
+        error: cause instanceof Error ? cause.message : String(cause),
+      });
+    }
+  }
+
+  if (removed.length > 0) result.removed = removed;
 
   // Damaged apps first: the checks below cannot load them and would pass them over.
-  for (const id of new Set([...installById.keys(), ...(await listCustomApps()).map((app) => app.id)])) {
+  for (const id of presentIds) {
     try {
       if (!(await repairIncompleteApp(id))) continue;
       result.updated.push((await loadCustomApp(id))?.manifest.name ?? id);
