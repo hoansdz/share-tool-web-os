@@ -50,7 +50,8 @@ jobs:
                    migrations/004_scheduler_upgrade.sql \
                    migrations/005_scheduler_hardening.sql \
                    migrations/006_scheduler_ai_usage.sql \
-                   migrations/007_scheduler_notify.sql; do
+                   migrations/007_scheduler_notify.sql \
+                   migrations/008_scheduler_exports.sql; do
             echo "Applying $f"
             psql -h 127.0.0.1 -U webos_test -d webos_scheduler_test -v ON_ERROR_STOP=1 -f "$f"
           done
@@ -58,9 +59,15 @@ jobs:
       - name: Run Go unit tests & race detector
         env:
           TEST_DATABASE_URL: postgres://webos_test:webos_test_password@127.0.0.1:5432/webos_scheduler_test?sslmode=disable
+        # The annotation names the failing test without needing access to the log.
         run: |
           go vet -tags netgo ./...
-          go test -tags netgo -race -count=1 ./...
+          go test -tags netgo -race -count=1 ./... > test.log 2>&1 || {
+            cat test.log
+            echo "::error::$(grep -E 'FAIL|panic|DATA RACE|_test.go' test.log | head -n 20 | tr '\n' ' ' | cut -c1-1500)"
+            exit 1
+          }
+          cat test.log
 
   # Same build command and Debian release as the native Go service on Render.
   render-native-build:
