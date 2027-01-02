@@ -15,7 +15,7 @@ Các ứng dụng tin cậy khai báo trong `src/apps/registry.ts`, chạy trự
 | Kho ứng dụng | `store` | Cài đặt, gỡ và chia sẻ liên kết `/share/<appId>` | `src/apps/native/store/` |
 | Cài đặt | `settings` | Wallpaper, accent, ghim dock, thông báo, xuất toàn bộ dữ liệu ZIP | `src/apps/native/` |
 | Nhật ký hệ thống | `system-log` | Xem lỗi, cảnh báo, cập nhật và đồng bộ cục bộ (`webos-log`) | `src/lib/system-log.ts` |
-| Lịch chạy | `schedules` | Xem và điều khiển mọi lịch tự động, lịch sử chạy và lượt AI | `src/apps/native/` |
+| Lịch chạy | `schedules` | Xem và điều khiển mọi lịch tự động, lịch sử chạy, lượt AI và link API cho chương trình ngoài | `src/apps/native/` |
 
 ## Ứng dụng công khai (`public/apps/`)
 

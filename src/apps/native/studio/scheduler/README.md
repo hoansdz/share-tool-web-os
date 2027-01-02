@@ -9,6 +9,7 @@ Cung cấp dịch vụ triển khai Schedule, hộp thoại chạy thử, bảng
 | `deploy-service.ts` | Khám phá, kiểm tra boundary (`ENV001`–`ENV007`), băm nội dung gồm `schedules`, `sharedModules`, `serverModules` và triển khai qua `/api/scheduler/v1/deployments` |
 | `RunScheduleDialog.tsx` | Form chạy thử và lên lịch sinh tự động từ input schema trong manifest |
 | `ExportLinkDialog.tsx` | Hộp thoại **Lấy link API**: mở, tắt, đổi khóa, sao chép link, mã mẫu và gọi thử cho lịch khai báo `export` |
+| `export-link-ui.tsx` | Nút, nút sao chép và ô sao chép dùng chung giữa hộp thoại này và **Link API** của app Lịch chạy |
 | `export-link.ts` | Trạng thái link, input mẫu, mã mẫu Flutter/curl và lượt gọi thử; không phụ thuộc React |
 | `StudioScheduleDashboard.tsx` | Bảng quản lý tác vụ, lịch sử, nhật ký, kết quả và kết nối realtime SSE kèm fallback polling |
 | `StudioResourcesPanel.tsx` | Bảng quản lý Cloud Storage, Cloud Variables (`webos_app_cloud_kv`), Cache (`/api/scheduler/v1/cache`) và Storage Usage qua `/api/cloud/*`, tự xóa dữ liệu cũ khi chuyển project |

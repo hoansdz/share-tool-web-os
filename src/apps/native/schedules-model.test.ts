@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScheduleTaskSummary } from "@/runtime/autolang/scheduler/contracts/types";
+import type { ScheduleExportInfo } from "@/runtime/autolang/scheduler/transport/http-transport";
 import {
   canCancel,
   describeTrigger,
@@ -11,6 +12,7 @@ import {
   relativeTime,
   runWarning,
   scheduleTitle,
+  sortApiLinks,
   statusLabel,
 } from "./schedules-model";
 
@@ -31,6 +33,41 @@ function makeTask(overrides: Partial<ScheduleTaskSummary> & { id: string }): Sch
     ...overrides,
   };
 }
+
+describe("sortApiLinks", () => {
+  it("sorts by app and schedule whatever the state, with stopped links last", () => {
+    const link = (projectId: string, schedule: string, state: ScheduleExportInfo["state"]): ScheduleExportInfo => ({
+      projectId,
+      schedule,
+      state,
+      description: "",
+      rateLimitPerMinute: 30,
+      callCount: 0,
+      errorCount: 0,
+      lastCalledAt: null,
+      lastError: "",
+      lastErrorAt: null,
+    });
+    const links = [
+      link("b", "old", "removed"),
+      link("b", "save", "open"),
+      link("a", "sync", "off"),
+      link("a", "save", "open"),
+      link("a", "load", "open"),
+      link("a", "new", "declared"),
+    ];
+    const names = { a: "Ứng dụng B", b: "Ứng dụng A" } as Record<string, string>;
+    expect(sortApiLinks(links, (id) => names[id]).map((l) => `${l.projectId}/${l.schedule}`)).toEqual([
+      "b/save",
+      "a/load",
+      "a/new",
+      "a/save",
+      "a/sync",
+      "b/old",
+    ]);
+    expect(links[0].schedule).toBe("old");
+  });
+});
 
 describe("describeTrigger", () => {
   it("formats common cron expressions in Vietnamese", () => {

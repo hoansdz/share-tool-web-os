@@ -10,7 +10,7 @@ Hệ điều hành web nền sáng trên Next.js 16 và React 19: desktop kéo/t
 | Ứng dụng công khai (`public/apps/`) | `assistant`, `journal`, `uptime-monitor`, `data-explorer`, `mock-api-tester`, `note`, `quickjs-lab` | [public/apps/README.md](public/apps/README.md) |
 | Scheduler (Go) | Chạy tác vụ nền `schedule/*.atl` bằng `github.com/hoansdz/autolang-compiler v0.0.9` (CGO) và PostgreSQL | [server/README.md](server/README.md) |
 | AI (`OsAi`, `os/ai`) | Gateway OpenAI-compatible nhiều nhà cung cấp (`AI_PROVIDERS`), mặc định `50` lượt/ngày, `24000` ký tự | [server/internal/ai/README.md](server/internal/ai/README.md) |
-| API của lịch (`export`) | Chương trình ngoài WebOS gọi lịch qua link và khóa riêng; mở bằng **Lấy link API** trong menu "..." của App Studio (kèm mã mẫu Flutter, curl và nút gọi thử) | [server/internal/api/README.md](server/internal/api/README.md) |
+| API của lịch (`export`) | Chương trình ngoài WebOS gọi lịch qua link và khóa riêng; mở bằng **Lấy link API** trong menu "..." của App Studio (kèm mã mẫu Flutter, curl và nút gọi thử), xem và quản lý tất cả trong **Lịch chạy** | [server/internal/api/README.md](server/internal/api/README.md) |
 | Thông báo (`OsNotify`, `os/notify`) | Web Push cho lịch chạy qua `/api/scheduler/v1/notify/*` | [server/internal/notify/README.md](server/internal/notify/README.md) |
 | Terminal Linux (Go) | `@xterm/xterm` kết nối WebSocket tới Go Terminal Service (Docker cục bộ hoặc `local-process` trên cloud) | [docs/terminal.md](docs/terminal.md) |
 

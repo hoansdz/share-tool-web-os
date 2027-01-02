@@ -11,6 +11,7 @@ import {
   CircleAlert,
   Clock,
   ExternalLink,
+  Link,
   Loader2,
   PauseCircle,
   Play,
@@ -52,6 +53,7 @@ import {
   type TaskGroupKey,
 } from "./schedules-model";
 import { AutomationPanel } from "./automation-panel";
+import { ApiLinksPanel } from "./schedules-api-links";
 import { STORE_APPS } from "./store/catalog";
 import { SwitchTrack } from "@/components/switch";
 import { ClearSearchButton, Dialog, EmptyState, NATIVE_APP_CLASS, Spinner, ToolButton, Toolbar } from "./ui";
@@ -118,6 +120,7 @@ export function SchedulesApp() {
   const [now, setNow] = useState<number>(() => Date.now());
 
   const [activeTab, setActiveTab] = useState<"schedules" | "automation">("schedules");
+  const [view, setView] = useState<"schedules" | "api">("schedules");
   const [appFilter, setAppFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | TaskGroupKey>("all");
   const [query, setQuery] = useState<string>("");
@@ -468,6 +471,10 @@ export function SchedulesApp() {
   const visibleHistory = history.slice(0, historyLimit);
   const selectedIsBusy = selectedTask ? busyTaskId === selectedTask.id : false;
 
+  if (view === "api") {
+    return <ApiLinksPanel transport={transport} resolveAppName={resolveAppName} onBack={() => setView("schedules")} />;
+  }
+
   return (
     <div className={cn(NATIVE_APP_CLASS, "@container text-[var(--os-fg)]")}>
       <div className="flex shrink-0 items-center gap-1 border-b border-[var(--os-line-soft)] bg-[var(--os-theme-surface)] px-3 pt-1.5">
@@ -556,6 +563,11 @@ export function SchedulesApp() {
         <ToolButton onClick={() => void fetchTasks(true)} disabled={refreshing}>
           <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} aria-hidden />
           Tải lại
+        </ToolButton>
+
+        <ToolButton onClick={() => setView("api")}>
+          <Link className="size-3.5" aria-hidden />
+          Link API
         </ToolButton>
 
         {aiUsage && aiUsage.configured ? (

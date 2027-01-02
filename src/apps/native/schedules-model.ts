@@ -1,5 +1,5 @@
 import type { ScheduleRunStatus, ScheduleTaskSummary } from "@/runtime/autolang/scheduler/contracts/types";
-import type { DeploymentScriptDetail } from "@/runtime/autolang/scheduler/transport/http-transport";
+import type { DeploymentScriptDetail, ScheduleExportInfo } from "@/runtime/autolang/scheduler/transport/http-transport";
 
 export const DEFAULT_SCHEDULE_TIMEZONE = "Asia/Ho_Chi_Minh";
 
@@ -457,4 +457,24 @@ export function collectProjectIds(tasks: readonly ScheduleTaskSummary[]): string
     if (task.projectId) ids.add(task.projectId);
   }
   return [...ids].sort((a, b) => a.localeCompare(b));
+}
+
+export const API_LINK_STATE_LABEL: Record<ScheduleExportInfo["state"], string> = {
+  declared: "Có thể mở API",
+  open: "API đang mở",
+  off: "API đã tắt",
+  removed: "Đã ngừng",
+};
+
+/** By app and schedule name with stopped links last, so turning a link on or off keeps its place. */
+export function sortApiLinks(
+  links: readonly ScheduleExportInfo[],
+  appName: (projectId: string) => string,
+): ScheduleExportInfo[] {
+  return [...links].sort(
+    (a, b) =>
+      Number(a.state === "removed") - Number(b.state === "removed") ||
+      appName(a.projectId).localeCompare(appName(b.projectId), "vi") ||
+      a.schedule.localeCompare(b.schedule, "vi"),
+  );
 }

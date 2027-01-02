@@ -53,6 +53,8 @@ Chứa các ứng dụng tin cậy chạy trực tiếp trong shell WebOS (khôn
 
 `schedules.tsx` hiển thị và điều khiển mọi lịch tự động qua `/api/scheduler`: lọc theo ứng dụng, xem số lượt AI hôm nay, gom thành bốn mục **Cần chú ý**, **Sắp tới**, **Đang tắt** và **Đã xong**; bật, tắt, chạy ngay, hủy, xóa và mở lịch sử từng lần chạy kèm ghi chép. Hàm định dạng thời gian, nhóm lịch và cảnh báo quyền nằm ở `schedules-model.ts` (múi giờ `Asia/Ho_Chi_Minh`).
 
+**Link API** (`schedules-api-links.tsx`) liệt kê mọi lịch có khai báo `export`: trạng thái, link, khóa, số lượt gọi và lỗi gần nhất; mở, tắt, đổi khóa. Không sửa lịch ở đây; lịch chỉ đổi khi triển khai lại từ App Studio.
+
 ## Kiểm thử
 
 - `src/apps/native/editor.test.ts`
