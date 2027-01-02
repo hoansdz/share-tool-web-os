@@ -532,7 +532,7 @@ async function handleToolCall(
         return formatToolResult({ok:false,error:"Snapshot integrity check failed"},true);
       const run = await runAppPreviewInternal({manifest,files});
       if (!run.ok) return formatToolResult({ok:false,stage:run.stage,error:run.error},true);
-      installPackage(resolve(publicAppsDir,id),JSON.stringify(manifest,null,2),files,true,currentRevision);
+      installPackage(resolve(publicAppsDir,id),stringifyManifest(manifest),files,true,currentRevision);
       return formatToolResult({ok:true,id,revision:args.revision,previousRevision:currentRevision});
     }
     case "get_autolang_guide": {
