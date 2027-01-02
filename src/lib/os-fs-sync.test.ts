@@ -236,6 +236,27 @@ describe("OsFileSystem syncAndMergeLocalWithSupabase", () => {
     expect((await fs.stats()).files).toBe(before + 1);
   });
 
+  it("counts cloud files that are not downloaded yet, once each", async () => {
+    const fs = new OsFileSystem({ backend: "memory", enforcePermissions: true });
+    useAuthStore.getState().setSupabaseUser({ id: "user-stats", role: "editor" });
+    await fs.setUserScope("user-stats");
+    await fs.writeText("/home/Documents/edited.txt", "12345");
+    const before = await fs.stats();
+
+    remoteFiles.set("/home/Documents/edited.txt", { text: "1", updatedAt: 1 });
+    remoteFiles.set("/home/Cloud/deep/big.txt", { text: "x".repeat(1000), updatedAt: 1 });
+    remoteFiles.set("/home/Cloud/small.txt", { text: "abc", updatedAt: 1 });
+    await fs.syncIndexWithSupabaseUsers();
+    const listed = { files: before.files + 2, dirs: before.dirs + 2, bytes: before.bytes + 1003 };
+    expect(await fs.stats()).toEqual(listed);
+
+    await fs.readText("/home/Cloud/deep/big.txt");
+    expect(await fs.stats()).toEqual(listed);
+
+    await fs.remove("/home/Cloud/small.txt");
+    expect(await fs.stats()).toEqual({ ...listed, files: listed.files - 1, bytes: listed.bytes - 3 });
+  });
+
   it("shares one count between callers and never answers with a count older than the call", async () => {
     const fs = new OsFileSystem({ backend: "memory", enforcePermissions: false });
     const before = (await fs.stats()).files;

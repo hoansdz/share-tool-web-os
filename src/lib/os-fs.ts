@@ -1002,18 +1002,19 @@ export class OsFileSystem {
     return { version, result };
   }
 
+  /** Counts what `list` shows: files on this device plus cloud files not downloaded yet. */
   private async countTree(): Promise<FsStats> {
-    const result: FsStats = { files: 0, dirs: 0, bytes: 0 };
+    const files = new Map<string, number>();
+    const dirs = new Set<string>();
     const walk = async (dir: string): Promise<void> => {
       const entries = await this.backend.list(dir);
       const subdirs: string[] = [];
       for (const entry of entries) {
         if (entry.kind === "dir") {
-          result.dirs += 1;
+          dirs.add(entry.path);
           subdirs.push(entry.path);
         } else {
-          result.files += 1;
-          result.bytes += entry.size;
+          files.set(entry.path, entry.size);
         }
       }
       if (subdirs.length > 0) {
@@ -1021,7 +1022,22 @@ export class OsFileSystem {
       }
     };
     await walk(HOME);
-    return result;
+
+    const matcher = this.enforcePermissions ? buildUnsyncedMatcher(this.userId) : null;
+    for (const [path, remote] of this.remoteIndex) {
+      // The copy on this device wins: it may hold an edit the cloud does not have yet.
+      if (files.has(path) || dirs.has(path) || matcher?.isDeleted(path)) continue;
+      files.set(path, remote.size);
+      let end = path.lastIndexOf("/");
+      while (end > HOME.length) {
+        dirs.add(path.slice(0, end));
+        end = path.lastIndexOf("/", end - 1);
+      }
+    }
+
+    let bytes = 0;
+    for (const size of files.values()) bytes += size;
+    return { files: files.size, dirs: dirs.size, bytes };
   }
 
   async clear(): Promise<void> {
